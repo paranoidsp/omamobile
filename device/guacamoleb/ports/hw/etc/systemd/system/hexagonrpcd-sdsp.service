@@ -1,0 +1,17 @@
+[Unit]
+Description=Qualcomm FastRPC server for SLPI (sdsp) with OnePlus oppoVersion + persist paths
+ConditionPathExists=/usr/local/bin/hexagonrpcd
+ConditionPathExists=/dev/fastrpc-sdsp
+After=msm-firmware-loader.service sensors-slpi.service
+Wants=msm-firmware-loader.service
+
+[Service]
+User=fastrpc
+Group=fastrpc
+ExecStartPre=+/usr/local/sbin/sensors-hexagonrpc-prepare
+ExecStart=/usr/local/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /var/lib/fastrpc/hexagonrpc
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

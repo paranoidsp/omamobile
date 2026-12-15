@@ -1,0 +1,63 @@
+#!/bin/bash
+# Assemble /var/lib/fastrpc/hexagonrpc for hexagonrpcd -s (Arch Linux ARM / omamobile port):
+#   dsp -> DSP shared libs (dsp_b/sdsp from the phone's own firmware partition, read-only)
+#   socinfo -> copy of /sys/devices/soc0 with hw_platform=MTP; oppoVersion -> board ids from the cmdline
+#   sensors/config + sensors/sns_reg.conf  vendor sensor config (copied from /usr/share/hexagonrpcd-oneplus/sensors)
+#   sensors/registry  WRITABLE COPY of the phone's own persist registry (calibration); persist itself is never written
+# Runs as root (ExecStartPre=+). Idempotent; the registry is only seeded once (the SLPI updates it afterwards).
+set -euo pipefail
+R=/var/lib/fastrpc/hexagonrpc
+M=/run/msm-firmware-loader/mnt
+S=/usr/share/hexagonrpcd-oneplus/sensors
+mkdir -p "$R/sensors"
+for d in dsp_b dsp_a vendor_b/dsp; do
+	if [ -d "$M/$d" ]; then
+		ln -sfn "$M/$d" "$R/dsp"
+		break
+	fi
+done
+[ -e "$R/dsp" ] || echo "warning: no dsp partition mounted under $M" >&2
+
+# socinfo: static copy of /sys/devices/soc0 (no serial_number) with hw_platform forced to MTP.
+rm -rf "$R/socinfo"
+mkdir -p "$R/socinfo"
+for f in family machine platform_subtype platform_subtype_id platform_version revision soc_id; do
+	[ -r "/sys/devices/soc0/$f" ] && cp "/sys/devices/soc0/$f" "$R/socinfo/$f"
+done
+echo "${HW_PLATFORM:-MTP}" > "$R/socinfo/hw_platform"
+
+# oppoVersion: OnePlus SLPI firmware reads /proc/oppoVersion/{prjName,pcbVersion,modemType}.
+cmd() { sed -En "s/.*(^|[[:space:]])androidboot\\.$1=([^[:space:]]*).*/\\2/p" /proc/cmdline | tail -1; }
+PRJNAME=$(cmd prj_version)
+PCBVERSION=$(cmd hw_version)
+MODEMTYPE=$(cmd rf_version)
+# shellcheck source=/dev/null
+[ -r /etc/mobile-os/sensors-board.conf ] && . /etc/mobile-os/sensors-board.conf
+mkdir -p "$R/oppoVersion"
+printf '%s' "${PRJNAME:-0}" > "$R/oppoVersion/prjName"
+printf '%s' "${PCBVERSION:-0}" > "$R/oppoVersion/pcbVersion"
+printf '%s' "${MODEMTYPE:-0}" > "$R/oppoVersion/modemType"
+
+# persist registry bookkeeping files the SLPI reads (empty copies; persist itself is never written)
+for f in sns_reg_version file1 file2; do
+	[ -e "$R/sensors/$f" ] || : > "$R/sensors/$f"
+done
+if [ -d "$S/config" ]; then
+	rm -rf "$R/sensors/config"
+	cp -a "$S/config" "$R/sensors/config"
+	cp -a "$S/sns_reg_config" "$R/sensors/sns_reg.conf"
+else
+	echo "warning: $S missing (copy /usr/share/hexagonrpcd-oneplus from Phosh or sensors overlay)" >&2
+fi
+if [ ! -d "$R/sensors/registry" ]; then
+	src="$M/persist/sensors/registry/registry"
+	if [ -d "$src" ]; then
+		cp -r "$src" "$R/sensors/registry"
+	else
+		echo "warning: no persist registry at $src" >&2
+		mkdir -p "$R/sensors/registry"
+	fi
+fi
+chown -R fastrpc:fastrpc "$R/sensors" 2>/dev/null || chown -R fastrpc "$R/sensors"
+chmod -R u+rwX,go+rX "$R/sensors"
+chown fastrpc:fastrpc /var/lib/fastrpc "$R" 2>/dev/null || true

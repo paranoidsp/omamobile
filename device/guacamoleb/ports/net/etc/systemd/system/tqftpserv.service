@@ -1,0 +1,20 @@
+[Unit]
+Description=QRTR TFTP service
+Documentation=https://github.com/linux-msm/tqftpserv
+After=msm-firmware-loader.service
+Wants=msm-firmware-loader.service
+ConditionPathExists=/usr/bin/tqftpserv
+
+[Service]
+ExecStart=/usr/bin/tqftpserv
+Restart=always
+RestartSec=2
+StateDirectory=tqftpserv
+# Reads come from firmware class paths (/run/msm-firmware-loader/target, /usr/lib/firmware);
+# writes land only under /var/lib/tqftpserv (never mounts persist).
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tqftpserv
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

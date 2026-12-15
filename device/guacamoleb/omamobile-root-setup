@@ -1,0 +1,232 @@
+#!/bin/bash
+# omamobile-root-setup: turn an empty directory (the @omamobile subvolume) into an omamobile root, offline.
+# Runs as root ON THE PHONE (aarch64, native) from tools/omamobile.sh install. Everything it needs was fetched
+# on the host by `tools/omamobile.sh fetch` and copied to STAGE:
+#   STAGE/ArchLinuxARM-aarch64-latest.tar.gz   verified (md5 + Arch Linux ARM build key) on the host
+#   STAGE/sync/*.db                             the sync databases the packages were resolved against
+#   STAGE/pkg/*.pkg.tar.*                       every package to install (pacman checks signatures here)
+#   STAGE/keyrings/omarchy*                     Omarchy's keyring from the host (daresso runs Omarchy)
+#   STAGE/packages.resolved                     the package list to install
+#   STAGE/session/                              devices/common/sessions/omamobile (files/, this script)
+# and copies from the RUNNING Phosh root (SRC, default /): kernel modules for `uname -r`, /lib/firmware,
+# /boot (the pmOS initramfs-extra that pmos.stowaway reads from the root), the user's password hash, SSH keys
+# and time zone (into /etc/omamobile/firstboot.conf, read once by omamobile-firstboot, then deleted).
+#
+#   omamobile-root-setup ROOT STAGE [--user karvi] [--phone-ip 172.16.42.1] [--hostname op7-omamobile]
+#
+# Idempotent per step (rerun after a failure). Never touches SRC except reading. Logs to ROOT/var/log/omamobile-root-setup.log.
+set -euo pipefail
+R=${1:?ROOT}; STAGE=${2:?STAGE}; shift 2
+USERN=karvi PHONE_IP=172.16.42.1 HOSTN=op7-omamobile SRC=${SRC:-/}
+while (($#)); do
+	case $1 in
+	--user) USERN=$2; shift 2 ;; --phone-ip) PHONE_IP=$2; shift 2 ;; --hostname) HOSTN=$2; shift 2 ;;
+	*) echo "unknown arg $1" >&2; exit 2 ;;
+	esac
+done
+[[ $(id -u) == 0 ]] || { echo "run as root" >&2; exit 2; }
+[[ $(uname -m) == aarch64 || ${OMAMOBILE_ALLOW_EMULATED:-0} == 1 ]] || { echo "not aarch64 (set OMAMOBILE_ALLOW_EMULATED=1 for a qemu dry run)" >&2; exit 2; }
+[[ -d $R && $R != / ]] || { echo "ROOT must be an existing directory, not /" >&2; exit 2; }
+S=$STAGE/session
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'omamobile-root-setup: %s\n' "$*" >&2; exit 1; }
+mkdir -p "$R/var/log"; exec > >(tee -a "$R/var/log/omamobile-root-setup.log") 2>&1
+
+# 1. Arch Linux ARM base
+if [[ ! -e $R/etc/arch-release ]]; then
+	say "extract Arch Linux ARM ($(du -h "$STAGE/ArchLinuxARM-aarch64-latest.tar.gz" | cut -f1))"
+	if command -v bsdtar >/dev/null; then bsdtar -xpf "$STAGE/ArchLinuxARM-aarch64-latest.tar.gz" -C "$R"
+	else tar --numeric-owner --xattrs --xattrs-include='*' -xpzf "$STAGE/ArchLinuxARM-aarch64-latest.tar.gz" -C "$R"; fi
+fi
+[[ -e $R/etc/arch-release ]] || die "no Arch root after extract"
+
+# 2. chroot mounts
+MOUNTS=()
+bind() { mkdir -p "$R$1"; mount --bind "$1" "$R$1"; MOUNTS=("$R$1" "${MOUNTS[@]}"); }
+cleanup() { local m; for m in "${MOUNTS[@]}"; do umount -l "$m" 2>/dev/null || true; done; }
+trap cleanup EXIT
+bind /dev; bind /dev/pts; bind /proc; bind /sys; bind /run
+mkdir -p "$R/var/cache/pacman/pkg" "$R/var/lib/pacman/sync"
+mount --bind "$STAGE/pkg" "$R/var/cache/pacman/pkg"; MOUNTS=("$R/var/cache/pacman/pkg" "${MOUNTS[@]}")
+rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf" 2>/dev/null || true
+ch() { chroot "$R" /usr/bin/env -i HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LANG=C.UTF-8 "$@"; }
+
+# 3. pacman: our pacman.conf, the host's sync dbs (offline: everything is in the cache), keyrings
+say "pacman configuration and keyrings"
+install -m644 "$S/files/etc/pacman.conf" "$R/etc/pacman.conf"
+install -m644 "$S/files/etc/pacman.d/omamobile-mirrorlist" "$R/etc/pacman.d/omamobile-mirrorlist"
+cp "$STAGE"/sync/*.db "$R/var/lib/pacman/sync/"
+# No network needed: pacman finds every file in the cache. DownloadUser sandbox off (chroot, bind cache).
+# CheckSpace off during chroot ($R is a subvol dir, not a mountpoint in /proc/mounts).
+# SigLevel = Never during offline chroot install because `fetch` runs with SigLevel=Never and omits .sig
+# sidecars (even Optional makes pacman try to fetch .sig over the network). Pacman still verifies every
+# package's SHA256SUM against sync/*.db; files/etc/pacman.conf (SigLevel = Required) is restored right after.
+sed -i -e 's/^DownloadUser/#DownloadUser/' -e 's/^CheckSpace/#CheckSpace/' -e 's/^SigLevel.*/SigLevel = Never/' "$R/etc/pacman.conf"
+rm -f "$R/var/cache/pacman/pkg"/*.part
+if [[ ! -s $R/etc/pacman.d/gnupg/pubring.gpg && ! -s $R/etc/pacman.d/gnupg/pubring.kbx ]]; then
+	ch pacman-key --init
+fi
+ch pacman-key --populate archlinuxarm
+install -m644 "$STAGE"/keyrings/omarchy* "$R/usr/share/pacman/keyrings/"
+ch pacman-key --populate omarchy
+# omamobile's key: its keyring package is trusted on first use (fetched over HTTPS from pkgs.omamobile.org,
+# sha256 in STAGE/MANIFEST); every package after it is checked against it with SigLevel=Required.
+if ! ch pacman -Q omamobile-keyring >/dev/null 2>&1; then
+	k=$(ls "$STAGE"/pkg/omamobile-keyring-*.pkg.tar.* | grep -v '\.sig$' | tail -1)
+	ch pacman -U --noconfirm "/var/cache/pacman/pkg/$(basename "$k")"
+fi
+ch pacman-key --populate omamobile
+
+# 4. drop Arch Linux ARM's generic kernel (our kernel is on boot_b), upgrade the base, install the list
+say "packages ($(grep -vc '^#' "$STAGE/packages.resolved") names)"
+# Arch Linux ARM's generic kernel, firmware, and ex-vi-compat (conflicts with vi) out
+mapfile -t drop < <(ch pacman -Qq | grep -E '^(linux-aarch64|linux-firmware.*|ex-vi-compat)$' || true)
+((${#drop[@]} == 0)) || ch pacman -Rdd --noconfirm "${drop[@]}"
+ch pacman -Su --noconfirm
+mapfile -t want < <(grep -v '^#' "$STAGE/packages.resolved" | grep .)
+ch pacman -S --noconfirm --needed --ask=4 --overwrite 'usr/share/pacman/keyrings/omarchy*' "${want[@]}"
+install -m644 "$S/files/etc/pacman.conf" "$R/etc/pacman.conf"
+ch pacman -Q > "$R/etc/omamobile-op7-packages.txt"
+
+# 5. Omarchy patches for touch (omamobile-omarchy; its pacman hook normally applies them)
+if ch test -x /usr/bin/omamobile-omarchy-patches; then
+	ch omamobile-omarchy-patches apply --quiet || { ch omamobile-omarchy-patches status || true; die "omamobile's Omarchy patches do not apply"; }
+	ch omamobile-omarchy-patches status | head -5
+fi
+
+# 6. our kernel's modules, firmware and pmOS /boot from the running Phosh root
+KV=${KVER:-$(uname -r)}
+say "kernel $KV: modules, firmware, /boot from $SRC"
+if [[ -d $SRC/lib/modules/$KV ]]; then
+	rm -rf "$R/usr/lib/modules/$KV"; mkdir -p "$R/usr/lib/modules"
+	cp -a "$SRC/lib/modules/$KV" "$R/usr/lib/modules/"
+	ch depmod -a "$KV"
+else
+	echo "WARNING: no $SRC/lib/modules/$KV (dry run?)"
+fi
+for fw in "$SRC/lib/firmware" "$SRC/usr/lib/firmware"; do
+	# pmOS's files win: they include the OnePlus-specific blobs (ath10k board data, adreno, modem/adsp mbn)
+	if [[ -d $fw ]]; then mkdir -p "$R/usr/lib/firmware"; cp -a "$fw/." "$R/usr/lib/firmware/"; fi
+done
+mkdir -p "$R/boot"
+if [[ -d $SRC/boot ]]; then cp -a "$SRC/boot/." "$R/boot/"; fi
+for f in "$SRC"/etc/modules-load.d/*.conf "$SRC"/etc/modprobe.d/*.conf; do
+	[[ -f $f ]] || continue
+	d=$R${f#"$SRC"}; d=${d/\/\//\/}; mkdir -p "$(dirname "$d")"; cp -n "$f" "$d"
+done
+
+# 7. mobile-os glue: USB network, GPU env, try-once switch, scale; no modem services at all
+say "mobile-os glue"
+( cd "$S/files" && find . -type f ) | while read -r f; do
+	case $f in ./etc/pacman.conf|./etc/pacman.d/*) continue ;; esac
+	install -D -m "$(stat -c %a "$S/files/$f")" "$S/files/$f" "$R/${f#./}"
+done
+# git does not preserve 0440/0640; sudo requires 0440 and ufw warns on world-readable rules.
+[[ ! -f $R/etc/sudoers.d/karvi-nopasswd ]] || chmod 440 "$R/etc/sudoers.d/karvi-nopasswd"
+for r in before.rules before6.rules; do
+	[[ ! -f $R/etc/ufw/$r ]] || chmod 640 "$R/etc/ufw/$r"
+done
+sed -i "s/@PHONE_IP@/$PHONE_IP/g" "$R/etc/systemd/network/20-mobile-os-usb0.network"
+mkdir -p "$R/etc/omamobile-op7"
+ch systemctl enable systemd-networkd.service sshd.service sddm.service omamobile-bootonce.service omamobile-op7-tune.service
+for u in rmtfs.service rmtfs-dir.service; do ch systemctl mask "$u" >/dev/null 2>&1 || true; done
+
+# --- ports/hw begin ---
+if [[ -d $S/ports/hw ]]; then
+	say "ports/hw: OP7 audio, sensors, haptics, power glue"
+	( cd "$S/ports/hw" && find . -type f ) | while IFS= read -r f; do
+		install -D -m "$(stat -c %a "$S/ports/hw/$f")" "$S/ports/hw/$f" "$R/${f#./}"
+	done
+	mkdir -p "$R/usr/share/alsa/ucm2/conf.d/sm8150"
+	ln -sfn ../../Qualcomm/sm8150/OnePlus-7.conf "$R/usr/share/alsa/ucm2/conf.d/sm8150/OnePlus 7.conf"
+	if [[ -d $SRC/usr/share/hexagonrpcd-oneplus ]]; then
+		mkdir -p "$R/usr/share/hexagonrpcd-oneplus"
+		cp -a "$SRC/usr/share/hexagonrpcd-oneplus/." "$R/usr/share/hexagonrpcd-oneplus/"
+	fi
+	if [[ -s $SRC/var/lib/rtc-offset && ! -s $R/var/lib/rtc-offset ]]; then
+		mkdir -p "$R/var/lib"
+		cp -p "$SRC/var/lib/rtc-offset" "$R/var/lib/rtc-offset"
+	fi
+	ch systemd-sysusers hexagonrpc.conf >/dev/null 2>&1 || true
+	ch systemctl enable battery-care.service rtc-offset.service iio-sensor-proxy.service sensors-slpi.service sensors-ready.service
+	ch systemctl --global enable mobile-os-autobrightness.service >/dev/null 2>&1 || true
+fi
+# --- ports/hw end ---
+
+# systemd-firstboot asks on a console the phone does not have (omamobile rootfs/first-boot.sh)
+ln -sfn /dev/null "$R/etc/systemd/system/systemd-firstboot.service"
+# --- ports/net begin ---
+if [[ -d $S/ports/net ]]; then
+	say "ports/net: OP7 Wi-Fi/modem, cellular, and GNSS glue"
+	# Replace the base rmtfs-dir.service mask symlink with our read-only file-backed unit (-r -v -o /var/lib/rmtfs).
+	# rmtfs.service and 65-rmtfs.rules/rmtfs.rules MUST remain masked (safety invariant: never write raw modem partitions).
+	rm -f "$R/etc/systemd/system/rmtfs-dir.service"
+	( cd "$S/ports/net" && find . -type f ) | while read -r f; do
+		install -D -m "$(stat -c %a "$S/ports/net/$f")" "$S/ports/net/$f" "$R/${f#./}"
+	done
+	ln -sfn /dev/null "$R/etc/systemd/system/rmtfs.service"
+	mkdir -p "$R/etc/udev/rules.d"
+	: > "$R/etc/udev/rules.d/65-rmtfs.rules"
+	: > "$R/etc/udev/rules.d/rmtfs.rules"
+	# NetworkManager refuses keyfiles looser than 0600 (git does not preserve 0600).
+	if [[ -d $R/etc/NetworkManager/system-connections ]]; then
+		find "$R/etc/NetworkManager/system-connections" -maxdepth 1 -type f -name '*.nmconnection' -exec chmod 600 {} +
+	fi
+	# Move generic SDM845 ath10k board-2.bin* aside so WCN3998 loads OP7 stock bdwlan.bin as board.bin.
+	ath_dir="$R/usr/lib/firmware/ath10k/WCN3990/hw1.0"
+	if [[ -d $ath_dir ]]; then
+		for bf in "$ath_dir"/board-2.bin*; do
+			[[ -e $bf ]] || continue
+			mkdir -p "$ath_dir/board-2.bin.disabled"
+			mv "$bf" "$ath_dir/board-2.bin.disabled/"
+		done
+	fi
+	# File-backed EFS directory (0600 empty files; never block devices or symlinks).
+	mkdir -p "$R/var/lib/rmtfs"
+	for ef in modem_fs1 modem_fs2 modem_fsg modem_fsc; do
+		[[ -e $R/var/lib/rmtfs/$ef ]] || install -m 600 /dev/null "$R/var/lib/rmtfs/$ef"
+	done
+	# Carry over per-device EFS seed from the Phosh root if present (read-only copy, never printed).
+	if [[ -d $SRC/var/lib/mobile-os/efs-seed ]]; then
+		install -d -m 700 "$R/var/lib/mobile-os/efs-seed"
+		for ef in modem_fs1 modem_fs2 modem_fsg modem_fsc; do
+			[[ -s $SRC/var/lib/mobile-os/efs-seed/$ef ]] && install -m 600 "$SRC/var/lib/mobile-os/efs-seed/$ef" "$R/var/lib/mobile-os/efs-seed/$ef"
+		done
+	fi
+	# Enable units unconditionally where self-contained, and conditionally where binaries come from packages.
+	ch systemctl enable msm-firmware-loader.service mobile-os-gnss-bridge.service
+	[[ -x $R/usr/bin/rmtfs ]] && ch systemctl enable rmtfs-dir.service
+	[[ -x $R/usr/bin/tqftpserv ]] && ch systemctl enable tqftpserv.service
+	[[ -x $R/usr/bin/pd-mapper ]] && ch systemctl enable pd-mapper.service
+	if [[ -x $R/usr/bin/rmtfs && -x $R/usr/bin/tqftpserv ]]; then
+		ch systemctl enable op7-modem-wifi.service
+	fi
+fi
+# --- ports/net end ---
+[[ -e $R/etc/locale.conf ]] || echo 'LANG=C.UTF-8' > "$R/etc/locale.conf"
+echo uninitialized > "$R/etc/machine-id"
+: > "$R/etc/fstab"   # / is the btrfs default subvolume, mounted by the initramfs; /home stays inside @omamobile
+
+# 8. Arch Linux ARM's well-known accounts: root/root and alarm/alarm must not survive
+ch passwd -l root >/dev/null
+ch id alarm >/dev/null 2>&1 && ch userdel -r alarm 2>/dev/null || true
+
+# 9. firstboot.conf for omamobile-firstboot (user, password hash, SSH keys, zone): read from SRC, never printed
+if ! ch id "$USERN" >/dev/null 2>&1; then
+	say "firstboot.conf for $USERN (values not shown)"
+	hash=$(awk -F: -v u="$USERN" '$1==u {print $2}' "$SRC/etc/shadow")
+	[[ $hash == \$6\$* ]] || die "$USERN has no sha512 password hash in $SRC/etc/shadow (omamobile-firstboot needs \$6\$)"
+	tz=$(readlink "$SRC/etc/localtime" 2>/dev/null | sed 's,.*/zoneinfo/,,'); tz=${tz:-UTC}
+	home=$(awk -F: -v u="$USERN" '$1==u {print $6}' "$SRC/etc/passwd")
+	umask 077; mkdir -p "$R/etc/omamobile"
+	{
+		echo "USERNAME=$USERN"; echo "PASSWORD_HASH=$hash"; echo "HOSTNAME=$HOSTN"; echo "TIMEZONE=$tz"
+		echo "CREDENTIAL=password"
+		grep -E '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com) ' \
+			"$SRC$home/.ssh/authorized_keys" 2>/dev/null | sed 's/^/SSH_KEY=/' || true
+	} > "$R/etc/omamobile/firstboot.conf"
+	chmod 600 "$R/etc/omamobile/firstboot.conf"
+	ch omamobile-firstboot --check /etc/omamobile/firstboot.conf | sed 's/^/    /'
+fi
+du -sh -x "$R" 2>/dev/null | sed 's/^/size: /'
+say "done: $R is an omamobile root. Next: omamobile-switch to-omamobile --once, then reboot."

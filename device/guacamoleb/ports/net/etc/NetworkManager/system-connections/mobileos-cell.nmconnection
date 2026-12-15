@@ -1,0 +1,17 @@
+# Airtel India mobile data (APN from mobile-broadband-provider-info, tested 2026-12-12). Metric 700: Wi-Fi stays preferred.
+[connection]
+id=mobileos-cell
+type=gsm
+autoconnect=false
+
+[gsm]
+apn=airtelgprs.com
+
+[ipv4]
+method=auto
+route-metric=700
+
+[ipv6]
+method=auto
+route-metric=700
+addr-gen-mode=default

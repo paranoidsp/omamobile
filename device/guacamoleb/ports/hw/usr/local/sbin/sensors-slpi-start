@@ -1,0 +1,50 @@
+#!/bin/bash
+# Start the SLPI (sensor DSP) from userspace with the firmware from the STOCK slot (modem_a, mounted read-only).
+# Why: modem_b SLPI (SLPI.HY.2.2-00121) only registers proximity; OOS10-era SLPI.HY.2.2-00083 in modem_a
+# registers accel/gyro/mag/light/proximity with the stock vendor config. Nothing is written to any partition.
+# Idempotent: does nothing when the SLPI is already running.
+set -euo pipefail
+SRC=${SLPI_FW_PART:-modem_a}
+T=/run/msm-firmware-loader/target
+log() { echo "sensors-slpi-start: $*"; }
+find_rproc() {
+	local r
+	for r in /sys/class/remoteproc/*; do
+		[ -r "$r/name" ] && [ "$(cat "$r/name")" = slpi ] && { echo "$r"; return 0; }
+	done
+	return 1
+}
+wait_for() {
+	local n=$1; shift
+	while ! "$@" >/dev/null 2>&1; do
+		n=$((n - 1))
+		[ "$n" -gt 0 ] || return 1
+		sleep 1
+	done
+}
+R=$(find_rproc || true)
+if [ -z "$R" ]; then
+	grep -q '^qcom_q6v5_pas ' /proc/modules || modprobe qcom_q6v5_pas || log "modprobe qcom_q6v5_pas failed"
+	wait_for 30 find_rproc || { log "no slpi remoteproc (is &remoteproc_slpi enabled in the DT?)"; exit 1; }
+	R=$(find_rproc)
+fi
+case $(cat "$R/state") in
+running) log "slpi already running ($R)"; exit 0 ;;
+offline) ;;
+*) log "slpi remoteproc in state '$(cat "$R/state")', not starting (reboot to retry)"; exit 1 ;;
+esac
+wait_for 30 test -d "$T" || { log "$T missing (msm-firmware-loader.service not up)"; exit 1; }
+wait_for 30 test -e "/dev/disk/by-partlabel/$SRC" || { log "/dev/disk/by-partlabel/$SRC missing"; exit 1; }
+mkdir -p /mnt/slpi-fw
+mountpoint -q /mnt/slpi-fw || mount -o ro -t vfat "/dev/disk/by-partlabel/$SRC" /mnt/slpi-fw || { log "mount $SRC failed"; exit 1; }
+[ -e /mnt/slpi-fw/image/slpi.mdt ] || { log "no image/slpi.mdt in $SRC"; exit 1; }
+fw=$(grep -ao 'SLPI\.HY\.[0-9.]*-[0-9]*-[A-Z0-9]*-[0-9]' /mnt/slpi-fw/image/slpi.b0* 2>/dev/null | head -1 | cut -d: -f2- || true)
+log "firmware ${fw:-unknown} from $SRC"
+echo disabled > "$R/recovery"
+for f in /mnt/slpi-fw/image/slpi.b[0-9]*; do
+	ln -sfn "$f" "$T/slpi-manual.${f##*.}"
+done
+ln -sfn /mnt/slpi-fw/image/slpi.mdt "$T/slpi-manual.mbn"
+echo start > "$R/state" || { log "echo start failed"; exit 1; }
+wait_for 20 grep -qx running "$R/state" || { log "slpi did not reach running ($(cat "$R/state"))"; exit 1; }
+log "slpi running ($R); hexagonrpcd-sdsp must attach within ~40 s (started by udev on /dev/fastrpc-sdsp)"

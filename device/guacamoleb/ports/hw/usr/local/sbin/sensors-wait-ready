@@ -1,0 +1,18 @@
+#!/bin/bash
+# Boot gate: wait (bounded) until the SLPI publishes the accelerometer, so iio-sensor-proxy, which enumerates
+# sensors ONCE at startup, and the session do not start before the sensors exist.
+# Never fails the boot: on timeout it logs and exits 0.
+set -uo pipefail
+MAX=${SENSORS_WAIT_MAX:-45}
+t=0
+while [ "$t" -lt "$MAX" ]; do
+	if systemctl is-active --quiet hexagonrpcd-sdsp.service &&
+	   timeout 5 ssccli --sensor accelerometer 2>&1 | grep -q 'X='; then
+		echo "sensors-wait-ready: accelerometer published after ${t}s"
+		exit 0
+	fi
+	t=$((t + 3))
+	sleep 1
+done
+echo "sensors-wait-ready: WARNING accelerometer not published after ${MAX}s (hexagonrpcd-sdsp: $(systemctl is-active hexagonrpcd-sdsp.service || true)); continuing" >&2
+exit 0

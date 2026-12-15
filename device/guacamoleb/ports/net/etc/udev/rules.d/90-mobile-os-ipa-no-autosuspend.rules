@@ -1,0 +1,6 @@
+# Keep SM8150 IPA core clock and interconnects active while loaded.
+# With runtime autosuspend (500 ms), Linux gates the 125 MHz IPA clock while
+# the modem is online on LTE (ipa-clock-query IRQ stays 0), racing with modem
+# IPA/GSI accesses and triggering MPSS fatal errors (SFR Init) + PS_HOLD resets.
+# See docs/problems/2026-12-15-7t-spontaneous-resets-reserved-memory.md
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="1e40000.ipa", ATTR{power/control}="on"

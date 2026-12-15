@@ -1,0 +1,14 @@
+[Unit]
+Description=Mount Qualcomm firmware partitions read-only for OnePlus 7
+DefaultDependencies=no
+RequiresMountsFor=/sys /dev /run
+Before=systemd-udevd.service systemd-udev-trigger.service sysinit.target rmtfs-dir.service tqftpserv.service op7-modem-wifi.service
+ConditionPathExists=/usr/local/sbin/op7-msm-firmware-loader
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/op7-msm-firmware-loader
+
+[Install]
+WantedBy=sysinit.target

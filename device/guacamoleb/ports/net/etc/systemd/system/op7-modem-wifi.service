@@ -1,0 +1,17 @@
+[Unit]
+Description=Start OnePlus 7 MPSS for WCN3998 Wi-Fi (guarded)
+After=NetworkManager.service tqftpserv.service rmtfs-dir.service msm-firmware-loader.service
+Wants=NetworkManager.service tqftpserv.service rmtfs-dir.service msm-firmware-loader.service
+ConditionDirectoryNotEmpty=/sys/class/remoteproc
+ConditionPathExists=/usr/bin/rmtfs
+ConditionPathExists=/usr/bin/tqftpserv
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStopSec=30
+ExecStart=/usr/local/sbin/op7-start-wifi.sh
+ExecStop=/usr/local/sbin/op7-stop-wifi.sh
+
+[Install]
+WantedBy=multi-user.target

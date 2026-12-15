@@ -1,0 +1,14 @@
+# mobile-os glue for omamobile on sm8150 phones, after omamobile-firstboot made the user's Omarchy config.
+[Unit]
+Description=omamobile: sm8150 phone tuning (display scale)
+After=omamobile-firstboot.service
+Before=display-manager.service
+ConditionPathExists=!/etc/omamobile-op7/tuned
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/omamobile-op7-tune
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+# Try-once safety for @omamobile (omamobile-switch to-omamobile --once): early in this boot, put the Phosh
+# subvolume back as the btrfs default, so a hang, crash or forced restart lands in Phosh next time.
+# `omamobile-switch keep` makes omamobile stick.
+[Unit]
+Description=omamobile: return the next boot to Phosh unless kept
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/omamobile-switch bootonce
+
+[Install]
+WantedBy=sysinit.target

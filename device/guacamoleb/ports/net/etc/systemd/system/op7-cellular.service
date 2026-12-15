@@ -1,0 +1,14 @@
+[Unit]
+Description=OnePlus 7 cellular prep (SIM provisioning, LTE-only, veth stand-in) before ModemManager
+After=op7-modem-wifi.service
+Requires=op7-modem-wifi.service
+Before=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/local/sbin/op7-cellular-prep
+
+[Install]
+WantedBy=multi-user.target

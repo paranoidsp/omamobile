@@ -1,0 +1,3 @@
+# Allow hexagonrpcd (User=fastrpc) to open Qualcomm FastRPC DSP nodes and start the SDSP server on /dev/fastrpc-sdsp.
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-*", OWNER="root", GROUP="fastrpc", MODE="0660"
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

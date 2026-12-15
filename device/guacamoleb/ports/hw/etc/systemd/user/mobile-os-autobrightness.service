@@ -1,0 +1,12 @@
+[Unit]
+ConditionUser=!@system
+Description=Ambient-light auto-brightness (iio-sensor-proxy -> brightnessctl)
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/mobile-os-autobrightness
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

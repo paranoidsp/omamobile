@@ -1,0 +1,12 @@
+[Unit]
+Description=OnePlus 7 mobile data after cellular registration (NM mobileos-cell)
+After=op7-cellular.service ModemManager.service NetworkManager.service
+Wants=ModemManager.service NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/op7-mobile-data
+TimeoutStartSec=200
+
+[Install]
+WantedBy=multi-user.target

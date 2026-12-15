@@ -1,0 +1,12 @@
+[Unit]
+Description=Modem GNSS (QMI LOC) to NMEA socket for geoclue
+After=local-fs.target
+ConditionPathExists=/usr/local/bin/mobile-os-gnss-bridge
+
+[Service]
+ExecStart=/usr/local/bin/mobile-os-gnss-bridge
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

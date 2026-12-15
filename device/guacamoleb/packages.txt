@@ -1,0 +1,77 @@
+# omamobile on our phones: packages installed into @omamobile (tools/omamobile.sh fetch/install).
+# Based on derekross/omamobile rootfs/packages.base + rootfs/packages.omamobile (MIT, 2026-12-14, b101b53),
+# minus what is Pixel/Tensor-specific. Omarchy's own list (install/omarchy-base.packages + omarchy-aarch64.packages
+# from the omarchy package, minus packages-skip.txt and whatever is not built for aarch64) is added by fetch.
+# One name per line; # comments.
+## --- base (Arch Linux ARM) ---
+base
+sudo
+openssh
+networkmanager
+ufw
+iptables-nft
+sddm
+e2fsprogs
+btrfs-progs
+kmod
+python
+polkit
+pciutils
+usbutils
+less
+wireless-regdb
+archlinuxarm-keyring
+## --- Omarchy ([omarchy]; the [omamobile] copy wins where both have it: omarchy 4.5 is what its patches follow) ---
+omarchy-keyring
+omarchy
+omarchy-settings
+voxtype-bin
+## --- omamobile ([omamobile], device-independent) ---
+omamobile-keyring
+omamobile-firstboot
+omamobile-omarchy
+omamobile-shell
+omamobile-voice
+omacam
+omamobile-apps
+omaphone
+omamessages
+omatel-agent
+omamobile-mirror
+neard
+# Arch Linux ARM's mesa, not [omamobile]'s: omamobile/mesa is built Mali-only (Panfrost/Panthor)
+# without freedreno/msm_dri.so, causing Hyprland initEGL (EGL_NOT_INITIALIZED / ABRT) on Adreno 640.
+extra/mesa
+# Arch Linux ARM's hyprland, not [omamobile]'s or [omarchy]'s: both of those (0.57.0-3.4 and 0.57.2-12.1) are linked
+# against libhyprgraphics.so=6, and Arch Linux ARM [extra] moved to hyprgraphics 0.8.0 (libhyprgraphics.so=7), so
+# neither resolves on a fresh install (tools/omamobile.sh fetch, 2026-12-15). extra/hyprland 0.57.2-4 is built
+# against so=7. omamobile's build is upstream 0.57.0 + 6 small patches (DPMS retry, rotation frame hold, lock on
+# rotation, and Arch's own three), so upstream 0.57.2 runs their shell; we lose only the rotation niceties.
+extra/hyprland
+libcamera
+libcamera-ipa
+gst-plugin-libcamera
+# Not taken: omamobile-device-* (Pixel/Tensor glue; our op7 glue is files/ in this directory), linux-omamobile
+# (we keep our own sm8150 kernel r23/r24 on boot_b), vulkan-panfrost (Mali only), libfprint (patched for the
+# Pixel's UDFPS), omamobile-modem*/mmd (the Pixel's modem), omamobile-sensors/gnss (AoC/Pixel).
+## --- ports/hw ---
+# Already in omamobile/Omarchy deps: pipewire, pipewire-alsa, pipewire-pulse, wireplumber, alsa-utils,
+# alsa-ucm-conf, brightnessctl, grim, slurp, zram-generator, python-gobject, python-dbus.
+# Not in Arch Linux ARM repos (needs glibc build): patched hexagonrpcd (linux-msm/hexagonrpc + oppoVersion patch).
+iio-sensor-proxy
+libssc
+feedbackd
+evtest
+## --- ports/net ---
+# OP7 networking/radio (Wi-Fi via MPSS, cellular/ModemManager, GNSS bridge). Verified against Arch Linux ARM
+# [extra] and [aur] sync DBs (no conflicts with pinned extra/hyprland):
+#   - networkmanager, wpa_supplicant, omaphone, omamessages, omatel-agent are already listed above.
+#   - msm-firmware-loader is not in Arch repos; replaced by ports/net/usr/local/sbin/op7-msm-firmware-loader.
+#   - tqftpserv and pd-mapper are NOT yet in Arch Linux ARM / [omarchy] / [omamobile] binary repos; build from
+#     ~/src/prior-art/omamobile/packages/{tqftpserv,pd-mapper}/PKGBUILD (or AUR tqftpserv-git / pd-mapper-git).
+modemmanager
+libqmi
+mobile-broadband-provider-info
+geoclue
+qrtr-git
+rmtfs-git

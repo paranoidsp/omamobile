@@ -1,0 +1,21 @@
+#!/bin/bash
+# Once, after omamobile-firstboot: Hyprland scale for a 1080x2340 panel. 2.25 gives 480x1040 logical, the same
+# logical size as omamobile's reference phone (Pixel 7 Pro 1440x3120 at 3); omamobile-setup-user would seed 3
+# (360 px wide) because it does not know this phone. Override: SCALE in /etc/omamobile-op7/tune.conf.
+set -eu
+SCALE=2.25
+[ -f /etc/omamobile-op7/tune.conf ] && . /etc/omamobile-op7/tune.conf
+u=$(awk -F: '$3>=1000 && $3<60000 {print $1; exit}' /etc/passwd)
+[ -n "$u" ] || { echo "no user yet (firstboot not done)"; exit 0; }
+h=$(getent passwd "$u" | cut -d: -f6)
+f=$h/.config/hypr/monitors.lua
+if [ -f "$f" ]; then
+	sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $SCALE/" "$f"
+	# omamobile-setup-user seeds its own scale once, guarded by this omarchy-done marker: claim it first
+	mkdir -p "$h/.local/state/omarchy/done" && touch "$h/.local/state/omarchy/done/omamobile-monitor-scale"
+	chown -R "$u:" "$h/.local/state/omarchy" "$f"
+	echo "scale $SCALE for $u"
+	touch /etc/omamobile-op7/tuned
+else
+	echo "no $f yet; will retry next boot"
+fi

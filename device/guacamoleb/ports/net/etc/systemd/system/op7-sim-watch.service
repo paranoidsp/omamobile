@@ -1,0 +1,12 @@
+[Unit]
+Description=OnePlus 7 SIM hot-insert watcher (UIM provisioning session)
+After=op7-cellular.service
+Requires=op7-cellular.service
+
+[Service]
+ExecStart=/usr/local/sbin/op7-sim-watch
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

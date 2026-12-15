@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""mobile-os-battery: battery usage tracker (3.0 Base userspace product).
+
+  mobile-os-battery daemon     sample every BATTERY_LOG_INTERVAL s (default 300) -> history file
+                               (run by battery-care.service)
+  mobile-os-battery sample     take one sample now and append it
+  mobile-os-battery [summary] [-H HOURS]   level, drain rate, charge sessions, top processes
+  mobile-os-battery now        raw reading right now
+  mobile-os-battery sessions [-H HOURS]    charge/discharge sessions
+  mobile-os-battery procs [-H HOURS] [-n N]  top processes by CPU time
+
+History: /var/lib/mobile-os/battery/history.jsonl (one JSON object per sample), capped:
+rotated to history.jsonl.1 at 1 MiB, one old file kept (~2 MiB total, weeks of data).
+Env: BATTERY_LOG_DIR, BATTERY_LOG_INTERVAL, BATTERY_SYSFS (tests).
+"""
+import glob, json, os, sys, time
+
+PS = os.environ.get("BATTERY_SYSFS", "/sys/class/power_supply")
+DIR = os.environ.get("BATTERY_LOG_DIR", "/var/lib/mobile-os/battery")
+INTERVAL = int(os.environ.get("BATTERY_LOG_INTERVAL", "300"))
+HIST = os.path.join(DIR, "history.jsonl")
+MAX_BYTES = 1 << 20
+TOP_N = 5
+HZ = os.sysconf("SC_CLK_TCK")
+
+
+def rd(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def rdi(path):
+    v = rd(path)
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def battery_dir():
+    for d in sorted(glob.glob(os.path.join(PS, "*"))):
+        if rd(d + "/type") == "Battery" and rd(d + "/capacity") is not None:
+            return d
+    return None
+
+
+def plugged():
+    for d in glob.glob(os.path.join(PS, "*")):
+        if rd(d + "/type") in ("USB", "Mains", "USB_C", "USB_PD") and rd(d + "/online") == "1":
+            return True
+    return False
+
+
+def screen_state():
+    """on / off / unknown, from the backlight, else DRM dpms."""
+    for d in glob.glob("/sys/class/backlight/*"):
+        bp = rdi(d + "/bl_power")
+        if bp is not None:
+            return "off" if bp else "on"
+        b = rdi(d + "/actual_brightness")
+        if b is None:
+            b = rdi(d + "/brightness")
+        if b is not None:
+            return "on" if b > 0 else "off"
+    for d in glob.glob("/sys/class/drm/card*-DSI-*"):
+        v = rd(d + "/dpms")
+        if v:
+            return "on" if v == "On" else "off"
+    return "unknown"
+
+
+def proc_ticks():
+    """pid -> (comm, utime+stime ticks)."""
+    out = {}
+    for p in glob.glob("/proc/[0-9]*/stat"):
+        try:
+            s = open(p).read()
+        except OSError:
+            continue
+        i, j = s.find("("), s.rfind(")")
+        if i < 0 or j < 0:
+            continue
+        f = s[j + 2:].split()
+        try:
+            out[int(s[:i])] = (s[i + 1:j], int(f[11]) + int(f[12]))
+        except (IndexError, ValueError):
+            pass
+    return out
+
+
+def top_procs(prev, cur, n=TOP_N):
+    """Group CPU ticks by name over the interval between two proc_ticks() snapshots."""
+    agg = {}
+    for pid, (comm, t) in cur.items():
+        pt = prev.get(pid)
+        d = t - pt[1] if pt and pt[0] == comm else (t if pid not in prev else 0)
+        if d > 0:
+            agg[comm] = agg.get(comm, 0) + d
+    top = sorted(agg.items(), key=lambda kv: -kv[1])[:n]
+    return [[k, v] for k, v in top]
+
+
+def sample(prev_ticks, cur_ticks, dt):
+    b = battery_dir()
+    if not b or time.time() < 1.7e9:	# no battery, or the clock is not set yet (RTC 1970)
+        return None
+    s = {"ts": int(time.time()), "cap": rdi(b + "/capacity"), "status": rd(b + "/status"),
+         "ua": rdi(b + "/current_now"), "uv": rdi(b + "/voltage_now"), "temp": rdi(b + "/temp"),
+         "plug": plugged(), "screen": screen_state(), "dt": int(dt),
+         "top": top_procs(prev_ticks, cur_ticks) if prev_ticks is not None else []}
+    return {k: v for k, v in s.items() if v is not None}
+
+
+def append(rec):
+    os.makedirs(DIR, exist_ok=True)
+    try:
+        if os.path.getsize(HIST) >= MAX_BYTES:
+            os.replace(HIST, HIST + ".1")
+    except OSError:
+        pass
+    with open(HIST, "a") as f:
+        f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+
+
+def daemon():
+    prev, t0 = proc_ticks(), time.monotonic()
+    first = sample(None, prev, 0)
+    if first:
+        try:
+            append(first)
+        except OSError as e:
+            print("battery-care: cannot write history: %s" % e, file=sys.stderr)
+    while True:
+        time.sleep(INTERVAL)
+        cur, t1 = proc_ticks(), time.monotonic()
+        rec = sample(prev, cur, t1 - t0)
+        if rec:
+            try:
+                append(rec)
+            except OSError as e:
+                print("battery-care: cannot write history: %s" % e, file=sys.stderr)
+        prev, t0 = cur, t1
+
+
+def load(hours):
+    cutoff = time.time() - hours * 3600
+    rows = []
+    for p in (HIST + ".1", HIST):
+        try:
+            with open(p) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get("ts", 0) >= cutoff and r.get("cap") is not None:
+                        rows.append(r)
+        except OSError:
+            pass
+    rows.sort(key=lambda r: r["ts"])
+    return rows
+
+
+def fmt_t(ts):
+    return time.strftime("%m-%d %H:%M", time.localtime(ts))
+
+
+def fmt_d(sec):
+    sec = int(sec)
+    return "%dh%02dm" % (sec // 3600, sec % 3600 // 60)
+
+
+def kind(r):
+    st = (r.get("status") or "").lower()
+    return "discharging" if st.startswith("discharg") else "charging" if st in ("charging", "full") else "other"
+
+
+def sessions(rows):
+    out = []
+    for r in rows:
+        k = kind(r)
+        if out and out[-1]["kind"] == k and r["ts"] - out[-1]["end"] < 1800:
+            out[-1].update(end=r["ts"], cap1=r["cap"])
+        else:
+            out.append({"kind": k, "start": r["ts"], "end": r["ts"], "cap0": r["cap"], "cap1": r["cap"]})
+    return out
+
+
+def drain(rows):
+    """(pct per hour, hours) over discharging intervals; screen-on and screen-off split."""
+    res = {"all": [0.0, 0.0], "on": [0.0, 0.0], "off": [0.0, 0.0]}
+    for a, b in zip(rows, rows[1:]):
+        dt = b["ts"] - a["ts"]
+        if dt <= 0 or dt > 1800 or kind(a) != "discharging" or kind(b) != "discharging":
+            continue
+        d = a["cap"] - b["cap"]
+        for key in ("all", a.get("screen")):
+            if key in res:
+                res[key][0] += d
+                res[key][1] += dt / 3600
+    return {k: (v[0] / v[1] if v[1] >= 0.2 else None, v[1]) for k, v in res.items()}
+
+
+def proc_totals(rows):
+    agg = {}
+    for r in rows:
+        for name, t in r.get("top", []):
+            agg[name] = agg.get(name, 0) + t
+    return sorted(agg.items(), key=lambda kv: -kv[1])
+
+
+def cmd_now():
+    b = battery_dir()
+    if not b:
+        print("no battery power_supply")
+        return 1
+    cap, st = rdi(b + "/capacity"), rd(b + "/status")
+    ua, uv, tp = rdi(b + "/current_now"), rdi(b + "/voltage_now"), rdi(b + "/temp")
+    s = "%s%% %s" % (cap, st)
+    if uv is not None:
+        s += ", %.2f V" % (uv / 1e6)
+    if ua is not None:
+        s += ", %+d mA" % (ua / 1000)
+    if tp is not None:
+        s += ", %.1f C" % (tp / 10)
+    print(s + ", screen %s%s" % (screen_state(), ", plugged in" if plugged() else ""))
+    return 0
+
+
+def cmd_sessions(hours):
+    rows = load(hours)
+    if not rows:
+        print("no samples in the last %gh" % hours)
+        return
+    for s in sessions(rows):
+        print("%-11s %s -> %s  %-6s %3d%% -> %3d%%" % (s["kind"], fmt_t(s["start"]), fmt_t(s["end"]),
+              fmt_d(s["end"] - s["start"]), s["cap0"], s["cap1"]))
+
+
+def cmd_procs(hours, n):
+    rows = load(hours)
+    tot = proc_totals(rows)
+    span = max(1, sum(r.get("dt", 0) for r in rows))
+    if not tot:
+        print("no process data in the last %gh" % hours)
+        return
+    for name, t in tot[:n]:
+        print("%-24s %7.1f s CPU  (%.1f%% of one core)" % (name, t / HZ, 100.0 * t / HZ / span))
+
+
+def cmd_summary(hours):
+    cmd_now()
+    rows = load(hours)
+    print("history: %s (%d samples in the last %gh)" % (HIST, len(rows), hours))
+    if len(rows) < 2:
+        print("not enough samples yet (one every %d s)" % INTERVAL)
+        return
+    d = drain(rows)
+    a, on, off = d["all"], d["on"], d["off"]
+    f = lambda x: "n/a" if x[0] is None else "%.1f %%/h (over %s)" % (x[0], fmt_d(x[1] * 3600))
+    print("drain rate (discharging only): %s" % f(a))
+    print("  screen on:  %s" % f(on))
+    print("  screen off: %s" % f(off))
+    if a[0] and a[0] > 0:
+        cap = rows[-1]["cap"]
+        print("  at this rate %d%% lasts about %.1f h" % (cap, cap / a[0]))
+    print("sessions:")
+    for s in sessions(rows)[-8:]:
+        print("  %-11s %s -> %s  %-6s %3d%% -> %3d%%" % (s["kind"], fmt_t(s["start"]), fmt_t(s["end"]),
+              fmt_d(s["end"] - s["start"]), s["cap0"], s["cap1"]))
+    print("top processes by CPU time:")
+    cmd_procs(hours, 5)
+
+
+def main(argv):
+    cmd = argv[0] if argv and not argv[0].startswith("-") else "summary"
+    rest = argv[1:] if argv and not argv[0].startswith("-") else argv
+    hours, n, i = 6.0, 8, 0
+    while i < len(rest):
+        if rest[i] in ("-H", "--hours") and i + 1 < len(rest):
+            hours = float(rest[i + 1]); i += 2
+        elif rest[i] == "-n" and i + 1 < len(rest):
+            n = int(rest[i + 1]); i += 2
+        else:
+            print(__doc__); return 2
+    if cmd == "daemon":
+        daemon()
+    elif cmd == "sample":
+        prev = proc_ticks(); time.sleep(1)
+        rec = sample(prev, proc_ticks(), 1)
+        if not rec:
+            print("no battery"); return 1
+        try:
+            append(rec)
+        except OSError as e:
+            print("cannot write %s (%s); run with sudo" % (HIST, e)); return 1
+        print(json.dumps(rec))
+    elif cmd == "now":
+        return cmd_now()
+    elif cmd == "sessions":
+        cmd_sessions(hours)
+    elif cmd == "procs":
+        cmd_procs(hours, n)
+    elif cmd == "summary":
+        cmd_summary(hours)
+    else:
+        print(__doc__); return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

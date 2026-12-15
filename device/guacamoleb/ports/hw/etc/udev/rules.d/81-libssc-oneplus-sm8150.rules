@@ -1,0 +1,6 @@
+# OnePlus 7 (SM8150) SLPI sensors via libssc / iio-sensor-proxy.
+# Arch's upstream 80-iio-sensor-proxy.rules only tags ssc-light and ssc-compass on fastrpc-sdsp*;
+# explicitly add ssc-accel and ssc-proximity so all four SLPI sensors are exposed on net.hadess.SensorProxy.
+# SEE reports an all-zero mount matrix; X and Y negated (half-turn about Z) fixes upright portrait orientation.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*|fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-compass ssc-proximity"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*|fastrpc-sdsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"

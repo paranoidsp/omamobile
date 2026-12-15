@@ -1,0 +1,15 @@
+[Unit]
+Description=Wall clock from the read-only PMIC RTC plus a saved offset
+DefaultDependencies=no
+After=local-fs.target
+Before=time-set.target sysinit.target systemd-timesyncd.service
+Wants=time-set.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/rtc-offset restore
+ExecStop=/usr/local/sbin/rtc-offset save
+
+[Install]
+WantedBy=sysinit.target

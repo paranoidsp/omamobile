@@ -1,0 +1,19 @@
+[Unit]
+Description=Qualcomm remotefs service (file-backed, read-only RAM shadow)
+Documentation=https://github.com/linux-msm/rmtfs
+ConditionPathExists=/usr/bin/rmtfs
+
+[Service]
+# Safety invariant (AGENTS.md): NEVER write raw modem partitions (modemst1/2, fsg, fsc).
+# rmtfs.service and 65-rmtfs.rules remain masked.
+# Reliability (docs/prior-art/sm8150-modem-crash-cloud.md Lead 1): -r serves /var/lib/rmtfs
+# read-only with an in-RAM shadow buffer, so storage_sync() is a no-op and never stalls in
+# fdatasync() on the busy btrfs root under heavy disk writes. No -P (no raw partitions),
+# no -s (modem starts only via guarded op7-modem-wifi.service).
+ExecStartPre=/bin/sh -c 'set -eu; [ "$(systemctl is-enabled rmtfs.service 2>/dev/null || true)" = masked ] || { echo "rmtfs-dir: rmtfs.service must be masked" >&2; exit 1; }; mkdir -p /var/lib/rmtfs; for f in modem_fs1 modem_fs2 modem_fsg modem_fsc; do p="/var/lib/rmtfs/$f"; if [ -L "$p" ] || [ -b "$p" ]; then echo "rmtfs-dir: refusing block/symlink $p" >&2; exit 1; fi; if [ -d /var/lib/mobile-os/efs-seed ]; then [ -e "$p" ] || : > "$p"; else : > "$p"; fi; chmod 600 "$p"; done'
+ExecStart=/usr/bin/rmtfs -r -v -o /var/lib/rmtfs
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

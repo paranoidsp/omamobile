@@ -1,0 +1,44 @@
+#!/bin/sh
+# Install (or remove) the cellular pieces that change how the OP7 modem starts. Until this is run, the OP7 behaves
+# as Wi-Fi-only (modem on clean EFS). Usage: op7-cellular-enable [seed|on|off]   (root)
+# Modes: seed = ONLY the seeding drop-ins + op7-modem-wifi DISABLED (for the one-time op7-efs-quickoffline boot: the modem must
+# not start before diag-router); on = everything, op7-modem-wifi enabled; off = remove again, op7-modem-wifi enabled.
+# Refuses to enable without this phone's EFS seed. Reboot afterwards (the modem start order changes at boot).
+set -eu
+S=/usr/local/share/mobile-os/op7-cellular-staged
+SEED=/var/lib/mobile-os/efs-seed
+case "${1:-on}" in
+seed)
+	[ -s "$SEED/modem_fs1" ] && [ -s "$SEED/modem_fsg" ] || { echo "no EFS seed in $SEED"; exit 1; }
+	[ "$(systemctl is-enabled rmtfs.service 2>/dev/null || true)" = masked ] || { echo "rmtfs.service must be masked"; exit 1; }
+	install -D -m 644 "$S/etc/systemd/system/op7-modem-wifi.service.d/20-cellular.conf" /etc/systemd/system/op7-modem-wifi.service.d/20-cellular.conf
+	install -D -m 644 "$S/etc/systemd/system/rmtfs-dir.service.d/20-keep-seeded-efs.conf" /etc/systemd/system/rmtfs-dir.service.d/20-keep-seeded-efs.conf
+	install -D -m 644 "$S/etc/modprobe.d/ipa-blacklist.conf" /etc/modprobe.d/ipa-blacklist.conf
+	systemctl daemon-reload
+	systemctl disable op7-modem-wifi.service
+	echo "seed mode: op7-modem-wifi DISABLED for the next boot; after reboot run op7-efs-quickoffline, then 'op7-cellular-enable on' and reboot"
+	;;
+on)
+	[ -s "$SEED/modem_fs1" ] && [ -s "$SEED/modem_fsg" ] || { echo "no EFS seed in $SEED (see docs/runbooks/op7-sim-bringup.md)"; exit 1; }
+	[ "$(systemctl is-enabled rmtfs.service 2>/dev/null || true)" = masked ] || { echo "rmtfs.service must be masked"; exit 1; }
+	cp -a "$S"/etc/. /etc/
+	systemctl daemon-reload
+	udevadm control --reload 2>/dev/null || true
+	systemctl enable ModemManager.service op7-modem-wifi.service op7-cellular.service op7-mobile-data.service op7-sim-watch.service
+	echo "cellular ENABLED; reboot to apply (or follow the runbook for a live start)"
+	;;
+off)
+	systemctl disable op7-cellular.service op7-mobile-data.service op7-sim-watch.service 2>/dev/null || true
+	rm -f /etc/modprobe.d/ipa-blacklist.conf /etc/udev/rules.d/78-mobile-os-mm-qcom-soc.rules \
+		/etc/systemd/system/ModemManager.service.d/10-op7-cellular.conf \
+		/etc/systemd/system/op7-modem-wifi.service.d/20-cellular.conf \
+		/etc/systemd/system/rmtfs-dir.service.d/20-keep-seeded-efs.conf
+	systemctl daemon-reload
+	systemctl enable op7-modem-wifi.service 2>/dev/null || true
+	echo "cellular DISABLED (files removed; /var/lib/rmtfs left as is, rmtfs-dir truncates it on the next start)"
+	;;
+*)
+	echo "usage: $0 [seed|on|off]"
+	exit 2
+	;;
+esac

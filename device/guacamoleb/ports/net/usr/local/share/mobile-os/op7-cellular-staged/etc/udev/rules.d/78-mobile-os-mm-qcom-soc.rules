@@ -1,0 +1,4 @@
+# No IPA v4.1 data port yet -> ModemManager's qcom-soc plugin drops a QMI modem without a net port ("Failed to find a net
+# port in the QMI modem"). A veth stand-in (made by op7-cellular-prep) joins the qcom-soc modem object, so SMS/calls/location
+# work. After the Surface Duo's 78-duo-mm-qcom-soc.rules (Macieqowski/Linux-duo, GPL-2.0+). Remove once IPA gives rmnet_ipa0.
+SUBSYSTEM=="net", KERNEL=="qmi-standin0", ENV{ID_MM_QCOM_SOC}="1", ENV{ID_MM_PHYSDEV_UID}="qcom-soc", ENV{ID_MM_CANDIDATE}="1"

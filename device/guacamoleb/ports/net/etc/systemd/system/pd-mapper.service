@@ -1,0 +1,14 @@
+[Unit]
+Description=Qualcomm PD mapper service
+Documentation=https://github.com/linux-msm/pd-mapper
+After=msm-firmware-loader.service
+Wants=msm-firmware-loader.service
+ConditionPathExists=/usr/bin/pd-mapper
+
+[Service]
+ExecStart=/usr/bin/pd-mapper
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

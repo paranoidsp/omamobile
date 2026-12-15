@@ -1,0 +1,63 @@
+#!/bin/sh
+# One-time (per phone) creation of the quick-offline EFS item in this phone's FILE-BACKED EFS seed.
+# Ported to Arch Linux ARM (omamobile).
+# Note: requires writable rmtfs-dir during the one-time seeding boot (our default rmtfs-dir.service uses -r
+# read-only RAM shadow per docs/prior-art/sm8150-modem-crash-cloud.md; if running this one-time seeding
+# flow inside @omamobile, temporarily override ExecStart=/usr/bin/rmtfs -v -o /var/lib/rmtfs, or reuse
+# the already-seeded /var/lib/mobile-os/efs-seed copied from the Phosh root).
+# Never writes a raw partition. Usage: op7-efs-quickoffline
+set -u
+SEED=/var/lib/mobile-os/efs-seed
+TOOLS=/var/lib/mobile-os/seedtools
+ITEM=/nv/item_files/modem/utils/mcpm/mcpm_quick_offline_cfg
+log() { logger -t op7-efs-quickoffline "$*" 2>/dev/null || true; echo "op7-efs-quickoffline: $*"; }
+die() { log "ERROR: $*"; exit 1; }
+[ "$(id -u)" = 0 ] || die "run as root"
+for f in modem_fs1 modem_fs2 modem_fsg modem_fsc; do [ -s "$SEED/$f" ] || die "missing $SEED/$f"; done
+for t in diag-router duo-efs duo-efs-write; do [ -x "$TOOLS/$t" ] || die "missing $TOOLS/$t"; done
+[ "$(systemctl is-active op7-modem-wifi.service 2>/dev/null || true)" = active ] && die "op7-modem-wifi already ran this boot: reboot with it disabled first"
+R=""
+for d in /sys/class/remoteproc/remoteproc*; do
+	[ "$(cat "$d/name" 2>/dev/null || true)" = modem ] && R=$d
+done
+[ -n "$R" ] || die "no modem remoteproc"
+[ "$(cat "$R/state")" = offline ] || die "modem is $(cat "$R/state"), must be offline (fresh boot)"
+systemctl stop ModemManager.service 2>/dev/null || true
+"$TOOLS/diag-router" >/run/op7-diag-router.log 2>&1 &
+DR=$!
+sleep 2
+kill -0 "$DR" 2>/dev/null || die "diag-router did not stay up (see /run/op7-diag-router.log)"
+log "MODEM-START $R (seeded EFS, diag-router pid $DR, ModemManager stopped)"
+systemctl start op7-modem-wifi.service || { kill "$DR" 2>/dev/null || true; die "op7-modem-wifi failed"; }
+i=0
+while [ "$i" -lt 60 ]; do
+	[ "$(cat "$R/state")" = running ] && break
+	i=$((i + 1))
+	sleep 1
+done
+[ "$(cat "$R/state")" = running ] || { kill "$DR" 2>/dev/null || true; die "modem not running"; }
+sleep 20
+"$TOOLS/duo-efs-write" mkdir /nv/item_files/modem/utils 2>&1 | tail -1
+"$TOOLS/duo-efs-write" mkdir /nv/item_files/modem/utils/mcpm 2>&1 | tail -1
+"$TOOLS/duo-efs-write" put "$ITEM" 01 2>&1 | tail -2
+log "read back: $("$TOOLS/duo-efs" cat "$ITEM" 2>&1 | tail -2)"
+log "flushing: stopping the modem"
+echo disabled > "$R/recovery"
+echo stop > "$R/state"
+i=0
+while [ "$i" -lt 20 ]; do
+	[ "$(cat "$R/state")" = offline ] && break
+	i=$((i + 1))
+	sleep 1
+done
+kill "$DR" 2>/dev/null || true
+sync
+systemctl stop rmtfs-dir.service 2>/dev/null || true
+for f in modem_fs1 modem_fs2 modem_fsg modem_fsc; do
+	if ! cmp -s "/var/lib/rmtfs/$f" "$SEED/$f"; then
+		install -m 600 "/var/lib/rmtfs/$f" "$SEED/$f"
+		log "seed updated: $f"
+	fi
+done
+sha256sum "$SEED"/modem_* | cut -c1-8,65-
+log "done; modem offline. Reboot (or systemctl start op7-modem-wifi) to bring Wi-Fi back."

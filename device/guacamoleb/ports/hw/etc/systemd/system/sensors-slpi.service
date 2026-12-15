@@ -1,0 +1,15 @@
+[Unit]
+Description=Start the SLPI (sensor DSP) with the stock-slot firmware (modem_a, read-only)
+ConditionPathExists=/usr/local/bin/hexagonrpcd
+After=msm-firmware-loader.service qrtr-ns.service
+Wants=msm-firmware-loader.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStartPre=+/usr/local/sbin/sensors-hexagonrpc-prepare
+ExecStart=/usr/local/sbin/sensors-slpi-start
+
+[Install]
+WantedBy=multi-user.target

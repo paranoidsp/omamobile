@@ -1,0 +1,75 @@
+#!/bin/bash
+# omamobile-switch: choose which root the next boot uses (Phosh on @, or omamobile on @omamobile).
+# Installed in BOTH roots by tools/omamobile.sh. Works because the boot image has no subvol= and the pmOS
+# initramfs mounts the btrfs default subvolume (rollback works the same way: mobile-os-change).
+#
+#   omamobile-switch status              which subvolume is default, which one is running, boot-once marker
+#   omamobile-switch to-omamobile [--once]
+#        default = @omamobile. With --once (what `tools/omamobile.sh switch` uses), @omamobile's
+#        omamobile-bootonce.service puts the Phosh default back early in that boot, so the boot AFTER it
+#        (a crash, a forced restart, a plain reboot) is Phosh again unless you run `keep`.
+#   omamobile-switch keep                (from omamobile) stay: default = @omamobile, marker removed
+#   omamobile-switch to-phosh            default = the subvolume that was default before to-omamobile (else @)
+#   omamobile-switch bootonce            (the unit) if the marker is in the running root: to-phosh, drop marker
+# Then reboot (from Phosh: tools/phone-reboot.sh on the host; from omamobile: systemctl reboot).
+set -euo pipefail
+[[ $(id -u) == 0 ]] || exec sudo -n "$0" "$@"
+
+TOP=/run/omamobile-top
+SUB=@omamobile
+log() { echo "omamobile-switch: $*"; logger -t omamobile-switch -- "$*" 2>/dev/null || true; }
+die() { echo "omamobile-switch: $*" >&2; exit 1; }
+
+# Test hooks (tools/omamobile.sh switch-selftest): a loopback btrfs instead of /, and a pretend running subvolume
+TOP=${OMAMOBILE_SWITCH_TOP:-$TOP}
+dev=${OMAMOBILE_SWITCH_DEV:-$(findmnt -no SOURCE / | sed 's/\[.*//')}
+[[ -n ${OMAMOBILE_SWITCH_DEV:-} || $(findmnt -no FSTYPE /) == btrfs ]] || die "/ is not btrfs"
+mkdir -p "$TOP"
+mountpoint -q "$TOP" || mount -t btrfs -o subvolid=5 "$dev" "$TOP"
+trap 'umount "$TOP" 2>/dev/null || true' EXIT
+
+id_of() { btrfs subvolume list "$TOP" | awk -v n="$1" '$NF==n {print $2}'; }
+path_of() { btrfs subvolume list "$TOP" | awk -v i="$1" '$2==i {print $NF}'; }
+default_id() { btrfs subvolume get-default "$TOP" | awk '{print $2}'; }
+running_id() { [[ -n ${OMAMOBILE_SWITCH_RUNNING:-} ]] && { id_of "$OMAMOBILE_SWITCH_RUNNING"; return; }; btrfs subvolume show / 2>/dev/null | awk '/Subvolume ID:/ {print $3}'; }
+
+oid=$(id_of "$SUB")
+STATE=$TOP/$SUB/etc/omamobile-op7
+marker=$STATE/boot-once
+
+case ${1:-status} in
+status)
+	d=$(default_id); r=$(running_id)
+	echo "default:  $d ($(path_of "$d"))"
+	echo "running:  $r ($(path_of "$r"))"
+	echo "@omamobile: ${oid:-absent}"
+	[[ -n $oid && -f $marker ]] && echo "boot-once marker set: the boot after the next omamobile boot returns to Phosh" || true
+	[[ -n $oid && -f $STATE/phosh-default ]] && echo "phosh default saved: $(cat "$STATE/phosh-default")" || true
+	;;
+to-omamobile)
+	[[ -n $oid ]] || die "no $SUB subvolume (tools/omamobile.sh install first)"
+	d=$(default_id)
+	if [[ $d != "$oid" ]]; then echo "$d" > "$STATE/phosh-default"; fi
+	if [[ ${2:-} == --once ]]; then touch "$marker"; else rm -f "$marker"; fi
+	btrfs subvolume set-default "$oid" "$TOP"
+	log "default -> $oid ($SUB)${2:+ $2}; Phosh default saved as $(cat "$STATE/phosh-default" 2>/dev/null)"
+	;;
+keep)
+	[[ -n $oid ]] || die "no $SUB"
+	rm -f "$marker"
+	btrfs subvolume set-default "$oid" "$TOP"
+	log "kept: default -> $oid ($SUB)"
+	;;
+to-phosh|bootonce)
+	if [[ $1 == bootonce ]]; then
+		[[ $(running_id) == "$oid" && -f $marker ]] || exit 0
+	fi
+	p=$(cat "$STATE/phosh-default" 2>/dev/null || true)
+	[[ -n $p && -n $(path_of "$p") && $p != "$oid" ]] || p=$(id_of @)
+	[[ -n $p ]] || die "cannot find the Phosh subvolume (@)"
+	btrfs subvolume set-default "$p" "$TOP"
+	[[ -z $oid ]] || rm -f "$marker"
+	log "default -> $p ($(path_of "$p"))${1/to-phosh/}"
+	;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
+esac

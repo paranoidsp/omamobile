@@ -1,0 +1,13 @@
+[Unit]
+Description=Battery usage tracker (mobile-os-battery history every 5 minutes)
+
+[Service]
+ExecStart=/usr/local/bin/mobile-os-battery daemon
+StateDirectory=mobile-os/battery
+Restart=on-failure
+RestartSec=30
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

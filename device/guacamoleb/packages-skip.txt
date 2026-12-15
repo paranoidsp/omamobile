@@ -1,0 +1,12 @@
+# Names in Omarchy's own package lists that we skip (omamobile rootfs/packages.omarchy-skip, 2026-12-14).
+qemu-user-static-binfmt
+omarchy-hyprland-titlebars
+superwhisper-bin
+owe
+fcitx5-chewing
+fcitx5-chinese-addons
+fcitx5-hangul
+fcitx5-mozc
+fcitx5-table-extra
+# Not ours: Arch Linux ARM's generic kernel and its bootloader bits (our kernel is on boot_b)
+linux-aarch64

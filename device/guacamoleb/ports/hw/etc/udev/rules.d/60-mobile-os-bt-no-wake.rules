@@ -1,0 +1,4 @@
+# SM8150 BT UART (WCN399x on geni uart0, c8c000.serial) arms a dedicated wake IRQ
+# (IRQ 150 "c8c000.serial:wakeup") that ends s2idle within 1-4 s whenever Bluetooth
+# is on. Keep RTC, modem and power-key wake; drop the BT UART. Undo: delete this file.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="c8c000.serial", ATTR{power/wakeup}="disabled"
