@@ -2,7 +2,7 @@
 Description=Wait for the SLPI accelerometer before iio-sensor-proxy and the session start
 ConditionPathExists=/usr/local/bin/hexagonrpcd
 After=sensors-slpi.service hexagonrpcd-sdsp.service
-Before=iio-sensor-proxy.service sddm.service display-manager.service
+Before=iio-sensor-proxy.service
 
 [Service]
 Type=oneshot

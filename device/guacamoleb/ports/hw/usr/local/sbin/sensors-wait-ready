@@ -3,13 +3,17 @@
 # sensors ONCE at startup, and the session do not start before the sensors exist.
 # Never fails the boot: on timeout it logs and exits 0.
 set -uo pipefail
-MAX=${SENSORS_WAIT_MAX:-45}
+MAX=${SENSORS_WAIT_MAX:-30}
 t=0
 while [ "$t" -lt "$MAX" ]; do
-	if systemctl is-active --quiet hexagonrpcd-sdsp.service &&
-	   timeout 5 ssccli --sensor accelerometer 2>&1 | grep -q 'X='; then
-		echo "sensors-wait-ready: accelerometer published after ${t}s"
-		exit 0
+	if systemctl is-active --quiet hexagonrpcd-sdsp.service; then
+		out=$(timeout 2 ssccli --sensor accelerometer 2>&1 || true)
+		case $out in
+		*X=*)
+			echo "sensors-wait-ready: accelerometer published after ${t}s"
+			exit 0
+			;;
+		esac
 	fi
 	t=$((t + 3))
 	sleep 1
