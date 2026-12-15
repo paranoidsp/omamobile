@@ -1,0 +1,71 @@
+#!/bin/bash
+# Assign a deterministic locally-administered unicast BD_ADDR to OnePlus 7
+# WCN3998 (hci0), which boots unconfigured without a fused public address.
+set -euo pipefail
+
+if [[ -s /etc/machine-id ]]; then
+	seed=$(tr -d '[:space:]' < /etc/machine-id)
+else
+	seed=''
+fi
+if [[ -z $seed || $seed == uninitialized ]]; then
+	if [[ -s /sys/devices/soc0/serial_number ]]; then
+		seed=$(tr -d '[:space:]' < /sys/devices/soc0/serial_number)
+	else
+		seed="$(uname -n)-op7-bt"
+	fi
+fi
+
+hash=$(printf '%s' "$seed" | sha256sum | cut -d' ' -f1)
+b0=$(printf '%02X' $(( (0x${hash:0:2} & 0xFE) | 0x02 )))
+bdaddr=$(printf '%s:%s:%s:%s:%s:%s' \
+	"$b0" "${hash:2:2}" "${hash:4:2}" "${hash:6:2}" "${hash:8:2}" "${hash:10:2}" | tr '[:lower:]' '[:upper:]')
+
+# Wait up to 30s for hci0 to appear (QCA firmware loads after msm-firmware-loader).
+i=0
+while [[ ! -d /sys/class/bluetooth/hci0 && $i -lt 60 ]]; do
+	sleep 0.5
+	i=$((i + 1))
+done
+if [[ ! -d /sys/class/bluetooth/hci0 ]]; then
+	echo "op7-bt-addr: hci0 not present after 30s" >&2
+	exit 1
+fi
+
+is_configured_and_powered() {
+	local info
+	info=$(btmgmt --index 0 info 2>/dev/null) || return 1
+	grep -qi "addr ${bdaddr}" <<<"$info" || return 1
+	grep -qi "current settings:.*powered" <<<"$info" || return 1
+}
+
+if is_configured_and_powered; then
+	echo "op7-bt-addr: hci0 already configured (BD_ADDR=$bdaddr, powered)"
+	exit 0
+fi
+
+# Retry cleanly until btmgmt public-addr + power on succeeds (controller may
+# still be initializing or bluetoothd may race on MGMT readiness).
+last_err=""
+for _ in $(seq 1 30); do
+	if btmgmt --index 0 info >/dev/null 2>&1; then
+		btmgmt --index 0 power off >/dev/null 2>&1 || true
+	fi
+	if out=$(btmgmt --index 0 public-addr "$bdaddr" 2>&1); then
+		if pout=$(btmgmt --index 0 power on 2>&1); then
+			if is_configured_and_powered; then
+				echo "op7-bt-addr: configured hci0 public BD_ADDR=$bdaddr"
+				exit 0
+			fi
+			last_err="info check failed after power on"
+		else
+			last_err="power on: $pout"
+		fi
+	else
+		last_err="public-addr: $out"
+	fi
+	sleep 1
+done
+
+echo "op7-bt-addr: failed to configure hci0 after retries ($last_err)" >&2
+exit 1

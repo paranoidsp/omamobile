@@ -1,0 +1,12 @@
+[Unit]
+Description=Assign deterministic public BD_ADDR to OnePlus 7 WCN3998 hci0
+After=bluetooth.service msm-firmware-loader.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/op7-bt-addr
+
+[Install]
+WantedBy=multi-user.target

@@ -133,7 +133,7 @@ for u in rmtfs.service rmtfs-dir.service; do ch systemctl mask "$u" >/dev/null 2
 
 # --- ports/hw begin ---
 if [[ -d $S/ports/hw ]]; then
-	say "ports/hw: OP7 audio, sensors, haptics, power glue"
+	say "ports/hw: OP7 audio, sensors, haptics, bluetooth, power glue"
 	( cd "$S/ports/hw" && find . -type f ) | while IFS= read -r f; do
 		install -D -m "$(stat -c %a "$S/ports/hw/$f")" "$S/ports/hw/$f" "$R/${f#./}"
 	done
@@ -148,7 +148,7 @@ if [[ -d $S/ports/hw ]]; then
 		cp -p "$SRC/var/lib/rtc-offset" "$R/var/lib/rtc-offset"
 	fi
 	ch systemd-sysusers hexagonrpc.conf >/dev/null 2>&1 || true
-	ch systemctl enable battery-care.service rtc-offset.service iio-sensor-proxy.service sensors-slpi.service sensors-ready.service
+	ch systemctl enable battery-care.service rtc-offset.service iio-sensor-proxy.service sensors-slpi.service sensors-ready.service op7-bt-addr.service
 	ch systemctl --global enable mobile-os-autobrightness.service >/dev/null 2>&1 || true
 fi
 # --- ports/hw end ---
