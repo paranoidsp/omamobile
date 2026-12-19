@@ -133,3 +133,25 @@ step = 5
 unit = "%"
 default = 70
 per_device = true
+
+# ---- Power: Omarchy's idle toggle and omamobile-sleepd's flag ----
+["power.stay_awake"]
+title = "Stay awake"
+page = "Power"
+summary = "Keep the screen from locking and dimming (Omarchy's idle toggle)"
+type = "bool"
+default = false
+set = ["omarchy", "toggle", "idle", "{value}"]
+map = { on = "stay-awake", off = "allow-idle" }
+get = ["omarchy", "toggle", "idle", "status"]
+get_path = "enabled"
+requires = ["omarchy", "toggle", "idle", "status"]
+
+["power.auto_sleep"]
+title = "Sleep when the screen is off"
+page = "Power"
+summary = "Suspend (s2idle) after the screen turns off behind the lock (omamobile-sleepd)"
+type = "bool"
+default = false
+toggle = "omamobile-sleep"
+requires = ["test", "-x", "/usr/bin/omamobile-sleepd"]

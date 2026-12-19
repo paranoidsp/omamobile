@@ -125,7 +125,7 @@ def now_iso():
 
 # ---------- schema ----------
 
-BACKEND_KEYS = ("set", "get", "get_path", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope")
+BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope")
 PRESENTATION_KEYS = ("title", "page", "section", "summary", "order", "advanced", "widget", "unit")
 SCHEMA_ERRORS = []
 
@@ -222,6 +222,8 @@ def schema_error(s):
     for k in ("set", "get", "requires", "try", "after"):
         if k in s and not (isinstance(s[k], list) and s[k] and all(isinstance(x, str) for x in s[k])):
             return f"{k} must be a non-empty argv list of strings"
+    if "map" in s and not (isinstance(s["map"], dict) and all(isinstance(x, str) for x in s["map"].values())):
+        return "map must be a table of value -> argument string"
     if "toggle" in s and not (isinstance(s["toggle"], str) and NAME_RE.match(s["toggle"]) and s["type"] == "bool"):
         return "toggle needs a bool setting and a plain flag name"
     if s.get("risky") is True:
@@ -514,9 +516,12 @@ class World:
 
 # ---------- backends ----------
 
-def run(argv, value=None, timeout=20):
-    a = [x.replace("{value}", fmt(value) if isinstance(value, bool) else str(value)) if value is not None else x
-         for x in argv]
+def run(argv, value=None, timeout=20, vmap=None):
+    if value is not None:
+        token = fmt(value) if isinstance(value, bool) else str(value)
+        token = str(vmap.get(token, token)) if vmap else token
+        argv = [x.replace("{value}", token) for x in argv]
+    a = list(argv)
     a = [os.path.expanduser(x) if x.startswith("~/") else x for x in a]
     try:
         r = subprocess.run(a, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -589,7 +594,7 @@ def apply_one(s, v):
         for cmd in ([s["after"]] if "after" in s else []):
             run(cmd)
         return
-    rc, out, err = run(s["set"], v)
+    rc, out, err = run(s["set"], v, vmap=s.get("map"))
     if rc != 0:
         msg = (err or out).strip()
         try:

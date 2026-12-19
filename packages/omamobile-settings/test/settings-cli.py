@@ -96,6 +96,12 @@ get = ["fake-backend", "get", "scale"]
 get_path = "v"
 risk = "lockout"
 
+["power.awake"]
+type = "bool"
+default = false
+set = ["fake-backend", "set", "awake", "{value}"]
+map = { on = "1", off = "0" }
+
 ["net.hotspot_password"]
 type = "string"
 secret = true
@@ -198,6 +204,9 @@ r = cli("set", "audio.volume", "80")
 os.unlink(os.path.join(fake, "drift"))
 ok(r.returncode == 1 and "reads back" in r.stderr and tip() == head, "read-back mismatch: error, nothing committed")
 cli("set", "audio.volume", "70", check=0)
+
+cli("set", "power.awake", "on", check=0)
+ok(stored("awake") == "1", "map turns a value into the backend's own argument")
 
 # --- toggle backend (inverted: animations on = no flag file)
 flag = os.path.join(home, ".local/state/omarchy/toggles/no-anim")
