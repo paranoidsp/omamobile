@@ -30,9 +30,17 @@ qmi --dms-set-operating-mode=online >/dev/null 2>&1 && log "online"
 # The card/USIM application appears some seconds after the UIM service; wait up to 60 s for it.
 AID=""
 i=0
+absent=0
 while [ "$i" -lt 30 ]; do
-	AID=$(qmi --uim-get-card-status 2>/dev/null | grep -A1 "Application ID:" | grep -m1 -oE "([0-9A-F]{2}:){15}[0-9A-F]{2}" || true)
+	CS=$(qmi --uim-get-card-status 2>/dev/null || true)
+	AID=$(printf '%s\n' "$CS" | grep -A1 "Application ID:" | grep -m1 -oE "([0-9A-F]{2}:){15}[0-9A-F]{2}" || true)
 	[ -n "$AID" ] && break
+	# No card in any slot, three polls running (6 s): stop waiting (the no-SIM OnePlus 7 waited 60 + 30 s every boot)
+	if printf '%s\n' "$CS" | grep -q "Card state:" && ! printf '%s\n' "$CS" | grep "Card state:" | grep -vq "'absent'"; then
+		absent=$((absent + 1)); [ "$absent" -ge 3 ] && break
+	else
+		absent=0
+	fi
 	i=$((i + 1))
 	sleep 2
 done
@@ -47,6 +55,7 @@ else
 fi
 st=""
 i=0
+[ -z "$AID" ] && i=15   # no USIM: it cannot register, don't wait 30 s for it
 while [ "$i" -lt 15 ]; do
 	st=$(qmi --nas-get-serving-system 2>/dev/null | grep -m1 -o "Registration state: '[a-z-]*'" || true)
 	case "$st" in *"'registered'"*) break ;; esac

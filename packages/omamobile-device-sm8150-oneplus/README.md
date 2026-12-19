@@ -18,7 +18,9 @@ What the OnePlus 7 ([`omamobile-device-guacamoleb`](../omamobile-device-guacamol
 | Auto-brightness | user unit `omamobile-sm8150-autobrightness` (iio-sensor-proxy light to brightnessctl) | yes (exits without a light sensor) |
 | Bluetooth | `omamobile-sm8150-bt-addr.service` (a stable locally administered address from `/etc/machine-id`; WCN3998 has no fused one), `60-…-bt-no-wake.rules` (the BT UART's wake IRQ ended s2idle in 1-4 s) | yes |
 | Clock, watchdog, battery | `omamobile-sm8150-rtc-offset.service` (PM8150 RTC refuses writes: RTC plus a saved offset), `system.conf.d/10-…-watchdog.conf` (30 s runtime, 10 min reboot), `omamobile-sm8150-battery` and its service (a sample every 5 min in `/var/lib/mobile-os/battery`) | yes |
-| GPU, audio, network | `FD_MESA_DEBUG=sysmem` for the session and the shell (Adreno 640 CCU faults; no Mesa or Hyprland pin), `LIBCAMERA_SOFTISP_MODE=cpu`, the internal mic's capture at S16LE 48 kHz (WirePlumber), Wi-Fi scan MAC randomization off, ADSP before SLIMbus (modprobe softdep) | yes |
+| GPU, audio, network | `FD_MESA_DEBUG=sysmem` for the session and the shell (Adreno 640 CCU faults; no Mesa or Hyprland pin), `LIBCAMERA_SOFTISP_MODE=cpu`, the internal mic's capture at S16LE 48 kHz (WirePlumber), Wi-Fi scan MAC randomization off, ADSP before SLIMbus and the in-kernel PD mapper before the remoteprocs (modprobe softdeps), an `iio-sensor-proxy` restart drop-in (libssc can crash it) | yes |
+| Mesa guard | pacman hook `omamobile-sm8150-mesa-adreno.hook` (PreTransaction, AbortOnFail): refuses a `mesa` package without `usr/lib/dri/msm_dri.so`, because `[omamobile]`, first in `pacman.conf`, ships a Mali-only mesa and would replace the Adreno driver once it is newer. Checks content, not a version; `OMAMOBILE_MESA_GUARD=off` overrides | yes |
+| Boot slot | depends on `qbootctl` (its unit marks the booted A/B slot successful and is enabled by that package) | yes |
 | Display scale | `omamobile-sm8150-display-scale.service`: `DISPLAY_SCALE` into the user's `monitors.lua` once, after firstboot | yes |
 
 ## What the phone needs beyond packages

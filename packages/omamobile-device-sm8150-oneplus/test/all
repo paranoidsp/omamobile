@@ -8,7 +8,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); [[ -n ${KEEP_TMP:-} ]] || trap 'rm -rf "$tmp"' EXIT; [[ -n ${KEEP_TMP:-} ]] && echo "tmp=$tmp"
 
 bash -n install || fail "install parses"
 for f in libexec/* bin/*; do
@@ -40,7 +40,42 @@ done
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
+grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" >/dev/null || fail "qcom_pd_mapper loads before the remoteprocs"
+grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
+grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
+grep -c "'absent'" "$r/usr/lib/omamobile/sm8150-oneplus/cellular-prep" >/dev/null || fail "cellular-prep stops waiting without a SIM"
 grep -c '^FD_MESA_DEBUG=sysmem$' "$r/usr/lib/environment.d/50-omamobile-sm8150-gpu.conf" >/dev/null || fail "FD_MESA_DEBUG=sysmem is set"
+
+# mesa guard: a Mali-only mesa from the first repository is refused, one with
+# freedreno passes, and so does anything else (fake sync dbs and cache).
+if command -v bsdtar >/dev/null; then
+  g=$tmp/guard; mkdir -p "$g"/{bin,sync,cache,mk/oma/usr/lib/dri,mk/fd/usr/lib/dri,db/mesa-1:26.2.4-1.4,db2/mesa-1:26.3.2-1}
+  : > "$g/mk/oma/usr/lib/dri/panfrost_dri.so"; : > "$g/mk/fd/usr/lib/dri/msm_dri.so"
+  (cd "$g/mk/oma" && bsdtar -cf "$g/cache/mesa-1:26.2.4-1.4-aarch64.pkg.tar.zst" usr)
+  (cd "$g/mk/fd" && bsdtar -cf "$g/cache/mesa-1:26.3.2-1-aarch64.pkg.tar.zst" usr)
+  printf '%%NAME%%\nmesa\n\n%%FILENAME%%\nmesa-1:26.2.4-1.4-aarch64.pkg.tar.zst\n' > "$g/db/mesa-1:26.2.4-1.4/desc"
+  printf '%%NAME%%\nmesa\n\n%%FILENAME%%\nmesa-1:26.3.2-1-aarch64.pkg.tar.zst\n' > "$g/db2/mesa-1:26.3.2-1/desc"
+  (cd "$g/db" && bsdtar -czf "$g/sync/omamobile.db" mesa-*); (cd "$g/db2" && bsdtar -czf "$g/sync/extra.db" mesa-*)
+  cat > "$g/bin/pacman-conf" <<STUB
+#!/bin/sh
+case \$1 in
+  DBPath) echo "$g" ;;
+  CacheDir) echo "$g/cache/" ;;
+  --repo-list) cat "$g/repos" ;;
+esac
+STUB
+  chmod +x "$g/bin/pacman-conf"
+  guard=$r/usr/lib/omamobile/sm8150-oneplus/mesa-adreno-guard
+  printf 'omamobile\nomarchy\nextra\n' > "$g/repos"
+  echo mesa-utils | PATH=$g/bin:$PATH "$guard" || fail "mesa guard ignores other packages"
+  if echo mesa | PATH=$g/bin:$PATH "$guard" 2>/dev/null; then fail "mesa guard refuses a Mali-only mesa"; fi
+  echo mesa | OMAMOBILE_MESA_GUARD=off PATH=$g/bin:$PATH "$guard" || fail "mesa guard can be overridden"
+  printf 'extra\nomamobile\n' > "$g/repos"
+  echo mesa | PATH=$g/bin:$PATH "$guard" || fail "mesa guard passes a mesa with freedreno"
+  [[ -f $r/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook ]] || fail "mesa guard hook is staged"
+  grep -qx 'AbortOnFail' "$r/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook" || fail "mesa guard hook aborts"
+  pass "mesa guard keeps an Adreno driver without pinning a version"
+fi
 pass "install stages the layout"
 
 # Every wants link names a unit the package ships; every unit's program exists

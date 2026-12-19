@@ -76,11 +76,24 @@ def main():
         print("omamobile-sm8150-autobrightness: no ambient light sensor (HasAmbientLight=false); exiting", flush=True)
         return 0
 
-    try:
-        proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
-    except GLib.Error as e:
-        print(f"omamobile-sm8150-autobrightness: ClaimLight failed: {e}", file=sys.stderr)
-        return 1
+    # ClaimLight is asynchronous here: with libssc's on-change ambient-light sensor (OP7 stk2232),
+    # iio-sensor-proxy 3.9 answers the claim only after the first reading, which does not come until the light
+    # changes (a phone face-down in the dark: never). A 5 s sync call failed, the unit restarted every 10 s, and
+    # the claim/release churn crashed iio-sensor-proxy in libssc (2026-12-19). Keep one claim pending, retry it
+    # only if it errors, and act on LightLevel whenever it arrives.
+    def claim(*_args):
+        proxy.call("ClaimLight", None, Gio.DBusCallFlags.NONE, GLib.MAXINT32, None, claimed)
+        return False
+
+    def claimed(p, res):
+        try:
+            p.call_finish(res)
+            print("omamobile-sm8150-autobrightness: ambient light claimed", flush=True)
+        except GLib.Error as e:
+            print(f"omamobile-sm8150-autobrightness: ClaimLight failed ({e}); retrying in 60 s", file=sys.stderr, flush=True)
+            GLib.timeout_add_seconds(60, claim)
+
+    claim()
 
     state = {"last_pct": None, "last_ts": 0.0}
 
