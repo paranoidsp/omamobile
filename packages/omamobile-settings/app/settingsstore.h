@@ -24,6 +24,9 @@ class SettingsStore : public QObject {
     Q_PROPERTY(int changedCount READ changedCount NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(bool messageIsError READ messageIsError NOTIFY messageChanged)
+    // the lock's pattern (omamobile-omarchy 0053): `omamobile-pattern state` = ready | unset | wait N | password REASON,
+    // "" when the helper is not installed. Enrolment pipes the digits to `pkexec omamobile-pattern set --user` on stdin.
+    Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
     Q_PROPERTY(QString shotFile READ shotFile CONSTANT)
     Q_PROPERTY(QString shotRoute READ shotRoute CONSTANT)
 public:
@@ -40,6 +43,7 @@ public:
     int changedCount() const { return m_changedCount; }
     QString message() const { return m_message; }
     bool messageIsError() const { return m_messageIsError; }
+    QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
     QString shotRoute() const { return m_shotRoute; }
 
@@ -58,18 +62,21 @@ public:
     Q_INVOKABLE void rollbackTo(const QString &commit);
     Q_INVOKABLE void confirm(const QString &id);
     Q_INVOKABLE void clearMessage() { say({}, false); }
+    Q_INVOKABLE void setPattern(const QString &digits);
     void setProgram(const QString &program) { m_program = program; }
 signals:
     void changed();
     void busyChanged();
     void historyChanged();
     void messageChanged();
+    void patternSaved(bool ok, const QString &why);
 private:
-    void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done);
+    void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
+             const QString &program = {}, const QByteArray &input = {});
     void change(const QStringList &args, const QString &okText);
     void loadBuild(const QByteArray &json);
     void say(const QString &text, bool error);
-    QString m_program;
+    QString m_program, m_patternCli, m_pkexec, m_patternState;
     bool m_ready = false;
     int m_busy = 0, m_changedCount = 0;
     QVariantList m_settings, m_categories, m_history, m_pending;

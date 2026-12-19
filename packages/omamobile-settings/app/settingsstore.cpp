@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QHash>
 #include <QSet>
 #include <QTimer>
 #include <algorithm>
@@ -32,15 +33,19 @@ const QRegularExpression kCommit("\\A[0-9a-f]{7,40}\\z");
 SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     const auto env = QProcessEnvironment::systemEnvironment();
     m_program = env.value("OMAMOBILE_SETTINGS_CLI", "/usr/bin/omamobile-set");
+    m_patternCli = env.value("OMAMOBILE_PATTERN_CLI", "/usr/bin/omamobile-pattern");
+    m_pkexec = env.value("OMAMOBILE_PKEXEC", "/usr/bin/pkexec");
     m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
     m_shotRoute = env.value("OMAMOBILE_SETTINGS_SHOT_ROUTE", "home");
     QTimer::singleShot(0, this, &SettingsStore::reload);
 }
 
-void SettingsStore::run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done) {
-    if (!QFileInfo(m_program).isExecutable()) { done(127, {}, "omamobile-set is not installed"); return; }
+void SettingsStore::run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
+                        const QString &program, const QByteArray &input) {
+    const auto prog = program.isEmpty() ? m_program : program;
+    if (!QFileInfo(prog).isExecutable()) { done(127, {}, QFileInfo(prog).fileName().toUtf8() + " is not installed"); return; }
     auto *p = new QProcess(this);
-    p->setProgram(m_program);
+    p->setProgram(prog);
     p->setArguments(args);
     ++m_busy; emit busyChanged();
     auto finish = [this, p, done](int code) {
@@ -54,6 +59,8 @@ void SettingsStore::run(const QStringList &args, std::function<void(int, const Q
     QTimer::singleShot(60000, p, [p] { p->kill(); });
     connect(p, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus st) { finish(st == QProcess::NormalExit ? code : 128); });
     connect(p, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) finish(127); });
+    if (!input.isEmpty())   // secrets go on stdin, never as an argument
+        connect(p, &QProcess::started, p, [p, input] { p->write(input); p->closeWriteChannel(); });
     p->start();
 }
 
@@ -78,7 +85,29 @@ void SettingsStore::reload() {
             }
             emit changed();
         });
+        run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
+            const auto line = QString::fromUtf8(o).trimmed().section('\n', 0, 0);
+            m_patternState = c == 127 ? QString() : (line.isEmpty() ? QStringLiteral("unset") : line);
+            emit changed();
+        }, m_patternCli);
     });
+}
+
+void SettingsStore::setPattern(const QString &digits) {
+    // digits 1-9, 4 to 9 of them, none twice: the verifier's own input rule
+    static const QRegularExpression shape("\\A[1-9]{4,9}\\z");
+    if (!shape.match(digits).hasMatch() || QSet<QChar>(digits.begin(), digits.end()).size() != digits.size()) {
+        emit patternSaved(false, tr("That pattern can't be used."));
+        return;
+    }
+    const auto user = qEnvironmentVariable("USER");
+    run({m_patternCli, "set", "--user", user}, [this](int code, const QByteArray &, const QByteArray &err) {
+        // 126/127: pkexec's "not authorised" / dismissed
+        QString why = code == 126 || code == 127 ? tr("Not saved: the password was not confirmed.")
+                                                 : QString::fromUtf8(err).trimmed().section('\n', -1);
+        emit patternSaved(code == 0, code == 0 ? tr("Pattern saved. The next lock asks for your password once.") : why);
+        reload();
+    }, m_pkexec, digits.toUtf8() + "\n");
 }
 
 void SettingsStore::loadBuild(const QByteArray &json) {
@@ -90,6 +119,10 @@ void SettingsStore::loadBuild(const QByteArray &json) {
         auto s = r.toObject().toVariantMap();
         if (s.value("available", true).toBool() == false) continue;   // its hardware or command is not on this phone
         if ((!s.value("value").isValid() || s.value("value").isNull()) && s.contains("live")) s["value"] = s.value("live");
+        // short page names from other packages' fragments ("Lock", "Power") land in their category
+        static const QHash<QString, QString> alias{{"Lock", "Lock & Security"}, {"Security", "Lock & Security"},
+            {"Power", "Power & Battery"}, {"Battery", "Power & Battery"}, {"Sound", "Sound & Haptics"}, {"Haptics", "Sound & Haptics"}};
+        if (alias.contains(s.value("page").toString())) s["page"] = alias.value(s.value("page").toString());
         if (!known.contains(s.value("page").toString())) s["page"] = "System";
         m_settings.append(s);
     }

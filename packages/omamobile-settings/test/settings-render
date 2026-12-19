@@ -26,8 +26,21 @@ f="$FAKE_DIR/$2"
 case $1 in get) [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) echo "$3" >"$f" ;; esac
 EOF
 chmod +x "$demo/bin/fake"
+# the lock's pattern helper and pkexec, faked: state comes from a file; "set" stores only that a pattern exists
+cat >"$demo/bin/pattern" <<'EOF'
+#!/bin/sh
+case $1 in
+  state) cat "$FAKE_DIR/pattern-state" 2>/dev/null || echo unset ;;
+  set) read -r _ && echo ready >"$FAKE_DIR/pattern-state" ;;
+esac
+EOF
+cat >"$demo/bin/pkexec" <<'EOF'
+#!/bin/sh
+exec "$@"
+EOF
+chmod +x "$demo/bin/pattern" "$demo/bin/pkexec"
 
-python3 - "$here/settings.d" "$here/../omamobile-device-sm8150-oneplus/settings.d" "$demo/schema" "$demo/bin/fake" <<'PY'
+python3 - "$here/settings.d" "$here/../omamobile-device-sm8150-oneplus/settings.d" "$here/../omamobile-omarchy/settings.d" "$demo/schema" "$demo/bin/fake" <<'PY'
 import os, sys, tomllib, json
 *srcs, dst, fake = sys.argv[1:]
 def val(v):
@@ -55,14 +68,6 @@ proposed = {
  "calls.tx_topology": dict(title="Microphone processing", page="Calls", section="Echo", type="enum", choices=["0x10F70", "0x10F72", "none"],
     labels={"0x10F70": "echo cancelling and noise", "0x10F72": "echo cancelling only", "none": "raw microphone"},
     default="0x10F70", risk="lockout", advanced=True, summary="Proposed: the DSP's noise and echo path for the call microphone."),
- "desktop.enabled": dict(title="Desktop mode", short="desktop", glance=True, page="Desktop mode", section="Screen", type="bool", default=False,
-    summary="Proposed: a full desktop on a second screen."),
- "desktop.internal_panel": dict(title="Phone screen in desktop mode", page="Desktop mode", section="Screen", type="enum",
-    choices=["keep", "off", "touchpad"], default="touchpad", risk="lockout", summary="Proposed: what the phone's own screen does."),
- "lock.pattern": dict(title="Pattern unlock", short="pattern", glance=True, page="Lock & Security", section="Lock screen", type="bool", default=False,
-    risk="lockout", summary="Proposed: unlock with a pattern; the password still opens it."),
- "lock.password_after_hours": dict(title="Ask for the password every", page="Lock & Security", section="Lock screen", type="int", min=24, max=168,
-    step=24, unit="h", default=72),
  "lock.fingerprint_sudo": dict(title="Fingerprint for sudo", page="Lock & Security", section="Fingerprint", type="bool", default=False,
     risk="lockout", summary="Proposed: lab only for now."),
  "system.snapshot_keep": dict(title="Snapshots to keep", page="System", section="Housekeeping", type="int", min=2, max=20, default=5,
@@ -116,16 +121,24 @@ at 300 set power.auto_sleep on --actor mechanic --reason "drain 2x overnight wit
 at 95 set calls.mute_amp 0x35 --actor ssh --no-confirm --reason "echo test call"
 at 40 undo display.brightness --actor ui
 at 12 set look.transparency glassy --scope common --actor ui
-at 3 set desktop.enabled on --actor ui
+at 3 set desktop.internal touchpad --actor ui --no-confirm
 
 w=${SETTINGS_RENDER_SIZE:-412x892}; dpr=${SETTINGS_RENDER_DPR:-2}
 printf '{"screens":[{"name":"phone","x":0,"y":0,"width":%d,"height":%d,"logicalDpi":96,"logicalBaseDpi":96}]}\n' \
   $(( ${w%x*} * dpr )) $(( ${w#*x} * dpr )) >"$demo/screen.json"
 export HOME=$demo/home QT_QPA_PLATFORM=offscreen:configfile=$demo/screen.json QT_SCALE_FACTOR=$dpr QT_FORCE_STDERR_LOGGING=1 QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 NO_AT_BRIDGE=1 \
-  QT_QPA_PLATFORMTHEME= GSETTINGS_BACKEND=memory OMAMOBILE_SETTINGS_CLI=$demo/bin/omamobile-set
+  QT_QPA_PLATFORMTHEME= GSETTINGS_BACKEND=memory OMAMOBILE_SETTINGS_CLI=$demo/bin/omamobile-set \
+  OMAMOBILE_PATTERN_CLI=$demo/bin/pattern OMAMOBILE_PKEXEC=$demo/bin/pkexec FAKE_DIR=$demo/fake
 export XDG_RUNTIME_DIR=$demo/run; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
-routes=${SETTINGS_RENDER_ROUTES:-"home,home+end,category:Power & Battery,category:Display,detail:haptics.keypress.strength,detail:lock.fingerprint_sudo,recent,advanced,search:sleep,profile"}
+routes=${SETTINGS_RENDER_ROUTES:-"home,home+end,category:Power & Battery,category:Display,category:Desktop mode,detail:haptics.keypress.strength,detail:lock.fingerprint_sudo,recent,advanced,search:sleep,profile"}
 rc=0
+# shot NAME ROUTE: one frame of the current theme
+shot() {
+  local png=$out/$theme-$1.png
+  rm -f "$png"
+  OMAMOBILE_SETTINGS_SHOT=$png OMAMOBILE_SETTINGS_SHOT_ROUTE=$2 timeout 60 "$app" --preview >"$out/$theme-$1.log" 2>&1 || true
+  if [[ -s $png ]]; then echo "ok $theme $2"; rm -f "$out/$theme-$1.log"; else echo "FAIL $theme $2 (see $out/$theme-$1.log)"; rc=1; fi
+}
 for theme in $themes; do
   tdir=/usr/share/omarchy/themes/$theme
   [[ -f $tdir/colors.toml ]] || { echo "no theme $tdir" >&2; exit 2; }
@@ -134,21 +147,23 @@ for theme in $themes; do
   IFS=, read -r -a list <<<"$routes"
   for route in "${list[@]}"; do
     name=$(printf '%s' "$route" | tr ':& ' '---' | tr -s '-' | tr 'A-Z' 'a-z')
-    png=$out/$theme-$name.png
-    rm -f "$png"
-    OMAMOBILE_SETTINGS_SHOT=$png OMAMOBILE_SETTINGS_SHOT_ROUTE=$route timeout 60 "$app" --preview >"$out/$theme-$name.log" 2>&1 || true
-    if [[ -s $png ]]; then echo "ok $theme $route"; rm -f "$out/$theme-$name.log"; else echo "FAIL $theme $route (see $out/$theme-$name.log)"; rc=1; fi
+    shot "$name" "$route"
   done
   # the "keep this?" state: a risky change waiting for confirmation, then reverted by hand (no commit, nothing left running)
   if [[ -z ${SETTINGS_RENDER_ROUTES:-} ]]; then
     OMAMOBILE_SETTINGS_CONFIRM_S=60 "$demo/bin/omamobile-set" set display.scale 3 --actor ui >/dev/null
-    png=$out/$theme-keep-pending.png
-    OMAMOBILE_SETTINGS_SHOT=$png OMAMOBILE_SETTINGS_SHOT_ROUTE="category:Display" timeout 60 "$app" --preview >"$out/$theme-keep.log" 2>&1 || true
-    if [[ -s $png ]]; then echo "ok $theme keep-pending"; rm -f "$out/$theme-keep.log"; else echo "FAIL $theme keep-pending"; rc=1; fi
+    shot keep-pending "category:Display"
     if token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$demo/state/pending/display.scale.json" 2>/dev/null); then
       pkill -f -- "_expire display.scale $token" || true
       "$demo/bin/omamobile-set" _expire display.scale "$token" 0
     fi
+    # the Lock page without and with a pattern, and the enrolment sheet on its second step
+    rm -f "$demo/fake/pattern-state"
+    shot lock-unset "category:Lock & Security"
+    shot lock-enrol "enrol:1478963"
+    echo ready >"$demo/fake/pattern-state"
+    shot lock-ready "category:Lock & Security"
+    rm -f "$demo/fake/pattern-state"
   fi
 done
 exit $rc

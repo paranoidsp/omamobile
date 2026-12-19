@@ -14,6 +14,7 @@ Item {
     signal aboutRequested()
 
     function back() {
+        if (enrol.opened) { enrol.close(); return true }
         if (sheet.opened) { sheet.close(); return true }
         if (query !== "") { search.clear(); query = ""; return true }
         if (stack.depth > 1) { stack.pop(); return true }
@@ -34,6 +35,21 @@ Item {
     function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
                                        profile: qsTr("profile"), boot: qsTr("boot"), guard: qsTr("safety"), sync: qsTr("sync"), cli: qsTr("terminal") })[a] || a || "?" }
     function pretty(v, id) { return v === "(default)" ? qsTr("default") : store.display(v, id) }
+    // Undoing "pattern off" cannot bring a forgotten pattern back: it opens the enrolment sheet instead (§3.3).
+    function patternCleared(entry) {
+        return (entry.changes || []).some(c => c.id === "lock.pattern" && ["off", "false", false].includes(c.new))
+    }
+    function revertEntry(entry) { if (patternCleared(entry)) enrol.open(); else store.revert(entry.commit) }
+    function patternWords(state) {
+        const w = (state || "").split(/\s+/)
+        if (w[0] === "ready") return qsTr("On. The password is still asked after a restart, after too many wrong patterns and every few days.")
+        if (w[0] === "wait") return qsTr("Too many wrong patterns: the lock waits %1 s.").arg(w[1])
+        if (w[0] === "password") return ({ boot: qsTr("Set. The lock wants the password once after this restart."),
+                                           timeout: qsTr("Set. The lock wants the password (it is asked every few days)."),
+                                           lockout: qsTr("Set, but off until the password is used: too many wrong patterns."),
+                                           remote: qsTr("Locked remotely: the password unlocks it.") })[w[1]] || qsTr("Set. The lock wants the password.")
+        return qsTr("No pattern yet. The lock uses your password.")
+    }
     function describeChange(c) { return pretty(c.old, c.id) + "  →  " + pretty(c.new, c.id) }
 
     component Caption: SettingsLabel {
@@ -214,7 +230,7 @@ Item {
                     text: parent.last ? qsTr("Last change %1").arg(store.when(parent.last.at)) : ""
                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(13)
                 }
-                SettingsButton { text: qsTr("Undo"); flat: true; enabled: !store.busy; onClicked: store.revert(parent.last.commit) }
+                SettingsButton { text: qsTr("Undo"); flat: true; enabled: !store.busy; onClicked: root.revertEntry(parent.last) }
                 Item { Layout.fillWidth: true }
             }
             SettingsTextField {
@@ -350,13 +366,35 @@ Item {
         PageScroll {
             id: cp
             property string category
-            readonly property var rows: store.settingsIn(category)
+            readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
+            readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
+            // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
+            readonly property var rows: store.settingsIn(category).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
                 return out
             }
             PageHeader { title: cp.category; subtitle: store.category(cp.category).glance || "" }
+            Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
+            Card {
+                visible: cp.lockPage
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 14
+                    Icon { name: "lock" }
+                    SettingsLabel {
+                        text: root.patternWords(store.patternState)
+                        color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
+                }
+                SettingsButton {
+                    Layout.fillWidth: true; Layout.preferredHeight: 52
+                    text: cp.patternSet ? qsTr("Change pattern…") : qsTr("Set up pattern…")
+                    highlighted: !cp.patternSet
+                    onClicked: enrol.open()
+                }
+            }
             Repeater {
                 model: cp.sections
                 delegate: ColumnLayout {
@@ -491,7 +529,7 @@ Item {
                             color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; elide: Text.ElideRight
                         }
                     }
-                    SettingsButton { text: qsTr("Revert"); flat: true; enabled: !dp.locked; onClicked: store.revert(modelData.commit) }
+                    SettingsButton { text: qsTr("Revert"); flat: true; enabled: !dp.locked; onClicked: root.revertEntry(modelData) }
                 }
             }
         }
@@ -543,7 +581,7 @@ Item {
                         }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 8
-                            SettingsButton { text: qsTr("Undo"); flat: true; onClicked: store.revert(modelData.commit) }
+                            SettingsButton { text: qsTr("Undo"); flat: true; onClicked: root.revertEntry(modelData) }
                             SettingsButton { visible: index > 0; text: qsTr("Roll back to here"); flat: true; onClicked: store.rollbackTo(modelData.commit) }
                         }
                     }
@@ -628,6 +666,86 @@ Item {
         }
     }
 
+    // ---- pattern enrolment: draw twice, then pkexec asks for the password and the digits go on stdin ---------
+    Item {
+        id: enrol
+        property bool opened: false
+        property int step: 0            // 0 draw, 1 draw again, 2 waiting for the password prompt
+        property string first: ""
+        property string note: ""
+        property bool noteIsError: false
+        function open() { step = 0; first = ""; note = ""; noteIsError = false; enrolPad.clear(); opened = true }
+        function close() { opened = false; enrolPad.clear() }
+        anchors.fill: parent
+        anchors.margins: -20
+        visible: opened
+        z: 11
+        Rectangle { anchors.fill: parent; color: SettingsStyle.scrim; MouseArea { anchors.fill: parent; onClicked: if (enrol.step < 2) enrol.close() } }
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: enrolBody.implicitHeight + 48
+            color: SettingsStyle.raisedSurface
+            radius: SettingsStyle.cornerRadius
+            border.width: 1; border.color: SettingsStyle.separator
+            MouseArea { anchors.fill: parent }
+            ColumnLayout {
+                id: enrolBody
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
+                spacing: 12
+                Rectangle { Layout.alignment: Qt.AlignHCenter; width: 44; height: 4; radius: 2; color: SettingsStyle.separator }
+                SettingsLabel {
+                    text: [qsTr("Draw a pattern"), qsTr("Draw it again"), qsTr("Confirm with your password")][enrol.step]
+                    color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold
+                }
+                SettingsLabel {
+                    text: enrol.note !== "" ? enrol.note
+                        : [qsTr("Connect at least 4 dots. It unlocks the screen; the password still opens everything else."),
+                           qsTr("The same pattern, to be sure."),
+                           qsTr("Your password is asked by the system, not by Settings. The pattern is saved only on this phone, never in the settings journal.")][enrol.step]
+                    color: enrol.noteIsError ? SettingsStyle.error : root.soft
+                    wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                // step dots
+                Row {
+                    Layout.alignment: Qt.AlignHCenter; spacing: 8
+                    Repeater {
+                        model: 3
+                        Rectangle { required property int index; width: 28; height: 4; radius: 2
+                                    color: index <= enrol.step ? root.accent : SettingsStyle.separator }
+                    }
+                }
+                EnrolPad {
+                    id: enrolPad
+                    Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 8; Layout.bottomMargin: 8
+                    Layout.preferredWidth: Math.min(enrolBody.width * 0.78, 320); Layout.preferredHeight: Layout.preferredWidth
+                    enabled: enrol.step < 2
+                    opacity: enabled ? 1 : .4
+                    onTooShort: { enrol.note = qsTr("Connect at least 4 dots."); enrol.noteIsError = true }
+                    onDrawn: digits => {
+                        if (enrol.step === 0) { enrol.first = digits; enrol.step = 1; enrol.note = ""; enrol.noteIsError = false; clearLater.restart() }
+                        else if (digits !== enrol.first) { enrol.step = 0; enrol.first = ""; enrol.note = qsTr("Those didn't match. Start again."); enrol.noteIsError = true; error = true; clearLater.restart() }
+                        else { enrol.step = 2; enrol.note = ""; store.setPattern(digits) }
+                    }
+                    Timer { id: clearLater; interval: 500; onTriggered: enrolPad.clear() }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 12
+                    SettingsButton { text: qsTr("Cancel"); flat: true; enabled: enrol.step < 2; onClicked: enrol.close() }
+                    Item { Layout.fillWidth: true }
+                    SettingsButton { visible: enrol.step === 1; text: qsTr("Start over"); onClicked: { enrol.step = 0; enrol.first = ""; enrolPad.clear() } }
+                    BusyIndicator { visible: enrol.step === 2; running: visible; implicitWidth: 28; implicitHeight: 28 }
+                }
+            }
+        }
+        Connections {
+            target: store
+            function onPatternSaved(ok, why) {
+                if (ok) { enrol.close(); store.clearMessage() }
+                else { enrol.step = 0; enrol.first = ""; enrolPad.clear(); enrol.note = why; enrol.noteIsError = true }
+            }
+        }
+    }
+
     // ---- review screenshots (the render script; inert otherwise) -------------------------------------------------------
     property bool shotTaken: false
     property bool shotScrollEnd: store.shotRoute.endsWith("+end")   // review renders: show the bottom of the page
@@ -653,6 +771,11 @@ Item {
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r === "profile") sheet.open()
+            else if (r.startsWith("enrol")) {
+                // review render: the sheet on its second step with a stroke on the grid
+                root.openCategory("Lock & Security"); enrol.open()
+                if (arg !== "") { enrol.first = arg; enrol.step = 1; enrolPad.sequence = arg.slice(0, 3).split("").map(Number) }
+            }
             shotTimer.start()
         }
     }
