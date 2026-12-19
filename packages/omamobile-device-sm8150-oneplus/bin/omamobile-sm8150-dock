@@ -179,8 +179,9 @@ def main(a):
     if cmd == "status":
         n = monitors()
         print(json.dumps({"mode": current(), "outputs": n, "wanted": want(n, conf())}))
-    elif cmd == "get":
-        print(conf().get(a[1], ""))
+    elif cmd == "get":                      # JSON for booleans and numbers (true, 1.5), bare text otherwise
+        v = conf().get(a[1], "")
+        print(json.dumps(v) if isinstance(v, (bool, int, float)) else v)
     elif cmd == "set":                      # omamobile-sm8150-dock set KEY VALUE (JSON value or bare string); the settings backend
         c = {}
         try:

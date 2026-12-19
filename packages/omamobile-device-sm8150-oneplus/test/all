@@ -219,7 +219,7 @@ pass "reboot-required marker cleared after a restart"
 dk=$tmp/dock; mkdir -p "$dk"; export MOBILE_OS_DOCK_CONF=$dk/dock.json MOBILE_OS_DOCK_STATE=$dk/state
 [[ $(python3 bin/omamobile-sm8150-dock get internal) == off ]] || fail "dock: default internal is off"
 python3 bin/omamobile-sm8150-dock set internal touchpad && python3 bin/omamobile-sm8150-dock set enabled false
-[[ $(python3 bin/omamobile-sm8150-dock get internal) == touchpad && $(python3 bin/omamobile-sm8150-dock get enabled) == False ]] || fail "dock: set/get round trip"
+[[ $(python3 bin/omamobile-sm8150-dock get internal) == touchpad && $(python3 bin/omamobile-sm8150-dock get enabled) == false ]] || fail "dock: set/get round trip"
 python3 - bin/omamobile-sm8150-dock <<'PY' || fail "dock: layout plan"
 import importlib.machinery, importlib.util, sys
 l = importlib.machinery.SourceFileLoader("dock", sys.argv[1]); s = importlib.util.spec_from_loader("dock", l); d = importlib.util.module_from_spec(s); l.exec_module(d)
@@ -235,7 +235,16 @@ python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
 [[ ! -e vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-touchpad.service ]] || fail "touchpad is started only by the dock"
-python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb"))["desktop"]; assert all(v["get"][0]=="omamobile-sm8150-dock" for v in d.values())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert all(k.startswith("desktop.") and v["get"][0]=="/usr/bin/omamobile-sm8150-dock" for k,v in d.items())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
+# every fragment here passes the settings core's own validation (omamobile-settings beside this package)
+set_cli=../omamobile-settings/bin/omamobile-set
+if [[ -f $set_cli ]]; then
+	sc=$(mktemp -d); git init -q "$sc/repo"
+	OMAMOBILE_SETTINGS_TEST=1 OMAMOBILE_SETTINGS_REPO="$sc/repo" OMAMOBILE_SETTINGS_STATE="$sc/state" OMAMOBILE_PROFILE=lab OMAMOBILE_USER_PHONE=op7 \
+		OMAMOBILE_SETTINGS_SCHEMA_DIRS="$PWD/settings.d" OMAMOBILE_SETTINGS_TRUST_DIRS="$PWD/settings.d" HOME="$sc" \
+		python3 -B "$set_cli" build --check >"$sc/out" 2>&1 || { cat "$sc/out"; rm -rf "$sc"; fail "settings fragments pass omamobile-set build --check"; }
+	rm -rf "$sc"
+fi
 [[ -f $r/usr/lib/udev/rules.d/70-omamobile-sm8150-uinput.rules ]] || fail "uinput rule staged"
 [[ -f $r/usr/share/omamobile/settings.d/desktop-mode.toml && -x $r/usr/bin/omamobile-sm8150-dock ]] || fail "desktop mode staged"
 pass "desktop mode (dock, touchpad, settings fragment)"
