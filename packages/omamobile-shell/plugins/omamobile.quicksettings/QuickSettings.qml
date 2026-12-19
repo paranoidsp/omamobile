@@ -386,6 +386,9 @@ Item {
   // pass (tile-state.sh) and switch through tile-action.sh, both beside this
   // file. A tap shows its result at once; the next probe confirms it.
   property var probed: ({})
+  // When probed was read: what time-relative statuses (Stay awake's
+  // "until") are measured from.
+  property var probeClock: new Date()
   property var optimistic: ({})
 
   function scriptPath(name) {
@@ -436,6 +439,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        root.probeClock = new Date()
         root.probed = TilesModel.parseProbe(text)
         if (root.actionQueue.length === 0 && !actionProc.running) root.optimistic = ({})
       }
@@ -525,8 +529,19 @@ Item {
     readonly property bool available: root.probedHas("stayawake")
     readonly property bool enabled: available && root.probedOn("stay-awake", "stayawake")
     readonly property string icon: "󰅶"
-    readonly property string status: enabled ? "Screen stays on" : "Off"
+    // A long press keeps the screen on for 30 more minutes (from the end
+    // already set, up to 4 hours), then lets it sleep; a tap is on until
+    // switched off.
+    readonly property real until: enabled ? Number(root.probed.stayawake_until || 0) : 0
+    readonly property string status: TilesModel.stayAwakeStatus(enabled, until, root.probeClock)
+    readonly property bool longPress: available
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
+    function openDetails() {
+      if (!available) return
+      root.setOptimistic("stay-awake", true)
+      root.actionQueue = root.actionQueue.concat([["stay-awake", "more"]])
+      if (!actionProc.running) root.nextTileAction()
+    }
   }
 
   // The default microphone's mute, through PipeWire.

@@ -8,7 +8,8 @@ set -u
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
 tile=${1:-}
 want=${2:-}
-case $want in on | off) ;; *) echo "usage: tile-action.sh TILE on|off" >&2; exit 2 ;; esac
+case $want in on | off) ;; more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more)" >&2; exit 2 ;; esac
 
 case $tile in
   airplane)
@@ -74,6 +75,30 @@ case $tile in
     exit 0
     ;;
   stay-awake)
+    # on and off as Omarchy's idle toggle; "more" (the tile's long press)
+    # keeps the screen on for 30 more minutes, then lets it sleep: from now,
+    # or from the end already set, up to 4 hours ahead. The end is a
+    # transient user timer (omamobile-stay-awake-end) and its time, in
+    # seconds since the epoch, is in $state_dir/stay-awake-until for the
+    # tile's status. A plain on or off clears both, so a tap means "until I
+    # say".
+    until_file="$state_dir/stay-awake-until"
+    unit=omamobile-stay-awake-end
+    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
+    if [ "$want" = more ]; then
+      now=$(date +%s)
+      prev=$(cat "$until_file" 2>/dev/null)
+      case $prev in '' | *[!0-9]*) prev=0 ;; esac
+      [ "$prev" -gt "$now" ] && [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || prev=$now
+      end=$((prev + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
+      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
+      mkdir -p "$state_dir"
+      echo "$end" >"$until_file"
+      [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || omarchy-toggle-idle stay-awake
+      exec systemd-run --user --quiet --collect --unit="$unit" --on-active=$((end - now)) \
+        --timer-property=AccuracySec=5s sh -c 'rm -f "$1"; exec omarchy-toggle-idle allow-idle' sh "$until_file"
+    fi
+    rm -f "$until_file"
     if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
     ;;
   screen-record)
