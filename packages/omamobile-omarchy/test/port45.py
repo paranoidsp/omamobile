@@ -121,6 +121,11 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
        and '-le 30 ] && echo granted' in lock_wiring
        and lock_wiring.find('root.finishUnlock()', gate) > gate,
        'real4.5: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
+    menu = read(root, 'usr/share/omarchy/shell/plugins/menu/Menu.qml')
+    ok('if (!root.touchOnly) Qt.callLater(function() { filterInput.forceActiveFocus() })' in menu
+       and 'if (!root.touchOnly || mode === "input") Qt.callLater' in menu
+       and '/.local/state/omarchy/toggles/lock-keypad"' in menu,
+       'real4.5: the menu opens without the keyboard on touch-only devices, a text dmenu still focuses (0052)')
     about = read(root, 'usr/bin/omarchy-launch-about')
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
