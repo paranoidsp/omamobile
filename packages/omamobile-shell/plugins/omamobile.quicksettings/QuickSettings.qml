@@ -229,6 +229,8 @@ Item {
   // since qs ipc splits its arguments on commas; unknown ids are dropped),
   // `resetTiles ''` the default.
   function tiles() {
+    // What the last probe saw; a new pass starts for the next call.
+    if (!opened) { refreshProbe(); torch.refresh() }
     var out = []
     for (var i = 0; i < TilesModel.CATALOG.length; i++) {
       var id = TilesModel.CATALOG[i].id
@@ -377,8 +379,17 @@ Item {
   ListModel { id: editModel }
 
   // Probe once at load so the first open doesn't show every probed tile
-  // dimmed while the pass runs.
-  Component.onCompleted: refreshProbe()
+  // dimmed while the pass runs, and again a minute later: at a boot the
+  // shell starts before ModemManager has found the modem, and the sheet
+  // probes again only when it opens, which it can't over the lock, so
+  // the tiles' state (and `tiles` below) said "No modem" and "No flash
+  // LED" until the first open (a OnePlus 7, 2026-12-19).
+  Component.onCompleted: { refreshProbe(); torch.refresh() }
+  Timer {
+    interval: 60000
+    running: true
+    onTriggered: { root.refreshProbe(); torch.refresh() }
+  }
 
   // ---------------------------------------------------------------- probed tiles
 
