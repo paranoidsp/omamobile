@@ -11,21 +11,54 @@
 #   omamobile-waydroid firewall on|off  ufw rules for waydroid0 (DHCP, DNS, routing)
 #   omamobile-waydroid on|off           start at boot (the container service)
 #   omamobile-waydroid status
+#   omamobile-waydroid density          the ro.sf.lcd_density props would write
 #
 # Nothing starts by itself: the package installs with Waydroid off.
 set -euo pipefail
 
 LIB=/usr/lib/omamobile-waydroid
-CONF=/etc/omamobile/waydroid.conf
+CONF=${OMAMOBILE_WAYDROID_CONF:-/etc/omamobile/waydroid.conf}
 WORK=/var/lib/waydroid
 SYSTEM_TYPE=VANILLA
-LCD_DENSITY=480
+LCD_DENSITY=auto
 MULTI_WINDOWS=true
 # shellcheck source=/dev/null
 [[ -r $CONF ]] && . "$CONF"
+# Device files that may name the shell's scale (DISPLAY_SCALE): the OnePlus
+# 7/7T device packages install /usr/share/omamobile/sm8150-oneplus/device.env,
+# and /etc/omamobile/<that dir's name>.conf overrides it. Tests set both.
+DEVICE_ENV_DIR=${DEVICE_ENV_DIR:-/usr/share/omamobile}
+DEVICE_CONF_DIR=${DEVICE_CONF_DIR:-/etc/omamobile}
 
 die() { echo "omamobile-waydroid: $*" >&2; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die "run as root (sudo)"; }
+
+# Android's density for LCD_DENSITY=auto: 160 dpi times the shell's scale
+# (DISPLAY_SCALE from the device files; 2.25 on the OnePlus 7 and 7T gives
+# 360), else 480 (the 3x scale of the Pixels, the earlier fixed value).
+lcd_density() {
+  local d=$LCD_DENSITY f name scale='' v
+  if [[ $d != auto ]]; then
+    [[ $d =~ ^[1-9][0-9]{1,3}$ ]] || die "LCD_DENSITY must be auto or a number of dpi ($CONF)"
+    echo "$d"; return
+  fi
+  for f in "$DEVICE_ENV_DIR"/*/device.env; do
+    [[ -r $f ]] || continue
+    name=$(basename "$(dirname "$f")")
+    v=$(sed -n 's/^DISPLAY_SCALE=//p' "$f" | tail -n1)
+    [[ -n $v ]] && scale=$v
+    if [[ -r $DEVICE_CONF_DIR/$name.conf ]]; then
+      v=$(sed -n 's/^DISPLAY_SCALE=//p' "$DEVICE_CONF_DIR/$name.conf" | tail -n1)
+      [[ -n $v ]] && scale=$v
+    fi
+  done
+  scale=${scale//[\"\']/}
+  if [[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    awk -v s="$scale" 'BEGIN { printf "%d\n", s * 160 + 0.5 }'
+  else
+    echo 480
+  fi
+}
 
 harden_config() {
   "$LIB/omamobile-waydroid-harden" config /
@@ -47,7 +80,7 @@ cmd_check() {
 cmd_props() {
   need_root
   [[ -e $WORK/waydroid.cfg ]] || die "not initialized (omamobile-waydroid init)"
-  python3 -I - "$WORK/waydroid.cfg" "$LCD_DENSITY" "$MULTI_WINDOWS" <<'EOF'
+  python3 -I - "$WORK/waydroid.cfg" "$(lcd_density)" "$MULTI_WINDOWS" <<'EOF'
 import configparser, sys
 path, density, multi = sys.argv[1:4]
 cfg = configparser.ConfigParser()
@@ -56,7 +89,7 @@ cfg.read(path)
 if "properties" not in cfg:
     cfg["properties"] = {}
 p = cfg["properties"]
-p["ro.sf.lcd_density"] = density            # the shell's 3x scale (160 * 3)
+p["ro.sf.lcd_density"] = density            # 160 * the shell's scale
 p["persist.waydroid.multi_windows"] = multi  # one Hyprland window per app
 p["persist.waydroid.width_padding"] = "0"
 p["persist.waydroid.height_padding"] = "0"
@@ -149,6 +182,7 @@ cmd_status() {
 }
 
 case ${1:-} in
+  density) lcd_density ;;
   check) cmd_check ;;
   init) cmd_init ;;
   mesa) cmd_mesa ;;
@@ -156,5 +190,5 @@ case ${1:-} in
   firewall) shift; cmd_firewall "${1:-}" ;;
   on|off) cmd_onoff "$1" ;;
   status) cmd_status ;;
-  *) sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
