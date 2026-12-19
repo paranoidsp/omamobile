@@ -58,7 +58,10 @@ for p; do
       set -euo pipefail
       owner=$(stat -c %u:%g /work) cache_owner=$(stat -c %u:%g /var/cache/pacman/pkg) src_owner=$(stat -c %u:%g /srcdest)
       trap "chown -R $owner /work; chown -R $cache_owner /var/cache/pacman/pkg; chown -R $src_owner /srcdest" EXIT
-      if [[ -f /repo/aarch64/ci.db ]]; then
+      # Device packages are data and scripts built with --nodeps; offering
+      # them their siblings would pull runtime deps no repository has
+      # (hexagonrpc, libssc), so only other packages see the local repo.
+      if [[ -f /repo/aarch64/ci.db && $NAME != omamobile-device-* ]]; then
         sed -i "0,/^\[omarchy\]/s//[ci]\nSigLevel = Optional TrustAll\nServer = file:\/\/\/repo\/\$arch\n\n[omarchy]/" /etc/pacman.conf
       fi
       pacman -Sy >/dev/null
