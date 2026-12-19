@@ -321,10 +321,30 @@ test("an OWL widget runs only when it compiles, can run here and is approved", (
   eq(Object.keys(UW.catalog(scan, null)), [])
 })
 
+test("the torch's LEDs: white:torch, else torch LEDs, else every flash LED", () => {
+  const cp = require("child_process")
+  const os = require("os")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "owl-torch-"))
+  try {
+    fs.writeFileSync(path.join(dir, "brightnessctl"), "#!/bin/sh\ncat \"$LEDS\"\n", { mode: 0o755 })
+    const pick = (rows) => {
+      fs.writeFileSync(path.join(dir, "leds"), rows.join("\n") + "\n")
+      return cp.execFileSync("sh", ["-c", P.TORCH_LEDS], { env: { PATH: dir + ":/usr/bin:/bin", LEDS: path.join(dir, "leds") } })
+        .toString().trim().split("\n").filter(Boolean)
+    }
+    eq(pick(["white:torch,leds,0,0%,255", "white:flash-0,leds,0,0%,255"]), ["white:torch"])
+    eq(pick(["led:torch_0,leds,0,0%,200", "red:status,leds,0,0%,255"]), ["led:torch_0"])
+    eq(pick(["white:flash-0,leds,0,0%,500", "yellow:flash-1,leds,0,0%,500", "rgb:status,leds,0,0%,255"]), ["white:flash-0", "yellow:flash-1"])
+    eq(pick(["rgb:status,leds,0,0%,255"]), [])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("phone actions and android.* answers, with mocks", () => {
   eq(P.actionArgv("haptic", []), ["fbcli", "-E", "button-pressed"])
-  eq(P.actionArgv("torch", [true]), ["brightnessctl", "--device=white:torch", "--quiet", "set", "100%"])
-  eq(P.actionArgv("torch", ["off"]), ["brightnessctl", "--device=white:torch", "--quiet", "set", "0"])
+  eq(P.actionArgv("torch", [true]).slice(3), ["torch", "100%"])
+  eq(P.actionArgv("torch", ["off"]).slice(3), ["torch", "0"])
   eq(P.actionArgv("torch", ["toggle"])[0], "sh")
   eq(P.actionArgv("volume", ["mute"]), ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"])
   eq(P.actionArgv("volume", [250]), ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "100%"])
