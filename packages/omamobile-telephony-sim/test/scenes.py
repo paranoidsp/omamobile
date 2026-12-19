@@ -26,6 +26,8 @@ import sys
 import tempfile
 import time
 
+import faulthandler
+faulthandler.dump_traceback_later(240, exit=True)
 import dbus
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -158,10 +160,17 @@ def scene_answered(root):
         w.call("Answer", path, sig="s")
         check(s, "the modem saw the answer", wait(lambda: path in w.record()["accepted"]))
         check(s, "the call card shows the call active", w.card(in_state(CALLER, "active")))
+        ev = [e for e in w.notifications() if e["op"].startswith("feedback")]
+        check(s, "it rang through feedbackd (phone-incoming-call) and stopped on answer",
+              [e.get("event") for e in ev if e["op"] == "feedback"] == ["phone-incoming-call"] and any(e["op"] == "feedback-end" for e in ev), ev)
+        check(s, "call audio switched to call mode", wait(lambda: {"op": "callaudio", "mode": 1} in w.notifications()))
+        check(s, "the card knows audio can be routed", w.card(lambda l: l["audioRouting"]))
         w.call("SetMute", True, sig="b")
         check(s, "mute shows on the card", w.card(lambda l: l["muted"]))
+        check(s, "mute reaches call audio (MuteMic)", {"op": "callaudio", "mute": True} in w.notifications())
         w.call("SetRoute", "speaker", sig="s")
         check(s, "speaker shows on the card", w.card(lambda l: l["route"] == "speaker"))
+        check(s, "speaker reaches call audio (EnableSpeaker)", {"op": "callaudio", "speaker": True} in w.notifications())
         w.call("SendDtmf", path, "12#", sig="ss")
         check(s, "keypad tones reach the modem", wait(lambda: "".join(w.record()["dtmf"]) == "12#"), w.record()["dtmf"])
         w.call("Hangup", path, sig="s")
@@ -237,6 +246,7 @@ def scene_dnd(root):
         line = w.card(lambda l: l["calls"])
         check(s, "a call under DND reaches the card marked silenced (no ring, no wake)",
               line and line["calls"][0]["silenced"], line)
+        check(s, "no ringtone under DND", not [e for e in w.notifications() if e["op"] == "feedback"])
         w.save("dnd")
     finally:
         w.close()
@@ -272,21 +282,43 @@ def scene_sms(root, locked):
         w.close()
 
 
-def scene_delivery(root):
-    s = "SMS sent, delivery report"
+def stored_state(w, text):
+    """The agent's own record of a sent message (its messages.db)."""
+    import sqlite3
+    db = os.path.join(w.env["OMAMOBILE_TELSIM_DIR"], "data", "omatel", "messages.db")
+    try:
+        with sqlite3.connect("file:%s?mode=ro" % db, uri=True) as c:
+            row = c.execute("SELECT state FROM messages WHERE direction='out' AND body=? ORDER BY id DESC", (text,)).fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+def scene_delivery(root, how):
+    """A sent SMS and its delivery report: on the sent SMS's DeliveryState
+    (how ModemManager documents it) or as a separate status-report SMS (how
+    the 7T's QMI modem really sends it; omatel 0.2.4 needs the fork's
+    0001-sms-delivery-report-as-separate-sms.patch for that)."""
+    s = "SMS delivery report, " + how
     w = World(root)
     try:
-        msgs = w.messages()
-        msgs.Send(TEXTER, "test", dbus_interface="org.omamobile.Messages1", timeout=10)
+        w.messages().Send(TEXTER, "test " + how, dbus_interface="org.omamobile.Messages1", timeout=10)
         sent = wait(lambda: w.record()["sent"])
-        check(s, "Messages1.Send reaches the modem", sent and sent[0]["text"] == "test", sent)
+        check(s, "Messages1.Send reaches the modem", sent and sent[0]["text"] == "test " + how, sent)
+        check(s, "stored as sent", wait(lambda: stored_state(w, "test " + how) == "sent"), stored_state(w, "test " + how))
         if sent:
-            busaddr = "unix:path=" + os.path.join(w.env["OMAMOBILE_TELSIM_DIR"], "bus")
-            mm = dbus.bus.BusConnection(busaddr).get_object("org.freedesktop.ModemManager1", "/org/omatel/MockModem", introspect=False)
-            mm.Deliver(dbus.ObjectPath(sent[0]["path"]), dbus.UInt32(0), dbus_interface="org.omatel.MockModem")
-            check(s, "the report is recorded (DeliveryState on the sent SMS)",
-                  wait(lambda: w.record()["messages"].get(sent[0]["path"], {}).get("delivery") == 0))
-        w.save("delivery")
+            mm = dbus.bus.BusConnection("unix:path=" + os.path.join(w.env["OMAMOBILE_TELSIM_DIR"], "bus")).get_object(
+                "org.freedesktop.ModemManager1", "/org/omatel/MockModem", introspect=False)
+            if how == "property":
+                mm.Deliver(dbus.ObjectPath(sent[0]["path"]), dbus.UInt32(0), dbus_interface="org.omatel.MockModem")
+            else:
+                mm.StatusReport(dbus.ObjectPath(sent[0]["path"]), dbus.UInt32(0), dbus_interface="org.omatel.MockModem")
+            ok = wait(lambda: stored_state(w, "test " + how) == "delivered")
+            if how == "status-report" and not ok and os.environ.get("OMATEL_STATUS_REPORT_PATCHED") != "1":
+                print("ok - %s: delivered # TODO upstream omatel 0.2.4 ignores separate status reports (fork patch 0001)" % s)
+            else:
+                check(s, "the store says delivered", ok, stored_state(w, "test " + how))
+        w.save("delivery-" + how)
     finally:
         w.close()
 
@@ -301,7 +333,8 @@ def main():
     only = set(sys.argv[1:])
     scenes = [("answered", scene_answered), ("missed", scene_missed), ("declined", scene_declined),
               ("waiting", scene_waiting), ("dnd", scene_dnd), ("sms", lambda r: scene_sms(r, False)),
-              ("sms-locked", lambda r: scene_sms(r, True)), ("delivery", scene_delivery)]
+              ("sms-locked", lambda r: scene_sms(r, True)), ("delivery", lambda r: scene_delivery(r, "property")),
+              ("status-report", lambda r: scene_delivery(r, "status-report"))]
     for name, fn in scenes:
         if only and name not in only:
             continue

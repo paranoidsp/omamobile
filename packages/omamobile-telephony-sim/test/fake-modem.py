@@ -11,6 +11,8 @@ import subprocess
 import sys
 import time
 
+import faulthandler
+faulthandler.dump_traceback_later(60, exit=True)
 import dbus
 import dbus.mainloop.glib
 from gi.repository import GLib
@@ -41,6 +43,8 @@ addr = os.environ["DBUS_SESSION_BUS_ADDRESS"]
 rfd, wfd = os.pipe()
 proc = subprocess.Popen([sys.executable, FAKE, "--address", addr, "--ready-fd", str(wfd), "--login1", "yes"], pass_fds=(wfd,))
 os.close(wfd)
+import atexit
+atexit.register(lambda: proc.poll() is None and proc.kill())
 check("signals ready", os.read(rfd, 16).startswith(b"ready"))
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
@@ -111,7 +115,7 @@ check("the record has the answer, the tones and the deletion",
 
 # An outgoing call rings out and is answered by itself; a missed incoming call.
 voice = dbus.Interface(obj("/org/freedesktop/ModemManager1/Modem/0"), "org.freedesktop.ModemManager1.Modem.Voice")
-out = voice.CreateCall({"number": "+12025550199"})
+out = voice.CreateCall(dbus.Dictionary({"number": "+12025550199"}, signature="sv"))
 obj(out).Start(dbus_interface="org.freedesktop.ModemManager1.Call")
 pump(0.7)
 check("an outgoing call dials, rings out and is answered",
@@ -121,7 +125,7 @@ ctl.RemoteHangup(ring2)
 check("a caller giving up: terminated, reason 5 (refused or busy)",
       obj(ring2).Get("org.freedesktop.ModemManager1.Call", "StateReason", dbus_interface=PROPS) == 5)
 try:
-    voice.CreateCall({"number": " "})
+    voice.CreateCall(dbus.Dictionary({"number": " "}, signature="sv"))
     check("CreateCall with a blank number is refused", False)
 except dbus.DBusException:
     check("CreateCall with a blank number is refused", True)
@@ -135,7 +139,7 @@ sp = obj(rx).GetAll("org.freedesktop.ModemManager1.Sms", dbus_interface=PROPS)
 check("a received SMS: State 3, PduType 1 (deliver), a timestamp",
       (sp["State"], sp["PduType"], sp["Text"]) == (3, 1, "hello") and sp["Timestamp"], dict(sp))
 messaging = dbus.Interface(obj("/org/freedesktop/ModemManager1/Modem/0"), "org.freedesktop.ModemManager1.Modem.Messaging")
-tx = messaging.Create({"number": "+12025550142", "text": "hi", "delivery-report-request": dbus.Boolean(True)})
+tx = messaging.Create(dbus.Dictionary({"number": "+12025550142", "text": "hi", "delivery-report-request": dbus.Boolean(True)}, signature="sv"))
 obj(tx).Send(dbus_interface="org.freedesktop.ModemManager1.Sms")
 sp = obj(tx).GetAll("org.freedesktop.ModemManager1.Sms", dbus_interface=PROPS)
 check("a sent SMS: State 5, PduType 2, a message reference", (sp["State"], sp["PduType"]) == (5, 2) and sp["MessageReference"] > 0, dict(sp))
@@ -148,7 +152,7 @@ check("Deliver sets DeliveryState on the sent SMS", obj(tx).Get("org.freedesktop
 messaging.Delete(rx)
 check("Delete removes the SMS", str(rx) not in [str(p) for p in messaging.List()])
 ctl.SetFailSends(True)
-bad = messaging.Create({"number": "+12025550142", "text": "x"})
+bad = messaging.Create(dbus.Dictionary({"number": "+12025550142", "text": "x"}, signature="sv"))
 try:
     obj(bad).Send(dbus_interface="org.freedesktop.ModemManager1.Sms")
     check("SetFailSends: Send fails", False)

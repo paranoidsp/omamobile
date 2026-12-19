@@ -6,7 +6,9 @@ scenes under dbus-run-session). It advertises inline-reply as the phone's
 shell does, appends every Notify and CloseNotification to the JSON-lines
 file given as its argument, and answers like a person through
 `org.omamobile.test.Notifications` at /test: Invoke(u id, s action),
-Reply(u id, s text), Dismiss(u id)."""
+Reply(u id, s text), Dismiss(u id). It also stands in for feedbackd
+(ringtone and vibration) and callaudiod (call mode, speaker, mute) and
+records what they are asked (--no-feedback, --no-callaudio: leave out)."""
 
 import json
 import sys
@@ -32,7 +34,7 @@ def plain(v):
     return str(v)
 
 
-class Server(dbus.service.Object):
+class Server(dbus.service.Object):  # noqa: D101 (also feedbackd and callaudiod below)
     def __init__(self, bus, log):
         super().__init__(bus, "/org/freedesktop/Notifications")
         self.add_to_connection(bus, "/test")
@@ -95,11 +97,62 @@ class Server(dbus.service.Object):
         self.NotificationClosed(nid, 2)
 
 
+class Feedback(dbus.service.Object):
+    """feedbackd (org.sigxcpu.Feedback): records which events are played."""
+
+    def __init__(self, bus, server):
+        super().__init__(bus, "/org/sigxcpu/Feedback")
+        self.server, self.next = server, 100
+
+    @dbus.service.method("org.sigxcpu.Feedback", in_signature="ssa{sv}i", out_signature="u")
+    def TriggerFeedback(self, app, event, hints, timeout):
+        self.next += 1
+        self.server.write({"op": "feedback", "id": self.next, "app": str(app), "event": str(event), "timeout": int(timeout)})
+        return dbus.UInt32(self.next)
+
+    @dbus.service.method("org.sigxcpu.Feedback", in_signature="u")
+    def EndFeedback(self, fid):
+        self.server.write({"op": "feedback-end", "id": int(fid)})
+
+    @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        return dbus.String("full") if name == "Profile" else dbus.String("")
+
+
+class CallAudio(dbus.service.Object):
+    """callaudiod (org.mobian_project.CallAudio): records mode, speaker, mute."""
+
+    def __init__(self, bus, server):
+        super().__init__(bus, "/org/mobian_project/CallAudio")
+        self.server = server
+
+    @dbus.service.method("org.mobian_project.CallAudio", in_signature="u", out_signature="b")
+    def SelectMode(self, mode):
+        self.server.write({"op": "callaudio", "mode": int(mode)})
+        return True
+
+    @dbus.service.method("org.mobian_project.CallAudio", in_signature="b", out_signature="b")
+    def EnableSpeaker(self, on):
+        self.server.write({"op": "callaudio", "speaker": bool(on)})
+        return True
+
+    @dbus.service.method("org.mobian_project.CallAudio", in_signature="b", out_signature="b")
+    def MuteMic(self, on):
+        self.server.write({"op": "callaudio", "mute": bool(on)})
+        return True
+
+
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     server = Server(bus, sys.argv[1])  # noqa: F841
-    name = dbus.service.BusName(IFACE, bus, do_not_queue=True)  # noqa: F841
+    names = [dbus.service.BusName(IFACE, bus, do_not_queue=True)]
+    if "--no-feedback" not in sys.argv:
+        fb = Feedback(bus, server)  # noqa: F841
+        names.append(dbus.service.BusName("org.sigxcpu.Feedback", bus, do_not_queue=True))
+    if "--no-callaudio" not in sys.argv:
+        ca = CallAudio(bus, server)  # noqa: F841
+        names.append(dbus.service.BusName("org.mobian_project.CallAudio", bus, do_not_queue=True))
     print("ready", flush=True)
     GLib.MainLoop().run()
 

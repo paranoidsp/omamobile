@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-telephony-sim
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Test the phone's call and message UI with no modem: a scripted ModemManager on a private bus and a sim omatel-agent. Development only, enables nothing"
+arch=(any)
+url="https://github.com/paranoidsp/omamobile"
+license=(MIT)
+depends=(bash dbus python python-dbus python-gobject systemd)
+optdepends=('omatel-agent: the agent the sim drives (required by start)'
+            'omamobile-remote: screenshots and taps while a scene runs')
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}
