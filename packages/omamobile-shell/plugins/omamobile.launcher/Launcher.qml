@@ -635,9 +635,12 @@ Item {
   // omamobile-setup-user's steps), and `ensure` claims it atomically, so the
   // toast shows once even with two screens or two shells. A new marker for
   // 0.2.61: the earlier tips named the buttons and gestures this replaced.
+  // A tip, not news: it times out and is transient, so it is kept out of
+  // the history and off the lock screen, where it otherwise sat for hours
+  // (a OnePlus 7T, 2026-12-19: "4h" old on the lock screen after a reboot).
   readonly property string pillHintText: "Hold the pill to talk · double-tap for the keyboard"
   function pillHint() {
-    Quickshell.execDetached(["sh", "-c", "omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-send -g \"$2\" \"$1\"",
+    Quickshell.execDetached(["sh", "-c", "omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-send -t 12000 --transient -g \"$2\" \"$1\"",
                              "sh", root.pillHintText, String.fromCodePoint(0xF036C)])
   }
 
