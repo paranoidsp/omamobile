@@ -16,7 +16,7 @@ Omamobile support for the OnePlus 7 (`guacamoleb`, SM8150). The modem, Wi-Fi, ce
 | Power key | `logind.conf.d/10-omamobile-power-key.conf` | As every Omamobile phone: Omarchy's menu, not a power-off |
 | Per-phone values | `device.env` | Board data `bdwlan.bin`; IPA and the EFS seed only with cellular on; SLPI `oppoVersion` 18857, PCB 14, modem 3; scale 2.25 (480x1040 logical) |
 
-Not here: a Hyprland or Mesa pin (none: the shared package sets `FD_MESA_DEBUG=sysmem` instead), the 7T's call audio (q6voice on the OnePlus 7 is not verified).
+Not here: a Hyprland or Mesa pin (none), the 7T's call audio (q6voice on the OnePlus 7 is not verified).
 
 ## After install
 
