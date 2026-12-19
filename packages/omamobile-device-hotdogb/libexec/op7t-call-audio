@@ -666,6 +666,8 @@ def tfa_set_mute(addr, on, dev=None):
             reg, bit, set_mutes = TFA_MANMUTE[rev]
             v = rd(reg)
             nv = (v | bit) if on == set_mutes else (v & ~bit)
+            if not set_mutes and not on and v & 0x0001:
+                nv = v  # 9874 already powered down (PWDN): the driver re-enables AMPE at the next start; don't set it idle
             if nv != v:
                 os.write(fd, bytes([reg, nv >> 8, nv & 0xff]))
             back = rd(reg)
