@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Install a staged prebuilt/ into DESTDIR (Arch layout, like linux-omamobile):
-#   /usr/lib/modules/<release>/{Image.gz,kernel/...,modules.order,modules.builtin*,dtbs/qcom/*.dtb,pkgbase}
-#   /usr/share/omamobile/linux-sm8150/{kernel.release,SOURCE}
-# No boot images: omamobile-boot-update (sm8150 header-v0 path) makes and writes them.
+#   /usr/lib/modules/<release>/{vmlinuz,kernel/...,modules.order,modules.builtin*,dtbs/qcom/*.dtb,pkgbase}
+#     (vmlinuz is the gzip Image: the SM8150 bootloaders take Image.gz + DTB in a header-v0 boot.img)
+#   /usr/share/omamobile/linux/{kernel.release,SOURCE}  the paths omamobile-boot-update reads
+# No boot images: omamobile-boot-update's android-v0 path makes and writes them.
 #   ./install DESTDIR [PREBUILT]
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -18,8 +19,8 @@ top=$(tar --zstd -tf "$pre/modules.tar.zst" | sed 's|^\./||; s|/.*||' | sort -u)
 tar --zstd -xf "$pre/modules.tar.zst" -C "$m" --no-same-owner --no-same-permissions
 r=$m/$rel
 rm -f "$r/build" "$r/source" "$r"/modules.{alias,alias.bin,builtin.alias.bin,builtin.bin,dep,dep.bin,devname,softdep,symbols,symbols.bin,weakdep}
-install -Dm644 "$pre/Image.gz" "$r/Image.gz"
+install -Dm644 "$pre/Image.gz" "$r/vmlinuz"
 for f in "$pre"/dtbs/qcom/*.dtb; do install -Dm644 "$f" "$r/dtbs/qcom/$(basename "$f")"; done
 echo linux-omamobile-sm8150 > "$r/pkgbase"
-install -Dm644 "$pre/SOURCE" "$d/usr/share/omamobile/linux-sm8150/SOURCE"
-printf '%s\n' "$rel" > "$d/usr/share/omamobile/linux-sm8150/kernel.release"
+install -Dm644 "$pre/SOURCE" "$d/usr/share/omamobile/linux/SOURCE"
+printf '%s\n' "$rel" > "$d/usr/share/omamobile/linux/kernel.release"

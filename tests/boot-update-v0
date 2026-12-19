@@ -1,0 +1,72 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-boot-update's android-v0 path (SM8150 OnePlus 7 / 7T): from a stub
+# Image.gz, a stub DTB and a pinned ramdisk, omamobile-boot-images packs one
+# header-v0 boot.img whose kernel is Image.gz + DTB, whose header carries the
+# descriptor's offsets (second_addr = BASE + SECOND_OFFSET, as pmbootstrap's
+# images have it) and cmdline, and it refuses a ramdisk other than the pinned
+# one, a non-gzip kernel and a descriptor without the v0 keys. Byte parity
+# with the images the phones boot today is checked on the host with real
+# images (mobile-os tools/bootimg-parity.sh; 7T and OP7 omamobile-7.0.0-2).
+# Skips without mkbootimg (Arch android-tools).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+command -v mkbootimg >/dev/null || { pass "# skip: no mkbootimg"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+IMG=packages/omamobile-boot-update/lib/omamobile-boot-images
+mkdir -p "$t/dtbs/qcom"
+head -c 100000 /dev/urandom | gzip -n > "$t/Image.gz"
+printf '\xd0\x0d\xfe\xedstub-dtb' > "$t/dtbs/qcom/sm8150-oneplus-hotdogb.dtb"
+head -c 4096 /dev/urandom > "$t/ramdisk.img"
+rs=$(sha256sum < "$t/ramdisk.img" | cut -d' ' -f1)
+cat > "$t/device.conf" <<CONF
+BOOT_METHOD=android-v0
+CODENAME=hotdogb
+PACKAGE=omamobile-device-hotdogb
+COMPATIBLE="oneplus,hotdogb"
+DTB=qcom/sm8150-oneplus-hotdogb.dtb
+BOOT_IMAGES=boot
+UFS_RW="boot_b userdata"
+PAGESIZE=4096
+BASE=0x00000000
+KERNEL_OFFSET=0x00008000
+RAMDISK_OFFSET=0x01000000
+SECOND_OFFSET=0x00f00000
+TAGS_OFFSET=0x00000100
+CMDLINE="clk_ignore_unused panic=5 qcom_wdt.early_arm=1"
+RAMDISK_SHA256=$rs
+CONF
+"$IMG" --descriptor "$t/device.conf" --kernel "$t/Image.gz" --dtbs "$t/dtbs" --initramfs "$t/ramdisk.img" --out "$t/out" >/dev/null
+python3 -I - "$t/out/boot.img" "$t/Image.gz" "$t/dtbs/qcom/sm8150-oneplus-hotdogb.dtb" "$t/ramdisk.img" <<'PY' || fail "boot.img header or payload"
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+k = open(sys.argv[2], "rb").read() + open(sys.argv[3], "rb").read()
+r = open(sys.argv[4], "rb").read()
+magic, ks, ka, rs, ra, ss, sa, ta, ps, hv = struct.unpack("<8s9I", d[:44])
+assert magic == b"ANDROID!" and hv == 0 and ps == 4096, (magic, hv, ps)
+assert (ka, ra, sa, ta) == (0x8000, 0x01000000, 0x00f00000, 0x100), hex(sa)
+assert ks == len(k) and rs == len(r) and ss == 0
+assert d[64:576].rstrip(b"\0") == b"clk_ignore_unused panic=5 qcom_wdt.early_arm=1"
+assert d[ps:ps + ks] == k
+ro = ps + (ks + ps - 1) // ps * ps
+assert d[ro:ro + rs] == r
+PY
+pass "android-v0: one header-v0 boot.img, Image.gz + DTB, pinned ramdisk, descriptor offsets and cmdline"
+head -c 4096 /dev/urandom > "$t/other.img"
+if "$IMG" --descriptor "$t/device.conf" --kernel "$t/Image.gz" --dtbs "$t/dtbs" --initramfs "$t/other.img" --out "$t/o2" >/dev/null 2>&1; then
+  fail "a ramdisk other than the pinned one is refused"
+fi
+if "$IMG" --descriptor "$t/device.conf" --kernel "$t/ramdisk.img" --dtbs "$t/dtbs" --initramfs "$t/ramdisk.img" --out "$t/o3" >/dev/null 2>&1; then
+  fail "a kernel that is not gzip is refused"
+fi
+sed '/^RAMDISK_SHA256=/d' "$t/device.conf" > "$t/bad.conf"
+if "$IMG" --descriptor "$t/bad.conf" --kernel "$t/Image.gz" --dtbs "$t/dtbs" --initramfs "$t/ramdisk.img" --out "$t/o4" >/dev/null 2>&1; then
+  fail "a v0 descriptor without RAMDISK_SHA256 is refused"
+fi
+sed 's/^BOOT_IMAGES=.*/BOOT_IMAGES="boot dtbo"/' "$t/device.conf" > "$t/bad2.conf"
+if "$IMG" --descriptor "$t/bad2.conf" --kernel "$t/Image.gz" --dtbs "$t/dtbs" --initramfs "$t/ramdisk.img" --out "$t/o5" >/dev/null 2>&1; then
+  fail "a v0 descriptor with more than boot is refused"
+fi
+pass "android-v0 refuses another ramdisk, a non-gzip kernel, a missing RAMDISK_SHA256 and extra images"

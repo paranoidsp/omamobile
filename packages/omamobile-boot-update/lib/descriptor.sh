@@ -38,9 +38,13 @@ bu_load_descriptor() {
       die "$file:$n: not a KEY=value line"
     fi
   done < "$file"
-  [[ $DEV_BOOT_METHOD == android-v4 ]] \
-    || die "$file: BOOT_METHOD=$DEV_BOOT_METHOD has no slot-B update path on the phone (android-v4 only)"
+  [[ $DEV_BOOT_METHOD == android-v4 || $DEV_BOOT_METHOD == android-v0 ]] \
+    || die "$file: BOOT_METHOD=$DEV_BOOT_METHOD has no slot-B update path on the phone (android-v4 or android-v0)"
   [[ ${DEV_CODENAME:-} =~ ^[a-z0-9]+$ ]] || die "$file: CODENAME must be a bare codename"
+  if [[ $DEV_BOOT_METHOD == android-v0 ]]; then
+    bu_load_v0 "$file"
+    return 0
+  fi
   local rw_chars='^[a-z0-9_ ]+$' seen_rw=" "
   [[ -n ${DEV_UFS_RW:-} ]] || die "$file: UFS_RW is missing"
   [[ $DEV_UFS_RW =~ $rw_chars ]] || die "$file: UFS_RW may hold only partition names ([a-z0-9_]) separated by spaces"
@@ -130,6 +134,39 @@ bu_load_descriptor() {
   for p in ${DEV_INITRAMFS_MODULES:-}; do
     [[ $p =~ ^[a-z0-9_-]+$ ]] || die "$file: INITRAMFS_MODULES: bad module name '$p'"
   done
+  DEV_MAIN_LUN=${DEV_MAIN_LUN:-sda}
+}
+
+# bu_load_v0 FILE: the rest of an android-v0 descriptor (SM8150 phones whose
+# bootloader takes one header-v0 boot image: Image.gz with the board DTB
+# appended, and a pinned ramdisk). BOOT_IMAGES is boot alone; the header's
+# load addresses come from the same keys bin/omamobile reads (PAGESIZE, BASE, *_OFFSET, CMDLINE), so the images match the ones the phone
+# boots today byte for byte (mobile-os tools/bootimg-parity.sh).
+bu_load_v0() {
+  local file=$1 key p
+  for key in CODENAME PACKAGE DTB BOOT_IMAGES UFS_RW COMPATIBLE CMDLINE PAGESIZE BASE \
+      KERNEL_OFFSET RAMDISK_OFFSET SECOND_OFFSET TAGS_OFFSET RAMDISK_SHA256; do
+    p="DEV_$key"
+    [[ -n ${!p:-} ]] || die "$file: $key is missing (BOOT_METHOD=android-v0)"
+  done
+  [[ $DEV_BOOT_IMAGES == boot ]] || die "$file: BOOT_METHOD=android-v0 writes boot alone (BOOT_IMAGES=boot)"
+  [[ " $DEV_UFS_RW " == *" boot_b "* ]] || die "$file: boot_b is not in UFS_RW"
+  for p in $DEV_UFS_RW; do
+    [[ " $BU_UFS_RW_ALLOWED " == *" $p "* ]] || die "$file: UFS_RW may hold only $BU_UFS_RW_ALLOWED, not $p"
+  done
+  [[ $DEV_DTB =~ ^[a-z0-9_/.-]+\.dtb$ && $DEV_DTB != *..* ]] || die "$file: DTB must be a relative .dtb path"
+  [[ $DEV_PAGESIZE =~ ^(2048|4096)$ ]] || die "$file: PAGESIZE must be 2048 or 4096"
+  for key in BASE KERNEL_OFFSET RAMDISK_OFFSET SECOND_OFFSET TAGS_OFFSET; do
+    p="DEV_$key"
+    [[ ${!p} =~ ^0x[0-9a-f]{1,8}$ ]] || die "$file: $key must be a hex address (0x...)"
+  done
+  [[ $DEV_RAMDISK_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "$file: RAMDISK_SHA256 must be a sha256"
+  [[ -z ${DEV_AVB_FOOTERS:-}${DEV_DTB_OVERLAYS:-}${DEV_INITRAMFS_MODULES:-} ]] \
+    || die "$file: AVB_FOOTERS, DTB_OVERLAYS and INITRAMFS_MODULES have no android-v0 path"
+  [[ ${DEV_INSTALL_SLOT-b} == b ]] || die "$file: android-v0 phones install on slot B only"
+  if [[ -n ${DEV_MAIN_LUN:-} ]]; then
+    [[ $DEV_MAIN_LUN =~ ^sd[a-z]$ ]] || die "$file: MAIN_LUN must be a UFS LUN such as sda"
+  fi
   DEV_MAIN_LUN=${DEV_MAIN_LUN:-sda}
 }
 

@@ -62,10 +62,44 @@ while (($#)); do
   esac
   shift
 done
+bu_load_descriptor "$descriptor"
+if [[ $DEV_BOOT_METHOD == android-v0 ]]; then
+  # One header-v0 boot.img: --kernel is the release's Image.gz, the board DTB
+  # is appended to it, --initramfs is the device package's pinned ramdisk
+  # (checked against RAMDISK_SHA256). No dtbo, vendor_boot or AVB.
+  for v in kernel dtbs initramfs out; do
+    [[ -n ${!v} ]] || die "--$v is required"
+  done
+  dtb=$dtbs/$DEV_DTB
+  [[ -s $kernel ]] || die "no kernel Image.gz at $kernel"
+  [[ $(od -An -tx1 -N2 "$kernel" | tr -d ' \n') == 1f8b ]] || die "$kernel is not a gzip Image (android-v0 boots Image.gz)"
+  [[ -s $dtb ]] || die "the release has no $DEV_DTB (looked in $dtbs)"
+  [[ $(sha256sum < "$initramfs" | cut -d' ' -f1) == "$DEV_RAMDISK_SHA256" ]] \
+    || die "$initramfs is not the pinned ramdisk (RAMDISK_SHA256)"
+  command -v "$MKBOOTIMG" >/dev/null || die "missing tool $MKBOOTIMG"
+  [[ $out == /* ]] || die "--out must be an absolute path"
+  rm -rf "$out"
+  mkdir -p "$out"
+  say "Boot image (header v0, $DEV_DTB appended): boot"
+  cat "$kernel" "$dtb" > "$out/kernel-dtb"
+  "$MKBOOTIMG" --header_version 0 --kernel "$out/kernel-dtb" --ramdisk "$initramfs" \
+    --pagesize "$DEV_PAGESIZE" --base "$DEV_BASE" --kernel_offset "$DEV_KERNEL_OFFSET" \
+    --ramdisk_offset "$DEV_RAMDISK_OFFSET" --second_offset "$DEV_SECOND_OFFSET" \
+    --tags_offset "$DEV_TAGS_OFFSET" --board '' --cmdline "$DEV_CMDLINE" --output "$out/boot.img"
+  # AOSP mkbootimg leaves second_addr 0 without a second stage; pmbootstrap's
+  # mkbootimg (the images these phones boot today) writes base + offset.
+  # The header's SHA-1 id does not cover the addresses.
+  python3 -I -c 'import struct, sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(28); f.write(struct.pack("<I", (int(sys.argv[2], 16) + int(sys.argv[3], 16)) & 0xffffffff))' \
+    "$out/boot.img" "$DEV_BASE" "$DEV_SECOND_OFFSET"
+  rm -f "$out/kernel-dtb"
+  printf '%s\n' "$DEV_CODENAME" > "$out/DEVICE"
+  exit 0
+fi
 for v in descriptor kernel dtbs dtbo_in initramfs out; do
   [[ -n ${!v} ]] || die "--${v%_in} is required"
 done
-bu_load_descriptor "$descriptor"
 dtb=$dtbs/$DEV_DTB
 [[ -s $kernel ]] || die "no kernel Image at $kernel"
 [[ -s $dtb ]] || die "the release has no $DEV_DTB (looked in $dtbs)"

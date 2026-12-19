@@ -209,6 +209,14 @@ device_dir() { echo "$R/usr/lib/omamobile/$DEV_CODENAME"; }
 check_device_files() {
   local d ov allow keyfiles
   d=$(device_dir)
+  if [[ $DEV_BOOT_METHOD == android-v0 ]]; then
+    # A header-v0 phone (SM8150): the device package ships the pinned
+    # ramdisk the phone boots today; no dtbo, no omamobile initramfs guard
+    [[ -s $d/ramdisk.img ]] || refuse "no $d/ramdisk.img: $DEV_PACKAGE does not ship its boot files yet"
+    [[ $(sha_file "$d/ramdisk.img") == "$DEV_RAMDISK_SHA256" ]] \
+      || refuse "$d/ramdisk.img is not the ramdisk the descriptor pins (RAMDISK_SHA256)"
+    return 0
+  fi
   [[ -s $d/dtbo.img ]] || refuse "no $d/dtbo.img: $DEV_PACKAGE does not ship its boot files yet"
   [[ -s $d/initramfs.cpio.lz4 ]] || refuse "no $d/initramfs.cpio.lz4: $DEV_PACKAGE does not ship its boot files yet"
   for ov in ${DEV_DTB_OVERLAYS:-}; do
@@ -249,8 +257,11 @@ pick_release() {
   rel=$(head -1 "$KERNEL_MARKER")
   [[ $rel =~ ^[A-Za-z0-9._+-]+$ ]] || refuse "odd release name '$rel' in $KERNEL_MARKER"
   [[ -f $MODULES/$rel/vmlinuz ]] || refuse "linux-omamobile names $rel, but there is no $MODULES/$rel/vmlinuz"
-  [[ $(cat "$MODULES/$rel/pkgbase" 2>/dev/null) == linux-omamobile ]] \
-    || refuse "no kernel package release: $MODULES/$rel/pkgbase does not say linux-omamobile"
+  case $(cat "$MODULES/$rel/pkgbase" 2>/dev/null) in
+    linux-omamobile) [[ $DEV_BOOT_METHOD != android-v0 ]] || refuse "$rel is linux-omamobile, not built for this SM8150 phone" ;;
+    linux-omamobile-sm8150) [[ $DEV_BOOT_METHOD == android-v0 ]] || refuse "$rel is linux-omamobile-sm8150, built for the SM8150 phones only" ;;
+    *) refuse "no kernel package release: $MODULES/$rel/pkgbase does not say linux-omamobile" ;;
+  esac
   for d in "$MODULES"/*/; do
     d=${d%/}
     [[ ${d##*/} != "$rel" && -f $d/vmlinuz ]] && others+=("${d##*/}")
@@ -389,6 +400,15 @@ build_images() {
   local out=$1 tmp=$2 d key args=()
   d=$(device_dir)
   key=$(avb_key)
+  if [[ $DEV_BOOT_METHOD == android-v0 ]]; then
+    args=(--descriptor "$DESCRIPTOR" --kernel "$MODULES/$RELEASE/vmlinuz" --dtbs "$MODULES/$RELEASE/dtbs"
+          --initramfs "$d/ramdisk.img" --out "$out")
+    say "Building $DEV_CODENAME's boot image for $RELEASE (header v0)"
+    "$LIB/omamobile-boot-images" "${args[@]}" | sed 's/^/    /' || refuse "building the images failed"
+    echo "$RELEASE" > "$out/RELEASE"
+    (cd "$out" && sha256sum boot.img) > "$out/SHA256SUMS"
+    return 0
+  fi
   args=(--descriptor "$DESCRIPTOR" --kernel "$MODULES/$RELEASE/vmlinuz" --dtbs "$MODULES/$RELEASE/dtbs"
         --dtbo "$d/dtbo.img" --initramfs "$d/initramfs.cpio.lz4" --out "$out" --modules "$MODULES/$RELEASE")
   [[ -z ${DEV_DTB_OVERLAYS:-} ]] || args+=(--overlays "$d/overlays")
