@@ -81,3 +81,35 @@ Tests run the D-Bus entrypoint in a separately compiled fixture which supplies
 neutral data through DeviceInfoController's preview constructor. The D-Bus
 registration and repeat-launch paths stay unchanged. Tests do not read real
 hardware/model paths or run the host's package query.
+
+## Journaled settings: `omamobile-set` (0.2.0)
+
+`omamobile-set` is the single writer for settings. It validates a change against a TOML schema, applies it through a
+fixed backend (one of this package's `backends/*.sh`, an Omarchy "show or set" command, an Omarchy toggle flag, or
+none), and then records it as one git commit. The commit goes to branch `phone/<id>` in the user's config repo clone
+(`~/.local/share/omamobile-user/repo`, the omamobile-user mirror). It is built with git plumbing, so the mirror's
+checked-out `main` is never touched, and nothing is ever pushed. A host pulls the branch.
+
+- Schema: `settings.d/*.toml`, installed in `/usr/share/omamobile/settings.d`. Each table with a `type` is one
+  setting, and its dotted name is the id. Only packaged (root-owned) fragments may declare backends. Fragments in
+  the user repo (`settings/schema/*.toml`) and in `~/.config/omamobile/settings.d` may only restyle a packaged id
+  (title, page, order, ...) or add a journal-only id.
+- Values: `settings/common.toml` < `settings/profiles/<active>.toml` < `settings/phones/<id>.toml`, merged by key.
+  `settings/profiles/<p>.locks` pins ids to the profile. The active profile comes from
+  `/var/lib/omamobile/profile/current.json`.
+- A change lands in `--scope common|profile|phone` if given, else in the topmost layer that already holds the
+  key, else in the phone's layer. `per_device` settings stay in the phone's layer.
+- Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.
+- `risk = "lockout"` settings ask to be kept (`omamobile-set confirm ID`). If they are not confirmed, they revert
+  after `confirm_seconds` (15) and leave no commit.
+- Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
+  `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
+  without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last
+  good tag.
+- `omamobile-set build` merges the schema and the overlays into one generated JSON cache
+  (`~/.local/state/omamobile-settings/build/<id>.json`) that a schema-driven page can render. `build --check
+  --rev main` is the hub's validation run.
+- Each committed change runs `omarchy hook setting-set ID VALUE ACTOR`. `omarchy setting ...` is the same
+  command (`/usr/bin/omarchy-setting`).
+
+Offline tests: `test/settings-cli.py` (71 checks: fake backends, a scratch repo, no hardware).

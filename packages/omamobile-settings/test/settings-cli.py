@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline tests for bin/omamobile-set: fake backends, a scratch user repo, no hardware, no network."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CLI = os.path.join(HERE, "..", "bin", "omamobile-set")
+fails = 0
+n = 0
+
+
+def ok(cond, name, detail=""):
+    global fails, n
+    n += 1
+    if cond:
+        print(f"ok {n} - {name}")
+    else:
+        fails += 1
+        print(f"not ok {n} - {name} {detail}")
+
+
+tmp = tempfile.mkdtemp(prefix="omamobile-set-test.")
+home = os.path.join(tmp, "home")
+repo = os.path.join(tmp, "repo")
+state = os.path.join(tmp, "state")
+schema = os.path.join(tmp, "schema")
+fakebin = os.path.join(tmp, "bin")
+fake = os.path.join(tmp, "fake")
+for d in (home, schema, fakebin, fake):
+    os.makedirs(d)
+
+# A fake backend: stores its value in a file; refuses 13; with $FAKE_DIR/drift it reads back something else.
+with open(os.path.join(fakebin, "fake-backend"), "w") as f:
+    f.write("""#!/bin/sh
+store="$FAKE_DIR/$2"
+case $1 in
+get) if [ -f "$store" ]; then printf '{"available":true,"v":%s}\\n' "$(cat "$store")"; else printf '{"available":true,"v":0}\\n'; fi ;;
+set) [ "$3" = 13 ] && { printf '{"error":"thirteen is unlucky"}\\n'; exit 2; }
+     if [ -f "$FAKE_DIR/drift" ]; then echo 99 > "$store"; else echo "$3" > "$store"; fi
+     printf '{"available":true}\\n' ;;
+esac
+""")
+with open(os.path.join(fakebin, "omarchy"), "w") as f:
+    f.write('#!/bin/sh\necho "$*" >> "$FAKE_DIR/hooks"\n')
+for x in ("fake-backend", "omarchy"):
+    os.chmod(os.path.join(fakebin, x), 0o755)
+
+with open(os.path.join(schema, "10-test.toml"), "w") as f:
+    f.write("""
+[haptics.keypress.strength]
+title = "Tap"
+type = "int"
+min = 0
+max = 100
+step = 5
+default = 40
+per_device = true
+
+["audio.volume"]
+type = "int"
+min = 0
+max = 100
+default = 50
+set = ["fake-backend", "set", "vol", "{value}"]
+get = ["fake-backend", "get", "vol"]
+get_path = "v"
+
+["audio.bass"]
+type = "int"
+min = 0
+max = 100
+default = 0
+set = ["fake-backend", "set", "bass", "{value}"]
+get = ["fake-backend", "get", "bass"]
+get_path = "v"
+
+["look.anim"]
+type = "bool"
+default = true
+toggle = "no-anim"
+toggle_inverted = true
+
+["display.scale"]
+type = "float"
+min = 1.0
+max = 4.0
+default = 2.0
+set = ["fake-backend", "set", "scale", "{value}"]
+get = ["fake-backend", "get", "scale"]
+get_path = "v"
+risk = "lockout"
+
+["net.hotspot_password"]
+type = "string"
+secret = true
+
+["look.theme"]
+type = "enum"
+choices = ["dark", "light"]
+default = "dark"
+
+["bad entry"]
+type = "int"
+""")
+
+ENV = dict(os.environ, HOME=home, OMAMOBILE_SETTINGS_REPO=repo, OMAMOBILE_SETTINGS_STATE=state,
+           OMAMOBILE_SETTINGS_SCHEMA_DIRS=schema, OMAMOBILE_USER_PHONE="op7", OMAMOBILE_SETTINGS_TEST="1",
+           OMAMOBILE_PROFILE="", PATH=fakebin + ":" + os.environ["PATH"], FAKE_DIR=fake,
+           OMAMOBILE_SETTINGS_CONFIRM_S="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+for k in ("SSH_CONNECTION", "MOBILE_OS_AGENT", "CLAUDECODE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+          "OMAMOBILE_PROFILE_FILE", "OMAMOBILE_ACTOR"):
+    ENV.pop(k, None)
+
+
+def cli(*a, env=None, check=None):
+    r = subprocess.run([sys.executable, CLI, *a], capture_output=True, text=True, env=dict(ENV, **(env or {})))
+    if check is not None and r.returncode != check:
+        print(f"# {' '.join(a)} -> rc {r.returncode}\n# out: {r.stdout}\n# err: {r.stderr}")
+    return r
+
+
+def gitr(*a):
+    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True,
+                          env=dict(ENV, GIT_AUTHOR_NAME="host", GIT_AUTHOR_EMAIL="h@x", GIT_COMMITTER_NAME="host",
+                                   GIT_COMMITTER_EMAIL="h@x"))
+
+
+def git(*a):
+    return gitr(*a).stdout
+
+
+def tip():
+    return git("rev-parse", "phone/op7").strip()
+
+
+def val(i, **kw):
+    return json.loads(cli("get", i, "--json", **kw).stdout)["value"]
+
+
+def stored(name):
+    p = os.path.join(fake, name)
+    return open(p).read().strip() if os.path.exists(p) else None
+
+
+# --- a mirror like the host's apply-config leaves: main checked out with dotfiles
+subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+os.makedirs(os.path.join(repo, "common"))
+open(os.path.join(repo, "common", ".bashrc"), "w").write("# rc\n")
+git("add", "-A")
+git("commit", "-qm", "host: initial")
+main0 = git("rev-parse", "main").strip()
+
+# --- schema
+r = cli("list", "--json")
+ids = {s["id"] for s in json.loads(r.stdout)["settings"]}
+ok("haptics.keypress.strength" in ids and "bad entry" not in ids, "schema loads; a malformed entry is dropped")
+ok("schema entry dropped" in r.stderr, "the dropped entry is reported")
+ok(val("haptics.keypress.strength") == 40, "default comes from the schema")
+
+# --- validation
+ok(cli("set", "haptics.keypress.strength", "101").returncode == 2, "out of range refused")
+ok(cli("set", "haptics.keypress.strength", "42").returncode == 2, "off-step refused")
+ok(cli("set", "haptics.keypress.strength", "abc").returncode == 2, "not an int refused")
+ok(cli("set", "look.theme", "pink").returncode == 2, "enum outside its choices refused")
+ok(cli("set", "no.such", "1").returncode == 2, "unknown id refused")
+ok(cli("set", "net.hotspot_password", "hunter22").returncode == 2, "secret settings are never journaled")
+ok(cli("set", "look.theme", "dark", "--actor", "bad actor").returncode == 2, "actor with spaces refused")
+ok(gitr("rev-parse", "-q", "--verify", "refs/heads/phone/op7").returncode != 0, "no commit after refusals")
+
+# --- a journal-only set
+cli("set", "haptics.keypress.strength", "65", "--actor", "ui", "--reason", "too weak", check=0)
+ok(val("haptics.keypress.strength") == 65, "set then get")
+body = git("log", "-1", "--format=%B", "phone/op7")
+ok("Change: phone haptics.keypress.strength (default) -> 65" in body and "Actor: ui" in body and
+   "Reason: too weak" in body, "commit carries Change/Actor/Reason trailers", body)
+ok("omamobile-set (ui)" in git("log", "-1", "--format=%an", "phone/op7"), "author names the actor")
+ok(git("rev-parse", "main").strip() == main0 and git("status", "--porcelain") == "",
+   "main and the mirror's working tree are untouched")
+ok(gitr("merge-base", "--is-ancestor", "main", "phone/op7").returncode == 0, "phone/op7 starts from main")
+ok("65" in git("show", "phone/op7:settings/phones/op7.toml"), "value stored in settings/phones/op7.toml")
+ok('"changed": false' in cli("set", "haptics.keypress.strength", "65").stdout, "same value again: no commit")
+
+# --- command backend with read-back
+cli("set", "audio.volume", "70", check=0)
+ok(stored("vol") == "70" and val("audio.volume") == 70, "command backend applied and journaled")
+ok("hook setting-set audio.volume 70 cli" in open(os.path.join(fake, "hooks")).read(), "omarchy hook setting-set ran")
+head = tip()
+r = cli("set", "audio.volume", "13")
+ok(r.returncode == 1 and "unlucky" in r.stderr and tip() == head, "backend refusal: error, nothing committed", r.stderr)
+open(os.path.join(fake, "drift"), "w").close()
+r = cli("set", "audio.volume", "80")
+os.unlink(os.path.join(fake, "drift"))
+ok(r.returncode == 1 and "reads back" in r.stderr and tip() == head, "read-back mismatch: error, nothing committed")
+cli("set", "audio.volume", "70", check=0)
+
+# --- toggle backend (inverted: animations on = no flag file)
+flag = os.path.join(home, ".local/state/omarchy/toggles/no-anim")
+cli("set", "look.anim", "off", check=0)
+ok(os.path.exists(flag), "toggle off writes Omarchy's flag file")
+cli("set", "look.anim", "on", check=0)
+ok(not os.path.exists(flag), "toggle on removes it")
+
+# --- history / undo / revert
+h = json.loads(cli("history", "--json").stdout)
+ok(len(h) >= 4 and h[0]["changes"][0]["id"] == "look.anim", "history newest first", str(h[:1]))
+ok(len(json.loads(cli("history", "audio.volume", "--json").stdout)) == 1, "history of one setting")
+cli("set", "audio.volume", "90", check=0)
+cli("set", "audio.bass", "20", check=0)
+cli("undo", "audio.volume", check=0)
+ok(val("audio.volume") == 70 and stored("vol") == "70" and val("audio.bass") == 20,
+   "undo ID restores that setting only, through the backend")
+ok("Reverts: " in git("log", "-1", "--format=%B", "phone/op7"), "undo is a forward commit with Reverts:")
+cli("undo", check=0)
+ok(val("audio.volume") == 90, "undo with no id undoes the last change (undoing an undo redoes)")
+cli("revert", h[-1]["commit"], check=0)
+ok(val("haptics.keypress.strength") == 40, "revert COMMIT takes one old change back to the default")
+
+# --- rollback to a commit and to a time
+mark = tip()
+time.sleep(1.2)
+cli("set", "audio.volume", "10", check=0)
+cli("set", "audio.bass", "60", check=0)
+r = cli("rollback", "--to", mark, check=0)
+ok(val("audio.volume") == 90 and val("audio.bass") == 20 and stored("vol") == "90" and stored("bass") == "20",
+   "rollback --to COMMIT restores every value and applies it", r.stdout + r.stderr)
+ok(json.loads(cli("diff", "--to", mark, "--json").stdout) == [], "diff against the rollback point is empty")
+ok(gitr("merge-base", "--is-ancestor", mark, "phone/op7").returncode == 0, "rollback only adds commits")
+time.sleep(1.2)
+t = time.strftime("%Y-%m-%d %H:%M:%S")
+time.sleep(1.2)
+cli("set", "audio.volume", "30", check=0)
+r = cli("rollback", "--to", t, check=0)
+ok(val("audio.volume") == 90, "rollback --to TIME", r.stderr)
+ok(cli("rollback", "--to", "1990-01-01").returncode == 2, "rollback before any history refused")
+
+# --- GitOps: the host commits common + a profile to main; the phone takes main and reapplies
+os.makedirs(os.path.join(repo, "settings/profiles"), exist_ok=True)
+open(os.path.join(repo, "settings/common.toml"), "w").write('"look.theme" = "light"\n"audio.bass" = 5\n')
+open(os.path.join(repo, "settings/profiles/carry.toml"), "w").write('"look.theme" = "dark"\n"audio.bass" = 40\n')
+open(os.path.join(repo, "settings/profiles/carry.locks"), "w").write("audio.bass\n")
+git("add", "-A")
+git("commit", "-qm", "host: common + carry profile")
+main1 = git("rev-parse", "main").strip()
+r = cli("reapply", "--actor", "fleet", check=0)
+ok(val("look.theme") == "light", "host's main is merged in; the common layer applies", r.stderr)
+ok(val("audio.bass") == 20, "the phone layer still wins over common")
+ok(git("status", "--porcelain") == "" and git("rev-parse", "HEAD").strip() == main1, "merge left the checkout alone")
+ok(json.load(open(os.path.join(state, "applied.json")))["main"] == main1, "applied.json records the main commit")
+ok(f'main = "{main1}"' in git("show", "phone/op7:settings/phones/op7.applied"), "the journal records it too")
+P = {"OMAMOBILE_PROFILE": "carry"}
+r = cli("reapply", "--actor", "profile", env=P, check=0)
+ok(val("look.theme", env=P) == "dark" and val("audio.bass", env=P) == 40 and stored("bass") == "40",
+   "profile switch: profile beats common; a locked id beats the phone layer and is applied", r.stdout)
+ok("Profile: carry" in git("log", "-1", "--format=%B", "phone/op7"), "reapply records the active profile")
+ok(cli("set", "audio.bass", "30", env=P).returncode == 4, "a locked id refuses a phone-layer change")
+cli("set", "audio.bass", "35", "--scope", "profile", env=P, check=0)
+ok('"audio.bass" = 35' in git("show", "phone/op7:settings/profiles/carry.toml"), "--scope profile writes the profile")
+ok(cli("set", "haptics.keypress.strength", "50", "--scope", "common").returncode == 2,
+   "a per-device setting refuses --scope common")
+cli("set", "look.theme", "light", env=P, check=0)
+ok('"look.theme" = "light"' in git("show", "phone/op7:settings/profiles/carry.toml") and
+   "look.theme" not in (git("show", "phone/op7:settings/phones/op7.toml")),
+   "no --scope: written to the topmost layer that already holds the key")
+before_common = tip()
+cli("set", "audio.volume", "60", "--scope", "common", env=P, check=0)
+ok('"audio.volume" = 60' in git("show", "phone/op7:settings/common.toml") and val("audio.volume", env=P) == 90,
+   "--scope common writes common; the phone layer still wins")
+cli("set", "audio.bass", "45", "--scope", "profile", env=P, check=0)
+cli("rollback", "--to", before_common, "--scope", "common", env=P, check=0)
+ok('"audio.volume"' not in git("show", "phone/op7:settings/common.toml") and val("audio.bass", env=P) == 45,
+   "rollback --scope common undoes common only; the profile change stays")
+
+# --- confirm or revert
+cli("set", "display.scale", "2.0", "--no-confirm", check=0)
+head = tip()
+r = cli("set", "display.scale", "3.0", check=0)
+ok('"pending": true' in r.stdout and stored("scale") == "3.0", "risky change applied live and pending", r.stdout)
+ok(tip() == head and "display.scale" in cli("pending").stdout, "pending change not committed yet")
+time.sleep(2.5)
+ok(stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")),
+   "unconfirmed change reverted itself after the timeout")
+ok(tip() == head, "a reverted change leaves no commit")
+cli("set", "display.scale", "2.5", check=0)
+cli("confirm", "display.scale", check=0)
+ok(stored("scale") == "2.5" and "Confirmed: yes" in git("log", "-1", "--format=%B", "phone/op7"),
+   "confirm keeps it and commits it")
+time.sleep(1.5)
+ok(stored("scale") == "2.5", "a confirmed change is not reverted later")
+
+# --- last known good and the boot guard
+H = {"OMAMOBILE_SETTINGS_HEALTHY_S": "0"}
+cli("restore", env=H, check=0)
+r = cli("tick", env=H, check=0)
+good = json.loads(r.stdout).get("good", "")
+ok(good.startswith("good/op7/"), "tick tags last known good", r.stdout)
+cli("set", "audio.volume", "5", check=0)
+cli("restore")
+cli("restore")
+ok(val("audio.volume") == 5, "two unhealthy session starts: nothing rolled back yet")
+r = cli("restore")
+ok(val("audio.volume") == 90 and stored("vol") == "90" and "guard" in git("log", "-2", "--format=%an", "phone/op7"),
+   "the third unhealthy start rolls back to last known good", r.stderr)
+cli("restore", check=0)
+ok(val("audio.volume") == 90, "the counter was reset by the rollback")
+open(os.path.join(fake, "vol"), "w").write("33\n")
+cli("restore", check=0)
+ok(stored("vol") == "90", "restore re-applies a value the system lost")
+open(os.path.join(state, "safe-mode"), "w").close()
+cli("set", "audio.volume", "7", check=0)
+cli("restore", check=0)
+ok(val("audio.volume") == 90 and not os.path.exists(os.path.join(state, "safe-mode")),
+   "safe-mode flag rolls back to last known good once")
+
+# --- repo schema fragments, trust rule, and the build cache
+os.makedirs(os.path.join(repo, "settings/schema"), exist_ok=True)
+open(os.path.join(repo, "settings/schema/user.toml"), "w").write("""
+["audio.volume"]
+title = "Media volume"
+page = "Sound"
+order = 1
+
+["evil.cmd"]
+type = "bool"
+set = ["touch", "PWNED"]
+
+["notes.greeting"]
+type = "string"
+title = "Greeting"
+default = "hi"
+
+["audio.bass"]
+min = 50
+""")
+git("add", "-A")
+git("commit", "-qm", "host: user schema fragment")
+r = cli("reapply", "--actor", "fleet", check=0)
+r = cli("list", "--json")
+rows = {s["id"]: s for s in json.loads(r.stdout)["settings"]}
+ok("evil.cmd" not in rows and "may not declare set" in r.stderr, "a user fragment may not declare a backend",
+   r.stderr)
+ok(rows["audio.volume"].get("title") == "Media volume", "a user fragment may restyle a packaged setting")
+ok(rows["audio.bass"].get("min") == 0, "but not change its range")
+ok(rows.get("notes.greeting", {}).get("backend") == "journal", "a user fragment may add a journal-only setting")
+cli("set", "notes.greeting", "hello", check=0)
+ok(val("notes.greeting") == "hello", "journal-only user setting is set and read")
+out = os.path.join(tmp, "build.json")
+r = cli("build", "--out", out)
+b = json.load(open(out))
+ok(r.returncode == 1 and any("may not declare" in e for e in b["errors"]), "build --check flags the bad fragment")
+ok(b["_comment"].startswith("GENERATED CACHE") and "Sound" in b["pages"], "build writes one generated JSON cache")
+s_vol = next(s for s in b["settings"] if s["id"] == "audio.volume")
+ok(s_vol["widget"] == "slider" and s_vol["value"] == 90 and s_vol["layer"] == "phone" and "set" not in s_vol,
+   "build rows carry widget, value and layer, not backend argv", str(s_vol))
+open(os.path.join(repo, "settings/schema/user.toml"), "w").write('["audio.volume"]\ntitle = "Media volume"\n')
+open(os.path.join(repo, "settings/common.toml"), "a").write('"haptics.keypress.strength" = 30\n')
+git("add", "-A")
+git("commit", "-qm", "host: bad common")
+r = cli("build", "--check", "--rev", "main")
+ok(r.returncode == 1 and "per-device" in r.stderr, "hub check (--rev main) rejects a per-device value in common",
+   r.stderr)
+git("checkout", "-q", "HEAD~1", "--", "settings/common.toml")
+git("commit", "-qam", "host: fix common")
+t10 = os.path.join(schema, "10-test.toml")
+open(t10, "w").write(open(t10).read().replace('["bad entry"]\ntype = "int"\n', ""))
+r = cli("build", "--check", "--rev", "main")
+ok(r.returncode == 0, "hub check passes once fixed", r.stderr)
+
+# --- never pushes
+ok(git("remote").strip() == "", "no remote configured or used")
+
+print(f"1..{n}")
+if fails:
+    print(f"# {fails} failed; scratch kept at {tmp}")
+    sys.exit(1)
+shutil.rmtree(tmp)

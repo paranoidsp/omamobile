@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: MIT
+# Settings the omamobile-settings package knows how to change. Read by omamobile-set; installed in
+# /usr/share/omamobile/settings.d. Device packages add their own files (e.g. 50-<device>.toml) and the user can add
+# entries in ~/.config/omamobile/settings.d. A table with `type` is a setting; its dotted name is the id.
+#
+# Keys: title, page, summary, type (int|float|bool|enum|string), min, max, step, choices, unit, default,
+#   set / get (argv lists, "{value}" substituted, never a shell), get_path (JSON path into get's one-line output),
+#   toggle (an Omarchy flag in ~/.local/state/omarchy/toggles), toggle_inverted, after (argv run after a toggle),
+#   requires (argv: available if it exits 0 and does not print "available":false), verify (default true),
+#   risk (safe|lockout|hardware: lockout asks to confirm and reverts after confirm_seconds), apply (live|session|reboot),
+#   scope (user|system), per_device (only ever set for this phone), advanced, secret (never journaled).
+
+# ---- Display: the Settings app's display.sh backend ----
+["display.brightness"]
+title = "Brightness"
+page = "Display"
+type = "enum"
+choices = ["10", "25", "50", "75", "100"]
+unit = "%"
+set = ["/usr/lib/omamobile-settings/backends/display.sh", "set", "brightness", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/display.sh", "get"]
+get_path = "brightness"
+apply = "live"
+per_device = true
+
+["display.refresh"]
+title = "Refresh rate"
+page = "Display"
+type = "int"
+min = 30
+max = 144
+unit = "Hz"
+set = ["/usr/lib/omamobile-settings/backends/display.sh", "set", "refresh", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/display.sh", "get"]
+get_path = "refresh"
+apply = "session"
+per_device = true
+advanced = true
+
+["display.scale"]
+title = "Display scale"
+page = "Display"
+summary = "Size of everything on screen. Asks you to keep it, and goes back by itself if you don't."
+type = "float"
+min = 1.0
+max = 4.0
+set = ["omarchy", "hyprland", "monitor", "scaling", "{value}"]
+get = ["omarchy", "hyprland", "monitor", "scaling"]
+requires = ["omarchy", "hyprland", "monitor", "scaling"]
+risk = "lockout"
+confirm_seconds = 15
+apply = "live"
+per_device = true
+
+# ---- Accessibility: accessibility.sh (Omarchy's own commands underneath) ----
+["accessibility.text_size"]
+title = "Text size"
+page = "Accessibility"
+type = "enum"
+choices = ["12", "14", "16", "18"]
+default = "12"
+set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "text", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
+get_path = "text.size"
+
+["accessibility.animations"]
+title = "Animations"
+page = "Accessibility"
+summary = "Window animations, blur and shadows"
+type = "bool"
+default = true
+set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "animations", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
+get_path = "animations.on"
+
+# ---- Battery: charge.sh, only where the device declares a charge limit ----
+["battery.charge_limit"]
+title = "Stop charging at"
+page = "Battery"
+type = "int"
+min = 50
+max = 100
+step = 5
+unit = "%"
+default = 100
+scope = "system"
+set = ["/usr/lib/omamobile-settings/backends/charge.sh", "set", "limit", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
+get_path = "limit"
+requires = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
+per_device = true
+
+# ---- Look: Omarchy "show or set" commands ----
+["look.corners"]
+title = "Window corners"
+page = "Look"
+type = "enum"
+choices = ["theme", "sharp", "rounded"]
+default = "theme"
+set = ["omarchy", "hyprland", "corners", "{value}"]
+get = ["omarchy", "hyprland", "corners"]
+requires = ["omarchy", "hyprland", "corners"]
+
+["look.transparency"]
+title = "Window transparency"
+page = "Look"
+type = "enum"
+choices = ["opaque", "transparent", "glassy"]
+set = ["omarchy", "hyprland", "window", "transparency", "{value}"]
+get = ["omarchy", "hyprland", "window", "transparency"]
+requires = ["omarchy", "hyprland", "window", "transparency"]
+
+# ---- Haptics: journal-only until the feedbackd backend lands (S5); consumers read `omamobile-set get` ----
+["haptics.keypress.strength"]
+title = "Keyboard tap strength"
+page = "Haptics"
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 40
+per_device = true
+apply = "live"
+
+["haptics.notification.strength"]
+title = "Notification buzz strength"
+page = "Haptics"
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 70
+per_device = true

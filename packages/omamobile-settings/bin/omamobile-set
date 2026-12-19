@@ -1,0 +1,1265 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""omamobile-set: the single writer for phone settings. Validates a change against the schema, applies it through a
+fixed backend, then records it as one commit in the phone's clone of the user config repo. Undo, revert and rollback
+are forward commits; history is never rewritten.
+
+  omamobile-set list [--json] [--page P] [--probe]     every setting, its value and the layer it comes from
+  omamobile-set describe ID                            schema entry plus the value in each layer
+  omamobile-set get ID [--live] [--json]               effective value (--live: ask the backend)
+  omamobile-set set ID VALUE [--scope phone|profile|common] [--actor A] [--reason TEXT] [--no-confirm]
+  omamobile-set reset ID [--scope ...]                 drop the value from a layer (back to the layered default)
+  omamobile-set history [ID] [--since T] [-n N] [--json]
+  omamobile-set undo [ID]                              the last change, or the last change of one setting
+  omamobile-set revert COMMIT                          undo one earlier change
+  omamobile-set rollback --to TIME|TAG|COMMIT [--scope phone|profile|common|all]
+  omamobile-set diff [--to TIME|TAG|COMMIT]            effective values now vs then
+  omamobile-set confirm [ID] | pending                 keep a risky change (else it reverts after the timeout)
+  omamobile-set reapply [--actor A] [--reason T]       apply the effective values (after a profile switch or a host
+                                                       update), one commit recording the active profile
+  omamobile-set restore                                apply-at-session-start: take main, apply every value; boot guard
+  omamobile-set tick                                   health timer: tag good/<phone>/<time> after 10 healthy minutes
+  omamobile-set good                                   list last-known-good tags
+  omamobile-set build [--check] [--out FILE|-] [--phone ID] [--rev REV]
+                                                       merge schema fragments + overlays into one JSON cache the
+                                                       Settings UI renders from (default ~/.local/state/
+                                                       omamobile-settings/build/<id>.json); --check only validates.
+                                                       The same tool runs on the phone and on the hub (daresso)
+
+Repo: $OMAMOBILE_SETTINGS_REPO, else the omamobile-user mirror ~/.local/share/omamobile-user/repo. Commits go to
+branch phone/<id> only, built with git plumbing so the mirror's checked-out main (which the host resets) is never
+touched. The phone never pushes; the host pulls phone/<id> (S2).
+
+Values live in a parallel tree with key-level merging (file overlays cannot merge keys):
+  settings/common.toml < settings/profiles/<active>.toml < settings/phones/<id>.toml   (later wins)
+  settings/profiles/<p>.locks   ids the profile pins: the profile's value wins and other layers may not set them
+A change goes to --scope if given, else to the topmost layer that already holds the key, else the phone's layer.
+Settings marked per_device refuse --scope common|profile. The active profile is read from
+/var/lib/omamobile/profile/current.json (root-owned, written by the profile switch); $OMAMOBILE_PROFILE only when
+OMAMOBILE_SETTINGS_TEST=1.
+
+Schema: TOML fragments, one per area: packaged ones in /usr/share/omamobile/settings.d and /etc/omamobile/settings.d
+(the only ones that may declare backends), then the user repo's settings/schema/*.toml, then
+~/.config/omamobile/settings.d (presentation of packaged ids, or journal-only ids). A table with a `type` key is a setting; its dotted table name is the id.
+Backends are fixed argv lists ("{value}" is substituted, never a shell), an Omarchy toggle flag, or none (the value
+lives only in the journal and consumers read it with `omamobile-set get`). Stdlib only.
+"""
+import fnmatch
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from datetime import datetime, timezone
+
+HOME = os.path.expanduser("~")
+TEST = os.environ.get("OMAMOBILE_SETTINGS_TEST") == "1"
+STATE = os.environ.get("OMAMOBILE_SETTINGS_STATE") or os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "omamobile-settings")
+REPO = os.environ.get("OMAMOBILE_SETTINGS_REPO") or os.path.join(
+    os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "omamobile-user/repo")
+SCHEMA_DIRS = (os.environ.get("OMAMOBILE_SETTINGS_SCHEMA_DIRS") or ":".join(
+    ["/usr/share/omamobile/settings.d", "/etc/omamobile/settings.d",
+     os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "omamobile/settings.d")])).split(":")
+PROFILE_FILE = os.environ.get("OMAMOBILE_PROFILE_FILE") if TEST else None
+PROFILE_FILE = PROFILE_FILE or "/var/lib/omamobile/profile/current.json"
+CONFIRM_S = float(os.environ.get("OMAMOBILE_SETTINGS_CONFIRM_S", "15"))
+HEALTHY_S = float(os.environ.get("OMAMOBILE_SETTINGS_HEALTHY_S", "600"))
+BOOT_FAILS = int(os.environ.get("OMAMOBILE_SETTINGS_BOOT_FAILS", "3"))
+TYPES = ("int", "float", "bool", "enum", "string")
+SCOPES = ("common", "profile", "phone")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+DEFAULT = object()  # "no value in any layer"
+
+
+class Fail(Exception):
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+
+
+# ---------- identity ----------
+
+def phone_id(args=None):
+    p = (args or {}).get("phone") or os.environ.get("OMAMOBILE_USER_PHONE")
+    if not p:
+        host = socket.gethostname()
+        p = host[:-len("-omamobile")] if host.endswith("-omamobile") else host
+    if not NAME_RE.match(p):
+        raise Fail(f"bad phone id {p!r}")
+    return p
+
+
+def active_profile():
+    if TEST and "OMAMOBILE_PROFILE" in os.environ and not os.environ.get("OMAMOBILE_PROFILE_FILE"):
+        p = os.environ["OMAMOBILE_PROFILE"] or None
+    else:
+        try:
+            with open(PROFILE_FILE) as f:
+                d = json.load(f)
+            p = d.get("profile") or d.get("name") or d.get("current") if isinstance(d, dict) else None
+        except (OSError, ValueError):
+            p = None
+    return p if p and NAME_RE.match(p) else None
+
+
+def guess_actor():
+    if os.environ.get("OMAMOBILE_ACTOR"):
+        return os.environ["OMAMOBILE_ACTOR"]
+    if os.environ.get("SSH_CONNECTION"):
+        return "ssh"
+    if os.environ.get("CLAUDECODE") or os.environ.get("CODEX_SANDBOX") or os.environ.get("MOBILE_OS_AGENT"):
+        return "agent"
+    return "cli"
+
+
+def now_iso():
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+# ---------- schema ----------
+
+BACKEND_KEYS = ("set", "get", "get_path", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope")
+PRESENTATION_KEYS = ("title", "page", "section", "summary", "order", "advanced", "widget", "unit")
+SCHEMA_ERRORS = []
+
+
+def load_schema(repo_fragments=()):
+    """Trusted fragments (package dirs outside $HOME: /usr/share, /etc) may declare backends. Untrusted ones (the
+    user repo's settings/schema/*.toml, then dirs under $HOME) may only restyle a packaged id (PRESENTATION_KEYS) or
+    add a journal-only id with no backend: whoever can write the user repo must not choose what commands run."""
+    schema = {}
+    SCHEMA_ERRORS.clear()
+
+    def walk(tbl, prefix, src, trusted):
+        for k, v in tbl.items():
+            if not isinstance(v, dict):
+                continue
+            sid = f"{prefix}.{k}" if prefix else k
+            if not (isinstance(v.get("type"), str) or (not trusted and sid in schema)):
+                walk(v, sid, src, trusted)
+                continue
+            if trusted:
+                schema[sid] = dict(v, id=sid, source=src, trusted=True)
+                continue
+            bad = [x for x in BACKEND_KEYS if x in v]
+            if bad:
+                SCHEMA_ERRORS.append(f"{src}: {sid}: a user fragment may not declare {', '.join(bad)} "
+                                     "(backends come only from packaged fragments)")
+                continue
+            if sid in schema and schema[sid].get("trusted"):
+                extra = [x for x in v if x not in PRESENTATION_KEYS]
+                if extra:
+                    SCHEMA_ERRORS.append(f"{src}: {sid}: may only change {', '.join(PRESENTATION_KEYS)} of a "
+                                         f"packaged setting, not {', '.join(extra)}")
+                    continue
+                schema[sid] = dict(schema[sid], **v)
+            else:
+                schema[sid] = dict(v, id=sid, source=src, trusted=False)
+
+    def load_dir(d, trusted):
+        if not d or not os.path.isdir(d):
+            return
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".toml"):
+                continue
+            path = os.path.join(d, name)
+            try:
+                with open(path, "rb") as f:
+                    walk(tomllib.load(f), "", path, trusted)
+            except (OSError, tomllib.TOMLDecodeError) as e:
+                SCHEMA_ERRORS.append(f"{path}: {e}")
+    home_dirs = [d for d in SCHEMA_DIRS if d.startswith(HOME + "/")]
+    for d in SCHEMA_DIRS:
+        if d not in home_dirs:
+            load_dir(d, True)
+    for name, text in repo_fragments:
+        try:
+            walk(tomllib.loads(text), "", f"repo:{name}", False)
+        except tomllib.TOMLDecodeError as e:
+            SCHEMA_ERRORS.append(f"repo:{name}: {e}")
+    for d in home_dirs:
+        load_dir(d, False)
+    for e in SCHEMA_ERRORS:
+        print(f"omamobile-set: schema: {e}", file=sys.stderr)
+    bad = []
+    for sid, s in list(schema.items()):
+        err = schema_error(s)
+        if err:
+            bad.append(f"{sid}: {err}")
+            del schema[sid]
+    for b in bad:
+        SCHEMA_ERRORS.append(f"entry dropped, {b}")
+        print(f"omamobile-set: schema entry dropped, {b}", file=sys.stderr)
+    return schema
+
+
+def schema_error(s):
+    if not ID_RE.match(s["id"]):
+        return "id must be dotted lowercase words"
+    if s["type"] not in TYPES:
+        return f"type must be one of {TYPES}"
+    if s["type"] == "enum" and not (isinstance(s.get("choices"), list) and s["choices"]):
+        return "enum needs choices"
+    for k in ("set", "get", "requires", "try", "after"):
+        if k in s and not (isinstance(s[k], list) and s[k] and all(isinstance(x, str) for x in s[k])):
+            return f"{k} must be a non-empty argv list of strings"
+    if "toggle" in s and not (isinstance(s["toggle"], str) and NAME_RE.match(s["toggle"]) and s["type"] == "bool"):
+        return "toggle needs a bool setting and a plain flag name"
+    if s.get("risky") is True:
+        s["risk"] = "lockout"
+    if widget_of(s) not in WIDGETS:
+        return f"widget must be one of {WIDGETS}"
+    if s.get("risk", "safe") not in ("safe", "lockout", "hardware"):
+        return "risk must be safe, lockout or hardware"
+    if s.get("scope", "user") not in ("user", "system"):
+        return "scope must be user or system"
+    if "default" in s:
+        try:
+            coerce(s, s["default"])
+        except Fail as e:
+            return f"default: {e}"
+    return None
+
+
+WIDGETS = ("toggle", "slider", "stepper", "choice", "text")
+
+
+def widget_of(s):
+    t = s["type"]
+    if "widget" in s:
+        return s["widget"]
+    if t == "bool":
+        return "toggle"
+    if t in ("int", "float"):
+        return "slider" if s.get("min") is not None and s.get("max") is not None else "stepper"
+    if t == "enum":
+        return "choice"
+    return "text"
+
+
+def coerce(s, raw):
+    """Parse and validate a value for schema entry s; raw may be a CLI string or a TOML value."""
+    t = s["type"]
+    try:
+        if t == "bool":
+            if isinstance(raw, bool):
+                v = raw
+            else:
+                r = str(raw).strip().lower()
+                if r in ("1", "true", "on", "yes"):
+                    v = True
+                elif r in ("0", "false", "off", "no"):
+                    v = False
+                else:
+                    raise ValueError
+        elif t == "int":
+            if isinstance(raw, bool):
+                raise ValueError
+            v = int(str(raw).strip(), 10) if not isinstance(raw, int) else raw
+        elif t == "float":
+            if isinstance(raw, bool):
+                raise ValueError
+            v = float(raw)
+            if v != v or v in (float("inf"), float("-inf")):
+                raise ValueError
+        elif t == "enum":
+            v = str(raw)
+            if v not in [str(c) for c in s["choices"]]:
+                raise Fail(f"{s['id']} must be one of {', '.join(str(c) for c in s['choices'])}", 2)
+        else:
+            v = str(raw)
+            if "\n" in v or "\x00" in v:
+                raise Fail(f"{s['id']}: one line only", 2)
+            if len(v) > int(s.get("maxlen", 256)):
+                raise Fail(f"{s['id']}: longer than {s.get('maxlen', 256)}", 2)
+            if s.get("pattern") and not re.fullmatch(s["pattern"], v):
+                raise Fail(f"{s['id']}: does not match {s['pattern']}", 2)
+    except (ValueError, TypeError):
+        raise Fail(f"{s['id']}: {raw!r} is not a valid {t}", 2)
+    if t in ("int", "float"):
+        lo, hi = s.get("min"), s.get("max")
+        if lo is not None and v < lo or hi is not None and v > hi:
+            raise Fail(f"{s['id']} must be between {lo} and {hi}", 2)
+        step = s.get("step")
+        if step and lo is not None and t == "int" and (v - lo) % step:
+            raise Fail(f"{s['id']} must be {lo} plus a multiple of {step}", 2)
+    return v
+
+
+def fmt(v):
+    if v is DEFAULT:
+        return "(default)"
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    return str(v)
+
+
+def default_of(s):
+    return coerce(s, s["default"]) if "default" in s else None
+
+
+# ---------- values files ----------
+
+def toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return json.dumps(str(v), ensure_ascii=False)
+
+
+def dump_values(vals, title):
+    lines = [f"# {title}. Written by omamobile-set; edit with `omamobile-set set` so the change is journaled."]
+    for k in sorted(vals):
+        lines.append(f"{json.dumps(k)} = {toml_value(vals[k])}")
+    return "\n".join(lines) + "\n"
+
+
+def parse_values(text):
+    if text is None:
+        return {}
+    try:
+        d = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Fail(f"values file is not valid TOML: {e}")
+    out = {}
+
+    def flat(t, p):
+        for k, v in t.items():
+            key = f"{p}.{k}" if p else k
+            if isinstance(v, dict):
+                flat(v, key)
+            else:
+                out[key] = v
+    flat(d, "")
+    return out
+
+
+# ---------- git ----------
+
+class Repo:
+    def __init__(self, path, phone):
+        self.path, self.phone = path, phone
+        self.branch = f"phone/{phone}"
+        self.ref = f"refs/heads/{self.branch}"
+
+    def git(self, *a, inp=None, env=None, check=True):
+        e = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+        e.pop("GIT_INDEX_FILE", None)
+        if env:
+            e.update(env)
+        r = subprocess.run(["git", "-C", self.path, *a], input=inp, capture_output=True, text=True, env=e)
+        if check and r.returncode:
+            raise Fail(f"git {' '.join(a[:2])}: {r.stderr.strip()}")
+        return r
+
+    def ensure(self):
+        if not os.path.isdir(os.path.join(self.path, ".git")):
+            os.makedirs(self.path, exist_ok=True)
+            self.git("init", "-q", "-b", "main")
+
+    def rev(self, name):
+        r = self.git("rev-parse", "-q", "--verify", f"{name}^{{commit}}", check=False)
+        return r.stdout.strip() or None
+
+    def tip(self):
+        return self.rev(self.ref)
+
+    def show(self, rev, path):
+        if not rev:
+            return None
+        r = self.git("show", f"{rev}:{path}", check=False)
+        return r.stdout if r.returncode == 0 else None
+
+    def ls(self, rev, prefix):
+        if not rev:
+            return []
+        r = self.git("ls-tree", "-r", "--name-only", rev, "--", prefix, check=False)
+        return [l for l in r.stdout.splitlines() if l]
+
+    def ident(self, actor):
+        host = socket.gethostname()
+        name = f"omamobile-set ({actor})"
+        mail = f"{re.sub(r'[^A-Za-z0-9._-]', '-', actor)}@{host}"
+        return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": mail,
+                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": mail}
+
+    def take_main(self):
+        """Bring host updates (main) into phone/<id> without a checkout. Returns True if the tip moved."""
+        main, tip = self.rev("refs/heads/main"), self.tip()
+        if not main:
+            return False
+        if not tip:
+            self.git("update-ref", self.ref, main, "")
+            return True
+        if self.git("merge-base", "--is-ancestor", main, tip, check=False).returncode == 0:
+            return False
+        r = self.git("merge-tree", "--write-tree", "-X", "ours", tip, main, check=False)
+        if r.returncode != 0:
+            print(f"omamobile-set: main does not merge cleanly into {self.branch}; kept the phone's branch",
+                  file=sys.stderr)
+            return False
+        tree = r.stdout.split()[0]
+        c = self.git("commit-tree", tree, "-p", tip, "-p", main, "-m",
+                     f"settings: take main {main[:12]}\n\nActor: sync\n", env=self.ident("sync")).stdout.strip()
+        self.git("update-ref", self.ref, c, tip)
+        return True
+
+    def commit(self, files, message, actor):
+        """files: {path: text or None (delete)}. One commit on phone/<id>; returns sha or None if nothing changed."""
+        tip = self.tip()
+        if not tip and self.rev("refs/heads/main"):
+            self.git("update-ref", self.ref, self.rev("refs/heads/main"), "")  # the branch starts from main
+            tip = self.tip()
+        fd, idx = tempfile.mkstemp(prefix="omamobile-set-index.")
+        os.close(fd)
+        os.unlink(idx)
+        env = {"GIT_INDEX_FILE": idx}
+        try:
+            if tip:
+                self.git("read-tree", tip, env=env)
+            else:
+                self.git("read-tree", "--empty", env=env)
+            for path, text in sorted(files.items()):
+                if text is None:
+                    self.git("update-index", "--force-remove", "--", path, env=env)
+                else:
+                    blob = self.git("hash-object", "-w", "--stdin", inp=text).stdout.strip()
+                    self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+            tree = self.git("write-tree", env=env).stdout.strip()
+        finally:
+            if os.path.exists(idx):
+                os.unlink(idx)
+        if tip and self.git("rev-parse", f"{tip}^{{tree}}").stdout.strip() == tree:
+            return None
+        e = dict(env, **self.ident(actor))
+        e.pop("GIT_INDEX_FILE")
+        c = self.git("commit-tree", tree, *(["-p", tip] if tip else []), "-m", message, env=e).stdout.strip()
+        self.git("update-ref", self.ref, c, tip or "")
+        return c
+
+
+# ---------- layers ----------
+
+def layer_path(scope, phone, profile):
+    if scope == "common":
+        return "settings/common.toml"
+    if scope == "profile":
+        return f"settings/profiles/{profile}.toml" if profile else None
+    return f"settings/phones/{phone}.toml"
+
+
+class World:
+    """The layered values at one revision."""
+
+    def __init__(self, repo, rev, profile, schema):
+        self.repo, self.rev, self.profile, self.schema = repo, rev, profile, schema
+        self.paths = {sc: layer_path(sc, repo.phone, profile) for sc in SCOPES}
+        self.layers = {sc: parse_values(repo.show(rev, p)) if p else {} for sc, p in self.paths.items()}
+        lk = repo.show(rev, f"settings/profiles/{profile}.locks") if profile else None
+        self.locks = {l.strip() for l in (lk or "").splitlines() if l.strip() and not l.startswith("#")}
+
+    def source(self, sid):
+        if sid in self.locks and sid in self.layers["profile"]:
+            return "profile"
+        for sc in ("phone", "profile", "common"):
+            if sid in self.layers[sc]:
+                return sc
+        return None
+
+    def raw(self, sid):
+        sc = self.source(sid)
+        return self.layers[sc][sid] if sc else DEFAULT
+
+    def effective(self, sid):
+        s = self.schema.get(sid)
+        r = self.raw(sid)
+        if r is DEFAULT:
+            return default_of(s) if s else None
+        try:
+            return coerce(s, r) if s else r
+        except Fail as e:
+            print(f"omamobile-set: ignoring stored {sid}={r!r}: {e}", file=sys.stderr)
+            return default_of(s)
+
+    def ids(self):
+        out = set(self.schema)
+        for v in self.layers.values():
+            out |= set(v)
+        return out
+
+    def texts(self):
+        return {self.paths[sc]: (dump_values(self.layers[sc], f"settings layer {sc}") if self.layers[sc] else None)
+                for sc in SCOPES if self.paths[sc]}
+
+
+# ---------- backends ----------
+
+def run(argv, value=None, timeout=20):
+    a = [x.replace("{value}", fmt(value) if isinstance(value, bool) else str(value)) if value is not None else x
+         for x in argv]
+    a = [os.path.expanduser(x) if x.startswith("~/") else x for x in a]
+    try:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+    return r.returncode, r.stdout, r.stderr
+
+
+def toggle_path(name):
+    return os.path.join(HOME, ".local/state/omarchy/toggles", name)
+
+
+def json_get(out, path):
+    try:
+        d = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Fail("backend did not print JSON")
+    if isinstance(d, dict) and d.get("available") is False:
+        raise Fail("not available on this phone", 3)
+    for k in (path.split(".") if path else []):
+        if not isinstance(d, dict) or k not in d:
+            raise Fail(f"backend output has no {path}")
+        d = d[k]
+    return d
+
+
+def backend_kind(s):
+    if "toggle" in s:
+        return "toggle"
+    if "set" in s:
+        return "command"
+    return "journal"
+
+
+def available(s):
+    if "requires" in s:
+        rc, out, _ = run(s["requires"])
+        if rc != 0 or '"available":false' in out.replace(" ", ""):
+            return False
+    return True
+
+
+def live_get(s):
+    k = backend_kind(s)
+    if k == "toggle":
+        on = os.path.exists(toggle_path(s["toggle"]))
+        return (not on) if s.get("toggle_inverted") else on
+    if "get" not in s:
+        return None
+    rc, out, err = run(s["get"])
+    if rc != 0:
+        raise Fail(f"{s['id']}: get failed: {(err or out).strip()[:200]}")
+    v = json_get(out, s["get_path"]) if "get_path" in s else out.strip()
+    return coerce(s, v)
+
+
+def apply_one(s, v):
+    """Make the system match value v. Raises Fail if the backend refuses or does not read back."""
+    k = backend_kind(s)
+    if k == "journal":
+        return
+    if k == "toggle":
+        on = (not v) if s.get("toggle_inverted") else v
+        p = toggle_path(s["toggle"])
+        if on:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "a").close()
+        elif os.path.exists(p):
+            os.unlink(p)
+        for cmd in ([s["after"]] if "after" in s else []):
+            run(cmd)
+        return
+    rc, out, err = run(s["set"], v)
+    if rc != 0:
+        msg = (err or out).strip()
+        try:
+            msg = json.loads(out.strip().splitlines()[-1]).get("error", msg)
+        except (ValueError, IndexError, AttributeError):
+            pass
+        raise Fail(f"{s['id']}: the backend refused {fmt(v)}: {msg[:200]}")
+    if "get" in s and s.get("verify", True):
+        got = live_get(s)
+        if got != v and not (isinstance(v, float) and abs(got - v) < 1e-6):
+            raise Fail(f"{s['id']}: set {fmt(v)} but it reads back {fmt(got)}")
+
+
+def apply_changes(schema, before, after):
+    """before/after: {id: value}. Applies changed ids in order; on failure restores what it already applied."""
+    done = []
+    for sid in sorted(after):
+        if before.get(sid) == after[sid] or sid not in schema or after[sid] is None:
+            continue
+        s = schema[sid]
+        if not available(s):
+            print(f"omamobile-set: {sid} not available here; recorded only", file=sys.stderr)
+            continue
+        try:
+            apply_one(s, after[sid])
+            done.append(sid)
+        except Fail:
+            for d in reversed(done):
+                try:
+                    apply_one(schema[d], before.get(d))
+                except Fail as e2:
+                    print(f"omamobile-set: could not restore {d}: {e2}", file=sys.stderr)
+            raise
+    return done
+
+
+def run_hooks(changes, actor):
+    if os.environ.get("OMAMOBILE_SETTINGS_NO_HOOKS") or not shutil.which("omarchy"):
+        return
+    for sid, _old, new in changes:
+        run(["omarchy", "hook", "setting-set", sid, fmt(new), actor], timeout=30)
+
+
+# ---------- the change engine ----------
+
+class Ctx:
+    def __init__(self, args):
+        self.args = args
+        self.repo = Repo(args.get("repo") or REPO, phone_id(args))
+        has_git = os.path.isdir(os.path.join(self.repo.path, ".git"))
+        self.rev = (self.repo.rev(args["rev"]) if args.get("rev") and has_git else None)
+        if args.get("rev") and not self.rev:
+            raise Fail(f"no revision {args['rev']}", 2)
+        base = self.rev or (has_git and (self.repo.tip() or self.repo.rev("refs/heads/main"))) or None
+        frags = [(p, self.repo.show(base, p)) for p in self.repo.ls(base, "settings/schema/")
+                 if p.endswith(".toml")] if base else []
+        self.schema = load_schema([(p, t) for p, t in frags if t is not None])
+        self.profile = active_profile()
+        os.makedirs(STATE, exist_ok=True)
+
+    def world(self, rev="tip"):
+        if rev == "tip":
+            rev = self.rev or self.repo.tip() or self.repo.rev("refs/heads/main")
+        return World(self.repo, rev, self.profile, self.schema)
+
+    def lock(self):
+        import fcntl
+        f = open(os.path.join(STATE, "lock"), "w")
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return f
+
+
+def target_scope(w, s, sid, scope):
+    if scope:
+        if scope not in SCOPES:
+            raise Fail(f"--scope must be one of {', '.join(SCOPES)}", 2)
+        if scope != "phone" and s and s.get("per_device"):
+            raise Fail(f"{sid} is per-device; it can only be set for this phone", 2)
+        if scope == "profile" and not w.profile:
+            raise Fail("no active profile", 2)
+        return scope
+    for sc in ("phone", "profile", "common"):
+        if sid in w.layers[sc] and w.paths[sc]:
+            return sc
+    return "phone"
+
+
+def commit_world(ctx, w_old, w_new, subject, actor, reason, extra=None):
+    """Apply the effective difference between two Worlds, then commit the new layer files."""
+    ids = w_old.ids() | w_new.ids()
+    before = {i: w_old.effective(i) for i in ids}
+    after = {i: w_new.effective(i) for i in ids}
+    apply_changes(ctx.schema, before, after)
+    changes = []
+    for sc in SCOPES:
+        for i in sorted(set(w_old.layers[sc]) | set(w_new.layers[sc])):
+            o, n = w_old.layers[sc].get(i, DEFAULT), w_new.layers[sc].get(i, DEFAULT)
+            if o != n:
+                changes.append((sc, i, o, n))
+    body = [f"Change: {sc} {i} {fmt(o)} -> {fmt(n)}" for sc, i, o, n in changes]
+    eff = [(i, before[i], after[i]) for i in sorted(ids) if before[i] != after[i]]
+    trailers = body + [f"Actor: {actor}", f"Phone: {ctx.repo.phone}", f"Profile: {ctx.profile or '(none)'}",
+                       f"Reason: {reason or '(none)'}"] + (extra or [])
+    msg = f"{subject}\n\n" + "\n".join(trailers) + "\n"
+    files = w_new.texts()
+    sha = ctx.repo.commit(files, msg, actor)
+    if sha:
+        run_hooks(eff, actor)
+    return sha, eff
+
+
+def clone_world(w):
+    n = World.__new__(World)
+    n.__dict__ = dict(w.__dict__)
+    n.layers = {k: dict(v) for k, v in w.layers.items()}
+    return n
+
+
+def need(ctx, sid):
+    s = ctx.schema.get(sid)
+    if not s:
+        raise Fail(f"no setting {sid} (see `omamobile-set list`)", 2)
+    return s
+
+
+def pending_path(sid):
+    return os.path.join(STATE, "pending", sid + ".json")
+
+
+def cmd_set(ctx, a, reset=False):
+    sid = a["pos"][0]
+    s = need(ctx, sid)
+    actor = a.get("actor") or guess_actor()
+    with ctx.lock():
+        ctx.repo.ensure()
+        w = ctx.world()
+        if sid in w.locks and actor != "profile" and a.get("scope") != "profile":
+            raise Fail(f"{sid} is set by profile {ctx.profile}; switch profile or use --scope profile", 4)
+        sc = target_scope(w, s, sid, a.get("scope"))
+        n = clone_world(w)
+        if reset:
+            n.layers[sc].pop(sid, None)
+        else:
+            if len(a["pos"]) < 2:
+                raise Fail("usage: omamobile-set set ID VALUE", 2)
+            v = coerce(s, a["pos"][1])
+            if s.get("secret"):
+                raise Fail(f"{sid} is secret and is not journaled; use its own tool", 2)
+            n.layers[sc][sid] = v
+        if w.effective(sid) == n.effective(sid) and w.layers[sc].get(sid, DEFAULT) == n.layers[sc].get(sid, DEFAULT):
+            print(json.dumps({"id": sid, "value": w.effective(sid), "changed": False}))
+            return 0
+        risky = s.get("risk", "safe") == "lockout" and not a.get("no_confirm") and not reset
+        if risky:
+            return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+        verb = "reset" if reset else "set"
+        sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
+                              actor, a.get("reason"))
+        print(json.dumps({"id": sid, "value": n.effective(sid), "scope": sc, "commit": sha}))
+        return 0
+
+
+def start_pending(ctx, s, w, n, sc, actor, reason):
+    sid = s["id"]
+    old, new = w.effective(sid), n.effective(sid)
+    apply_changes(ctx.schema, {sid: old}, {sid: new})
+    token = os.urandom(6).hex()
+    timeout = float(s.get("confirm_seconds", CONFIRM_S))
+    os.makedirs(os.path.dirname(pending_path(sid)), exist_ok=True)
+    with open(pending_path(sid), "w") as f:
+        json.dump({"id": sid, "old": old, "new": new, "scope": sc, "actor": actor, "reason": reason, "token": token,
+                   "deadline": time.time() + timeout, "base": ctx.repo.tip(), "profile": ctx.profile}, f)
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "_expire", sid, token, str(timeout),
+                      *(["--repo", ctx.args["repo"]] if ctx.args.get("repo") else []),
+                      *(["--phone", ctx.args["phone"]] if ctx.args.get("phone") else [])],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True)
+    print(json.dumps({"id": sid, "value": new, "pending": True, "revert_in": timeout,
+                      "confirm": f"omamobile-set confirm {sid}"}))
+    print(f"Keep this? Run `omamobile-set confirm {sid}` within {timeout:g} s or it goes back to {fmt(old)}.",
+          file=sys.stderr)
+    return 0
+
+
+def cmd_confirm(ctx, a):
+    d = os.path.join(STATE, "pending")
+    ids = a["pos"] or ([f[:-5] for f in os.listdir(d) if f.endswith(".json")] if os.path.isdir(d) else [])
+    if not ids:
+        print("nothing pending")
+        return 0
+    rc = 0
+    with ctx.lock():
+        for sid in ids:
+            try:
+                p = json.load(open(pending_path(sid)))
+            except (OSError, ValueError):
+                print(f"{sid}: nothing pending (it may have reverted already)", file=sys.stderr)
+                rc = 1
+                continue
+            s = need(ctx, sid)
+            w = ctx.world()
+            n = clone_world(w)
+            n.layers[p["scope"]][sid] = coerce(s, p["new"])
+            # the value is already live; only record it
+            sha = ctx.repo.commit(n.texts(), f"settings: set {sid} {fmt(p['old'])} -> {fmt(p['new'])}\n\n"
+                                  f"Change: {p['scope']} {sid} {fmt(w.layers[p['scope']].get(sid, DEFAULT))} -> "
+                                  f"{fmt(p['new'])}\nActor: {p['actor']}\nPhone: {ctx.repo.phone}\n"
+                                  f"Profile: {ctx.profile or '(none)'}\nReason: {p['reason'] or '(none)'}\n"
+                                  f"Confirmed: yes\n", p["actor"])
+            os.unlink(pending_path(sid))
+            if sha:
+                run_hooks([(sid, p["old"], p["new"])], p["actor"])
+            print(json.dumps({"id": sid, "value": p["new"], "confirmed": True, "commit": sha}))
+    return rc
+
+
+def cmd_pending(ctx, a):
+    d = os.path.join(STATE, "pending")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".json"):
+            p = json.load(open(os.path.join(d, f)))
+            print(f"{p['id']} {fmt(p['old'])} -> {fmt(p['new'])}, reverts in {max(0, p['deadline'] - time.time()):.0f} s")
+    return 0
+
+
+def cmd_expire(ctx, a):
+    sid, token, timeout = a["pos"][0], a["pos"][1], float(a["pos"][2])
+    time.sleep(timeout)
+    with ctx.lock():
+        try:
+            p = json.load(open(pending_path(sid)))
+        except (OSError, ValueError):
+            return 0
+        if p.get("token") != token:
+            return 0
+        s = ctx.schema.get(sid)
+        if s:
+            try:
+                if p["old"] is not None:
+                    apply_one(s, coerce(s, p["old"]))
+            except Fail as e:
+                log(f"revert of {sid} failed: {e}")
+        os.unlink(pending_path(sid))
+        log(f"reverted unconfirmed {sid} {fmt(p['new'])} -> {fmt(p['old'])}")
+    return 0
+
+
+def log(msg):
+    with open(os.path.join(STATE, "events.log"), "a") as f:
+        f.write(f"{now_iso()} {msg}\n")
+
+
+# ---------- history, undo, revert, rollback ----------
+
+def history(ctx, sid=None, since=None, n=None):
+    if not ctx.repo.tip():
+        return []
+    fmtstr = "%H%x1f%aI%x1f%s%x1f%(trailers:unfold,only)%x1e"
+    args = ["log", "--first-parent", f"--format={fmtstr}"]
+    if since:
+        args.append(f"--since={since}")
+    args += [ctx.repo.ref, "--", "settings/"]
+    out = ctx.repo.git(*args).stdout
+    res = []
+    for rec in out.split("\x1e"):
+        rec = rec.strip("\n")
+        if not rec:
+            continue
+        sha, at, subj, tr = (rec.split("\x1f") + ["", "", "", ""])[:4]
+        t = {"commit": sha, "at": at, "subject": subj, "changes": [], "actor": None, "reason": None}
+        for line in tr.splitlines():
+            k, _, v = line.partition(": ")
+            if k == "Change":
+                m = re.match(r"(\w+) (\S+) (.*) -> (.*)$", v)
+                if m:
+                    t["changes"].append({"scope": m[1], "id": m[2], "old": m[3], "new": m[4]})
+            elif k in ("Actor", "Reason", "Profile", "Reverts", "Rollback-To"):
+                t[k.lower().replace("-", "_")] = v
+        if sid and not any(c["id"] == sid for c in t["changes"]):
+            continue
+        res.append(t)
+        if n and len(res) >= n:
+            break
+    return res
+
+
+def cmd_history(ctx, a):
+    sid = a["pos"][0] if a["pos"] else None
+    h = history(ctx, sid, a.get("since"), int(a.get("n") or 0) or None)
+    if a.get("json"):
+        print(json.dumps(h, indent=1))
+        return 0
+    for t in h:
+        ch = "; ".join(f"{c['id']} {c['old']} -> {c['new']}" + (f" [{c['scope']}]" if c["scope"] != "phone" else "")
+                       for c in t["changes"]) or t["subject"]
+        print(f"{t['commit'][:10]} {t['at']} {t['actor'] or '?':8} {ch}" +
+              (f"  ({t['reason']})" if t.get("reason") not in (None, "(none)") else ""))
+    return 0
+
+
+def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
+    r = ctx.repo
+    full = r.rev(sha)
+    if not full:
+        raise Fail(f"no commit {sha}", 2)
+    parent = r.rev(full + "^")
+    with ctx.lock():
+        w = ctx.world()
+        n = clone_world(w)
+        then_old = World(r, parent, ctx.profile, ctx.schema) if parent else World(r, None, ctx.profile, ctx.schema)
+        then_new = World(r, full, ctx.profile, ctx.schema)
+        touched = 0
+        for sc in SCOPES:
+            for i in set(then_old.layers[sc]) | set(then_new.layers[sc]):
+                if only and i != only:
+                    continue
+                o, nv = then_old.layers[sc].get(i, DEFAULT), then_new.layers[sc].get(i, DEFAULT)
+                if o == nv:
+                    continue
+                touched += 1
+                if o is DEFAULT:
+                    n.layers[sc].pop(i, None)
+                else:
+                    n.layers[sc][i] = o
+        if not touched:
+            raise Fail(f"{full[:10]} changed no setting" + (f" {only}" if only else ""), 2)
+        sha2, eff = commit_world(ctx, w, n, subject or f"settings: revert {full[:10]}",
+                                 actor or ctx.args.get("actor") or guess_actor(), reason or ctx.args.get("reason"),
+                                 [f"Reverts: {full}"])
+        print(json.dumps({"commit": sha2, "reverts": full,
+                          "changed": {i: nv for i, _o, nv in eff}}))
+        return 0
+
+
+def cmd_undo(ctx, a):
+    sid = a["pos"][0] if a["pos"] else None
+    h = [t for t in history(ctx, sid) if t["changes"]][:1]
+    if not h:
+        raise Fail("nothing to undo", 2)
+    t = h[0]
+    what = sid or ", ".join(c["id"] for c in t["changes"])
+    return revert_commit(ctx, t["commit"], sid, f"settings: undo {what}")
+
+
+def cmd_revert(ctx, a):
+    if not a["pos"]:
+        raise Fail("usage: omamobile-set revert COMMIT", 2)
+    return revert_commit(ctx, a["pos"][0])
+
+
+def resolve_point(ctx, to):
+    r = ctx.repo
+    if not r.tip():
+        raise Fail("no settings history yet", 2)
+    if re.fullmatch(r"[0-9a-f]{7,40}", to) or to.startswith("good/") or to.startswith("refs/"):
+        c = r.rev(to)
+        if c:
+            return c
+    c = r.rev(f"refs/tags/{to}")
+    if c:
+        return c
+    out = r.git("rev-list", "-1", "--first-parent", f"--before={to}", r.ref, check=False).stdout.strip()
+    if not out:
+        raise Fail(f"no settings state at or before {to!r}", 2)
+    return out
+
+
+def cmd_rollback(ctx, a):
+    to = a.get("to")
+    if not to:
+        raise Fail("usage: omamobile-set rollback --to TIME|TAG|COMMIT [--scope phone|profile|common|all]", 2)
+    rev = resolve_point(ctx, to)
+    scopes = SCOPES if a.get("scope") in (None, "all") else (a["scope"],)
+    with ctx.lock():
+        w = ctx.world()
+        then = ctx.world(rev)
+        n = clone_world(w)
+        for sc in scopes:
+            n.layers[sc] = dict(then.layers[sc])
+        sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", a.get("actor") or guess_actor(),
+                                a.get("reason"), [f"Rollback-To: {rev}"])
+        print(json.dumps({"commit": sha, "to": rev, "changed": {i: nv for i, _o, nv in eff}}))
+        return 0
+
+
+def cmd_diff(ctx, a):
+    w = ctx.world()
+    then = ctx.world(resolve_point(ctx, a["to"])) if a.get("to") else None
+    rows = []
+    for i in sorted(w.ids()):
+        s = ctx.schema.get(i)
+        now = w.effective(i)
+        ref = then.effective(i) if then else (default_of(s) if s else None)
+        if now != ref:
+            rows.append({"id": i, "now": now, "then" if then else "default": ref, "layer": w.source(i)})
+    if a.get("json"):
+        print(json.dumps(rows, indent=1))
+    else:
+        for r_ in rows:
+            print(f"{r_['id']}: {fmt(r_.get('then', r_.get('default')))} -> {fmt(r_['now'])} [{r_['layer'] or '-'}]")
+    return 0
+
+
+# ---------- reapply, restore, last known good ----------
+
+def profile_record_path(ctx):
+    return f"settings/phones/{ctx.repo.phone}.applied"
+
+
+def cmd_reapply(ctx, a, actor=None, quiet=False):
+    """Apply every effective value (live state may differ from the journal: profile switch, host update, boot)."""
+    actor = actor or a.get("actor") or guess_actor()
+    with ctx.lock():
+        ctx.repo.ensure()
+        ctx.repo.take_main()
+        w = ctx.world()
+        failed = []
+        applied = []
+        for i in sorted(w.ids()):
+            s = ctx.schema.get(i)
+            if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
+                continue
+            v = w.effective(i)
+            if v is None or not available(s):
+                continue
+            try:
+                cur = live_get(s) if ("get" in s or "toggle" in s) else DEFAULT
+            except Fail:
+                cur = DEFAULT
+            if cur == v:
+                continue
+            try:
+                apply_one(s, v)
+                applied.append(i)
+            except Fail as e:
+                failed.append(f"{i}: {e}")
+        main = ctx.repo.rev("refs/heads/main")
+        rec = f"profile = {json.dumps(ctx.profile or '')}\nmain = {json.dumps(main or '')}\n"
+        sha = None
+        if ctx.repo.show(ctx.repo.tip(), profile_record_path(ctx)) != rec:
+            sha = ctx.repo.commit({profile_record_path(ctx): rec},
+                                  f"settings: profile {ctx.profile or '(none)'} applied\n\nActor: {actor}\n"
+                                  f"Phone: {ctx.repo.phone}\nProfile: {ctx.profile or '(none)'}\n"
+                                  f"Reason: {a.get('reason') or '(none)'}\n", actor)
+        with open(os.path.join(STATE, "applied.json.tmp"), "w") as f:
+            json.dump({"at": now_iso(), "actor": actor, "phone": ctx.repo.phone, "profile": ctx.profile, "main": main,
+                       "head": ctx.repo.tip(), "applied": applied, "failed": failed}, f)
+        os.replace(os.path.join(STATE, "applied.json.tmp"), os.path.join(STATE, "applied.json"))
+        if not quiet:
+            print(json.dumps({"applied": applied, "failed": failed, "profile": ctx.profile, "commit": sha}))
+        for f in failed:
+            print(f"omamobile-set: {f}", file=sys.stderr)
+        return 1 if failed else 0
+
+
+def good_tags(ctx):
+    out = ctx.repo.git("tag", "-l", f"good/{ctx.repo.phone}/*", "--sort=-refname", check=False).stdout
+    return [l for l in out.splitlines() if l]
+
+
+def cmd_restore(ctx, a):
+    """Session start: count the start, fall back to last known good after repeated unhealthy starts, then apply."""
+    ctx.repo.ensure()
+    cpath = os.path.join(STATE, "session-starts")
+    try:
+        starts = int(open(cpath).read().strip() or 0)
+    except (OSError, ValueError):
+        starts = 0
+    starts += 1
+    with open(cpath, "w") as f:
+        f.write(f"{starts}\n")
+    with open(os.path.join(STATE, "session-started"), "w") as f:
+        f.write(f"{time.time()}\n")
+    safe = os.path.exists(os.path.join(STATE, "safe-mode")) or os.environ.get("OMAMOBILE_SETTINGS_SAFE") == "1"
+    if starts >= BOOT_FAILS or safe:
+        tags = good_tags(ctx)
+        tip = ctx.repo.tip()
+        if tags and tip and ctx.repo.rev(tags[0]) != tip:
+            log(f"{'safe mode' if safe else f'{starts} unhealthy session starts'}: rolling back to {tags[0]}")
+            print(f"omamobile-set: rolling back to last known good {tags[0]}", file=sys.stderr)
+            ctx.args.update(to=tags[0], actor="guard",
+                            reason="safe mode" if safe else f"{starts} session starts without 10 healthy minutes")
+            ctx.repo.take_main()
+            cmd_rollback(ctx, ctx.args)
+        with open(cpath, "w") as f:
+            f.write("0\n")
+        if safe and os.path.exists(os.path.join(STATE, "safe-mode")):
+            os.unlink(os.path.join(STATE, "safe-mode"))
+    return cmd_reapply(ctx, a, actor="boot")
+
+
+def cmd_tick(ctx, a):
+    """Run by a timer. Healthy = this session has run HEALTHY_S and the last change is HEALTHY_S old."""
+    tip = ctx.repo.tip() if os.path.isdir(os.path.join(ctx.repo.path, ".git")) else None
+    try:
+        started = float(open(os.path.join(STATE, "session-started")).read())
+    except (OSError, ValueError):
+        started = time.time()
+    if time.time() - started < HEALTHY_S:
+        print(json.dumps({"healthy": False, "why": "session too young"}))
+        return 0
+    with open(os.path.join(STATE, "session-starts"), "w") as f:
+        f.write("0\n")
+    if not tip:
+        return 0
+    last = int(ctx.repo.git("log", "-1", "--format=%ct", tip).stdout.strip())
+    if time.time() - last < HEALTHY_S:
+        print(json.dumps({"healthy": False, "why": "last change too recent"}))
+        return 0
+    tags = good_tags(ctx)
+    if tags and ctx.repo.rev(tags[0]) == tip:
+        print(json.dumps({"healthy": True, "good": tags[0], "new": False}))
+        return 0
+    tag = f"good/{ctx.repo.phone}/{time.strftime('%Y%m%dT%H%M%S')}"
+    ctx.repo.git("tag", tag, tip)
+    print(json.dumps({"healthy": True, "good": tag, "new": True}))
+    return 0
+
+
+def cmd_good(ctx, a):
+    for t in good_tags(ctx):
+        print(t)
+    return 0
+
+
+# ---------- read commands ----------
+
+def row(ctx, w, s, probe=False):
+    i = s["id"]
+    d = {k: s[k] for k in ("title", "page", "type", "min", "max", "step", "unit", "choices", "default", "risk",
+                           "apply", "scope", "per_device", "advanced", "summary") if k in s}
+    d.update(id=i, value=w.effective(i), layer=w.source(i), locked=i in w.locks, backend=backend_kind(s),
+             pending=os.path.exists(pending_path(i)))
+    if probe:
+        d["available"] = available(s)
+    return d
+
+
+def cmd_list(ctx, a):
+    w = ctx.world()
+    rows = [row(ctx, w, s, a.get("probe")) for _, s in sorted(ctx.schema.items())
+            if not a.get("page") or s.get("page") == a["page"]]
+    if a.get("json"):
+        print(json.dumps({"phone": ctx.repo.phone, "profile": ctx.profile, "head": ctx.repo.tip(), "settings": rows},
+                         indent=1))
+    else:
+        for r_ in rows:
+            print(f"{r_['id']:40} {fmt(r_['value']):>12}  {r_['layer'] or 'default':8} {r_.get('title', '')}")
+    return 0
+
+
+def cmd_describe(ctx, a):
+    sid = a["pos"][0]
+    s = need(ctx, sid)
+    w = ctx.world()
+    d = dict(s, value=w.effective(sid), layer=w.source(sid), locked=sid in w.locks,
+             layers={sc: w.layers[sc].get(sid) for sc in SCOPES if sid in w.layers[sc]})
+    print(json.dumps(d, indent=1))
+    return 0
+
+
+def cmd_get(ctx, a):
+    sid = a["pos"][0]
+    s = need(ctx, sid)
+    v = live_get(s) if a.get("live") else ctx.world().effective(sid)
+    print(json.dumps({"id": sid, "value": v}) if a.get("json") else fmt(v))
+    return 0
+
+
+def check_world(ctx, w):
+    errors, warnings = list(SCHEMA_ERRORS), []
+    for sc in SCOPES:
+        for i, raw in sorted(w.layers[sc].items()):
+            s = ctx.schema.get(i)
+            if not s:
+                warnings.append(f"{w.paths[sc]}: {i} is not in the schema")
+                continue
+            try:
+                coerce(s, raw)
+            except Fail as e:
+                errors.append(f"{w.paths[sc]}: {e}")
+            if sc != "phone" and s.get("per_device"):
+                errors.append(f"{w.paths[sc]}: {i} is per-device; only settings/phones/<id>.toml may set it")
+            if s.get("secret"):
+                errors.append(f"{w.paths[sc]}: {i} is secret and must not be in the repo")
+    for i in sorted(w.locks):
+        if i not in ctx.schema:
+            warnings.append(f"profile {w.profile} locks {i}, which is not in the schema")
+        elif i not in w.layers["profile"]:
+            errors.append(f"profile {w.profile} locks {i} but gives it no value")
+    return errors, warnings
+
+
+def cmd_build(ctx, a):
+    """Merge schema fragments and value overlays into one JSON cache the Settings UI renders from."""
+    w = ctx.world()
+    errors, warnings = check_world(ctx, w)
+    rows = []
+    for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
+        d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try")}
+        d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
+                 backend=backend_kind(s), schema_source=s["source"])
+        rows.append(d)
+    pages = []
+    for r_ in rows:
+        if r_.get("page", "Other") not in pages:
+            pages.append(r_.get("page", "Other"))
+    has_git = os.path.isdir(os.path.join(ctx.repo.path, ".git"))
+    out = {"_comment": "GENERATED CACHE by `omamobile-set build`; do not edit. Sources: TOML schema fragments and "
+                       "settings/{common,profiles/<p>,phones/<id>}.toml in the user config repo.",
+           "format": 1, "phone": ctx.repo.phone, "profile": ctx.profile, "built_at": now_iso(), "rev": w.rev,
+           "main": ctx.repo.rev("refs/heads/main") if has_git else None, "pages": pages, "settings": rows,
+           "errors": errors, "warnings": warnings}
+    text = json.dumps(out, indent=1, default=str) + "\n"
+    if not a.get("check"):
+        path = a.get("out") or os.path.join(STATE, "build", f"{ctx.repo.phone}.json")
+        if path == "-":
+            sys.stdout.write(text)
+        else:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                f.write(text)
+            os.replace(path + ".tmp", path)
+            print(path)
+    for e in errors:
+        print(f"error: {e}", file=sys.stderr)
+    for wn in warnings:
+        print(f"warning: {wn}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+# ---------- cli ----------
+
+FLAGS = {"--check": "check", "--json": "json", "--live": "live", "--probe": "probe", "--no-confirm": "no_confirm"}
+OPTS = {"--scope": "scope", "--actor": "actor", "--reason": "reason", "--since": "since", "-n": "n", "--to": "to",
+        "--page": "page", "--repo": "repo", "--phone": "phone", "--rev": "rev", "--out": "out"}
+
+
+def parse(argv):
+    a = {"cmd": argv[0] if argv else "list", "pos": []}
+    it = iter(argv[1:])
+    for x in it:
+        if x in FLAGS:
+            a[FLAGS[x]] = True
+        elif x in OPTS:
+            try:
+                a[OPTS[x]] = next(it)
+            except StopIteration:
+                raise Fail(f"{x} needs a value", 2)
+        elif x.startswith("--") and "=" in x and x.split("=", 1)[0] in OPTS:
+            k, v = x.split("=", 1)
+            a[OPTS[k]] = v
+        elif x in ("-h", "--help"):
+            a["cmd"] = "help"
+        else:
+            a["pos"].append(x)
+    return a
+
+
+def main(argv):
+    try:
+        a = parse(argv)
+        cmds = {"list": cmd_list, "describe": cmd_describe, "get": cmd_get, "set": cmd_set,
+                "reset": lambda c, x: cmd_set(c, x, reset=True), "history": cmd_history, "undo": cmd_undo,
+                "revert": cmd_revert, "rollback": cmd_rollback, "diff": cmd_diff, "confirm": cmd_confirm,
+                "pending": cmd_pending,
+                "reapply": cmd_reapply, "restore": cmd_restore, "tick": cmd_tick, "good": cmd_good, "build": cmd_build,
+                "_expire": cmd_expire}
+        if a["cmd"] in ("help", "-h", "--help") or a["cmd"] not in cmds:
+            print(__doc__.strip(), file=sys.stderr if a["cmd"] not in ("help", "-h", "--help") else sys.stdout)
+            return 0 if a["cmd"] in ("help", "-h", "--help") else 2
+        if a["cmd"] in ("describe", "get", "set", "reset") and not a["pos"]:
+            raise Fail(f"usage: omamobile-set {a['cmd']} ID ...", 2)
+        if a.get("actor") and not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", a["actor"]):
+            raise Fail("--actor: letters, digits, . _ - only", 2)
+        if a.get("reason") and ("\n" in a["reason"] or len(a["reason"]) > 200):
+            raise Fail("--reason: one line, at most 200 characters", 2)
+        return cmds[a["cmd"]](Ctx(a), a)
+    except Fail as e:
+        print(f"omamobile-set: {e}", file=sys.stderr)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

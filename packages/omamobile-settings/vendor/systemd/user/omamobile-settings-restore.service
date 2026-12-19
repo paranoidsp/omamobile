@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Apply-at-session-start for journaled settings: takes the host's latest main into phone/<id>, applies every
+# effective value through its backend, and counts the start for the boot guard (three starts in a row without
+# ten healthy minutes, or ~/.local/state/omamobile-settings/safe-mode, roll back to the last good/<phone>/* tag).
+[Unit]
+Description=Omamobile settings: apply journaled values
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-set restore
+Environment=OMAMOBILE_ACTOR=boot
+TimeoutStartSec=90
+
+[Install]
+WantedBy=graphical-session.target
