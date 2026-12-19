@@ -1,0 +1,154 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Review screenshots of the schema-driven Settings, offscreen, no phone: settings-render OUT_DIR [BUILD_DIR]
+# Builds a demo world in a scratch dir: a fixture HOME with an Omarchy theme, the packaged schema fragments with
+# their backends swapped for a fake that stores values in the scratch dir (nothing on this machine is changed),
+# proposed fragments for the owners' pending settings (calls, desktop mode, lock; marked "proposed"), a user repo
+# with a history made by real omamobile-set commands from several actors, and the lab profile. Then it opens the
+# app on each route in a dark and a light theme and saves OUT_DIR/<theme>-<route>.png.
+# Themes: SETTINGS_RENDER_THEMES (default "tokyo-night catppuccin-latte"). Exit 2 if a prerequisite is missing.
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+out=${1:?usage: settings-render OUT_DIR [BUILD_DIR]}
+build=${2:-${OMAMOBILE_SETTINGS_BUILD_DIR:-$here/build}}
+app=$build/omamobile-settings
+[[ -x $app ]] || { echo "no $app (run bin/build)" >&2; exit 2; }
+themes=${SETTINGS_RENDER_THEMES:-"tokyo-night catppuccin-latte"}
+mkdir -p "$out"
+demo=$(mktemp -d "${TMPDIR:-/tmp}/settings-render.XXXXXX")
+[[ -n ${SETTINGS_RENDER_KEEP:-} ]] && echo "demo=$demo" || trap 'rm -rf "$demo"' EXIT
+mkdir -p "$demo"/{home,schema,fake,state,bin}
+
+# the fake backend: get ID prints the stored value; set ID VALUE stores it
+cat >"$demo/bin/fake" <<'EOF'
+#!/bin/sh
+f="$FAKE_DIR/$2"
+case $1 in get) [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) echo "$3" >"$f" ;; esac
+EOF
+chmod +x "$demo/bin/fake"
+
+python3 - "$here/settings.d" "$here/../omamobile-device-sm8150-oneplus/settings.d" "$demo/schema" "$demo/bin/fake" <<'PY'
+import os, sys, tomllib, json
+*srcs, dst, fake = sys.argv[1:]
+def val(v):
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, list): return "[" + ", ".join(val(x) for x in v) + "]"
+    if isinstance(v, dict): return "{ " + ", ".join(f"{json.dumps(k)} = {val(x)}" for k, x in v.items()) + " }"
+    return json.dumps(v)
+def walk(t, p, out):
+    for k, v in t.items():
+        if isinstance(v, dict):
+            sid = f"{p}.{k}" if p else k
+            if isinstance(v.get("type"), str): out[sid] = v
+            else: walk(v, sid, out)
+entries = {}
+for d in srcs:
+    if os.path.isdir(d):
+        for f in sorted(os.listdir(d)):
+            if f.endswith(".toml"): walk(tomllib.load(open(os.path.join(d, f), "rb")), "", entries)
+# proposed fragments for settings other workers own (shown so the layout can be reviewed; marked proposed)
+proposed = {
+ "calls.mute_amp": dict(title="Mute the bottom speaker during calls", short="", glance=True,
+    labels={"off": "speaker as usual", "0x34": "speaker quieter in calls", "0x35": "bottom speaker off in calls"}, page="Calls", section="Echo", type="enum",
+    choices=["off", "0x34", "0x35"], default="0x35", risk="lockout", summary="Proposed: stops the loudspeaker amp feeding your voice back."),
+ "calls.tx_topology": dict(title="Microphone processing", page="Calls", section="Echo", type="enum", choices=["0x10F70", "0x10F72", "none"],
+    labels={"0x10F70": "echo cancelling and noise", "0x10F72": "echo cancelling only", "none": "raw microphone"},
+    default="0x10F70", risk="lockout", advanced=True, summary="Proposed: the DSP's noise and echo path for the call microphone."),
+ "desktop.enabled": dict(title="Desktop mode", short="desktop", glance=True, page="Desktop mode", section="Screen", type="bool", default=False,
+    summary="Proposed: a full desktop on a second screen."),
+ "desktop.internal_panel": dict(title="Phone screen in desktop mode", page="Desktop mode", section="Screen", type="enum",
+    choices=["keep", "off", "touchpad"], default="touchpad", risk="lockout", summary="Proposed: what the phone's own screen does."),
+ "lock.pattern": dict(title="Pattern unlock", short="pattern", glance=True, page="Lock & Security", section="Lock screen", type="bool", default=False,
+    risk="lockout", summary="Proposed: unlock with a pattern; the password still opens it."),
+ "lock.password_after_hours": dict(title="Ask for the password every", page="Lock & Security", section="Lock screen", type="int", min=24, max=168,
+    step=24, unit="h", default=72),
+ "lock.fingerprint_sudo": dict(title="Fingerprint for sudo", page="Lock & Security", section="Fingerprint", type="bool", default=False,
+    risk="lockout", summary="Proposed: lab only for now."),
+ "system.snapshot_keep": dict(title="Snapshots to keep", page="System", section="Housekeeping", type="int", min=2, max=20, default=5,
+    summary="Proposed: btrfs snapshots kept before updates."),
+}
+entries.update(proposed)
+with open(os.path.join(dst, "10-demo.toml"), "w") as f:
+    for sid, e in entries.items():
+        e = dict(e)
+        for k in ("get", "get_path", "requires", "map", "after", "toggle", "toggle_inverted", "verify", "try", "confirm_seconds"): e.pop(k, None)
+        e["set"] = [fake, "set", sid, "{value}"]
+        e["get"] = [fake, "get", sid, str(e.get("default", "")).lower() if isinstance(e.get("default"), bool) else str(e.get("default", ""))]
+        e["verify"] = False
+        f.write(f'[{json.dumps(sid)}]\n' + "".join(f"{k} = {val(v)}\n" for k, v in e.items()) + "\n")
+PY
+
+cli=$here/bin/omamobile-set
+repo=$demo/repo
+git init -q -b main "$repo"
+mkdir -p "$repo/settings/profiles"
+printf '"power.heartbeat" = "lab"\n"power.stay_awake" = true\n' >"$repo/settings/profiles/lab.toml"
+printf 'lock.fingerprint_sudo\n' >"$repo/settings/profiles/lab.locks"
+printf '"look.corners" = "rounded"\n' >"$repo/settings/common.toml"
+export GIT_AUTHOR_NAME=hub GIT_AUTHOR_EMAIL=hub@localhost GIT_COMMITTER_NAME=hub GIT_COMMITTER_EMAIL=hub@localhost
+git -C "$repo" add -A && git -C "$repo" commit -qm "hub: lab profile, common corners"
+printf '"lock.fingerprint_sudo" = true\n' >>"$repo/settings/profiles/lab.toml"
+git -C "$repo" commit -qam "hub: lab pins fingerprint sudo"
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+
+cat >"$demo/bin/omamobile-set" <<EOF
+#!/bin/sh
+export OMAMOBILE_SETTINGS_TEST=1 OMAMOBILE_SETTINGS_REPO="$repo" OMAMOBILE_SETTINGS_STATE="$demo/state" \\
+  OMAMOBILE_SETTINGS_SCHEMA_DIRS="$demo/schema" OMAMOBILE_SETTINGS_TRUST_DIRS="$demo/schema" OMAMOBILE_USER_PHONE=op7 \\
+  OMAMOBILE_PROFILE=lab FAKE_DIR="$demo/fake" OMAMOBILE_SETTINGS_NO_HOOKS=1 HOME="$demo/home" \\
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+exec python3 "$cli" "\$@"
+EOF
+chmod +x "$demo/bin/omamobile-set"
+printf '50\n' >"$demo/fake/display.brightness"; printf '60\n' >"$demo/fake/display.refresh"; printf 'opaque\n' >"$demo/fake/look.transparency"
+s() { "$demo/bin/omamobile-set" "$@" >/dev/null; }
+# at MINUTES_AGO omamobile-set args: the journal gets a timeline spread over three days
+at() { local d; d=$(date -d "-$1 min" --iso-8601=seconds); shift; GIT_AUTHOR_DATE=$d GIT_COMMITTER_DATE=$d s "$@"; }
+at 4300 reapply --actor boot
+at 4200 set display.brightness 75 --actor ui
+at 2950 set haptics.keypress.strength 60 --actor ui --reason "taps felt weak"
+at 1500 set power.charge_limit 80 --actor fleet --reason "bench phone lives on USB"
+at 1400 set haptics.notification.strength 85 --actor agent --reason "missed two notifications in a pocket"
+at 620 set accessibility.text_size 14 --actor ui
+at 480 set display.scale 2.5 --actor ui --no-confirm
+at 300 set power.auto_sleep on --actor mechanic --reason "drain 2x overnight with sleep off"
+at 95 set calls.mute_amp 0x35 --actor ssh --no-confirm --reason "echo test call"
+at 40 undo display.brightness --actor ui
+at 12 set look.transparency glassy --scope common --actor ui
+at 3 set desktop.enabled on --actor ui
+
+w=${SETTINGS_RENDER_SIZE:-412x892}; dpr=${SETTINGS_RENDER_DPR:-2}
+printf '{"screens":[{"name":"phone","x":0,"y":0,"width":%d,"height":%d,"logicalDpi":96,"logicalBaseDpi":96}]}\n' \
+  $(( ${w%x*} * dpr )) $(( ${w#*x} * dpr )) >"$demo/screen.json"
+export HOME=$demo/home QT_QPA_PLATFORM=offscreen:configfile=$demo/screen.json QT_SCALE_FACTOR=$dpr QT_FORCE_STDERR_LOGGING=1 QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 NO_AT_BRIDGE=1 \
+  QT_QPA_PLATFORMTHEME= GSETTINGS_BACKEND=memory OMAMOBILE_SETTINGS_CLI=$demo/bin/omamobile-set
+export XDG_RUNTIME_DIR=$demo/run; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+routes=${SETTINGS_RENDER_ROUTES:-"home,home+end,category:Power & Battery,category:Display,detail:haptics.keypress.strength,detail:lock.fingerprint_sudo,recent,advanced,search:sleep,profile"}
+rc=0
+for theme in $themes; do
+  tdir=/usr/share/omarchy/themes/$theme
+  [[ -f $tdir/colors.toml ]] || { echo "no theme $tdir" >&2; exit 2; }
+  mkdir -p "$HOME/.local/state/omarchy/current"
+  ln -sfn "$tdir" "$HOME/.local/state/omarchy/current/theme"
+  IFS=, read -r -a list <<<"$routes"
+  for route in "${list[@]}"; do
+    name=$(printf '%s' "$route" | tr ':& ' '---' | tr -s '-' | tr 'A-Z' 'a-z')
+    png=$out/$theme-$name.png
+    rm -f "$png"
+    OMAMOBILE_SETTINGS_SHOT=$png OMAMOBILE_SETTINGS_SHOT_ROUTE=$route timeout 60 "$app" --preview >"$out/$theme-$name.log" 2>&1 || true
+    if [[ -s $png ]]; then echo "ok $theme $route"; rm -f "$out/$theme-$name.log"; else echo "FAIL $theme $route (see $out/$theme-$name.log)"; rc=1; fi
+  done
+  # the "keep this?" state: a risky change waiting for confirmation, then reverted by hand (no commit, nothing left running)
+  if [[ -z ${SETTINGS_RENDER_ROUTES:-} ]]; then
+    OMAMOBILE_SETTINGS_CONFIRM_S=60 "$demo/bin/omamobile-set" set display.scale 3 --actor ui >/dev/null
+    png=$out/$theme-keep-pending.png
+    OMAMOBILE_SETTINGS_SHOT=$png OMAMOBILE_SETTINGS_SHOT_ROUTE="category:Display" timeout 60 "$app" --preview >"$out/$theme-keep.log" 2>&1 || true
+    if [[ -s $png ]]; then echo "ok $theme keep-pending"; rm -f "$out/$theme-keep.log"; else echo "FAIL $theme keep-pending"; rc=1; fi
+    if token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$demo/state/pending/display.scale.json" 2>/dev/null); then
+      pkill -f -- "_expire display.scale $token" || true
+      "$demo/bin/omamobile-set" _expire display.scale "$token" 0
+    fi
+  fi
+done
+exit $rc

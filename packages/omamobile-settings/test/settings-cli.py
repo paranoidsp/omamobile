@@ -376,7 +376,8 @@ ok(r.returncode == 1 and "per-device" in r.stderr, "hub check (--rev main) rejec
 git("checkout", "-q", "HEAD~1", "--", "settings/common.toml")
 git("commit", "-qam", "host: fix common")
 t10 = os.path.join(schema, "10-test.toml")
-open(t10, "w").write(open(t10).read().replace('["bad entry"]\ntype = "int"\n', ""))
+t10_text = open(t10).read().replace('["bad entry"]\ntype = "int"\n', "")
+open(t10, "w").write(t10_text)
 r = cli("build", "--check", "--rev", "main")
 ok(r.returncode == 0, "hub check passes once fixed", r.stderr)
 
@@ -407,6 +408,12 @@ front = open(os.path.join(skill_dir, "SKILL.md")).read().split("---")[1]
 ok(sorted(l.split(":")[0] for l in front.strip().splitlines()) == ["description", "name"],
    "SKILL.md front matter has only name and description")
 ok(cli("--phone", "op7", "list").returncode == 0, "options may come before the command")
+
+# --- build --probe: availability and live values
+open(os.path.join(fake, "bass"), "w").write("33\n")
+b = json.loads(cli("build", "--probe", "--out", "-").stdout)
+row = {x["id"]: x for x in b["settings"]}
+ok(all("available" in x for x in b["settings"]) and row["audio.volume"]["available"] is True, "build --probe reports availability")
 
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")

@@ -13,7 +13,11 @@
 # ---- Display: the Settings app's display.sh backend ----
 ["display.brightness"]
 title = "Brightness"
+short = "brightness"
+glance = true
 page = "Display"
+section = "Screen"
+order = 10
 type = "enum"
 choices = ["10", "25", "50", "75", "100"]
 unit = "%"
@@ -26,6 +30,8 @@ per_device = true
 ["display.refresh"]
 title = "Refresh rate"
 page = "Display"
+section = "Screen"
+order = 30
 type = "int"
 min = 30
 max = 144
@@ -39,7 +45,11 @@ advanced = true
 
 ["display.scale"]
 title = "Display scale"
+short = "scale"
+glance = true
 page = "Display"
+section = "Screen"
+order = 20
 summary = "Size of everything on screen. Asks you to keep it, and goes back by itself if you don't."
 type = "float"
 min = 1.0
@@ -55,7 +65,9 @@ per_device = true
 # ---- Accessibility: accessibility.sh (Omarchy's own commands underneath) ----
 ["accessibility.text_size"]
 title = "Text size"
-page = "Accessibility"
+page = "Display"
+section = "Text and motion"
+order = 40
 type = "enum"
 choices = ["12", "14", "16", "18"]
 default = "12"
@@ -65,7 +77,9 @@ get_path = "text.size"
 
 ["accessibility.animations"]
 title = "Animations"
-page = "Accessibility"
+page = "Display"
+section = "Text and motion"
+order = 50
 summary = "Window animations, blur and shadows"
 type = "bool"
 default = true
@@ -76,7 +90,8 @@ get_path = "animations.on"
 # ---- Battery: charge.sh, only where the device declares a charge limit ----
 ["battery.charge_limit"]
 title = "Stop charging at"
-page = "Battery"
+page = "Power & Battery"
+section = "Charging"
 type = "int"
 min = 50
 max = 100
@@ -93,7 +108,9 @@ per_device = true
 # ---- Look: Omarchy "show or set" commands ----
 ["look.corners"]
 title = "Window corners"
-page = "Look"
+page = "Display"
+section = "Look"
+order = 60
 type = "enum"
 choices = ["theme", "sharp", "rounded"]
 default = "theme"
@@ -103,7 +120,9 @@ requires = ["omarchy", "hyprland", "corners"]
 
 ["look.transparency"]
 title = "Window transparency"
-page = "Look"
+page = "Display"
+section = "Look"
+order = 70
 type = "enum"
 choices = ["opaque", "transparent", "glassy"]
 set = ["omarchy", "hyprland", "window", "transparency", "{value}"]
@@ -113,7 +132,10 @@ requires = ["omarchy", "hyprland", "window", "transparency"]
 # ---- Haptics: journal-only until the feedbackd backend lands (S5); consumers read `omamobile-set get` ----
 ["haptics.keypress.strength"]
 title = "Keyboard tap strength"
-page = "Haptics"
+short = "taps"
+glance = true
+page = "Sound & Haptics"
+section = "Vibration"
 type = "int"
 min = 0
 max = 100
@@ -125,7 +147,10 @@ apply = "live"
 
 ["haptics.notification.strength"]
 title = "Notification buzz strength"
-page = "Haptics"
+short = "buzz"
+glance = true
+page = "Sound & Haptics"
+section = "Vibration"
 type = "int"
 min = 0
 max = 100
@@ -137,7 +162,9 @@ per_device = true
 # ---- Power: Omarchy's idle toggle and omamobile-sleepd's flag ----
 ["power.stay_awake"]
 title = "Stay awake"
-page = "Power"
+short = "stay awake"
+page = "Power & Battery"
+section = "Sleep"
 summary = "Keep the screen from locking and dimming (Omarchy's idle toggle)"
 type = "bool"
 default = false
@@ -149,9 +176,24 @@ requires = ["omarchy", "toggle", "idle", "status"]
 
 ["power.auto_sleep"]
 title = "Sleep when the screen is off"
-page = "Power"
+short = "sleep"
+glance = true
+page = "Power & Battery"
+section = "Sleep"
 summary = "Suspend (s2idle) after the screen turns off behind the lock (omamobile-sleepd)"
 type = "bool"
 default = false
 toggle = "omamobile-sleep"
 requires = ["test", "-x", "/usr/bin/omamobile-sleepd"]
+
+# ---- Lock: Omarchy's lock-on-start flag (omamobile-shell's phone.lua honours it) ----
+["lock.lock_on_start"]
+title = "Lock when the phone starts"
+short = "lock at start"
+glance = true
+page = "Lock & Security"
+section = "Lock screen"
+summary = "Start the session behind the lock. Profiles set it (carry on, lab off); no default, so nothing changes until one does."
+type = "bool"
+toggle = "lock-on-start"
+risk = "safe"

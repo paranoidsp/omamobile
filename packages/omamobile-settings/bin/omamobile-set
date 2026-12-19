@@ -20,10 +20,11 @@ are forward commits; history is never rewritten.
   omamobile-set restore                                apply-at-session-start: take main, apply every value; boot guard
   omamobile-set tick                                   health timer: tag good/<phone>/<time> after 10 healthy minutes
   omamobile-set good                                   list last-known-good tags
-  omamobile-set build [--check] [--out FILE|-] [--phone ID] [--rev REV]
+  omamobile-set build [--check] [--probe] [--out FILE|-] [--phone ID] [--rev REV]
                                                        merge schema fragments + overlays into one JSON cache the
                                                        Settings UI renders from (default ~/.local/state/
-                                                       omamobile-settings/build/<id>.json); --check only validates.
+                                                       omamobile-settings/build/<id>.json); --check only validates;
+                                                       --probe adds availability and live values (runs backends' get)
                                                        The same tool runs on the phone and on the hub (daresso)
 
 Repo: $OMAMOBILE_SETTINGS_REPO, else the omamobile-user mirror ~/.local/share/omamobile-user/repo. Commits go to
@@ -126,7 +127,7 @@ def now_iso():
 # ---------- schema ----------
 
 BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope")
-PRESENTATION_KEYS = ("title", "page", "section", "summary", "order", "advanced", "widget", "unit")
+PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels")
 SCHEMA_ERRORS = []
 
 
@@ -1197,6 +1198,14 @@ def cmd_build(ctx, a):
         d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try")}
         d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
                  backend=backend_kind(s), schema_source=s["source"])
+        if a.get("probe"):
+            # --probe (the Settings app): is it available here, and, where nothing chose a value, what is it now
+            d["available"] = available(s)
+            if d["available"] and d["value"] is None and ("get" in s or "toggle" in s):
+                try:
+                    d["live"] = live_get(s)
+                except Fail:
+                    pass
         rows.append(d)
     pages = []
     for r_ in rows:

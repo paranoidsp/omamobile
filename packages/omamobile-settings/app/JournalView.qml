@@ -1,0 +1,659 @@
+// SPDX-License-Identifier: MIT
+// The schema-driven Settings: every page here is drawn from `omamobile-set build` (the merged schema + layered
+// values) through `store`, and every change goes through `omamobile-set ... --actor ui`. Five widget types
+// (toggle, slider, stepper, choice, text); no page is hand-written per setting.
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
+import "."
+
+Item {
+    id: root
+    property string query: ""
+    signal aboutRequested()
+
+    function back() {
+        if (sheet.opened) { sheet.close(); return true }
+        if (query !== "") { search.clear(); query = ""; return true }
+        if (stack.depth > 1) { stack.pop(); return true }
+        return false
+    }
+    function openCategory(name) { stack.push(categoryPage, { category: name }) }
+    function openSetting(id) { stack.push(detailPage, { settingId: id }) }
+    function openRecent() { stack.push(recentPage) }
+    function openAdvanced() { stack.push(advancedPage) }
+
+    // ---- shared look ---------------------------------------------------------------------------------------
+    readonly property color fg: SettingsStyle.foreground
+    readonly property color muted: SettingsStyle.muted
+    // secondary text: the foreground faded, which reads better than some themes' muted on dark backgrounds
+    readonly property color soft: Qt.rgba(fg.r, fg.g, fg.b, .62)
+    readonly property color accent: SettingsStyle.accent
+    function layerLabel(l) { return ({ phone: qsTr("this phone"), profile: qsTr("profile"), common: qsTr("all phones") })[l] || "" }
+    function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
+                                       profile: qsTr("profile"), boot: qsTr("boot"), guard: qsTr("safety"), sync: qsTr("sync"), cli: qsTr("terminal") })[a] || a || "?" }
+    function pretty(v, id) { return v === "(default)" ? qsTr("default") : store.display(v, id) }
+    function describeChange(c) { return pretty(c.old, c.id) + "  →  " + pretty(c.new, c.id) }
+
+    component Caption: SettingsLabel {
+        color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); font.letterSpacing: 1.2; font.capitalization: Font.AllUppercase
+        Layout.fillWidth: true; Layout.topMargin: 10
+    }
+    component Chip: Rectangle {
+        property alias text: label.text
+        property color tone: root.muted
+        property bool solid: false
+        implicitWidth: label.implicitWidth + 14; implicitHeight: label.implicitHeight + 6
+        radius: SettingsStyle.radius(width, height)
+        color: solid ? Qt.rgba(tone.r, tone.g, tone.b, .18) : "transparent"
+        border.width: solid ? 0 : 1; border.color: Qt.rgba(tone.r, tone.g, tone.b, .55)
+        SettingsLabel { id: label; anchors.centerIn: parent; color: parent.tone; font.pixelSize: SettingsStyle.fontPx(11) }
+    }
+    component Card: Rectangle {
+        default property alias content: col.data
+        property alias spacing: col.spacing
+        Layout.fillWidth: true
+        implicitHeight: col.implicitHeight + 28
+        radius: SettingsStyle.radius(width, 64)
+        color: SettingsStyle.fill("normal")
+        border.width: 1; border.color: SettingsStyle.separator
+        ColumnLayout { id: col; anchors.fill: parent; anchors.margins: 14; spacing: 10 }
+    }
+    component Icon: Image {
+        property string name
+        source: backend.icon(name); sourceSize: Qt.size(22, 22)
+        Layout.preferredWidth: 22; Layout.preferredHeight: 22; Accessible.ignored: true
+    }
+    component PageHeader: ColumnLayout {
+        property string title
+        property string subtitle
+        Layout.fillWidth: true; spacing: 4
+        SettingsLabel { text: parent.title; color: root.fg; font.pixelSize: SettingsStyle.fontPx(30); font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        SettingsLabel { visible: text !== ""; text: parent.subtitle; color: root.soft; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
+    }
+    component PageScroll: Flickable {
+        default property alias content: body.data
+        contentWidth: width; contentHeight: body.implicitHeight + 40
+        clip: true; boundsBehavior: Flickable.StopAtBounds
+        onContentHeightChanged: if (root.shotScrollEnd) contentY = Math.max(0, contentHeight - height)
+        ColumnLayout { id: body; width: parent.width; spacing: 12 }
+    }
+
+    // A row in a category, a search result or Advanced: title, a one-line summary, badges, the value (or an inline
+    // switch for a toggle), and a tap opens the detail page.
+    component SettingRow: SettingsItemDelegate {
+        id: row
+        required property var s
+        property bool raw: false
+        readonly property bool changed: s.layer !== "default"
+        readonly property bool toggle: s.widget === "toggle" && !raw
+        Layout.fillWidth: true
+        implicitHeight: Math.max(raw ? 52 : 64, rowBody.implicitHeight + (raw ? 16 : 24))
+        onClicked: root.openSetting(s.id)
+        contentItem: RowLayout {
+            id: rowBody
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 4
+                SettingsLabel {
+                    text: row.raw ? row.s.id : (row.s.title || row.s.id)
+                    color: root.fg; font.pixelSize: SettingsStyle.fontPx(row.raw ? 14 : 16); wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    visible: text !== ""
+                    text: row.raw ? "" : (row.s.summary || "")
+                    color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; maximumLineCount: 1; Layout.fillWidth: true
+                }
+                Flow {
+                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout")
+                    Layout.fillWidth: true; spacing: 6
+                    Chip { visible: row.changed; text: root.layerLabel(row.s.layer); tone: root.accent; solid: true }
+                    Chip { visible: row.s.locked; text: qsTr("pinned by profile") }
+                    Chip { visible: row.s.risk === "lockout"; text: qsTr("asks to keep"); tone: SettingsStyle.warning }
+                }
+                SettingsLabel {
+                    visible: row.raw
+                    text: [row.s.layer, row.s.backend, row.s.type + (row.s.risk === "lockout" ? " · lockout" : ""), row.s.locked ? "pinned" : ""].filter(x => x).join("  ·  ")
+                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(11); Layout.fillWidth: true; elide: Text.ElideRight
+                }
+            }
+            SettingsLabel {
+                visible: !row.toggle
+                text: row.raw ? (row.s.value === undefined || row.s.value === null ? "—" : String(row.s.value)) : store.display(row.s.value, row.s.id)
+                color: row.changed ? root.accent : root.muted
+                font.pixelSize: SettingsStyle.fontPx(15); horizontalAlignment: Text.AlignRight
+                Layout.maximumWidth: row.width * .38; elide: Text.ElideRight
+            }
+            SettingsSwitch {
+                visible: row.toggle
+                checked: row.s.value === true
+                enabled: !row.s.locked && !store.busy
+                onToggled: store.set(row.s.id, checked)
+            }
+            SettingsLabel { visible: !row.toggle; text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+        }
+    }
+
+    // ---- the stack -------------------------------------------------------------------------------------------
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 12
+        RowLayout {
+            Layout.fillWidth: true
+            visible: stack.depth > 1 || root.query !== ""
+            SettingsButton {
+                flat: true; leftPadding: 0
+                onClicked: root.back()
+                contentItem: Row {
+                    spacing: 4
+                    SettingsLabel { text: "‹"; font.pixelSize: SettingsStyle.fontPx(30); color: root.fg }
+                    SettingsLabel { text: qsTr("Back"); font.pixelSize: SettingsStyle.fontPx(17); color: root.fg; anchors.verticalCenter: parent.verticalCenter }
+                }
+            }
+            Item { Layout.fillWidth: true }
+            BusyIndicator { running: store.busy; visible: running; implicitWidth: 28; implicitHeight: 28 }
+        }
+        // a risky change waits to be kept
+        Repeater {
+            model: store.pending
+            delegate: Rectangle {
+                required property var modelData
+                Layout.fillWidth: true; implicitHeight: pend.implicitHeight + 20
+                radius: SettingsStyle.radius(width, 56)
+                color: Qt.rgba(SettingsStyle.warning.r, SettingsStyle.warning.g, SettingsStyle.warning.b, .16)
+                RowLayout {
+                    id: pend
+                    anchors.fill: parent; anchors.margins: 10
+                    SettingsLabel { text: modelData.text; color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    SettingsButton { text: qsTr("Keep"); highlighted: true; onClicked: store.confirm(modelData.id) }
+                }
+            }
+        }
+        StackView {
+            id: stack
+            Layout.fillWidth: true; Layout.fillHeight: true
+            initialItem: homePage
+            clip: true
+        }
+    }
+
+    // a short note after each change, with Undo
+    Rectangle {
+        id: toast
+        visible: store.message !== ""
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 8 }
+        implicitHeight: toastRow.implicitHeight + 20
+        radius: SettingsStyle.radius(width, 56)
+        color: store.messageIsError ? Qt.rgba(SettingsStyle.error.r, SettingsStyle.error.g, SettingsStyle.error.b, .9) : SettingsStyle.raisedSurface
+        border.width: 1; border.color: SettingsStyle.separator
+        RowLayout {
+            id: toastRow
+            anchors.fill: parent; anchors.margins: 10; spacing: 8
+            SettingsLabel { text: store.message; color: store.messageIsError ? SettingsStyle.background : root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            SettingsButton { visible: !store.messageIsError && store.history.length > 0; text: qsTr("Undo"); flat: true; onClicked: store.undo("") }
+            SettingsButton { text: "×"; flat: true; onClicked: store.clearMessage() }
+        }
+        Timer { running: toast.visible && !store.messageIsError; interval: 6000; onTriggered: store.clearMessage() }
+    }
+
+    // ---- home --------------------------------------------------------------------------------------------------
+    Component {
+        id: homePage
+        PageScroll {
+            PageHeader {
+                title: qsTr("Settings")
+                subtitle: [store.phone, store.changedCount === 1 ? qsTr("1 setting changed") : qsTr("%1 settings changed").arg(store.changedCount)].join("  ·  ")
+            }
+            RowLayout {
+                // the newest change, one tap from undone (the commit hash stays on Recent changes)
+                readonly property var last: store.history.length ? store.history[0] : null
+                visible: last !== null && last.changes.length > 0
+                Layout.fillWidth: true; Layout.topMargin: -8; spacing: 8
+                SettingsLabel {
+                    text: parent.last ? qsTr("Last change %1").arg(store.when(parent.last.at)) : ""
+                    color: root.soft; font.pixelSize: SettingsStyle.fontPx(13)
+                }
+                SettingsButton { text: qsTr("Undo"); flat: true; enabled: !store.busy; onClicked: store.revert(parent.last.commit) }
+                Item { Layout.fillWidth: true }
+            }
+            SettingsTextField {
+                id: search
+                Layout.fillWidth: true; Layout.preferredHeight: 52
+                placeholderText: qsTr("Search every setting")
+                color: root.fg; placeholderTextColor: root.muted
+                onTextEdited: root.query = text
+                background: Rectangle { radius: SettingsStyle.radius(width, height); color: SettingsStyle.fill("normal") }
+                Component.onCompleted: root.searchField = search
+            }
+            // search results replace the home page's content
+            Repeater {
+                model: root.query !== "" ? store.search(root.query) : []
+                delegate: SettingRow { required property var modelData; s: modelData }
+            }
+            SettingsLabel {
+                visible: root.query !== "" && store.search(root.query).length === 0
+                text: qsTr("No setting matches “%1”.").arg(root.query); color: root.muted
+            }
+            ColumnLayout {
+                visible: root.query === ""
+                Layout.fillWidth: true; spacing: 12
+
+                // the profile, prominent; switching asks for the password, so it is its own flow
+                Rectangle {
+                    Layout.fillWidth: true; implicitHeight: prof.implicitHeight + 28
+                    radius: SettingsStyle.radius(width, 80)
+                    color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, .10)
+                    border.width: 1; border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, .35)
+                    RowLayout {
+                        id: prof
+                        anchors.fill: parent; anchors.margins: 14; spacing: 14
+                        Icon { name: "profile" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 2
+                            SettingsLabel { text: qsTr("PROFILE"); color: root.muted; font.pixelSize: SettingsStyle.fontPx(11); font.letterSpacing: 1.2 }
+                            SettingsLabel { text: store.profile || qsTr("none"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
+                            SettingsLabel {
+                                text: ({ lab: qsTr("Bench phone: always reachable, test tools on"), carry: qsTr("Out of the house: locked, frugal, no test unlock") })[store.profile]
+                                      || qsTr("Common settings and this phone's own")
+                                color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
+                            }
+                        }
+                        SettingsButton { text: qsTr("Switch"); onClicked: sheet.open() }
+                    }
+                }
+
+                Caption { text: qsTr("Categories") }
+                Repeater {
+                    model: store.categories
+                    delegate: SettingsItemDelegate {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(72, cat.implicitHeight + 24)
+                        visible: modelData.count > 0      // a category with nothing on this phone is hidden, not shown dead
+                        onClicked: root.openCategory(modelData.name)
+                        contentItem: RowLayout {
+                            id: cat
+                            spacing: 14
+                            Icon { name: modelData.icon }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: modelData.name; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                                SettingsLabel {
+                                    text: modelData.count > 0 ? modelData.glance : qsTr("Nothing to set on this phone yet")
+                                    color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true
+                                }
+                            }
+                            Chip { visible: modelData.changed > 0; text: modelData.changed; tone: root.accent; solid: true }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                        }
+                    }
+                }
+
+                Caption { text: qsTr("Your changes") }
+                SettingsItemDelegate {
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, rec.implicitHeight + 24)
+                    onClicked: root.openRecent()
+                    contentItem: RowLayout {
+                        id: rec
+                        spacing: 14
+                        Icon { name: "history" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("Recent changes"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17) }
+                            SettingsLabel {
+                                readonly property var last: store.history.length ? store.history[0] : null
+                                text: last ? qsTr("%1 by %2: %3").arg(store.when(last.at)).arg(root.actorLabel(last.actor))
+                                                .arg(last.changes.length ? (store.setting(last.changes[0].id).title || last.changes[0].id) + ": " + root.describeChange(last.changes[0]) : last.subject)
+                                           : qsTr("Every change is kept and can be undone")
+                                color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
+                SettingsItemDelegate {
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, adv.implicitHeight + 24)
+                    onClicked: root.openAdvanced()
+                    contentItem: RowLayout {
+                        id: adv
+                        spacing: 14
+                        Icon { name: "advanced" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("Advanced"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17) }
+                            SettingsLabel { text: qsTr("All %1 keys, raw values, layers and backends").arg(store.settings.length); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
+                SettingsItemDelegate {
+                    Layout.fillWidth: true; implicitHeight: 64
+                    onClicked: root.aboutRequested()
+                    contentItem: RowLayout {
+                        spacing: 14
+                        Icon { name: "system" }
+                        SettingsLabel { text: qsTr("About this device"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
+            }
+        }
+    }
+    property var searchField: null
+    function clearSearch() { if (searchField) searchField.clear(); query = "" }
+    QtObject { id: search; function clear() { root.clearSearch() } }
+
+    // ---- a category ----------------------------------------------------------------------------------------------
+    Component {
+        id: categoryPage
+        PageScroll {
+            id: cp
+            property string category
+            readonly property var rows: store.settingsIn(category)
+            readonly property var sections: {
+                const out = []
+                for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
+                return out
+            }
+            PageHeader { title: cp.category; subtitle: store.category(cp.category).glance || "" }
+            Repeater {
+                model: cp.sections
+                delegate: ColumnLayout {
+                    required property var modelData
+                    Layout.fillWidth: true; spacing: 8
+                    Caption { visible: modelData !== ""; text: modelData }
+                    Repeater {
+                        model: cp.rows.filter(s => (s.section || "") === modelData)
+                        delegate: SettingRow { required property var modelData; s: modelData }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- one setting -----------------------------------------------------------------------------------------------
+    Component {
+        id: detailPage
+        PageScroll {
+            id: dp
+            property string settingId
+            readonly property var s: store.setting(settingId)
+            readonly property var hist: store.historyOf(settingId)
+            readonly property bool locked: s.locked === true
+            PageHeader { title: dp.s.title || dp.settingId; subtitle: dp.s.summary || "" }
+
+            Card {
+                // the control, by widget type
+                RowLayout {
+                    Layout.fillWidth: true
+                    SettingsLabel { text: qsTr("Now"); color: root.muted; Layout.fillWidth: true }
+                    SettingsLabel { text: store.display(dp.s.value, dp.settingId); color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold }
+                }
+                SettingsSwitch {
+                    visible: dp.s.widget === "toggle"; Layout.fillWidth: true
+                    text: dp.s.value === true ? qsTr("On") : qsTr("Off")
+                    checked: dp.s.value === true; enabled: !dp.locked && !store.busy
+                    onToggled: store.set(dp.settingId, checked)
+                }
+                ColumnLayout {
+                    visible: dp.s.widget === "slider"; Layout.fillWidth: true; spacing: 0
+                    SettingsSlider {
+                        id: slider
+                        Layout.fillWidth: true
+                        from: dp.s.min !== undefined ? dp.s.min : 0; to: dp.s.max !== undefined ? dp.s.max : 100
+                        stepSize: dp.s.step || (dp.s.type === "int" ? 1 : 0.05); snapMode: Slider.SnapAlways
+                        value: typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
+                        enabled: !dp.locked && !store.busy
+                        onPressedChanged: if (!pressed && value !== dp.s.value) store.set(dp.settingId, value)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        SettingsLabel { text: store.display(slider.from, dp.settingId); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12) }
+                        Item { Layout.fillWidth: true }
+                        SettingsLabel { visible: slider.pressed; text: store.display(slider.value, dp.settingId); color: root.fg; font.pixelSize: SettingsStyle.fontPx(12) }
+                        Item { Layout.fillWidth: true }
+                        SettingsLabel { text: store.display(slider.to, dp.settingId); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12) }
+                    }
+                }
+                Flow {
+                    visible: dp.s.widget === "choice"; Layout.fillWidth: true; spacing: 8
+                    Repeater {
+                        model: dp.s.choices || []
+                        delegate: SettingsButton {
+                            required property var modelData
+                            text: store.display(modelData, dp.settingId)
+                            highlighted: String(dp.s.value) === String(modelData)
+                            enabled: !dp.locked && !store.busy
+                            onClicked: if (!highlighted) store.set(dp.settingId, String(modelData))
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: dp.s.widget === "stepper"; Layout.fillWidth: true; spacing: 12
+                    SettingsButton { text: "−"; enabled: !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
+                    SettingsLabel { text: store.display(dp.s.value, dp.settingId); color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
+                    SettingsButton { text: "+"; enabled: !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
+                }
+                RowLayout {
+                    visible: dp.s.widget === "text"; Layout.fillWidth: true
+                    SettingsTextField { id: textValue; Layout.fillWidth: true; text: dp.s.value || ""; enabled: !dp.locked; color: root.fg }
+                    SettingsButton { text: qsTr("Save"); enabled: !dp.locked && textValue.text !== dp.s.value; onClicked: store.set(dp.settingId, textValue.text) }
+                }
+                SettingsLabel {
+                    visible: dp.locked; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.muted
+                    text: qsTr("The %1 profile pins this. Switch profile to change it.").arg(store.profile)
+                }
+                SettingsLabel {
+                    visible: dp.s.risk === "lockout"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: SettingsStyle.warning
+                    font.pixelSize: SettingsStyle.fontPx(12)
+                    text: qsTr("A change here asks to be kept and goes back by itself after %1 s if you can't answer.").arg(dp.s.confirm_seconds || 15)
+                }
+            }
+
+            Card {
+                spacing: 6
+                GridLayout {
+                    columns: 2; columnSpacing: 16; rowSpacing: 6; Layout.fillWidth: true
+                    SettingsLabel { text: qsTr("Default"); color: root.muted }
+                    SettingsLabel { text: store.display(dp.s.default, dp.settingId); color: root.fg; Layout.fillWidth: true }
+                    SettingsLabel { text: qsTr("Set for"); color: root.muted }
+                    SettingsLabel {
+                        text: dp.s.layer === "default" ? qsTr("nobody (the default)") : root.layerLabel(dp.s.layer) + (dp.s.layer === "profile" ? " " + store.profile : "")
+                        color: root.fg; Layout.fillWidth: true
+                    }
+                    SettingsLabel { text: qsTr("Takes effect"); color: root.muted }
+                    SettingsLabel { text: ({ live: qsTr("at once"), session: qsTr("until the next login"), reboot: qsTr("after a restart") })[dp.s.apply] || qsTr("at once"); color: root.fg; Layout.fillWidth: true }
+                    SettingsLabel { text: qsTr("Key"); color: root.muted }
+                    SettingsLabel { text: dp.settingId; color: root.fg; font.family: "monospace"; Layout.fillWidth: true; elide: Text.ElideMiddle }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    SettingsButton { visible: dp.s.layer !== "default" && !dp.locked; text: qsTr("Reset to default"); onClicked: store.reset(dp.settingId) }
+                    SettingsButton { visible: dp.hist.length > 0 && !dp.locked; text: qsTr("Undo last change"); onClicked: store.undo(dp.settingId) }
+                }
+            }
+
+            Caption { text: dp.hist.length ? qsTr("History") : qsTr("No changes yet") }
+            Repeater {
+                model: dp.hist.slice(0, 12)
+                delegate: RowLayout {
+                    required property var modelData
+                    required property int index
+                    readonly property var ch: modelData.changes.find(c => c.id === dp.settingId)
+                    Layout.fillWidth: true; spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: 2
+                        SettingsLabel { text: (ch ? root.describeChange(ch) : modelData.subject); color: root.fg; Layout.fillWidth: true; elide: Text.ElideRight }
+                        SettingsLabel {
+                            text: [store.when(modelData.at), root.actorLabel(modelData.actor),
+                                   modelData.reason && modelData.reason !== "(none)" ? "“" + modelData.reason + "”" : ""].filter(x => x).join("  ·  ")
+                            color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; elide: Text.ElideRight
+                        }
+                    }
+                    SettingsButton { text: qsTr("Revert"); flat: true; enabled: !dp.locked; onClicked: store.revert(modelData.commit) }
+                }
+            }
+        }
+    }
+
+    // ---- recent changes ---------------------------------------------------------------------------------------------
+    Component {
+        id: recentPage
+        PageScroll {
+            PageHeader { title: qsTr("Recent changes"); subtitle: qsTr("Every change is a commit on this phone. Undo one, or put everything back as it was at that moment.") }
+            Repeater {
+                model: store.history.filter(t => t.changes.length > 0).slice(0, 40)
+                delegate: RowLayout {
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true; spacing: 12
+                    // the timeline rail
+                    Item {
+                        Layout.preferredWidth: 14; Layout.fillHeight: true
+                        Rectangle { width: 2; anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } color: SettingsStyle.separator }
+                        Rectangle {
+                            width: 10; height: 10; radius: 5; y: 8; anchors.horizontalCenter: parent.horizontalCenter
+                            color: modelData.reverts || modelData.rollback_to ? root.muted : root.accent
+                        }
+                    }
+                    Card {
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            SettingsLabel { text: store.when(modelData.at); color: root.fg; font.weight: Font.DemiBold }
+                            Chip { text: root.actorLabel(modelData.actor); tone: modelData.actor === "ui" ? root.accent : root.muted; solid: modelData.actor === "ui" }
+                            Chip { visible: !!(modelData.reverts || modelData.rollback_to); text: modelData.rollback_to ? qsTr("rollback") : qsTr("undo") }
+                            Item { Layout.fillWidth: true }
+                            SettingsLabel { text: modelData.commit.slice(0, 7); color: root.muted; font.family: "monospace"; font.pixelSize: SettingsStyle.fontPx(11) }
+                        }
+                        Repeater {
+                            model: modelData.changes.slice(0, 4)
+                            delegate: SettingsLabel {
+                                required property var modelData
+                                readonly property var info: store.setting(modelData.id)
+                                text: (info.title || modelData.id) + ":  " + root.describeChange(modelData)
+                                      + (modelData.scope !== "phone" ? "   (" + root.layerLabel(modelData.scope) + ")" : "")
+                                color: root.fg; font.pixelSize: SettingsStyle.fontPx(14); Layout.fillWidth: true; wrapMode: Text.Wrap
+                            }
+                        }
+                        SettingsLabel {
+                            visible: modelData.reason && modelData.reason !== "(none)"
+                            text: "“" + modelData.reason + "”"; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; wrapMode: Text.Wrap
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            SettingsButton { text: qsTr("Undo"); flat: true; onClicked: store.revert(modelData.commit) }
+                            SettingsButton { visible: index > 0; text: qsTr("Roll back to here"); flat: true; onClicked: store.rollbackTo(modelData.commit) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- advanced: every key, raw -------------------------------------------------------------------------------------
+    Component {
+        id: advancedPage
+        PageScroll {
+            id: ap
+            property string filter: ""
+            PageHeader { title: qsTr("Advanced"); subtitle: qsTr("Every key with its raw value, the layer it comes from and its backend. Same as `omamobile-set list`.") }
+            SettingsTextField {
+                Layout.fillWidth: true; Layout.preferredHeight: 48
+                placeholderText: qsTr("Filter keys"); color: root.fg; placeholderTextColor: root.muted
+                onTextEdited: ap.filter = text
+                background: Rectangle { radius: SettingsStyle.radius(width, height); color: SettingsStyle.fill("normal") }
+            }
+            Repeater {
+                model: store.settings.filter(s => ap.filter === "" || s.id.indexOf(ap.filter) >= 0)
+                delegate: SettingRow { required property var modelData; s: modelData; raw: true }
+            }
+        }
+    }
+
+    // ---- profile switch --------------------------------------------------------------------------------------------
+    Item {
+        id: sheet
+        property bool opened: false
+        function open() { opened = true }
+        function close() { opened = false }
+        anchors.fill: parent
+        anchors.margins: -20          // over Main's margins, edge to edge
+        visible: opened
+        z: 10
+        Rectangle { anchors.fill: parent; color: SettingsStyle.scrim; MouseArea { anchors.fill: parent; onClicked: sheet.close() } }
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: sheetBody.implicitHeight + 48
+            color: SettingsStyle.raisedSurface
+            radius: SettingsStyle.cornerRadius
+            border.width: 1; border.color: SettingsStyle.separator
+            MouseArea { anchors.fill: parent }
+            ColumnLayout {
+                id: sheetBody
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
+                spacing: 12
+                Rectangle { Layout.alignment: Qt.AlignHCenter; width: 44; height: 4; radius: 2; color: SettingsStyle.separator }
+                SettingsLabel { text: qsTr("Switch profile"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
+                SettingsLabel {
+                    text: qsTr("A profile changes many settings at once and can pin some of them. Switching asks for your password and is one entry in Recent changes.")
+                    color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                Repeater {
+                    model: [{ n: "lab", d: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs") },
+                            { n: "carry", d: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") }]
+                    delegate: SettingsItemDelegate {
+                        required property var modelData
+                        Layout.fillWidth: true; implicitHeight: Math.max(72, pc.implicitHeight + 24)
+                        highlighted: store.profile === modelData.n
+                        contentItem: RowLayout {
+                            id: pc
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 2
+                                SettingsLabel { text: modelData.n; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
+                                SettingsLabel { text: modelData.d; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: store.profile === modelData.n ? qsTr("active") : qsTr("switch ›"); color: store.profile === modelData.n ? root.accent : root.muted }
+                        }
+                        onClicked: sheet.close()
+                    }
+                }
+                SettingsLabel {
+                    text: qsTr("From a terminal:  omamobile-user profile <name>")
+                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+            }
+        }
+    }
+
+    // ---- review screenshots (the render script; inert otherwise) -------------------------------------------------------
+    property bool shotTaken: false
+    property bool shotScrollEnd: store.shotRoute.endsWith("+end")   // review renders: show the bottom of the page
+    Timer {
+        id: shotTimer
+        interval: 1200
+        onTriggered: {
+            const target = root.parent && root.parent.parent ? root.parent.parent : root   // Main's full-window canvas
+            const ok = target.grabToImage(r => { console.info("shot", store.shotFile, r.saveToFile(store.shotFile)); Qt.quit() })
+            if (!ok) { console.warn("shot: grab failed"); Qt.quit() }
+        }
+    }
+    Connections {
+        target: store
+        enabled: store.shotFile !== "" && !root.shotTaken
+        function onHistoryChanged() {
+            console.info("shot route", store.shotRoute)
+            root.shotTaken = true
+            const r = store.shotRoute.replace(/\+end$/, ""), arg = r.indexOf(":") > 0 ? r.slice(r.indexOf(":") + 1) : ""
+            if (r.startsWith("category:")) root.openCategory(arg)
+            else if (r.startsWith("detail:")) root.openSetting(arg)
+            else if (r === "recent") root.openRecent()
+            else if (r === "advanced") root.openAdvanced()
+            else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
+            else if (r === "profile") sheet.open()
+            shotTimer.start()
+        }
+    }
+}

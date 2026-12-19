@@ -10,6 +10,16 @@
     <file>icons/display.svg</file>
     <file>catalog.json</file>
     <file>icons/system.svg</file>
+    <file>icons/sound.svg</file>
+    <file>icons/network.svg</file>
+    <file>icons/call.svg</file>
+    <file>icons/lock.svg</file>
+    <file>icons/desktop.svg</file>
+    <file>icons/history.svg</file>
+    <file>icons/profile.svg</file>
+    <file>icons/advanced.svg</file>
+    <file>icons/pinned.svg</file>
+    <file>JournalView.qml</file>
     <file>SettingsStyle.qml</file>
   <file>SettingsButton.qml</file>
   <file>SettingsSwitch.qml</file>

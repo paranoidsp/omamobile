@@ -18,7 +18,13 @@ ApplicationWindow {
     palette.buttonText: SettingsStyle.foreground
     palette.highlight: SettingsStyle.accent
     color: backend.background
+    // The schema-driven, journaled Settings (JournalView) replaces the classic catalogue wherever omamobile-set
+    // answers; About stays the classic page.
+    readonly property bool journal: typeof store !== "undefined" && store.ready
+    property bool journalAbout: false
     function goBack() {
+        if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
+        if (journal && journalAbout) { journalAbout = false; return }
         search.focus = false
         Qt.inputMethod.hide()
         if (backend.searching) search.clear()
@@ -26,7 +32,7 @@ ApplicationWindow {
     }
     readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
-    readonly property bool showingAbout: backend.page === "about" && !backend.searching
+    readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
         target: backend
         function onRaiseRequested() { window.show(); window.raise(); window.requestActivate() }
@@ -34,11 +40,29 @@ ApplicationWindow {
     }
     Component.onCompleted: if (backend.page === "about") deviceInfo.refresh()
     Shortcut { sequence: "Escape"; onActivated: window.goBack() }
+    Rectangle {
+        id: journalCanvas
+        anchors.fill: parent
+        color: backend.background
+        visible: window.journal && !window.journalAbout
+        Loader {
+            id: journalLoader
+            anchors.fill: parent; anchors.margins: 20
+            active: window.journal
+            source: "JournalView.qml"
+        }
+    }
+    Connections {
+        target: journalLoader.item
+        ignoreUnknownSignals: true
+        function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
+    }
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20
         spacing: 18
+        visible: !window.journal || window.journalAbout
         SettingsButton {
-            visible: backend.page !== "root" || backend.searching
+            visible: backend.page !== "root" || backend.searching || window.journalAbout
             Layout.preferredHeight: 52
             leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
             onClicked: window.goBack()

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <QObject>
+#include <QProcess>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QStringList>
+#include <functional>
+
+// The journaled settings (omamobile-set): the schema-driven pages read the merged build cache through this, and
+// every change goes through the CLI with --actor ui, never by writing files. Ready only when the CLI is present
+// and answered a build with at least one setting; otherwise the app keeps its classic pages.
+class SettingsStore : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool ready READ ready NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QVariantList settings READ settings NOTIFY changed)
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY changed)
+    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(QVariantList pending READ pending NOTIFY changed)
+    Q_PROPERTY(QString phone READ phone NOTIFY changed)
+    Q_PROPERTY(QString profile READ profile NOTIFY changed)
+    Q_PROPERTY(QString head READ head NOTIFY changed)
+    Q_PROPERTY(int changedCount READ changedCount NOTIFY changed)
+    Q_PROPERTY(QString message READ message NOTIFY messageChanged)
+    Q_PROPERTY(bool messageIsError READ messageIsError NOTIFY messageChanged)
+    Q_PROPERTY(QString shotFile READ shotFile CONSTANT)
+    Q_PROPERTY(QString shotRoute READ shotRoute CONSTANT)
+public:
+    explicit SettingsStore(QObject *parent = nullptr);
+    bool ready() const { return m_ready; }
+    bool busy() const { return m_busy > 0; }
+    QVariantList settings() const { return m_settings; }
+    QVariantList categories() const { return m_categories; }
+    QVariantList history() const { return m_history; }
+    QVariantList pending() const { return m_pending; }
+    QString phone() const { return m_phone; }
+    QString profile() const { return m_profile; }
+    QString head() const { return m_head; }
+    int changedCount() const { return m_changedCount; }
+    QString message() const { return m_message; }
+    bool messageIsError() const { return m_messageIsError; }
+    QString shotFile() const { return m_shotFile; }
+    QString shotRoute() const { return m_shotRoute; }
+
+    Q_INVOKABLE void reload();
+    Q_INVOKABLE QVariantMap setting(const QString &id) const;
+    Q_INVOKABLE QVariantMap category(const QString &name) const;
+    Q_INVOKABLE QVariantList settingsIn(const QString &category) const;
+    Q_INVOKABLE QVariantList search(const QString &query) const;
+    Q_INVOKABLE QVariantList historyOf(const QString &id) const;
+    Q_INVOKABLE QString display(const QVariant &value, const QString &id) const;
+    Q_INVOKABLE QString when(const QString &iso) const;
+    Q_INVOKABLE void set(const QString &id, const QVariant &value);
+    Q_INVOKABLE void reset(const QString &id);
+    Q_INVOKABLE void undo(const QString &id);
+    Q_INVOKABLE void revert(const QString &commit);
+    Q_INVOKABLE void rollbackTo(const QString &commit);
+    Q_INVOKABLE void confirm(const QString &id);
+    Q_INVOKABLE void clearMessage() { say({}, false); }
+    void setProgram(const QString &program) { m_program = program; }
+signals:
+    void changed();
+    void busyChanged();
+    void historyChanged();
+    void messageChanged();
+private:
+    void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done);
+    void change(const QStringList &args, const QString &okText);
+    void loadBuild(const QByteArray &json);
+    void say(const QString &text, bool error);
+    QString m_program;
+    bool m_ready = false;
+    int m_busy = 0, m_changedCount = 0;
+    QVariantList m_settings, m_categories, m_history, m_pending;
+    QString m_phone, m_profile, m_head, m_message, m_shotFile, m_shotRoute;
+    bool m_messageIsError = false;
+};

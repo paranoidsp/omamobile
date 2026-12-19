@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "deviceinfocontroller.h"
 #include "actionrunner.h"
+#include "settingsstore.h"
 #include <QGuiApplication>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -71,8 +72,13 @@ int main(int argc, char **argv) {
 #ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
     actions.setBackendDir(testBackends);
 #endif
+    SettingsStore store;
+#ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
+    store.setProgram(qEnvironmentVariable("OMAMOBILE_SETTINGS_TEST_CLI", QStringLiteral("/nonexistent/omamobile-set")));
+#endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("store", &store);
     engine.rootContext()->setContextProperty("deviceInfo", &deviceInfo);
     engine.rootContext()->setContextProperty("actions", &actions);
     engine.load(QUrl("qrc:/Main.qml"));

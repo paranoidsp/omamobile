@@ -5,7 +5,10 @@
 
 ["power.heartbeat"]
 title = "Wake heartbeat"
-page = "Power"
+short = "heartbeat"
+glance = true
+page = "Power & Battery"
+section = "Sleep"
 summary = "A timed wake that keeps the phone reachable while asleep. lab: every 15 min, 60 s awake. carry: hourly, 30 s awake."
 type = "enum"
 choices = ["lab", "carry", "off"]
@@ -18,7 +21,10 @@ apply = "live"
 
 ["power.charge_limit"]
 title = "Charge limit"
-page = "Power"
+short = "limit"
+glance = true
+page = "Power & Battery"
+section = "Charging"
 summary = "Stop charging at this level and resume 5 % below it, for a phone that lives on USB. Turn off for drain tests."
 type = "enum"
 choices = ["off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"]

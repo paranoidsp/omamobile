@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MIT
+#include "settingsstore.h"
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTimer>
+#include <algorithm>
+
+namespace {
+// The home page's categories, in order. A setting's schema `page` names its category; a page this list does not
+// know joins System. Recent changes, Profiles and Advanced are views, not schema pages.
+struct Category { const char *name, *icon, *blurb; };
+const Category kCategories[] = {
+    {"Display", "display", "Brightness, scale, text and look"},
+    {"Sound & Haptics", "sound", "Vibration and the alert slider"},
+    {"Power & Battery", "battery", "Charging, sleep and the wake heartbeat"},
+    {"Connectivity", "network", "Wi-Fi, mobile data, hotspot, Bluetooth"},
+    {"Calls", "call", "Call audio and routing"},
+    {"Lock & Security", "lock", "Pattern, password and fingerprint"},
+    {"Desktop mode", "desktop", "A big screen, keyboard and mouse"},
+    {"System", "system", "Updates, storage and housekeeping"},
+};
+const QRegularExpression kId("\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)+\\z");
+const QRegularExpression kCommit("\\A[0-9a-f]{7,40}\\z");
+}
+
+SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
+    const auto env = QProcessEnvironment::systemEnvironment();
+    m_program = env.value("OMAMOBILE_SETTINGS_CLI", "/usr/bin/omamobile-set");
+    m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
+    m_shotRoute = env.value("OMAMOBILE_SETTINGS_SHOT_ROUTE", "home");
+    QTimer::singleShot(0, this, &SettingsStore::reload);
+}
+
+void SettingsStore::run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done) {
+    if (!QFileInfo(m_program).isExecutable()) { done(127, {}, "omamobile-set is not installed"); return; }
+    auto *p = new QProcess(this);
+    p->setProgram(m_program);
+    p->setArguments(args);
+    ++m_busy; emit busyChanged();
+    auto finish = [this, p, done](int code) {
+        if (p->property("done").toBool()) return;
+        p->setProperty("done", true);
+        const auto out = p->readAllStandardOutput(), err = p->readAllStandardError();
+        p->deleteLater();
+        --m_busy; emit busyChanged();
+        done(code, out, err);
+    };
+    QTimer::singleShot(60000, p, [p] { p->kill(); });
+    connect(p, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus st) { finish(st == QProcess::NormalExit ? code : 128); });
+    connect(p, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) finish(127); });
+    p->start();
+}
+
+void SettingsStore::reload() {
+    run({"build", "--probe", "--out", "-"}, [this](int code, const QByteArray &out, const QByteArray &) {
+        if (code == 0 || code == 1) loadBuild(out);  // 1: problems listed in the cache, which is still usable
+        run({"history", "--json", "-n", "200"}, [this](int c, const QByteArray &o, const QByteArray &) {
+            if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
+        });
+        run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
+            if (c != 0) return;
+            m_pending.clear();
+            // "ID OLD -> NEW, reverts in N s"
+            static const QRegularExpression re(QStringLiteral("^(\\S+) (.*) -> (.*), reverts in (\\d+) s$"));
+            for (const auto &line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) {
+                const auto m = re.match(line);
+                if (!m.hasMatch()) { m_pending.append(QVariantMap{{"id", line.section(' ', 0, 0)}, {"text", line}}); continue; }
+                const auto id = m.captured(1);
+                const auto title = setting(id).value("title", id).toString();
+                m_pending.append(QVariantMap{{"id", id}, {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
+                    .arg(title, display(m.captured(3), id), display(m.captured(2), id), m.captured(4))}});
+            }
+            emit changed();
+        });
+    });
+}
+
+void SettingsStore::loadBuild(const QByteArray &json) {
+    const auto doc = QJsonDocument::fromJson(json).object();
+    m_settings.clear();
+    QSet<QString> known;
+    for (const auto &c : kCategories) known.insert(c.name);
+    for (const auto &r : doc.value("settings").toArray()) {
+        auto s = r.toObject().toVariantMap();
+        if (s.value("available", true).toBool() == false) continue;   // its hardware or command is not on this phone
+        if ((!s.value("value").isValid() || s.value("value").isNull()) && s.contains("live")) s["value"] = s.value("live");
+        if (!known.contains(s.value("page").toString())) s["page"] = "System";
+        m_settings.append(s);
+    }
+    std::stable_sort(m_settings.begin(), m_settings.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("order", 1000).toInt() < b.toMap().value("order", 1000).toInt();
+    });
+    m_phone = doc.value("phone").toString();
+    m_profile = doc.value("profile").toString();
+    m_head = doc.value("rev").toString();
+    m_categories.clear();
+    m_changedCount = 0;
+    for (const auto &c : kCategories) {
+        QStringList glance;
+        int count = 0, changed = 0;
+        for (const auto &v : std::as_const(m_settings)) {
+            const auto s = v.toMap();
+            if (s.value("page").toString() != c.name) continue;
+            ++count;
+            if (s.value("layer").toString() != "default") ++changed;
+            if (s.value("glance").toBool() && glance.size() < 3 && s.value("value").isValid() && !s.value("value").isNull())
+            {
+                const auto shown = display(s.value("value"), s.value("id").toString()).toLower();
+                const auto name = s.value("short", s.value("title")).toString();
+                glance.append(name.isEmpty() ? shown : QString("%1 %2").arg(name, shown));   // short = "" shows the value alone
+            }
+        }
+        m_changedCount += changed;
+        m_categories.append(QVariantMap{{"name", c.name}, {"icon", c.icon}, {"blurb", c.blurb}, {"count", count},
+                                        {"changed", changed}, {"glance", glance.isEmpty() ? QString(c.blurb) : glance.join("  ·  ")}});
+    }
+    m_ready = !m_settings.isEmpty();
+    emit changed();
+}
+
+QVariantMap SettingsStore::setting(const QString &id) const {
+    for (const auto &v : m_settings) if (v.toMap().value("id").toString() == id) return v.toMap();
+    return {};
+}
+
+QVariantMap SettingsStore::category(const QString &name) const {
+    for (const auto &v : m_categories) if (v.toMap().value("name").toString() == name) return v.toMap();
+    return {};
+}
+
+QVariantList SettingsStore::settingsIn(const QString &category) const {
+    QVariantList out;
+    for (const auto &v : m_settings) if (v.toMap().value("page").toString() == category) out.append(v);
+    return out;
+}
+
+QVariantList SettingsStore::search(const QString &query) const {
+    QVariantList out;
+    const auto q = query.trimmed();
+    if (q.isEmpty()) return out;
+    for (const auto &v : m_settings) {
+        const auto s = v.toMap();
+        const auto hay = QStringList{s.value("id").toString(), s.value("title").toString(), s.value("summary").toString(),
+                                     s.value("page").toString(), s.value("section").toString()}.join(' ');
+        if (hay.contains(q, Qt::CaseInsensitive)) out.append(s);
+    }
+    return out;
+}
+
+QVariantList SettingsStore::historyOf(const QString &id) const {
+    QVariantList out;
+    for (const auto &v : m_history) {
+        const auto t = v.toMap();
+        for (const auto &c : t.value("changes").toList())
+            if (c.toMap().value("id").toString() == id) { out.append(t); break; }
+    }
+    return out;
+}
+
+QString SettingsStore::display(const QVariant &value, const QString &id) const {
+    if (!value.isValid() || value.isNull()) return QStringLiteral("—");
+    const auto s = setting(id);
+    QString text;
+    if (value.typeId() == QMetaType::Bool) return value.toBool() ? tr("On") : tr("Off");
+    if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 4);
+    else text = value.toString();
+    if (text == "on" || text == "off") return text == "on" ? tr("On") : tr("Off");
+    const auto labels = s.value("labels").toMap();   // human words for enum values ("0x35" -> "bottom speaker off")
+    if (labels.contains(text)) return labels.value(text).toString();
+    const auto unit = s.value("unit").toString();
+    if (!unit.isEmpty()) text += (unit == "%" ? "" : " ") + unit;
+    return text;
+}
+
+QString SettingsStore::when(const QString &iso) const {
+    const auto t = QDateTime::fromString(iso, Qt::ISODate);
+    if (!t.isValid()) return iso;
+    const auto now = QDateTime::currentDateTime();
+    const qint64 s = t.secsTo(now);
+    if (s < 60) return tr("just now");
+    if (s < 3600) return tr("%1 min ago").arg(s / 60);
+    if (t.date() == now.date()) return t.toString("HH:mm");
+    if (t.date().daysTo(now.date()) == 1) return tr("yesterday %1").arg(t.toString("HH:mm"));
+    return t.toString("d MMM HH:mm");
+}
+
+void SettingsStore::say(const QString &text, bool error) {
+    m_message = text; m_messageIsError = error;
+    emit messageChanged();
+}
+
+void SettingsStore::change(const QStringList &args, const QString &okText) {
+    run(args + QStringList{"--actor", "ui"}, [this, okText](int code, const QByteArray &out, const QByteArray &err) {
+        if (code == 0) {
+            const auto lines = out.trimmed().split('\n');
+            const auto o = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+            say(o.value("pending").toBool() ? tr("Keep this? It goes back by itself in %1 s.").arg(o.value("revert_in").toDouble())
+                                            : okText, false);
+        } else {
+            QString why = QString::fromUtf8(err).trimmed().section('\n', -1);
+            why.remove(QRegularExpression("^omamobile-set: "));
+            if (code == 4) why = tr("Set by the %1 profile. Switch profile to change it.").arg(m_profile);
+            say(why.isEmpty() ? tr("That did not work (exit %1).").arg(code) : why, true);
+        }
+        reload();
+    });
+}
+
+void SettingsStore::set(const QString &id, const QVariant &value) {
+    if (!kId.match(id).hasMatch()) return;
+    QString v;
+    if (value.typeId() == QMetaType::Bool) v = value.toBool() ? "on" : "off";
+    else if (value.typeId() == QMetaType::Double && setting(id).value("type") == "int") v = QString::number(qRound(value.toDouble()));
+    else v = value.toString();
+    change({"set", id, v}, tr("Saved. Undo it from its history or Recent changes."));
+}
+void SettingsStore::reset(const QString &id) { if (kId.match(id).hasMatch()) change({"reset", id}, tr("Back to the default.")); }
+void SettingsStore::undo(const QString &id) {
+    if (id.isEmpty()) change({"undo"}, tr("Undone."));
+    else if (kId.match(id).hasMatch()) change({"undo", id}, tr("Undone."));
+}
+void SettingsStore::revert(const QString &c) { if (kCommit.match(c).hasMatch()) change({"revert", c}, tr("That change is undone.")); }
+void SettingsStore::rollbackTo(const QString &c) { if (kCommit.match(c).hasMatch()) change({"rollback", "--to", c}, tr("Everything is back as it was then.")); }
+void SettingsStore::confirm(const QString &id) { if (kId.match(id).hasMatch()) change({"confirm", id}, tr("Kept.")); }
