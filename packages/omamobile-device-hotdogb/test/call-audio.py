@@ -250,8 +250,9 @@ class TfaMute(unittest.TestCase):
         self.assertEqual(M.tfa_find_bus(0x35, root=self.d), 1)
         self.assertIsNone(M.tfa_find_bus(0x36, root=self.d))
 
-    def test_topology_default_is_none(self):
-        self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)
+    def test_echo_defaults(self):
+        self.assertIn(('VoiceMMode1 TX Topology', 0x10F71), M.ROUTE)   # SM_ECNS
+        self.assertEqual(M.MUTE_AMP, '0x35')
 
 
 if __name__ == '__main__':

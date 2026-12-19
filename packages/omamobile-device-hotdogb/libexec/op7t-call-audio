@@ -33,14 +33,14 @@ MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
 # CVP TX topology: 0x10F70 NONE (no echo cancellation), 0x10F71 SM_ECNS (single-mic echo + noise suppression, the
 # kernel default; the vocproc runs EC_INT_MIXING so the DSP has its own echo reference), 0x10F72 DM_FLUENCE (dual mic).
 # NONE came from the Surface Duo port ("SM_ECNS needs ACDB calibration and mutes the mic"), untested on the 7T: callers
-# hear an echo of themselves (2026-12-19), so this is a knob for testing ECNS.
-TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
+# heard an echo of themselves (2026-12-19). SM_ECNS + the bottom-amp mute below: no echo on KV's 23:45 test call.
+TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F71'), 0)
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
-# (MANMUTE, the amp's own mute-sequence bit); empty = off. Volatile amp state only.
+# (default 0x35; on the 9874 by turning its amplifier stage off); empty = off. Volatile amp state only.
 # The 7T's amps are TFA9874 (revision register 0x03 reads 0x0c74; the container names tfa9874), not TFA9894 as the DT
 # says: MANMUTE is register 0x13 bit 14 there (tfa9874_tfafieldnames.h 0x13e0), register 0x12 bit 5 on the TFA9894.
-MUTE_AMP = os.environ.get('OP7T_CALL_MUTE_AMP', '')
+MUTE_AMP = os.environ.get('OP7T_CALL_MUTE_AMP', '0x35')
 TFA_REG_REV = 0x03
 # revision low byte -> (register, bit, set_means_muted). On the 7T's 9874s a MANMUTE write (0x13 bit 14) does not stick
 # (reads back unchanged during playback, 2026-12-19 22:55), but clearing AMPE (register 0x00 bit 3, "activate
