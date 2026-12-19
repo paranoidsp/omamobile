@@ -1,0 +1,127 @@
+diff -ruN a/apps/omatel-agent/src/sms.rs b/apps/omatel-agent/src/sms.rs
+--- a/apps/omatel-agent/src/sms.rs	2026-12-19 19:04:47.400001236 +0530
++++ b/apps/omatel-agent/src/sms.rs	2026-12-19 19:05:05.038502386 +0530
+@@ -301,6 +301,10 @@
+         Err(_) => return fail(&agent, conversation, id, "the modem lost it").await,
+     };
+     let mut delivery = sms.receive_delivery_state_changed().await;
++    // Qualcomm (QMI) modems file the delivery report as a new SMS object
++    // with the sent message's reference, and leave the sent one's
++    // DeliveryState alone: watch for that too (subscribed before sending).
++    let mut added = messaging.receive_added().await.ok();
+     if let Err(e) = sms.send().await {
+         tracing::warn!(path = %path, error = %e, "SMS send failed");
+         let _ = messaging.delete(&path.as_ref()).await;
+@@ -315,17 +319,61 @@
+         .set_state(id, MessageState::Sent, None);
+     iface::messages_changed(&agent, conversation).await;
+     if report {
++        let reference = sms.message_reference().await.ok();
++        let system = agent.system.clone();
++        let mut report_path: Option<OwnedObjectPath> = None;
+         let wait = async {
+-            while let Some(c) = delivery.next().await {
+-                match c.get().await.map(mm::Delivery::from_u32) {
+-                    Ok(mm::Delivery::Delivered) => return Some(MessageState::Delivered),
+-                    Ok(mm::Delivery::Failed) => return Some(MessageState::Failed),
+-                    _ => {}
++            let mut delivery_open = true;
++            loop {
++                tokio::select! {
++                    c = delivery.next(), if delivery_open => match c {
++                        Some(c) => match c.get().await.map(mm::Delivery::from_u32) {
++                            Ok(mm::Delivery::Delivered) => return Some(MessageState::Delivered),
++                            Ok(mm::Delivery::Failed) => return Some(MessageState::Failed),
++                            _ => {}
++                        },
++                        None => delivery_open = false,
++                    },
++                    a = async {
++                        match added.as_mut() {
++                            Some(s) => s.next().await,
++                            None => std::future::pending().await,
++                        }
++                    } => match a {
++                        Some(a) => {
++                            let Some(reference) = reference else { continue };
++                            let Ok(args) = a.args() else { continue };
++                            let p = args.path().clone();
++                            let Ok(r) = mm::SmsInfo::read(&system, p.clone()).await else { continue };
++                            if !r.is_status_report_for(reference) {
++                                continue;
++                            }
++                            match mm::Delivery::from_u32(r.delivery_state) {
++                                mm::Delivery::Delivered => {
++                                    report_path = Some(p);
++                                    return Some(MessageState::Delivered);
++                                }
++                                mm::Delivery::Failed => {
++                                    report_path = Some(p);
++                                    return Some(MessageState::Failed);
++                                }
++                                _ => {}
++                            }
++                        }
++                        None => added = None,
++                    },
++                }
++                if !delivery_open && added.is_none() {
++                    return None;
+                 }
+             }
+-            None
+         };
+-        match tokio::time::timeout(DELIVERY_WAIT, wait).await {
++        let outcome = tokio::time::timeout(DELIVERY_WAIT, wait).await;
++        if let Some(p) = report_path.take() {
++            // The report has done its job: don't leave it on the modem.
++            let _ = messaging.delete(&p.as_ref()).await;
++        }
++        match outcome {
+             Ok(Some(state)) => {
+                 tracing::info!(path = %path, message_id = id, state = state.as_str(), "delivery report");
+                 let why = (state == MessageState::Failed).then_some("not delivered");
+diff -ruN a/crates/omatel-mm/src/lib.rs b/crates/omatel-mm/src/lib.rs
+--- a/crates/omatel-mm/src/lib.rs	2026-12-19 19:04:47.401531865 +0530
++++ b/crates/omatel-mm/src/lib.rs	2026-12-19 19:05:05.038141562 +0530
+@@ -308,6 +308,14 @@
+             && !(self.text.is_empty() && !self.data.is_empty())
+     }
+ 
++    /// A status report (delivery report) for the message the network
++    /// numbered `reference`. Qualcomm modems (QMI) give the report its own
++    /// SMS object instead of updating the sent one's DeliveryState; the
++    /// message reference is what ties the two together (TS 23.040 TP-MR).
++    pub fn is_status_report_for(&self, reference: u32) -> bool {
++        self.pdu_type == pdu_type::STATUS_REPORT && self.message_reference == reference
++    }
++
+     /// Binary data with no text: a WAP push (MMS notification) or another
+     /// application-port message, left for the service that owns it.
+     pub fn is_binary(&self) -> bool {
+@@ -406,4 +414,25 @@
+         s.state = sms_state::RECEIVING;
+         assert!(!s.is_received_text());
+     }
++
++    #[test]
++    fn status_report_matches_by_reference() {
++        let s = SmsInfo {
++            path: OwnedObjectPath::try_from("/x").unwrap(),
++            state: sms_state::RECEIVED,
++            pdu_type: pdu_type::STATUS_REPORT,
++            number: "+12025550100".into(),
++            text: String::new(),
++            data: vec![],
++            timestamp: String::new(),
++            delivery_state: 0x00,
++            message_reference: 42,
++        };
++        assert!(s.is_status_report_for(42));
++        assert!(!s.is_status_report_for(43));
++        assert!(!s.is_received_text());
++        assert_eq!(Delivery::from_u32(s.delivery_state), Delivery::Delivered);
++        let deliver = SmsInfo { pdu_type: pdu_type::DELIVER, ..s };
++        assert!(!deliver.is_status_report_for(42));
++    }
+ }
