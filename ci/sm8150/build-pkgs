@@ -1,0 +1,93 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Build the SM8150 (OnePlus 7 / 7T) packages of this fork for aarch64 in an
+# Arch Linux ARM container, unsigned, for CI (.github/workflows/sm8150-packages.yml).
+# On an arm64 runner the container runs natively; on x86 it needs the aarch64
+# binfmt handler (tools/lib/alarm.sh). It reuses tools/lib/alarm.sh (the
+# official ALARM root tarball, checked against its MD5 and the pinned ALARM
+# build key) and tools/lib/alarm-deps.sh, as tools/build-packages does, but
+# signs nothing and keeps no repository: signing happens off CI, when the
+# packages are published to [omamobile-sm8150].
+#
+#   ci/sm8150/build-pkgs OUTDIR [packages/<name>|<name>...]
+#
+# Each package's check() runs in the container (its test/all). Packages are
+# built in the order given; a later one may depend on an earlier one (the
+# finished ones are offered to it as a local repository). Writes
+# OUTDIR/*.pkg.tar.zst, OUTDIR/SHA256SUMS and OUTDIR/BUILDINFO.txt.
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=../../tools/lib/alarm.sh
+. "$ROOT/tools/lib/alarm.sh"
+(($# >= 2)) || alarm_die "usage: $0 OUTDIR PACKAGE..."
+OUT=$(mkdir -p "$1" && cd "$1" && pwd); shift
+
+alarm_fetch
+image=$(alarm_build_image "$ROOT")
+repo=$(mktemp -d)   # the packages built so far, as a local repository
+trap 'rm -rf "$repo"' EXIT
+
+for p; do
+  name=${p#packages/}; name=${name%/}
+  dir=$ROOT/packages/$name
+  [[ -f $dir/PKGBUILD ]] || alarm_die "no packages/$name/PKGBUILD"
+  alarm_say "$name"
+  work=$(mktemp -d)
+  tar cf - --exclude="./$name/pkg" --exclude="./$name/src" --exclude='*.pkg.tar.*' \
+    -C "$ROOT/packages" "./$name" | tar xf - -C "$work"
+  mkdir -p "$work/out"
+  # The upstream signers the PKGBUILD names, so makepkg can verify .sig sources
+  : > "$work/pgp.asc"
+  keys=$(sed -n '/^validpgpkeys=(/,/)/p' "$dir/PKGBUILD" | grep -oE '[0-9A-F]{40}' || true)
+  if [[ -n $keys ]]; then
+    kr=$ALARM_CACHE/pgp && mkdir -p "$kr" && chmod 700 "$kr"
+    for k in $keys; do
+      GNUPGHOME=$kr gpg -q --batch --list-keys "$k" >/dev/null 2>&1 ||
+        GNUPGHOME=$kr gpg -q --batch --keyserver "$ALARM_KEYSERVER" --recv-keys "$k" ||
+        echo "    warning: could not fetch upstream key $k"
+    done
+    # shellcheck disable=SC2086 # one key per word
+    GNUPGHOME=$kr gpg -q --batch --armor --export $keys > "$work/pgp.asc" 2>/dev/null || true
+  fi
+  start=$(date +%s)
+  docker run --rm --platform linux/arm64 \
+    -v "$work:/work" -v "$repo:/repo/aarch64:ro" -v "$ROOT/tools/lib/alarm-deps.sh:/alarm-deps.sh:ro" \
+    -v "$ALARM_CACHE/pkg:/var/cache/pacman/pkg" -v "$ALARM_CACHE/src:/srcdest" \
+    -e NAME="$name" -e PACKAGER="${PACKAGER:-omamobile-sm8150 CI <ci@invalid>}" \
+    "$image" bash -c '
+      set -euo pipefail
+      owner=$(stat -c %u:%g /work) cache_owner=$(stat -c %u:%g /var/cache/pacman/pkg) src_owner=$(stat -c %u:%g /srcdest)
+      trap "chown -R $owner /work; chown -R $cache_owner /var/cache/pacman/pkg; chown -R $src_owner /srcdest" EXIT
+      if [[ -f /repo/aarch64/ci.db ]]; then
+        sed -i "0,/^\[omarchy\]/s//[ci]\nSigLevel = Optional TrustAll\nServer = file:\/\/\/repo\/\$arch\n\n[omarchy]/" /etc/pacman.conf
+      fi
+      pacman -Sy >/dev/null
+      chown -R builder: /work /srcdest
+      cd /work/$NAME
+      info=$(su builder -c "makepkg --printsrcinfo")
+      source /alarm-deps.sh
+      alarm_install_deps <<<"$info"
+      [[ -s /work/pgp.asc ]] && su builder -c "gpg -q --batch --import /work/pgp.asc"
+      su builder -c "PACKAGER=\"$PACKAGER\" SRCDEST=/srcdest PKGDEST=/work/out PKGEXT=.pkg.tar.zst makepkg -f --nodeps --noconfirm" 2>&1 | tail -40
+      ls /work/out/*.pkg.tar.zst >/dev/null
+    ' || { rm -rf "$work"; alarm_die "$name: build failed"; }
+  rm -f "$work"/out/*-debug-*.pkg.tar.zst   # debug splits stay off the release
+  cp "$work"/out/*.pkg.tar.zst "$OUT/"
+  cp "$work"/out/*.pkg.tar.zst "$repo/"
+  rm -rf "$work"
+  # index the finished packages for the next one (repo-add from the image)
+  docker run --rm --platform linux/arm64 -v "$repo:/r" -w /r "$image" bash -c \
+    'owner=$(stat -c %u:%g /r); rm -f ci.db* ci.files*; repo-add -q ci.db.tar.gz *.pkg.tar.zst; chown -R $owner /r'
+  echo "    built in $(( ($(date +%s) - start) / 60 )) min"
+done
+
+(cd "$OUT" && sha256sum -- *.pkg.tar.zst > SHA256SUMS)
+{
+  echo "repository: ${GITHUB_REPOSITORY:-local}"
+  echo "commit: $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  [[ -n ${GITHUB_RUN_ID:-} ]] && echo "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+  echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "alarm-tarball-sha256: $(sha256sum "$ALARM_TARBALL" | cut -d' ' -f1)"
+  echo "signed: no (signing happens when publishing to [omamobile-sm8150])"
+} > "$OUT/BUILDINFO.txt"
+cat "$OUT/SHA256SUMS"
