@@ -59,11 +59,33 @@ blocked_exit() {
 	exit 0
 }
 
+# Power cycles are the risk here, so make as few as possible. The WCN3998's four supplies are shared
+# with the Wi-Fi (ldo1/2/7/11 on the 7T), so "power off" never really cuts its power, and every power
+# on re-downloads the firmware over the UART (hci_qca non-persistent setup). A download that hits UART
+# corruption ("TLV response size mismatch", then "command 0xfc00 tx timeout") wedges the controller
+# until the phone reboots: the kernel's own power-on retries cannot reset it (7T, 2026-12-19). The old
+# loop here powered a working controller off and on again on every retry (3 firmware loads per boot).
+# Now: set the address once on the unconfigured controller (the kernel then powers it up itself),
+# wait for the configured index, and power it on inside the kernel's 2 s auto-off window, so the
+# firmware loads once more and never again.
+index_info() { btmgmt --index 0 info 2>/dev/null; }
+
 is_configured_and_powered() {
 	local info
-	info=$(btmgmt --index 0 info 2>/dev/null) || return 1
+	info=$(index_info) || return 1
 	grep -qi "addr ${bdaddr}" <<<"$info" || return 1
 	grep -qi "current settings:.*powered" <<<"$info" || return 1
+}
+
+finish_ok() {
+	echo "omamobile-sm8150-bt-addr: configured hci0 public BD_ADDR=$bdaddr"
+	exit 0
+}
+
+wedged_hint() {
+	if dmesg 2>/dev/null | grep -q 'hci0: command 0xfc00 tx timeout'; then
+		echo "omamobile-sm8150-bt-addr: hci0 firmware load failed (UART tx timeout); the controller needs a reboot" >&2
+	fi
 }
 
 if is_configured_and_powered; then
@@ -71,30 +93,54 @@ if is_configured_and_powered; then
 	exit 0
 fi
 
-# Retry cleanly until btmgmt public-addr + power on succeeds (controller may
-# still be initializing or bluetoothd may race on MGMT readiness).
+# 1. Address. An unconfigured controller (the normal case at boot) has no index in `info` yet; a
+# configured one with another address must be powered off first (the only power-off we ever do).
+# Retried because the index can still be registering ("Invalid Index") right after hci0 appears.
 last_err=""
+set_done=0
 for _ in $(seq 1 30); do
 	rfkill_blocked && blocked_exit
-	if btmgmt --index 0 info >/dev/null 2>&1; then
-		btmgmt --index 0 power off >/dev/null 2>&1 || true
+	if info=$(index_info); then
+		if grep -qi "addr ${bdaddr}" <<<"$info"; then
+			set_done=1
+			break
+		fi
+		if grep -qi "current settings:.*powered" <<<"$info"; then
+			btmgmt --index 0 power off >/dev/null 2>&1 || true
+		fi
 	fi
 	if out=$(btmgmt --index 0 public-addr "$bdaddr" 2>&1); then
-		if pout=$(btmgmt --index 0 power on 2>&1); then
-			if is_configured_and_powered; then
-				echo "omamobile-sm8150-bt-addr: configured hci0 public BD_ADDR=$bdaddr"
-				exit 0
-			fi
-			last_err="info check failed after power on"
-		else
-			last_err="power on: $pout"
-		fi
-	else
-		last_err="public-addr: $out"
+		set_done=1
+		break
 	fi
+	last_err="public-addr: $out"
 	sleep 1
+done
+if [[ $set_done != 1 ]]; then
+	rfkill_blocked && blocked_exit
+	wedged_hint
+	echo "omamobile-sm8150-bt-addr: failed to set the hci0 address ($last_err)" >&2
+	exit 1
+fi
+
+# 2. Power. Poll fast for the configured index (the kernel's own power-on takes ~1.3 s of firmware
+# download) and power on as soon as `info` answers: inside the auto-off window this keeps the
+# controller up instead of starting another firmware load. Never power off here.
+for _ in $(seq 1 150); do
+	rfkill_blocked && blocked_exit
+	if info=$(index_info) && grep -qi "addr ${bdaddr}" <<<"$info"; then
+		grep -qi "current settings:.*powered" <<<"$info" && finish_ok
+		if pout=$(btmgmt --index 0 power on 2>&1) && is_configured_and_powered; then
+			finish_ok
+		fi
+		last_err="power on: ${pout:-info check failed}"
+	else
+		last_err="hci0 index not back with BD_ADDR=$bdaddr"
+	fi
+	sleep 0.2
 done
 
 rfkill_blocked && blocked_exit
-echo "omamobile-sm8150-bt-addr: failed to configure hci0 after retries ($last_err)" >&2
+wedged_hint
+echo "omamobile-sm8150-bt-addr: failed to configure hci0 ($last_err)" >&2
 exit 1
