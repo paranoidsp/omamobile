@@ -21,6 +21,7 @@ class FakeSys:
         self.mstate = 'connected'
         self.data = True
         self.start_ok = True
+        self.ims = False                 # IMS registered with voice (VoLTE)
 
     def now(self): return self.t
     def wall(self): return self.t
@@ -44,6 +45,8 @@ class FakeSys:
                         return (0, 'ok') if self.start_ok else (1, 'err')
                     return 0, json.dumps({'call': {'properties': {'state': c['state'], 'direction': c['direction']}}})
             return 1, 'not found'
+        if argv[0] == M.IMS_STATUS:
+            return (0, 'voice: yes') if self.ims else (1, 'voice: no (not-registered)')
         if argv[0] == 'qmicli':
             self.pending = M.norm_modes(argv[-1])
             return 0, ''
@@ -137,6 +140,20 @@ class T(unittest.TestCase):
         self.tick(30)
         self.assertFalse(self.c.in_cs)
         self.assertEqual(self.s.tech, ['lte'])
+
+    def test_volte_outgoing_stays_on_lte(self):
+        self.s.ims = True
+        self.s.calls = [{'id': '5', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick(3)
+        self.assertFalse(self.c.in_cs)
+        self.assertFalse([x for x in self.s.cmds if x[0] in ('qmicli', 'nmcli') and 'down' in x])
+        self.assertNotIn(['systemctl', 'restart', 'ModemManager'], self.s.cmds)
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertEqual(self.a.log, ['route'])            # audio still routed for the VoLTE call
+        self.s.calls[0]['state'] = 'active'
+        self.tick(4)
+        self.assertIn('open', self.a.log)
+        self.assertEqual(sum(1 for x in self.s.cmds if x[0] == M.IMS_STATUS), 1)   # asked once per call
 
     def test_audio_only_policy_never_switches(self):
         M.POLICY = 'audio-only'

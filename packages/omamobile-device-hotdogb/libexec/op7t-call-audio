@@ -7,7 +7,9 @@ Holding the VoiceMMode1 PCM open (playback 48 kHz stereo to QUAT_MI2S_RX = TFA e
 AMIC4 handset mic) starts the ADSP voice path; no audio data passes through the PCM. ModemManager has no audio policy.
 
 Network part (docs/runbooks/7t-call-test.md, docs/problems/2026-12-15-7t-call-handling.md): Airtel LTE here is
-VoLTE-only (no CS voice on LTE), so a call needs a CS-capable mode (2G; Airtel has no 3G). The modem sits LTE-only
+VoLTE-only (no CS voice on LTE). With 81voltd running the modem registers IMS and calls go over VoLTE on LTE: the
+daemon then leaves the network alone (ims-status --check voice; mobile-os docs/problems/2026-12-19-7t-volte.md).
+Without IMS a call needs a CS-capable mode (2G; Airtel has no 3G). The modem sits LTE-only
 the rest of the time (data). This daemon: outgoing call seen while LTE-only -> switch to CS, restart ModemManager
 (MM refuses calls until restarted in the new mode), then start the call if MM still has it unstarted, otherwise
 tell the user to redial; call over (+grace) -> back to LTE, restart mobile data. `mode cs [min]` holds CS mode for
@@ -41,6 +43,9 @@ STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
 DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
 QMI = os.environ.get('OP7T_CALL_QMI', 'qrtr://0')
 DATA_CONN = os.environ.get('OP7T_CALL_DATA_CONN', 'mobileos-cell')
+# VoLTE: with 81voltd running the modem registers IMS on LTE; an outgoing call then goes over IMS and must NOT be
+# moved to 2G. ims-status --check voice exits 0 when IMS is registered with voice available (read-only QMI).
+IMS_STATUS = os.environ.get('OP7T_CALL_IMS_STATUS', '/usr/lib/omamobile/hotdogb/ims-status')
 
 
 def log(msg):
@@ -244,6 +249,11 @@ class Modem:
             log('%s restart failed: %s' % (DATA_UNIT, out.strip()[:200]))
         return rc == 0
 
+    def ims_voice(self):
+        """True when the modem's IMS is registered with voice available (VoLTE): calls stay on LTE."""
+        rc, out = self.s.run([IMS_STATUS, '--check', 'voice'], timeout=20)
+        return rc == 0
+
     def data_is_up(self):
         rc, out = self.s.run(['nmcli', '-t', '-f', 'NAME', 'connection', 'show', '--active'], timeout=15)
         return rc == 0 and DATA_CONN in out.split()
@@ -375,6 +385,9 @@ class Controller:
                 if c['direction'] == 'outgoing' and c['state'] in (UNKNOWN, DIALING) and c['id'] not in self.seen_outgoing \
                         and not self.in_cs:
                     self.seen_outgoing.add(c['id'])
+                    if self.modem.ims_voice():
+                        log('outgoing call %s over VoLTE (IMS voice available): staying on LTE' % c['id'])
+                        continue
                     log('outgoing call %s while on LTE: switching to CS' % c['id'])
                     self.handle_outgoing_on_lte(c)
                     return 1.0
