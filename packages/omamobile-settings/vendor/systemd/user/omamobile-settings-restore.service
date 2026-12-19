@@ -9,6 +9,7 @@ After=graphical-session.target
 
 [Service]
 Type=oneshot
+ExecStartPre=-/usr/bin/omamobile-skills-link
 ExecStart=/usr/bin/omamobile-set restore
 Environment=OMAMOBILE_ACTOR=boot
 TimeoutStartSec=90

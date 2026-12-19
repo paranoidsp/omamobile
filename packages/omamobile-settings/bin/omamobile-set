@@ -1229,8 +1229,8 @@ OPTS = {"--scope": "scope", "--actor": "actor", "--reason": "reason", "--since":
 
 
 def parse(argv):
-    a = {"cmd": argv[0] if argv else "list", "pos": []}
-    it = iter(argv[1:])
+    a = {"cmd": None, "pos": []}
+    it = iter(argv)
     for x in it:
         if x in FLAGS:
             a[FLAGS[x]] = True
@@ -1243,9 +1243,12 @@ def parse(argv):
             k, v = x.split("=", 1)
             a[OPTS[k]] = v
         elif x in ("-h", "--help"):
-            a["cmd"] = "help"
+            a["help"] = True
+        elif a["cmd"] is None:
+            a["cmd"] = x
         else:
             a["pos"].append(x)
+    a["cmd"] = a["cmd"] or "list"
     return a
 
 
@@ -1258,6 +1261,8 @@ def main(argv):
                 "pending": cmd_pending,
                 "reapply": cmd_reapply, "restore": cmd_restore, "tick": cmd_tick, "good": cmd_good, "build": cmd_build,
                 "_expire": cmd_expire}
+        if a.get("help"):
+            a["cmd"] = "help"
         if a["cmd"] in ("help", "-h", "--help") or a["cmd"] not in cmds:
             print(__doc__.strip(), file=sys.stderr if a["cmd"] not in ("help", "-h", "--help") else sys.stdout)
             return 0 if a["cmd"] in ("help", "-h", "--help") else 2

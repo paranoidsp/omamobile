@@ -378,6 +378,27 @@ open(os.path.join(udir, "x.toml"), "w").write('["evil.two"]\ntype = "bool"\nset 
 r = cli("list", "--json", env={"OMAMOBILE_SETTINGS_SCHEMA_DIRS": schema + ":" + udir})
 ok("evil.two" not in r.stdout and "may not declare" in r.stderr, "an untrusted schema dir may not declare backends")
 
+# --- the agent skill documents only commands and options the CLI has
+import re as _re
+src = open(CLI).read()
+cmds = set(_re.findall(r'"([a-z_]+)": (?:cmd_|lambda)', src))
+opts = set(_re.findall(r'"(--[a-z-]+)": "', src)) | {"-n"}
+skill_dir = os.path.join(HERE, "..", "skills", "omamobile-settings")
+docs = "".join(open(os.path.join(skill_dir, f)).read() for f in sorted(os.listdir(skill_dir)))
+used = _re.findall(r"omamobile-set((?: --?[a-z-]+(?: [^ `|']+)?)*) ([a-z_]+)((?: [^`|'\n]*)?)", docs)
+bad = []
+for pre, cmd, rest in used:
+    if cmd not in cmds:
+        bad.append(cmd)
+    for o in _re.findall(r"(?<![\w-])(--?[a-z][a-z-]*)", pre + " " + rest):
+        if o not in opts:
+            bad.append(o)
+ok(len(used) >= 15 and not bad, "every command and option in the skill exists", f"{len(used)} uses, bad: {bad}")
+front = open(os.path.join(skill_dir, "SKILL.md")).read().split("---")[1]
+ok(sorted(l.split(":")[0] for l in front.strip().splitlines()) == ["description", "name"],
+   "SKILL.md front matter has only name and description")
+ok(cli("--phone", "op7", "list").returncode == 0, "options may come before the command")
+
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")
 
