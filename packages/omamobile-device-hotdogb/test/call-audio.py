@@ -312,5 +312,47 @@ class CallAudioControl(unittest.TestCase):
         self.assertFalse(a.speaker or a.mic_muted)
 
 
+class SettingsBackend(unittest.TestCase):
+    """omamobile-set backend: op7t-call-audio setting KEY get | set VALUE on /etc/default/op7t-call"""
+
+    def setUp(self):
+        import tempfile, os
+        self.f = os.path.join(tempfile.mkdtemp(), 'op7t-call')
+
+    def test_defaults_when_unset(self):
+        self.assertEqual(M.setting_get('mute_amp', self.f), '0x35')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'none')
+
+    def test_set_and_get_keep_other_lines(self):
+        open(self.f, 'w').write('OP7T_CALL_POLICY=auto\nOP7T_CALL_MUTE_AMP=0x35\n')
+        self.assertIsNone(M.setting_set('mute_amp', 'off', self.f))
+        self.assertEqual(M.setting_get('mute_amp', self.f), 'off')
+        self.assertIsNone(M.setting_set('tx_topology', 'sm-ecns', self.f))
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'sm-ecns')
+        text = open(self.f).read()
+        self.assertIn('OP7T_CALL_POLICY=auto', text)
+        self.assertIn('OP7T_CALL_TX_TOPOLOGY=0x10F71', text)
+        self.assertEqual(text.count('OP7T_CALL_MUTE_AMP='), 1)
+
+    def test_reads_what_the_daemon_reads(self):
+        open(self.f, 'w').write('OP7T_CALL_TX_TOPOLOGY=69489\nOP7T_CALL_MUTE_AMP=0x34\n')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'sm-ecns')
+        self.assertEqual(M.setting_get('mute_amp', self.f), '0x34')
+        open(self.f, 'w').write('OP7T_CALL_TX_TOPOLOGY=0x12345\n')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'custom')
+
+    def test_refuses_unknown_values(self):
+        self.assertIn('must be one of', M.setting_set('mute_amp', '0x36', self.f))
+
+    def test_fragment_matches_the_backend(self):
+        import tomllib
+        d = tomllib.load(open(Path(__file__).resolve().parents[1] / 'settings.d/50-device-hotdogb.toml', 'rb'))
+        for sid, key in (('calls.mute_amp', 'mute_amp'), ('calls.tx_topology', 'tx_topology')):
+            self.assertEqual(tuple(d[sid]['choices']), M.SETTINGS[key][1])
+            self.assertEqual(d[sid]['default'], M.SETTINGS[key][3])
+            self.assertEqual(d[sid]['risk'], 'lockout')
+            self.assertIn(key, d[sid]['set'])
+
+
 if __name__ == '__main__':
     unittest.main()

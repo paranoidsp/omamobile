@@ -38,3 +38,8 @@ pass "call state machine (mocked ModemManager)"
 grep -c 'BusName=org.mobian_project.CallAudio' "$r/usr/lib/systemd/user/omamobile-hotdogb-callaudio.service" >/dev/null || fail "the unit owns org.mobian_project.CallAudio"
 grep -c 'CONTROL' "$r/usr/lib/omamobile/hotdogb/op7t-call-audio" >/dev/null || fail "the call daemon reads the control FIFO"
 pass "in-call speaker and mute (CallAudio -> op7t-call-audio)"
+
+# omamobile-set fragment: staged and parses (omamobile-set build --check runs in the settings package's tests)
+[[ -f $r/usr/share/omamobile/settings.d/50-device-hotdogb.toml ]] || fail "install stages the settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) == {"calls.mute_amp","calls.tx_topology"}' "$r/usr/share/omamobile/settings.d/50-device-hotdogb.toml" || fail "settings fragment parses"
+pass "call audio settings fragment"
