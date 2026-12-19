@@ -32,7 +32,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
          usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
          usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
-         usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf \
+         usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
@@ -42,6 +42,7 @@ for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
 grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" >/dev/null || fail "qcom_pd_mapper loads before the remoteprocs"
+grep -c '^wifi.powersave=3$' "$r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf" >/dev/null || fail "Wi-Fi power save is on"
 grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
 grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
 grep -c "'absent'" "$r/usr/lib/omamobile/sm8150-oneplus/cellular-prep" >/dev/null || fail "cellular-prep stops waiting without a SIM"
