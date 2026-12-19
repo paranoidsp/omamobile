@@ -8,6 +8,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
+export PYTHONDONTWRITEBYTECODE=1  # the dock/touchpad tests import bin/*: no __pycache__ in the package dir
 tmp=$(mktemp -d); [[ -n ${KEEP_TMP:-} ]] || trap 'rm -rf "$tmp"' EXIT; [[ -n ${KEEP_TMP:-} ]] && echo "tmp=$tmp"
 
 bash -n install || fail "install parses"
