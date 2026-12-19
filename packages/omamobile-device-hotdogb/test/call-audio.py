@@ -193,29 +193,48 @@ class TfaMute(unittest.TestCase):
         import tempfile
         self.d = tempfile.mkdtemp()
 
-    def fake(self, reg_value):
+    def fake(self, regs):
+        """regs: {register: value}; reads follow the last register address written, writes update regs"""
         from unittest import mock
-        writes = []
+        writes, cur = [], [None]
+
+        def write(fd, b):
+            b = bytes(b); writes.append(b); cur[0] = b[0]
+            if len(b) == 3:
+                regs[b[0]] = (b[1] << 8) | b[2]
+            return len(b)
+
+        def read(fd, n):
+            v = regs.get(cur[0], 0)
+            return bytes([v >> 8, v & 0xff])
         patches = [mock.patch.object(M.os, 'open', return_value=99), mock.patch.object(M.os, 'close'),
-                   mock.patch('fcntl.ioctl'),
-                   mock.patch.object(M.os, 'read', return_value=bytes([reg_value >> 8, reg_value & 0xff])),
-                   mock.patch.object(M.os, 'write', side_effect=lambda fd, b: writes.append(bytes(b)) or len(b))]
+                   mock.patch('fcntl.ioctl'), mock.patch.object(M.os, 'read', side_effect=read),
+                   mock.patch.object(M.os, 'write', side_effect=write)]
         for x in patches:
             x.start(); self.addCleanup(x.stop)
         return writes
 
-    def test_mute_sets_manmute_only(self):
-        w = self.fake(0x0001)
+    def test_tfa9874_mute_is_reg13_bit14(self):
+        regs = {0x03: 0x0c74, 0x13: 0x050f, 0x12: 0}
+        w = self.fake(regs)
         self.assertTrue(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
-        self.assertEqual(w, [bytes([0x12]), bytes([0x12, 0x00, 0x21])])
-
-    def test_unmute_clears_and_skips_noop_write(self):
-        w = self.fake(0x0021)
+        self.assertEqual(regs[0x13], 0x450f)
+        self.assertEqual(regs[0x12], 0)
+        self.assertIn(bytes([0x13, 0x45, 0x0f]), w)
         self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
-        self.assertEqual(w[-1], bytes([0x12, 0x00, 0x01]))
-        w = self.fake(0x0001)
-        M.tfa_set_mute(0x35, False, dev='/dev/i2c-x')
-        self.assertEqual(w, [bytes([0x12])])   # already unmuted: read only
+        self.assertEqual(regs[0x13], 0x050f)
+
+    def test_tfa9894_mute_is_reg12_bit5(self):
+        regs = {0x03: 0x0a94, 0x12: 0x0001}
+        self.fake(regs)
+        self.assertTrue(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x12], 0x0021)
+
+    def test_unknown_revision_refused(self):
+        regs = {0x03: 0x0c11}
+        w = self.fake(regs)
+        self.assertFalse(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
 
     def test_find_bus(self):
         import os

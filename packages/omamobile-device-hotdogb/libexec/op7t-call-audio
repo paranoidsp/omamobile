@@ -37,9 +37,12 @@ MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
 TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
-# (MANMUTE, register 0x12 bit 5, the driver's own mute sequence bit); empty = off. Volatile amp state only.
+# (MANMUTE, the amp's own mute-sequence bit); empty = off. Volatile amp state only.
+# The 7T's amps are TFA9874 (revision register 0x03 reads 0x0c74; the container names tfa9874), not TFA9894 as the DT
+# says: MANMUTE is register 0x13 bit 14 there (tfa9874_tfafieldnames.h 0x13e0), register 0x12 bit 5 on the TFA9894.
 MUTE_AMP = os.environ.get('OP7T_CALL_MUTE_AMP', '')
-TFA_REG_MUTE, TFA_BIT_MANMUTE = 0x12, 1 << 5
+TFA_REG_REV = 0x03
+TFA_MANMUTE = {0x74: (0x13, 1 << 14), 0x94: (0x12, 1 << 5)}   # revision low byte -> (register, bit)
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -648,14 +651,24 @@ def tfa_set_mute(addr, on, dev=None):
         fd = os.open(dev, os.O_RDWR)
         try:
             fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
-            os.write(fd, bytes([TFA_REG_MUTE]))
-            hi, lo = os.read(fd, 2)
-            v = (hi << 8) | lo
-            nv = (v | TFA_BIT_MANMUTE) if on else (v & ~TFA_BIT_MANMUTE)
+
+            def rd(reg):
+                os.write(fd, bytes([reg]))
+                hi, lo = os.read(fd, 2)
+                return (hi << 8) | lo
+            rev = rd(TFA_REG_REV) & 0xff
+            if rev not in TFA_MANMUTE:
+                log('mute amp 0x%x: unknown TFA revision 0x%02x' % (addr, rev))
+                return False
+            reg, bit = TFA_MANMUTE[rev]
+            v = rd(reg)
+            nv = (v | bit) if on else (v & ~bit)
             if nv != v:
-                os.write(fd, bytes([TFA_REG_MUTE, nv >> 8, nv & 0xff]))
-            log('amp 0x%x %s (reg 0x%02x 0x%04x -> 0x%04x)' % (addr, 'muted' if on else 'unmuted', TFA_REG_MUTE, v, nv))
-            return True
+                os.write(fd, bytes([reg, nv >> 8, nv & 0xff]))
+            back = rd(reg)
+            log('amp 0x%x %s (tfa98%02x reg 0x%02x 0x%04x -> 0x%04x, reads 0x%04x)'
+                % (addr, 'muted' if on else 'unmuted', rev, reg, v, nv, back))
+            return back == nv
         finally:
             os.close(fd)
     except (OSError, ValueError) as e:
