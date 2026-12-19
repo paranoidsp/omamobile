@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# OnePlus SM8150: load the SLIMbus controller (and so the WCD9340 codec and the
+# sound card) only once the ADSP's QRTR link (GLINK channel IPCRTR) is up.
+#
+# On about a third of boots the ADSP stops answering the APPS side's GLINK
+# requests a fraction of a second after it boots: APR works, but the IPCRTR and
+# fastrpc opens are never acked (qcom_smd_qrtr "failed to create endpoint" after
+# the 5 s timeout). Without IPCRTR there is no ADSP on QRTR, slim-ngd's QMI
+# handshake never completes and the card never registers. Restarting the ADSP
+# brings IPCRTR back, but slim-ngd does not survive an ADSP restart (and
+# rebinding it resets the phone), so slim_qcom_ngd_ctrl is kept from udev
+# (modprobe.d blacklist) and loaded here, after IPCRTR is bound, restarting the
+# ADSP first when it is not. docs: mobile-os docs/problems/2026-12-19-7t-adsp-glink-sound-card.md
+set -u
+MOD=slim_qcom_ngd_ctrl
+TRIES=${ADSP_READY_TRIES:-3}
+log() {
+	logger -t omamobile-sm8150-adsp-ready "$*" 2>/dev/null || true
+	echo "adsp-ready: $*"
+}
+wait_for() { # seconds command...
+	n=$(( $1 * 5 )); shift
+	while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.2; n=$((n - 1)); done
+	return 1
+}
+find_adsp() {
+	for r in /sys/class/remoteproc/remoteproc*; do
+		[ -r "$r/name" ] && [ "$(cat "$r/name")" = adsp ] && { echo "$r"; return 0; }
+	done
+	return 1
+}
+state_is() { [ "$(cat "$R/state" 2>/dev/null)" = "$1" ]; }
+ipcrtr_bound() {
+	for d in /sys/bus/rpmsg/devices/"$PDEV":glink-edge.IPCRTR.*; do
+		[ -e "$d/driver" ] && return 0
+	done
+	return 1
+}
+ipcrtr_failed() { # the endpoint create of the current ADSP boot gave up
+	dmesg 2>/dev/null | tail -n 400 | grep -q "$PDEV:glink-edge.IPCRTR.*failed to create endpoint"
+}
+load_slimbus() {
+	modprobe "$MOD" && log "loaded $MOD" || { log "modprobe $MOD failed"; exit 1; }
+}
+
+wait_for 60 find_adsp >/dev/null || { log "no adsp remoteproc; loading $MOD anyway"; load_slimbus; exit 0; }
+R=$(find_adsp)
+PDEV=$(basename "$(readlink -f "$R/device")")
+if [ -d "/sys/module/$MOD" ]; then
+	# Already loaded (built in, or by hand): an ADSP restart now would not bring SLIMbus back.
+	ipcrtr_bound || log "WARNING: $MOD is already loaded and the ADSP's IPCRTR is not up; reboot to get the sound card"
+	exit 0
+fi
+wait_for 90 state_is running || log "adsp is '$(cat "$R/state")' after 90 s"
+try=0
+while :; do
+	# The driver binds within ~0.5 s of the ADSP being up when the link works; a failed
+	# open shows up after its 5 s timeout. Wait for either (20 s cap).
+	t=0
+	while [ $t -lt 100 ]; do
+		ipcrtr_bound && break
+		[ $t -ge 30 ] && ipcrtr_failed && break
+		sleep 0.2; t=$((t + 1))
+	done
+	if ipcrtr_bound; then
+		[ $try -gt 0 ] && log "IPCRTR up after $try ADSP restart(s)"
+		break
+	fi
+	try=$((try + 1))
+	if [ $try -gt "$TRIES" ]; then
+		log "IPCRTR still down after $TRIES ADSP restarts; loading $MOD anyway (no sound card expected)"
+		break
+	fi
+	log "ADSP GLINK link down (IPCRTR not bound); restarting the ADSP (try $try/$TRIES)"
+	echo stop > "$R/state" 2>/dev/null || log "stop failed (state $(cat "$R/state"))"
+	wait_for 20 state_is offline || log "adsp did not go offline (state $(cat "$R/state"))"
+	sleep 1
+	echo start > "$R/state" 2>/dev/null || log "start failed (state $(cat "$R/state"))"
+	wait_for 20 state_is running || log "adsp did not come back (state $(cat "$R/state"))"
+	sleep 1
+	# forget the old boot's failure lines: only look at lines after this restart
+	MARK=$(dmesg 2>/dev/null | wc -l)
+	ipcrtr_failed() { dmesg 2>/dev/null | tail -n +"$MARK" | grep -q "$PDEV:glink-edge.IPCRTR.*failed to create endpoint"; }
+done
+load_slimbus

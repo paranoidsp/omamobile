@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Loads the SLIMbus controller (sound card) once the ADSP's QRTR link is up,
+# restarting the ADSP first when its GLINK link came up broken (about one
+# boot in three). slim_qcom_ngd_ctrl is blacklisted from udev for this.
+[Unit]
+Description=OnePlus SM8150 ADSP link check, then SLIMbus (sound card)
+After=systemd-udev-trigger.service systemd-modules-load.service omamobile-sm8150-firmware.service
+ConditionPathIsDirectory=/sys/class/remoteproc
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/adsp-ready
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
