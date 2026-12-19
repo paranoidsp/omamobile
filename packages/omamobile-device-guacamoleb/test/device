@@ -7,3 +7,6 @@ grep -c '^WLAN_BOARD=bdwlan.bin$' device.env >/dev/null || fail "OnePlus 7 board
 grep -c "AMIC MUX7' ADC1" ucm2/OnePlus/guacamoleb/HiFi.conf >/dev/null || fail "the OnePlus 7's mic is ADC1 on DEC7/TX7"
 grep -c '172.16.42.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.42.1"
 pass "OnePlus 7 values"
+[[ $(grep -c "name='stereo Profile' speaker" ucm2/OnePlus/guacamoleb/HiFi.conf) == 2 ]] || fail "OnePlus 7 TFA9894 stereo Profile speaker in verb and speaker device"
+grep -c 'device.routes.default-sink-volume = 0.512' wireplumber/52-omamobile-guacamoleb-audio.conf >/dev/null || fail "OnePlus 7 default speaker volume 0.512"
+pass "OnePlus 7 speaker profile and volume"

@@ -33,6 +33,32 @@ if [[ ! -d /sys/class/bluetooth/hci0 ]]; then
 	exit 1
 fi
 
+# Bluetooth on/off is the user's choice, kept as the rfkill soft block (Omarchy's panel and
+# systemd-rfkill restore it across boots). When it is blocked, only set the address (works while
+# unpowered) and leave the radio off; failing here left the unit failed on every boot with BT off.
+rfkill_blocked() {
+	local r
+	for r in /sys/class/bluetooth/hci0/rfkill*/soft; do
+		[[ -r $r && $(<"$r") == 1 ]] && return 0
+	done
+	return 1
+}
+
+addr_set() {
+	btmgmt --index 0 info 2>/dev/null | grep -qi "addr ${bdaddr}"
+}
+
+# Checked again on every retry below: systemd-rfkill may restore the block while we are already
+# trying (boot race seen on the OnePlus 7: unit at 13:24:49, rfkill restored at 13:24:53).
+blocked_exit() {
+	if addr_set || { btmgmt --index 0 public-addr "$bdaddr" >/dev/null 2>&1 && addr_set; }; then
+		echo "omamobile-sm8150-bt-addr: hci0 BD_ADDR=$bdaddr; Bluetooth is off (rfkill soft block), left off"
+	else
+		echo "omamobile-sm8150-bt-addr: Bluetooth off (rfkill soft block); BD_ADDR not set yet (after turning Bluetooth on: systemctl restart omamobile-sm8150-bt-addr)" >&2
+	fi
+	exit 0
+}
+
 is_configured_and_powered() {
 	local info
 	info=$(btmgmt --index 0 info 2>/dev/null) || return 1
@@ -49,6 +75,7 @@ fi
 # still be initializing or bluetoothd may race on MGMT readiness).
 last_err=""
 for _ in $(seq 1 30); do
+	rfkill_blocked && blocked_exit
 	if btmgmt --index 0 info >/dev/null 2>&1; then
 		btmgmt --index 0 power off >/dev/null 2>&1 || true
 	fi
@@ -68,5 +95,6 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 
+rfkill_blocked && blocked_exit
 echo "omamobile-sm8150-bt-addr: failed to configure hci0 after retries ($last_err)" >&2
 exit 1

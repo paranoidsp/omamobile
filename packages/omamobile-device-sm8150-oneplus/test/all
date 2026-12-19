@@ -31,6 +31,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/udev/rules.d/90-omamobile-sm8150-ipa.rules usr/lib/udev/rules.d/60-omamobile-sm8150-bt-no-wake.rules \
          usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
          usr/lib/omamobile/shell-env.d/50-omamobile-sm8150-gpu.conf usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
+         usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
@@ -113,3 +114,8 @@ DISPLAY_SCALE=2.25 OMAMOBILE_PASSWD=$tmp/passwd OMAMOBILE_SM8150_SCALE_DONE=$tmp
 grep -c '^local omarchy_monitor_scale = 2.25$' "$h/.config/hypr/monitors.lua" >/dev/null || fail "display-scale writes the scale"
 [[ -e $h/.local/state/omarchy/done/omamobile-monitor-scale && -e $tmp/done ]] || fail "display-scale claims the marker"
 pass "display scale is seeded once"
+grep -c '^SyncIntervalSec=10s$' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null || fail "journald syncs every 10 s"
+grep -c '^MaxLevelStore' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null && fail "journald keeps debug logs (no MaxLevelStore)"
+grep -c 'rfkill_blocked && blocked_exit' libexec/bt-addr >/dev/null || fail "bt-addr respects the rfkill soft block"
+grep -c '^\[where-am-i\]' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null || fail "geoclue allows where-am-i"
+pass "journald, bt-addr rfkill and geoclue checks"

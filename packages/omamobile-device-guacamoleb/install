@@ -21,6 +21,9 @@ done < <(find vendor -type l -print0)
 while IFS= read -r -d '' file; do
   install -Dm644 "$file" "$destination/usr/share/alsa/$file"
 done < <(find ucm2 -type f -print0)
+# WirePlumber: initial speaker sink volume (OnePlus 7 TFA9894 only)
+install -Dm644 wireplumber/52-omamobile-guacamoleb-audio.conf \
+  "$destination/usr/share/wireplumber/wireplumber.conf.d/52-omamobile-guacamoleb-audio.conf"
 # feedbackd picks its theme by the DT's first compatible
 install -Dm644 "feedbackd/oneplus,guacamoleb.json" "$destination/usr/share/feedbackd/themes/oneplus,guacamoleb.json"
 # The shared OnePlus SM8150 scripts' per-phone settings
