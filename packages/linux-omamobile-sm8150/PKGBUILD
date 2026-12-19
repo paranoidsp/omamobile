@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# One kernel for the OnePlus 7 (guacamoleb) and 7T (hotdogb), SM8150: Image.gz, modules and both DTBs,
+# packed from a staged build of a tag omamobile-<ver>-<n> of github.com/paranoidsp/linux-sm8150-oneplus
+# (./stage KERNEL_APK TAG). Nothing compiles here. Boot images are made and written by
+# omamobile-boot-update's sm8150 path (writes boot_b only, keeps the previous set, reads back, rollback).
+_prebuilt=${LINUX_SM8150_PREBUILT:-${startdir:-.}/prebuilt}
+pkgname=linux-omamobile-sm8150
+_rel=$(cat "$_prebuilt/kernel.release" 2>/dev/null || echo 0)
+_tag=$(sed -n 's/^tag omamobile-//p' "$_prebuilt/SOURCE" 2>/dev/null || echo 0-0)
+pkgver=${_tag%-*}.om${_tag##*-}
+pkgrel=$(cat "${startdir:-.}/version")
+pkgdesc="Kernel for the OnePlus 7 and 7T (SM8150): arm64 Image.gz, modules, both board DTBs"
+arch=(aarch64)
+url="https://github.com/paranoidsp/linux-sm8150-oneplus"
+license=(GPL-2.0-only)
+depends=(kmod)
+makedepends=(zstd)
+options=(!strip !debug)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  [[ $_rel != 0 ]] || { echo "nothing staged in $_prebuilt (run ./stage KERNEL_APK TAG)" >&2; return 1; }
+  "$startdir/install" "$pkgdir" "$_prebuilt"
+}

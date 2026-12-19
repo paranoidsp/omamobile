@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Install a staged prebuilt/ into DESTDIR (Arch layout, like linux-omamobile):
+#   /usr/lib/modules/<release>/{Image.gz,kernel/...,modules.order,modules.builtin*,dtbs/qcom/*.dtb,pkgbase}
+#   /usr/share/omamobile/linux-sm8150/{kernel.release,SOURCE}
+# No boot images: omamobile-boot-update (sm8150 header-v0 path) makes and writes them.
+#   ./install DESTDIR [PREBUILT]
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+d=${1:?Usage: ./install DESTDIR [PREBUILT]}; pre=${2:-prebuilt}
+die() { printf 'linux-omamobile-sm8150 install: %s\n' "$*" >&2; exit 1; }
+[[ $d == /* && $d != "/" ]] || die "use an absolute staging directory"
+(cd "$pre" && sha256sum --quiet --strict -c SHA256SUMS) || die "$pre fails its checksums"
+rel=$(cat "$pre/kernel.release")
+m=$d/usr/lib/modules; mkdir -p "$m"
+top=$(tar --zstd -tf "$pre/modules.tar.zst" | sed 's|^\./||; s|/.*||' | sort -u)
+[[ $top == "$rel" ]] || die "modules.tar.zst holds '$top', not $rel"
+tar --zstd -xf "$pre/modules.tar.zst" -C "$m" --no-same-owner --no-same-permissions
+r=$m/$rel
+rm -f "$r/build" "$r/source" "$r"/modules.{alias,alias.bin,builtin.alias.bin,builtin.bin,dep,dep.bin,devname,softdep,symbols,symbols.bin,weakdep}
+install -Dm644 "$pre/Image.gz" "$r/Image.gz"
+for f in "$pre"/dtbs/qcom/*.dtb; do install -Dm644 "$f" "$r/dtbs/qcom/$(basename "$f")"; done
+echo linux-omamobile-sm8150 > "$r/pkgbase"
+install -Dm644 "$pre/SOURCE" "$d/usr/share/omamobile/linux-sm8150/SOURCE"
+printf '%s\n' "$rel" > "$d/usr/share/omamobile/linux-sm8150/kernel.release"

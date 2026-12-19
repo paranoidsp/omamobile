@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage a finished linux-omamobile-sm8150 build into prebuilt/ so the PKGBUILD only packs files.
+# The kernel is built from a tag omamobile-<pkgver>-<n> of https://github.com/paranoidsp/linux-sm8150-oneplus
+# (branch omamobile/v7.0): today by mobile-os tools/pmb.sh (pmaports linux-postmarketos-qcom-sm8150-omamobile,
+# whose .apk is the input here), later by that repo's tag CI.
+#
+#   packages/linux-omamobile-sm8150/stage KERNEL_APK TAG [PREBUILT]
+#
+# prebuilt/ then holds: Image.gz, dtbs/qcom/sm8150-oneplus-{guacamoleb,hotdogb}.dtb, modules.tar.zst
+# (<release>/... inside), kernel.release, SOURCE (tag + commit), SHA256SUMS.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+die() { printf 'stage: %s\n' "$*" >&2; exit 1; }
+apk=${1:?usage: stage KERNEL_APK TAG [PREBUILT]}; tag=${2:?tag}; pre=${3:-$here/prebuilt}
+[[ $tag =~ ^omamobile-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || die "tag $tag is not omamobile-<ver>-<n>"
+REMOTE=${LINUX_SM8150_REMOTE:-https://github.com/paranoidsp/linux-sm8150-oneplus.git}
+commit=$(git ls-remote "$REMOTE" "refs/tags/$tag^{}" | awk '{print $1}')
+[[ -n $commit ]] || die "$tag is not a tag on $REMOTE"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+tar -xzf "$apk" -C "$t" 2>/dev/null || die "cannot unpack $apk"
+[[ -f $t/boot/vmlinuz ]] || die "no boot/vmlinuz in $apk"
+rel=$(ls "$t/usr/lib/modules"); [[ $(wc -w <<<"$rel") == 1 ]] || die "apk holds module trees: $rel"
+[[ $rel == *-sm8150-omamobile ]] || die "release $rel is not a -sm8150-omamobile build"
+rm -rf "$pre"; mkdir -p "$pre/dtbs/qcom"
+cp "$t/boot/vmlinuz" "$pre/Image.gz"
+for b in guacamoleb hotdogb; do cp "$t/boot/dtbs/qcom/sm8150-oneplus-$b.dtb" "$pre/dtbs/qcom/" || die "no $b DTB"; done
+tar -C "$t/usr/lib/modules" --zstd -cf "$pre/modules.tar.zst" "$rel"
+echo "$rel" > "$pre/kernel.release"
+printf 'tag %s\ncommit %s\nrepo %s\n' "$tag" "$commit" "$REMOTE" > "$pre/SOURCE"
+(cd "$pre" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+echo "staged $rel from $tag (${commit:0:12}) in $pre"

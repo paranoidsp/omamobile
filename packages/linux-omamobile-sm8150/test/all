@@ -1,0 +1,6 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+for f in stage install test/all PKGBUILD; do bash -n "$f" || { echo "not ok - $f parses"; exit 1; }; done
+echo "ok - scripts parse"
