@@ -52,6 +52,18 @@ grep -c '^OnCalendar=\*:0/15$' "$hb/systemd/system/omamobile-sm8150-heartbeat.ti
 grep -c '^OMAMOBILE_HEARTBEAT_HOLD=60$' "$hb/omamobile/heartbeat.conf" >/dev/null || fail "heartbeat lab holds 60 s"
 OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" carry >/dev/null; grep -c '^OnCalendar=\*-\*-\* 0/1:00:00$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat carry is hourly"
 OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" 7 >/dev/null 2>&1 && fail "heartbeat refuses 7 min"
+[[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == carry ]] || fail "heartbeat get reads carry"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == lab ]] || fail "heartbeat get reads lab"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" off >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == off ]] || fail "heartbeat get reads off"
+[[ $(OMAMOBILE_ETC=$tmp/hb0 "$r/usr/bin/omamobile-sm8150-heartbeat" get) == carry ]] || fail "heartbeat get: nothing written is carry"
+cl=$tmp/cl
+[[ $(OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" get) == '{"available":true,"limit":"off"}' ]] || fail "charge limit off by default"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 80 >/dev/null && [[ $(cat "$cl/omamobile/charge-limit") == 80 ]] || fail "charge limit set 80"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 81 >/dev/null 2>&1 && fail "charge limit refuses 81"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set off >/dev/null && [[ ! -e $cl/omamobile/charge-limit ]] || fail "charge limit off removes the file"
+[[ -f $r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml ]] || fail "install stages the settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","power.charge_limit"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
+pass "heartbeat get, charge-limit setting backend, settings fragment"
 command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
 grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.service" >/dev/null || fail "heartbeat hold defaults to 30 s"
 # charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit

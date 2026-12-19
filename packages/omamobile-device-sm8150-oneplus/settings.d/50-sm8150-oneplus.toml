@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7/7T (SM8150) settings for omamobile-set; installed in /usr/share/omamobile/settings.d.
+# Both write /etc, so they run through `sudo -n` for now (the phones' user has passwordless sudo);
+# S4's polkit-gated root helper replaces that.
+
+["power.heartbeat"]
+title = "Wake heartbeat"
+page = "Power"
+summary = "A timed wake that keeps the phone reachable while asleep. lab: every 15 min, 60 s awake. carry: hourly, 30 s awake."
+type = "enum"
+choices = ["lab", "carry", "off"]
+default = "carry"            # the lab profile sets "power.heartbeat" = "lab" in settings/profiles/lab.toml
+scope = "system"
+set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-heartbeat", "{value}"]
+get = ["/usr/bin/omamobile-sm8150-heartbeat", "get"]
+risk = "safe"
+apply = "live"
+
+["power.charge_limit"]
+title = "Charge limit"
+page = "Power"
+summary = "Stop charging at this level and resume 5 % below it, for a phone that lives on USB. Turn off for drain tests."
+type = "enum"
+choices = ["off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"]
+unit = "%"
+default = "off"
+scope = "system"
+per_device = true
+set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-charge-limit", "set", "{value}"]
+get = ["/usr/bin/omamobile-sm8150-charge-limit", "get"]
+get_path = "limit"
+risk = "safe"
+apply = "live"

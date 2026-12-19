@@ -6,6 +6,7 @@
 #   omamobile-sm8150-heartbeat off
 #   omamobile-sm8150-heartbeat MINUTES [HOLD_SECONDS]
 #   omamobile-sm8150-heartbeat status
+#   omamobile-sm8150-heartbeat get       lab|carry|off|custom (for omamobile-set)
 set -euo pipefail
 ETC=${OMAMOBILE_ETC:-/etc}
 D=$ETC/systemd/system/omamobile-sm8150-heartbeat.timer.d
@@ -25,6 +26,13 @@ case ${1:-status} in
   lab) apply 15 60 ;;
   carry) apply 60 30 ;;
   off) mkdir -p "$ETC/omamobile"; : >"$ETC/omamobile/heartbeat-off"; echo "heartbeat: off" ;;
+  get) # one word for omamobile-set: lab, carry (also the default), off or custom
+    if [[ -e $ETC/omamobile/heartbeat-off ]]; then echo off; exit 0; fi
+    cal=$(sed -n 's/^OnCalendar=\(.\+\)$/\1/p' "$D/50-profile.conf" 2>/dev/null | tail -1 || true)
+    hold=$(sed -n 's/^OMAMOBILE_HEARTBEAT_HOLD=//p' "$ETC/omamobile/heartbeat.conf" 2>/dev/null || true)
+    case "$cal|$hold" in
+      '*:0/15|60') echo lab ;; '*-*-* 0/1:00:00|30' | '|') echo carry ;; *) echo custom ;;
+    esac; exit 0 ;;
   status) [[ -e $ETC/omamobile/heartbeat-off ]] && echo off || { cat "$D/50-profile.conf" "$ETC/omamobile/heartbeat.conf" 2>/dev/null | grep -v '^#' || echo "default (carry)"; }; exit 0 ;;
   [0-9]*) apply "$1" "${2:-30}" ;;
   *) sed -n '3,9p' "$0" >&2; exit 2 ;;
