@@ -344,4 +344,20 @@ if lib/omamobile-waydroid-check --unknown-flag >"$t/res.log" 2>&1; then
   fail "omamobile-waydroid-check accepts unknown flag"
 fi
 
+# LCD_DENSITY=auto: 160 * DISPLAY_SCALE from the device package, the /etc
+# override winning; a fixed number as given; 480 with no device file
+d=$t/density; mkdir -p "$d/share/sm8150-oneplus" "$d/etc"
+printf 'SHELL_X=1\n' > "$d/none.conf"
+dens() { OMAMOBILE_WAYDROID_CONF=$1 DEVICE_ENV_DIR=$d/share DEVICE_CONF_DIR=$d/etc bin/omamobile-waydroid density; }
+[[ $(dens "$d/none.conf") == 480 ]] || fail "density without a device file: $(dens "$d/none.conf"), not 480"
+echo 'DISPLAY_SCALE=2.25' > "$d/share/sm8150-oneplus/device.env"
+[[ $(dens "$d/none.conf") == 360 ]] || fail "density at scale 2.25: $(dens "$d/none.conf"), not 360"
+[[ $(dens etc/omamobile/waydroid.conf) == 360 ]] || fail "the shipped waydroid.conf does not use auto"
+echo 'DISPLAY_SCALE="2.5"' > "$d/etc/sm8150-oneplus.conf"
+[[ $(dens "$d/none.conf") == 400 ]] || fail "density with the /etc override 2.5: $(dens "$d/none.conf"), not 400"
+echo 'LCD_DENSITY=420' > "$d/fixed.conf"
+[[ $(dens "$d/fixed.conf") == 420 ]] || fail "a fixed LCD_DENSITY is not kept"
+echo 'LCD_DENSITY=big' > "$d/bad.conf"
+if dens "$d/bad.conf" 2>/dev/null; then fail "a bad LCD_DENSITY is accepted"; fi
+
 echo "omamobile-waydroid: all tests passed"
