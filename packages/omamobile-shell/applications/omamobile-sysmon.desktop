@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Desktop Entry]
+Type=Application
+Name=System monitor
+Comment=CPU, memory, GPU, temperatures, battery, network and processes
+Exec=omarchy-shell shell summon omamobile.sysmon "{}"
+TryExec=omarchy-shell
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=monitor;btop;cpu;memory;ram;gpu;temperature;battery;processes;task manager;

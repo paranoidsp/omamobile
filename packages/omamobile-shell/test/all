@@ -1417,6 +1417,44 @@ for line in bad:
 sys.exit(1 if bad else 0)
 PY
 pass "Mobile network page"
+# The system monitor (omamobile.sysmon): the sampler against a made-up
+# /proc and /sys, the page's model, and the wiring (profile, existing users,
+# the app drawer entry, the quick-settings tile).
+python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-sysmon || fail "omamobile-sysmon parses"
+python3 -B test/sysmon.py >/dev/null 2>&1 || { python3 -B test/sysmon.py; fail "omamobile-sysmon"; }
+if command -v node >/dev/null; then
+  node test/sysmon-model.js >/dev/null || { node test/sysmon-model.js; fail "system monitor model"; }
+fi
+python3 -c 'import json; assert {"id": "omamobile.sysmon"} in json.load(open("profile/shell.json"))["plugins"]' \
+  || fail "the system monitor is on in the phone profile"
+grep -c 'add_plugin omamobile.sysmon' bin/omamobile-setup-user >/dev/null || fail "existing users get the system monitor"
+grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
+  fail "the System monitor tile opens the monitor"
+# Nothing samples while the page is closed.
+grep -c 'running: root.opened$' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the sampler runs only while the page is open"
+if grep -nE 'execDetached\(\[.*omamobile-sysmon' plugins/omamobile.sysmon/Sysmon.qml; then fail "the monitor never leaves a sampler running"; fi
+grep -c 'exclusionMode: ExclusionMode.Normal' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the monitor stays clear of the bar"
+python3 -B - <<'PY' || fail "the system monitor lints clean"
+import importlib.machinery, importlib.util, os, sys
+loader = importlib.machinery.SourceFileLoader("omamobile_widget", "bin/omamobile-widget")
+spec = importlib.util.spec_from_loader("omamobile_widget", loader)
+tool = importlib.util.module_from_spec(spec)
+loader.exec_module(tool)
+if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
+    sys.exit(0)
+lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/Sysmon.qml")])
+noise = ("is not creatable", "QProcess::ExitStatus")
+bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
+for line in bad:
+    print("  " + line)
+sys.exit(1 if bad else 0)
+PY
+# test/sysmon-render draws the page in a dark and a light theme, upright and
+# on its side, where Omarchy's shell is installed (the OWL container).
+if [[ -n ${OMAMOBILE_SYSMON_RENDER:-} ]]; then
+  bash test/sysmon-render "$OMAMOBILE_SYSMON_RENDER" >/dev/null || fail "system monitor render"
+fi
+pass "System monitor"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 bash test/sleepd.sh || fail "omamobile-sleepd"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
@@ -1431,6 +1469,13 @@ tmp=$(mktemp -d); trap 'rm -rf -- "$tmp" "$fixture"' EXIT
 [[ -f $tmp/root/usr/share/applications/omamobile-agent.desktop ]] || fail "install stages the AI Agent shortcut"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$tmp/root/usr/share/applications/omamobile-agent.desktop" || fail "AI Agent desktop entry validates"
+fi
+u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
+[[ -f $u ]] && grep -c '^Exec=omarchy-shell shell summon omamobile.sysmon "{}"$' "$u" >/dev/null &&
+  [[ -x $tmp/root/usr/bin/omamobile-sysmon && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.sysmon/Sysmon.qml ]] ||
+  fail "install stages the System monitor entry, its sampler and plugin"
+if command -v desktop-file-validate >/dev/null; then
+  desktop-file-validate "$u" || fail "System monitor desktop entry validates"
 fi
 # The app drawer's Updates entry opens the update sheet (omamobile.update)
 u=$tmp/root/usr/share/applications/omamobile-update.desktop
