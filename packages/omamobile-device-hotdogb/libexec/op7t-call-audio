@@ -30,7 +30,16 @@ VOICE_PCM = 'VoiceMMode1'
 EAR_VOLUME = os.environ.get('OP7T_CALL_EAR_VOLUME', '84')
 EAR_PA = os.environ.get('OP7T_CALL_EAR_PA', '4')
 MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
-TX_TOPOLOGY_NONE = 0x10F70  # SM_ECNS (default) needs ACDB calibration and mutes the mic
+# CVP TX topology: 0x10F70 NONE (no echo cancellation), 0x10F71 SM_ECNS (single-mic echo + noise suppression, the
+# kernel default; the vocproc runs EC_INT_MIXING so the DSP has its own echo reference), 0x10F72 DM_FLUENCE (dual mic).
+# NONE came from the Surface Duo port ("SM_ECNS needs ACDB calibration and mutes the mic"), untested on the 7T: callers
+# hear an echo of themselves (2026-12-19), so this is a knob for testing ECNS.
+TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
+# The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
+# mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
+# (MANMUTE, register 0x12 bit 5, the driver's own mute sequence bit); empty = off. Volatile amp state only.
+MUTE_AMP = os.environ.get('OP7T_CALL_MUTE_AMP', '')
+TFA_REG_MUTE, TFA_BIT_MANMUTE = 0x12, 1 << 5
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -146,7 +155,7 @@ class VoicePcm:
 # The handset (bottom) microphone is AMIC4 -> ADC4 (found by playing a tone and surveying AMIC1..5, 2026-12-12; AMIC1 is
 # silent) -> DEC0 -> SLIM TX0 -> SLIMBUS_0_TX.
 ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 1),
-         ('%s TX Topology' % VOICE_PCM, TX_TOPOLOGY_NONE),
+         ('%s TX Topology' % VOICE_PCM, TX_TOPOLOGY),
          ('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
          ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', MIC_VOLUME)]
 UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0),
@@ -615,6 +624,45 @@ def main():
     return run_daemon()
 
 
+def tfa_find_bus(addr, root='/sys/bus/i2c/devices'):
+    """i2c bus number of the TFA amp at addr (sysfs '<bus>-00<addr>'), or None"""
+    suffix = '-%04x' % addr
+    for d in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if d.endswith(suffix) and d.split('-')[0].isdigit():
+            return int(d.split('-')[0])
+    return None
+
+
+def tfa_set_mute(addr, on, dev=None):
+    """Set/clear MANMUTE on one TFA9894 (16-bit big-endian registers). The driver owns the device, so this uses
+    I2C_SLAVE_FORCE; each transfer is locked by the kernel. Returns True on success."""
+    import fcntl
+    I2C_SLAVE_FORCE = 0x0706
+    if dev is None:
+        bus = tfa_find_bus(addr)
+        if bus is None:
+            log('mute amp 0x%x: not found' % addr)
+            return False
+        dev = '/dev/i2c-%d' % bus
+    try:
+        fd = os.open(dev, os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
+            os.write(fd, bytes([TFA_REG_MUTE]))
+            hi, lo = os.read(fd, 2)
+            v = (hi << 8) | lo
+            nv = (v | TFA_BIT_MANMUTE) if on else (v & ~TFA_BIT_MANMUTE)
+            if nv != v:
+                os.write(fd, bytes([TFA_REG_MUTE, nv >> 8, nv & 0xff]))
+            log('amp 0x%x %s (reg 0x%02x 0x%04x -> 0x%04x)' % (addr, 'muted' if on else 'unmuted', TFA_REG_MUTE, v, nv))
+            return True
+        finally:
+            os.close(fd)
+    except (OSError, ValueError) as e:
+        log('mute amp 0x%x failed: %s' % (addr, e))
+        return False
+
+
 class VoicePcmAudio(VoicePcm):
     """VoicePcm + the mixer routing, as the Controller's audio object"""
 
@@ -623,6 +671,18 @@ class VoicePcmAudio(VoicePcm):
 
     def unroute(self):
         cset(UNROUTE)
+
+    def open(self):
+        ok = super().open()
+        if ok and MUTE_AMP:
+            time.sleep(0.5)  # the amps start (TFA warm start) when the PCM opens; mute after that
+            tfa_set_mute(int(MUTE_AMP, 0), True)
+        return ok
+
+    def close(self):
+        if MUTE_AMP and self.is_open:
+            tfa_set_mute(int(MUTE_AMP, 0), False)  # never leave the speaker muted for media
+        return super().close()
 
 
 if __name__ == '__main__':
