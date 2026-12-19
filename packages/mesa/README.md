@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # mesa (Omamobile build)
 
-Arch Linux's Mesa 26.2.4 package, rebuilt for the Pixel 7 Pro and the
-Pixel 6 and 6 Pro, with additional Pixel 9a Mali-G715 support. Mali-G710
+Arch Linux's Mesa 26.3.2 package, rebuilt for the Pixel 7 Pro and the
+Pixel 6 and 6 Pro, the Pixel 9a (Mali-G715) and the Adreno phones. Mali-G710
 (gs201) and Mali-G78 (gs101, with upstream's G68 next to it) are added to
 Panfrost's model table. Without an entry, Mesa
 rejects the GPU (for the G710 even when Panthor is loaded): the Gallium
@@ -11,16 +11,17 @@ driver bails out on an unknown model, and PanVK returns
 
 | File | What it is |
 | --- | --- |
-| `PKGBUILD` | Arch's `mesa` PKGBUILD at tag `1-26.2.4-1`, trimmed for this phone (see its header) |
+| `PKGBUILD` | Arch's `mesa` PKGBUILD at tag `1-26.3.2-1`, trimmed for these phones (see its header) |
 | `0001-panfrost-add-Mali-G710-to-the-model-table.patch` | The G710 entry, in `git format-patch` form |
 | `0002-panfrost-don-t-make-image-BOs-private-on-panthor.patch` | Image BOs are always shareable: panthor can't export a BO private to one GPU VM, and GTK 4 exports GL textures made without `PIPE_BIND_SHARED` (GNOME Snapshot crashed after photos with "drmPrimeHandleToFD() failed (err=22)") |
-| `0003-panfrost-Advertise-Mali-G68-support.patch` | Upstream's G68 entry (93d2c51f, Markuss Broks), backported to 26.2.4 |
 | `0004-panfrost-add-Mali-G78-to-the-model-table.patch` | The G78 entry (Valhall v9), with the G68's tile-buffer sizes and rates and the G78 counter layout. Gallium only: PanVK still refuses the G78 |
-| `0005-*` | Upstream G715 model entry, variant 4; the model entry alone is insufficient |
-| `0006-*` | Upstream CSF NOP payload/type prerequisite |
-| `0007-*` through `0010-*` | Upstream architecture 11 XML, shared build, Gallium and PanVK support |
 | `UPSTREAM.md` | Merge request text for upstream Mesa |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
+
+Mesa 26.3 ships the G68 entry, the G715 model and architecture 11 (Gallium
+and PanVK), so the 26.2.4 backports (0003 and 0005-0010, listed under
+"Upstream sources" below for the record) were dropped in 26.3.2-1.1; 0001,
+0002 and 0004 were rebased onto 26.3.2 unchanged in content.
 
 ## What differs from Arch Linux ARM's `mesa`
 
@@ -30,21 +31,26 @@ driver bails out on an unknown model, and PanVK returns
   - Gallium `panfrost` (which brings `kmsro`), `freedreno` (Adreno: OnePlus 7
     and 7T, Pixel 4 XL), `llvmpipe`, `softpipe` and `zink`.
   - Vulkan `panfrost` (PanVK) and `freedreno` (Turnip).
-  - The `device-select` and `anti-lag` layers.
+  - The `device-select` layer (26.3 dropped `anti-lag`).
 - Four split packages: `mesa`, `vulkan-panfrost`, `vulkan-freedreno` and
   `vulkan-mesa-implicit-layers` (which both Vulkan drivers depend on).
   freedreno is here since 1.5 because `[omamobile]` comes first in
   `pacman.conf`: a Mali-only mesa there replaced the Adreno phones' driver on
   `pacman -Syu` as soon as it was newer than Arch's.
-- `pkgrel=1.5`. makepkg only accepts `integer[.integer]`, so the Omamobile
-  marker is in Mesa's version string instead: `26.2.4-arch1.1.5.omamobile5`.
+- `pkgrel=1.1`. makepkg only accepts `integer[.integer]`, so the Omamobile
+  marker is in Mesa's version string instead: `26.3.2-arch1.1.1.omamobile6`.
+  `1:26.3.2-1.1` sorts above Arch's `1:26.3.2-1`, so installing it never
+  downgrades the distribution's Mesa.
   That string shows up in `GL_VERSION` and in the `libgallium-*.so` file name.
 
 The other ALARM split packages (`vulkan-swrast`, `opencl-mesa` and so on)
 don't depend on `mesa`'s exact version. They can stay installed at
-`1:26.2.4-1`.
+`1:26.3.2-1`.
 
 ## Status
+
+26.3.2-1.1 (this version): builds in CI; not yet run on any phone. The
+history below is for the 26.2.4 package.
 
 The earlier G715 backport package built natively on ARM64 with verified
 source checksums/signature and zero-fuzz patch application. G715 GLES 3.1
@@ -74,7 +80,7 @@ Vulkan on the G715 is **off by default** upstream unless
 not establish working Vulkan or conformance; do not enable that override
 as a package default.
 
-### Upstream sources
+### Upstream sources (26.2.4 backports, now in 26.3)
 
 | Patch | Upstream commit | Source merge request |
 | --- | --- | --- |
@@ -100,12 +106,12 @@ As a normal user in the Arch root, with internet:
 
 ```sh
 sudo pacman -S --needed base-devel
-gpg --recv-keys 57551DE15B968F6341C248F68D8E31AFC32428A6   # Eric Engestrom, signed 26.2.4
+gpg --recv-keys 71C4B75620BC75708B4BDB254C95FAAB3EB073EC   # Dylan Baker, signed 26.3.2
 cd packages/mesa
 makepkg -s                       # pulls the makedepends listed in the PKGBUILD
-sudo pacman -U mesa-1:26.2.4-1.5-aarch64.pkg.tar.zst \
-  vulkan-panfrost-1:26.2.4-1.5-aarch64.pkg.tar.zst \
-  vulkan-mesa-implicit-layers-1:26.2.4-1.5-aarch64.pkg.tar.zst
+sudo pacman -U mesa-1:26.3.2-1.1-aarch64.pkg.tar.zst \
+  vulkan-panfrost-1:26.3.2-1.1-aarch64.pkg.tar.zst \
+  vulkan-mesa-implicit-layers-1:26.3.2-1.1-aarch64.pkg.tar.zst
 ```
 
 Until Panthor exposes `/dev/dri/renderD128`, nothing changes visibly:
@@ -125,8 +131,10 @@ Alternatively, publish the build in Omamobile's own repo listed ahead of
 2. Re-apply the trimming.
 3. Check that the patch still applies.
 
-Drop the G710 and G78 patches once upstream Mesa ships their entries, and
-the G68 backport (0003) once a Mesa release carries it.
+Drop the G710 and G78 patches once upstream Mesa ships their entries.
+
+The OnePlus 7 / 7T fork builds this package natively on GitHub's arm64
+runner (`.github/workflows/sm8150-packages.yml`, `ci/sm8150/build-pkgs`).
 
 On the Pixel 6 Pro (raven) the G78 patch runs GLES 3.1 with Hyprland on
 top. It needs the kernel's AArch64 page-table quirk for gs101 in

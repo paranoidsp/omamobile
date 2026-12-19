@@ -4,7 +4,7 @@
 # and the Pixel 6 and 6 Pro (Mali-G78 on Panfrost), plus Pixel 9a
 # (Mali-G715 on Panthor).
 #
-# Derived from Arch Linux's mesa PKGBUILD, tag 1-26.2.4-1
+# Derived from Arch Linux's mesa PKGBUILD, tag 1-26.3.2-1
 # (https://gitlab.archlinux.org/archlinux/packaging/packages/mesa, 0BSD),
 # which Arch Linux ARM also builds, with ALARM's documented differences
 # (intel-rt off). Omamobile changes:
@@ -13,8 +13,6 @@
 #  - 0002-panfrost-don-t-make-image-BOs-private-on-panthor.patch: panthor
 #    can't export a BO private to one GPU VM, and GTK 4 exports GL textures
 #    created without PIPE_BIND_SHARED (GNOME Snapshot crashed after photos).
-#  - 0003-panfrost-Advertise-Mali-G68-support.patch: upstream's 93d2c51f,
-#    backported (drop it once Mesa ships it in a release).
 #  - 0004-panfrost-add-Mali-G78-to-the-model-table.patch: the Pixel 6's
 #    Mali-G78, next to the G68 (drop it once Mesa ships the G78 entry).
 #  - aarch64 only, and only the drivers this phone can use: Gallium
@@ -22,12 +20,17 @@
 #    (PanVK). Splits: mesa, vulkan-panfrost, vulkan-mesa-implicit-layers
 #    (vulkan-panfrost depends on it). No rusticl, NVK, docs or valgrind,
 #    so no Rust crates and a much shorter native build.
-#  - 0005-0010: upstream G715 model and complete v11 support backports.
-#    See README.md for pinned sources and validation limits.
+#  - 26.3 ships the G68 entry, the G715 model and v11 (Gallium + PanVK),
+#    so the 26.2.4 backports (old 0003, 0005-0010) are gone; 0001, 0002
+#    and 0004 are rebased onto 26.3.2. Arch's 26.3 panfrost-virtio patch
+#    is not carried: this build doesn't enable panfrost-virtio.
+#  - 26.3 dropped the anti-lag Vulkan layer (as Arch's 26.3.2 did).
 #  - pkgrel 1.4: makepkg only allows integer[.integer], so the Omamobile
 #    marker lives in the VERSION string (".omamobile4"), which shows up in
 #    GL_VERSION and the libgallium file name.
-#  - pkgrel 1.5: also Gallium freedreno and Vulkan freedreno (Turnip, split
+#  - 26.3.2, pkgrel 1.1 (omamobile6): rebased to the current release, so
+#    this never downgrades Arch's mesa (1:26.3.2-1.1 > 1:26.3.2-1).
+#  - pkgrel 1.5 (26.2.4): also Gallium freedreno and Vulkan freedreno (Turnip, split
 #    vulkan-freedreno, as in Arch) for the Adreno phones (OnePlus 7 and 7T,
 #    Pixel 4 XL: Adreno 640). [omamobile] is first in pacman.conf, so a
 #    Mali-only mesa there replaced their GPU driver on -Syu the day it was
@@ -43,10 +46,10 @@ pkgname=(
   vulkan-freedreno
   vulkan-mesa-implicit-layers
 )
-pkgver=26.2.4
+pkgver=26.3.2
 _pkgver=${pkgver/[a-z]/-&}
-pkgrel=1.5
-_omamobile=omamobile5
+pkgrel=1.1
+_omamobile=omamobile6
 epoch=1
 pkgdesc="Open-source OpenGL drivers (Omamobile: Mali-G710, Mali-G78, Mali-G715, Adreno)"
 url="https://www.mesa3d.org/"
@@ -91,6 +94,7 @@ makedepends=(
   python-packaging
   python-ply
   python-pycparser
+  python-lxml
   python-yaml
   wayland-protocols
   xorgproto
@@ -104,14 +108,7 @@ source=(
   "https://archive.mesa3d.org/mesa-$_pkgver.tar.xz"{,.sig}
   0001-panfrost-add-Mali-G710-to-the-model-table.patch
   0002-panfrost-don-t-make-image-BOs-private-on-panthor.patch
-  0003-panfrost-Advertise-Mali-G68-support.patch
   0004-panfrost-add-Mali-G78-to-the-model-table.patch
-  0005-panfrost-backport-upstream-Mali-G715-model.patch
-  0006-pan-csf-backport-NOP-payload-type.patch
-  0007-pan-genxml-backport-v11-XML.patch
-  0008-panfrost-backport-shared-v11-build-support.patch
-  0009-panfrost-backport-v11-Gallium-support.patch
-  0010-panvk-backport-v11-support.patch
 )
 validpgpkeys=(
   946D09B5E4C9845E63075FF1D961C596A7203456 # Andres Gomez <tanty@igalia.com>
@@ -121,30 +118,16 @@ validpgpkeys=(
   A5CC9FEC93F2F837CB044912336909B6B25FADFA # Juan A. Suarez Romero <jasuarez@igalia.com>
   E3E8F480C52ADD73B278EE78E1ECBE07D7D70895 # Juan Antonio Suárez Romero (Igalia, S.L.) <jasuarez@igalia.com>
 )
-b2sums=('28506a9366e3c031acbb52924e43b0ec098f44a3ac3bb839ec2a86fa0faf83652347704b0e58bdc447aaebae5a2a254e5456e0b893755fd7721e57d6b614ecc4'
+b2sums=('9321a38c5ce76e200b88b26788ce7e65106ffdd89a70cf3b6677a4fe0d02e1f454bfae77d108abf7d1905ee0b59b1b4692450a267074edb65c61243ce76123fd'
         'SKIP'
-        '13c27e8a37c0e838c56b660a798d74565181dab88cb3402a19e2ad026a012f0594d6bc70ad26fe247b324e2aa5429edeb8681e234124a0a978084b549b2641ae'
-        '38fbdbe0742564a4e7e040a828a564c2eb96fce5616c24bb42ab1da9241455e5e85d1275b5d94c53c3f560c0226ce65db9917c0cc04be636b38a6d2f24f40804'
-        '44d9787b8544af6babe9296aac9600ec8eaf324bdaf702f62a953104884957db19c019717a442c13e682fec9d13c666cc946c30cdf6c437de0f11cf61e9a2739'
-        'ed9461d4ed0a9e9502bccff3422d0be0b82f7a5e8ebff05e9116c0d4f9d26ab659dc48fbc54580c186a8fd26f0d360122fdec114ca7219d4ab49123a932358fc'
-        'c41a4527627ddf94b74bb7d0c0514c6b8a4182740a4b8419c3419cf2b504d4ac17b2edfb32c8c2123e19fc4e4523ca732e77011067751ab44dba8d75957bba42'
-        '6a029b42fc12bef0542f50554826d8adee4f512094ee8cf257a468a2ff46664acfbc459ae9abda8ffd263bea11c30673dfb036c9d1f892d3154d20c457b6416b'
-        '0d76906c76f1fd6864818363eccad23ff00309418e9e593b24b060a7833acc9e8ff3ea311dcbfe6270f2c2dc91e66a3cea7ba1b88cb4e81335ecf65bfc1981a2'
-        '2be67e1b950a2522c7fbad118b9bb3f826d9f525bd8602d642e217631ad22110e8d6cfb061fe6a4c5ea9ef790f1e1accab352ab3ac6a38842eb3a56c4d780f23'
-        'ee055d0e2dcf73fee4c32d9411b82444389624e6234451ee5250b1daa19c7fef9524de4cac32fd94e862f139ecfe9085d05f3de453bca163ead5e3900a17524e'
-        'bbd0305a91034c0b3c2d5967453e40c8f7e5c54ad25b11640844b3b035a3bb4e2703b7d216cb4b8338e5181c04758aaad5d44bf87058ffe1ad03412f2cca225f')
-sha256sums=('bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9'
+        'c887149d3d55a8b24856d877ebb2e249bd085ec873684ed680cb0679666798f2de5d90b9ee45b1de96435c4e9e31c2349c11b5188486a1a1a6e28efff1c42b45'
+        '4cd126553036efc481616c0871715a08c86482fa94300634132247f481bbb335a918b938c7ab85108d7423b1c36082a702c09b1c2923bcc85aeecdaf3243a8f9'
+        '68f50c31bda2008cb60dc7ae53ef9d1d8bbca080827a8ded3f6391c1d569b74a792825aec98cedb980abb5a2071d0ac02707ae4da4bbdf86b6f8031377210638')
+sha256sums=('a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d'
             'SKIP'
-            '1a6ac513fb44579f6ca72a2c92bb7fd86743a4a9dc01f452ac1ab93073100ce1'
-            'f064ce851d4898b87c95ea55c3367de9cdddb4e6a99e6ba89033e76dc9adecb8'
-            'edec51dfb5147de62aca0093bf2915d0cccf27e216f63ec8588064f18990ab3d'
-            'b4e6d7d29277cf4f11317968c26eb5c9f3fb89cd18f36615d45aa5d40134817a'
-            '203a853297c4d051559b0f398b5fd3db7fed8ec3874dfe745d0772d170d6e88e'
-            '833663f8ef6cc2820f373f0b376443f1f88664f7160849230c7eed9f07a1dbeb'
-            '4625e91fafc069e53f84f7fd1462b6ba20252adea7d9359f68e7a8f2e7e4e4e6'
-            'b1da04f12fb7b0d1ebe884481176f43fed7cbebd2d74d33ddfc6f1841900506a'
-            'ff7328fa6c2f8b0bf011d0d1a754bcdd044aa8278fe0951a19af5ac48c05c3ec'
-            'ed4f0d4e3b7dfee57234af6b85ba8c0c8c1f571cc55b84b832dd314610ac3c91')
+            '3795d32e05ddaa5ed86d107718fe5740e99346f9a309bf2faa3fedfdf3bfbcf2'
+            'e885bd09024830ed2808b25b4018d79097516acda99014738d6c1a49e42be640'
+            'f8200199dc7209f3204ebe58aa9776f986339205b85220be2fba9356dd06b147')
 
 prepare() {
   cd mesa-$_pkgver
@@ -184,7 +167,7 @@ build() {
     # VA-API needs a desktop gallium driver (r600, radeonsi, nouveau, virgl)
     -D gallium-va=disabled
     -D vulkan-drivers=panfrost,freedreno
-    -D vulkan-layers=device-select,anti-lag
+    -D vulkan-layers=device-select
     -D vulkan-loader-rpath=
     -D vulkan-manifest-per-architecture=false
   )
@@ -254,7 +237,6 @@ package_mesa() {
     _pick vkfdreno $libdir/libvulkan_freedreno.so
     _pick vkfdreno usr/share/vulkan/icd.d/freedreno_icd.json
 
-    _pick vkdevice $libdir/libVkLayer_MESA_anti_lag.so
     _pick vkdevice $libdir/libVkLayer_MESA_device_select.so
     _pick vkdevice usr/share/vulkan/implicit_layer.d
 

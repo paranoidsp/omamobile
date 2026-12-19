@@ -1,4 +1,4 @@
-From a0678c445d27c46c372678069d1e5b78bdca54ee Mon Sep 17 00:00:00 2001
+From 1458ceaf0e8d9c88a3872ae846bb8920882a1f0e Mon Sep 17 00:00:00 2001
 From: Derek Ross <derekross@gmail.com>
 Date: Sun, 11 Oct 2026 19:15:15 -0400
 Subject: [PATCH] panfrost: add Mali-G710 to the model table
@@ -18,15 +18,18 @@ performance counter layout is the "G710" one G610 already uses.
  1 file changed, 2 insertions(+)
 
 diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
-index 22fb4f7..00a8c7a 100644
+index d9bdd28..f59c422 100644
 --- a/src/panfrost/model/pan_model.c
 +++ b/src/panfrost/model/pan_model.c
-@@ -85,6 +85,8 @@ const struct pan_model pan_model_list[] = {
+@@ -92,6 +92,8 @@ const struct pan_model pan_model_list[] = {
                                                MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
-    VALHALL_MODEL(PAN_PROD_ID(9, 0, 3), 0, "G57",    "G77", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+    VALHALL_MODEL(PAN_PROD_ID(9, 2, 4), 0, "G68",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
                                                MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
 +   VALHALL_MODEL(PAN_PROD_ID(10, 8, 2), 0, "G710",   "G710", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
 +                                              MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
     VALHALL_MODEL(PAN_PROD_ID(10, 8, 7), 0, "G610",   "G710", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
                                                MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
     /* var/cvt/sfu rates might not be correct (we haven't found any detailed documentation) */
+-- 
+2.56.1
+
