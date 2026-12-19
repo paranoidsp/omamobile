@@ -3,6 +3,7 @@
 # Checked by `omamobile-set build --check` in test/all.
 
 ["desktop.enabled"]
+order = 10
 title = "Desktop mode"
 short = "docking"
 glance = true
@@ -20,6 +21,7 @@ apply = "live"
 risk = "safe"
 
 ["desktop.internal"]
+order = 20
 title = "Phone screen while docked"
 summary = "Off, kept as a second screen, or used as a touchpad. Off asks you to keep it: if the monitor fails, the phone's own screen is the way back."
 page = "Desktop mode"
@@ -36,6 +38,7 @@ apply = "live"
 risk = "lockout"
 
 ["desktop.scale"]
+order = 30
 title = "Monitor scale"
 page = "Desktop mode"
 section = "Monitor"
@@ -50,6 +53,7 @@ apply = "live"
 risk = "safe"
 
 ["desktop.debounce"]
+order = 40
 title = "Settle time after plugging"
 summary = "Seconds to wait for the monitor to finish appearing before switching."
 page = "Desktop mode"
