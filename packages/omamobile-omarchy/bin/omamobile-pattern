@@ -1,0 +1,180 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""omamobile-pattern: the lock screen's swipe pattern, beside the password.
+
+  sudo omamobile-pattern set [--user NAME]   draw it as digits by position
+                                             (1 2 3 / 4 5 6 / 7 8 9), 4-9 dots,
+                                             each once; asked twice on a
+                                             terminal, one line from a pipe
+  sudo omamobile-pattern clear               password only
+  sudo omamobile-pattern require-password [boot|timeout|lockout|remote|root]
+                                             the next unlock needs the password
+                                             (a remote lock runs this)
+  sudo omamobile-pattern test-password-used  test devices only (a root-owned
+                                             /etc/omamobile/dev-unlock): as if
+                                             the password had been used at the lock
+  omamobile-pattern status                   human-readable (more with sudo)
+  omamobile-pattern state                    one word for the lock: ready,
+                                             unset, wait <s>, password <reason>
+
+The pattern only unlocks the screen. The password is needed after a restart,
+72 hours after it was last used, after 10 wrong patterns and after
+require-password, and always for sudo, polkit and SSH. Only an scrypt hash is
+stored, in /etc/omamobile/lock-pattern (root 0600). The pattern is never an
+argument; give it on stdin.
+"""
+import getpass
+import json
+import os
+import socket
+import subprocess
+import sys
+
+VERIFY = os.environ.get("OMAMOBILE_PATTERN_VERIFY", "/usr/lib/omamobile-omarchy/lock-pattern-verify")
+SOCK = os.environ.get("OMAMOBILE_PATTERN_SOCK", "/run/omamobile/lock-pattern.sock")
+PREFIX = os.environ.get("OMAMOBILE_PATTERN_ROOT", "")
+PAM_PATTERN = PREFIX + "/etc/pam.d/omarchy-lock-pattern"
+PAM_PASSWORD = PREFIX + "/etc/pam.d/omarchy-lock-password"
+
+
+def die(msg, rc=1):
+    print("omamobile-pattern: " + msg, file=sys.stderr)
+    sys.exit(rc)
+
+
+def ask(line, secret=b""):
+    """As root, run the verifier on a pipe (works with the socket down);
+    as a user, ask through the socket."""
+    msg = line.encode() + b"\n" + secret
+    if os.getuid() == 0:
+        p = subprocess.run([sys.executable, "-I", VERIFY], input=msg, capture_output=True, timeout=60)
+        return p.stdout.decode("ascii", "replace").strip()
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(15)
+    s.connect(SOCK)
+    s.sendall(msg)
+    s.shutdown(socket.SHUT_WR)
+    data = b""
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    return data.decode("ascii", "replace").strip()
+
+
+def need_root():
+    if os.getuid() != 0:
+        die("run with sudo")
+
+
+def default_user():
+    u = os.environ.get("SUDO_USER") or os.environ.get("PKEXEC_UID")
+    if u and u.isdigit():
+        import pwd
+        u = pwd.getpwuid(int(u)).pw_name
+    return u if u and u != "root" else None
+
+
+def cmd_set(args):
+    need_root()
+    user = None
+    if "--user" in args:
+        i = args.index("--user")
+        user = args[i + 1] if i + 1 < len(args) else None
+    user = user or default_user()
+    if not user:
+        die("say whose lock: --user NAME")
+    if sys.stdin.isatty():
+        a = getpass.getpass("Pattern as digits (1 2 3 / 4 5 6 / 7 8 9): ")
+        b = getpass.getpass("Again: ")
+        if a != b:
+            die("the two differ; nothing changed")
+    else:
+        a = sys.stdin.readline()
+    a = a.strip().replace(" ", "")
+    reply = ask("ENROL " + user, a.encode())
+    a = None
+    if reply != "OK":
+        die("not set: " + (reply[3:] if reply.startswith("NO ") else reply or "no answer"))
+    if not os.path.exists(PAM_PATTERN):
+        print("warning: %s is missing, so the lock will not offer the pattern" % PAM_PATTERN, file=sys.stderr)
+    print("pattern set for %s. The lock asks for the password once more (after a restart, every 72 h"
+          " and after 10 wrong patterns); after that the pattern unlocks." % user)
+
+
+def cmd_clear(_):
+    need_root()
+    if ask("CLEAR") != "OK":
+        die("the verifier did not answer")
+    print("pattern cleared: the password unlocks")
+
+
+def cmd_require(args):
+    need_root()
+    why = args[0] if args else "root"
+    if ask("REQUIRE " + why) != "OK":
+        die("the verifier did not answer")
+    print("the next unlock needs the password")
+
+
+def cmd_attest(_):
+    need_root()
+    if ask("ATTEST") != "OK":
+        die("refused: only on a test device (root-owned /etc/omamobile/dev-unlock)")
+    print("password marked as used (test device)")
+
+
+def cmd_state(_):
+    try:
+        r = ask("STATE")
+    except OSError:
+        print("unset")   # no verifier: the lock offers the password
+        return
+    w = r.split()
+    if w[:1] == ["READY"]:
+        print("ready")
+    elif w[:1] == ["WAIT"] and len(w) == 2 and w[1].isdigit():
+        print("wait " + w[1])
+    elif w[:1] == ["PASSWORD"] and len(w) == 2:
+        print("password " + w[1])
+    else:
+        print("unset")
+
+
+def cmd_status(_):
+    try:
+        print("lock state: " + ask("STATE").lower())
+    except OSError as e:
+        print("lock state: verifier unreachable (%s): the lock offers the password" % e.strerror)
+    if os.getuid() == 0:
+        try:
+            info = json.loads(ask("INFO"))
+            for k in sorted(info):
+                print("%s: %s" % (k, info[k]))
+        except ValueError:
+            print("info: no answer")
+    print("pam service omarchy-lock-pattern: %s" % ("present" if os.path.exists(PAM_PATTERN) else "MISSING"))
+    try:
+        hook = "lock-pattern-pam password" in open(PAM_PASSWORD).read()
+    except OSError:
+        hook = False
+    print("password stack reports password use: %s" % ("yes" if hook else "NO (run /usr/lib/omamobile-omarchy/lock-pattern-setup)"))
+    a = subprocess.run(["systemctl", "is-active", "omamobile-lock-pattern.socket"], capture_output=True, text=True)
+    print("socket: " + (a.stdout.strip() or "unknown"))
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+    table = {"set": cmd_set, "clear": cmd_clear, "require-password": cmd_require,
+             "state": cmd_state, "status": cmd_status, "test-password-used": cmd_attest}
+    if cmd not in table:
+        print(__doc__.strip())
+        sys.exit(2)
+    table[cmd](args[1:])
+
+
+if __name__ == "__main__":
+    main()
