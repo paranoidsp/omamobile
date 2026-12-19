@@ -148,6 +148,26 @@ os.chmod(prefix + "/etc/omamobile", 0o755)
 ok(v("ATTEST") == "OK" and v("STATE", as_root=False) == "READY", "attest on a test device: as if the password was used")
 os.unlink(prefix + "/etc/omamobile/dev-unlock")
 
+# -- the password interval from the policy file (the lock.password_after_hours setting)
+pol = prefix + "/etc/omamobile/lock-pattern-policy.json"
+v("PASSWORD", b"right-pw\0", as_root=False)
+open(pol, "w").write('{"password_after_hours": 24}\n')
+os.chmod(pol, 0o644)
+clock[0] += 25 * 3600
+ok(v("STATE", as_root=False) == "PASSWORD timeout", "policy 24 h: the password is due after 25 h")
+v("PASSWORD", b"right-pw\0", as_root=False)
+open(pol, "w").write('{"password_after_hours": 1}\n')
+clock[0] += 23 * 3600
+ok(v("STATE", as_root=False) == "READY", "policy below 24 h is clamped to 24 h")
+open(pol, "w").write('{"password_after_hours": 168}\n')
+clock[0] += 100 * 3600
+ok(v("STATE", as_root=False) == "READY", "policy 168 h: still ready after 123 h")
+os.chmod(pol, 0o666)
+ok(v("STATE", as_root=False) == "PASSWORD timeout", "a policy file others can write is ignored (72 h)")
+os.unlink(pol)
+v("PASSWORD", b"right-pw\0", as_root=False)
+ok(json.loads(v("INFO"))["password_after_hours"] == 72, "INFO reports the interval")
+
 # -- the file must be root's alone
 os.chmod(h, 0o644)
 ok(v("STATE", as_root=False) == "UNSET", "a hash file others can read is not used (the password unlocks)")
@@ -203,6 +223,8 @@ ok(out == "ready", "cli state: ready (%s)" % out)
 out = subprocess.run([sys.executable, "-I", CLI, "state"], env=dict(ce, OMAMOBILE_PATTERN_SOCK=os.path.join(t, "absent.sock")),
                      capture_output=True, text=True).stdout.strip()
 ok(out == "unset", "cli state: verifier down reads as unset (password view)")
+out = subprocess.run([sys.executable, "-I", CLI, "settings", "get"], env=ce, capture_output=True, text=True).stdout.strip()
+ok(json.loads(out or "{}") == {"pattern": True, "password_after_hours": 72}, "cli settings get (%s)" % out)
 p = subprocess.run([sys.executable, "-I", CLI, "set"], env=ce, input=TEST_PATTERN, capture_output=True, text=True)
 ok(p.returncode != 0 and "sudo" in p.stderr, "cli set needs root")
 stop[0] = True

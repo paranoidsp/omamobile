@@ -64,7 +64,8 @@ SCRYPT = {"n": 1 << 14, "r": 8, "p": 1}
 FREE_TRIES = 5            # wrong patterns before the first wait
 FIRST_WAIT = 30           # seconds, doubling with each further wrong one
 LOCKOUT = 10              # wrong patterns: the password only, until it is used
-PASSWORD_EVERY = 72 * 3600
+PASSWORD_EVERY = 72 * 3600   # default; /etc/omamobile/lock-pattern-policy.json may set 24-168 h
+POLICY = PREFIX + "/etc/omamobile/lock-pattern-policy.json"
 CLOCK_SLACK = 300         # a clock that went back further than this asks for the password
 REASONS = ("boot", "timeout", "lockout", "remote", "root")
 
@@ -172,6 +173,19 @@ def wait_left(st, t):
     return int(left + 0.999) if left > 0 else 0
 
 
+def password_every():
+    """Seconds between passwords: the policy file's password_after_hours, clamped to 24-168 h."""
+    pol = load_json(POLICY) or {}
+    try:
+        st = os.stat(POLICY)
+        if st.st_uid != FILE_UID or st.st_mode & 0o022:
+            return PASSWORD_EVERY
+        h = int(pol.get("password_after_hours", PASSWORD_EVERY // 3600))
+    except (OSError, TypeError, ValueError):
+        return PASSWORD_EVERY
+    return min(168, max(24, h)) * 3600
+
+
 def password_reason(st, t):
     """Why the password is needed now, or '' when a pattern may unlock."""
     if not os.path.exists(BOOT_FLAG):
@@ -180,7 +194,7 @@ def password_reason(st, t):
         return st["require"] if st["require"] in REASONS else "remote"
     if st["fails"] >= LOCKOUT:
         return "lockout"
-    if t - st["password_at"] > PASSWORD_EVERY or t < st["password_at"] - CLOCK_SLACK:
+    if t - st["password_at"] > password_every() or t < st["password_at"] - CLOCK_SLACK:
         return "timeout"
     return ""
 
@@ -356,7 +370,8 @@ def handle(line, rest, uid):
         info = {"set": h is not None, "user": (h or {}).get("user"), "fails": st["fails"],
                 "wait": wait_left(st, t), "password_reason": password_reason(st, t) if h else "",
                 "password_age_s": int(t - st["password_at"]) if st["password_at"] else None,
-                "password_this_boot": os.path.exists(BOOT_FLAG), "require": st["require"]}
+                "password_this_boot": os.path.exists(BOOT_FLAG), "require": st["require"],
+                "password_after_hours": password_every() // 3600}
         if h:
             info["kdf"] = "scrypt n=%s r=%s p=%s" % (h["n"], h["r"], h["p"])
         return json.dumps(info, sort_keys=True)

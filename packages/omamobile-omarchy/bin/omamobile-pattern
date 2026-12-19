@@ -13,6 +13,12 @@
   sudo omamobile-pattern test-password-used  test devices only (a root-owned
                                              /etc/omamobile/dev-unlock): as if
                                              the password had been used at the lock
+  omamobile-pattern settings get             {"pattern": bool, "password_after_hours": N}
+  omamobile-pattern settings set pattern false        clear it (true only if one is set:
+                                             drawing one is its own flow)
+  omamobile-pattern settings set password_after_hours N   24-168, default 72
+                                             (the settings backend, settings.d/50-lock.toml;
+                                             set re-runs itself with sudo -n)
   omamobile-pattern status                   human-readable (more with sudo)
   omamobile-pattern state                    one word for the lock: ready,
                                              unset, wait <s>, password <reason>
@@ -35,6 +41,7 @@ SOCK = os.environ.get("OMAMOBILE_PATTERN_SOCK", "/run/omamobile/lock-pattern.soc
 PREFIX = os.environ.get("OMAMOBILE_PATTERN_ROOT", "")
 PAM_PATTERN = PREFIX + "/etc/pam.d/omarchy-lock-pattern"
 PAM_PASSWORD = PREFIX + "/etc/pam.d/omarchy-lock-password"
+POLICY = PREFIX + "/etc/omamobile/lock-pattern-policy.json"
 
 
 def die(msg, rc=1):
@@ -165,11 +172,64 @@ def cmd_status(_):
     print("socket: " + (a.stdout.strip() or "unknown"))
 
 
+def policy_hours():
+    try:
+        h = int(json.load(open(POLICY)).get("password_after_hours", 72))
+    except (OSError, ValueError, TypeError, AttributeError):
+        h = 72
+    return min(168, max(24, h))
+
+
+def settings_fail(msg, rc=1):
+    print(json.dumps({"error": msg}))
+    sys.exit(rc)
+
+
+def cmd_settings(args):
+    if args[:1] == ["get"]:
+        try:
+            st = ask("STATE")
+        except OSError:
+            st = "UNSET"
+        print(json.dumps({"pattern": st not in ("UNSET", "NO", ""), "password_after_hours": policy_hours()}))
+        return
+    if len(args) != 3 or args[0] != "set" or args[1] not in ("pattern", "password_after_hours"):
+        settings_fail("usage: settings get | settings set pattern|password_after_hours VALUE", 2)
+    if os.getuid() != 0:
+        os.execvp("sudo", ["sudo", "-n", sys.executable, "-I", os.path.abspath(sys.argv[0])] + sys.argv[1:])
+    key, val = args[1], args[2]
+    if key == "pattern":
+        if val in ("false", "0", "off"):
+            if ask("CLEAR") != "OK":
+                settings_fail("the verifier did not answer")
+        elif val in ("true", "1", "on"):
+            if ask("STATE") == "UNSET":
+                settings_fail("no pattern yet: draw one first (Settings > Lock, or sudo omamobile-pattern set)")
+        else:
+            settings_fail("pattern is true or false", 2)
+    else:
+        try:
+            h = int(val)
+        except ValueError:
+            settings_fail("password_after_hours is a whole number of hours", 2)
+        if not 24 <= h <= 168:
+            settings_fail("password_after_hours is 24 to 168", 2)
+        os.makedirs(os.path.dirname(POLICY), mode=0o755, exist_ok=True)
+        tmp = POLICY + ".new"
+        with open(tmp, "w") as f:
+            json.dump({"password_after_hours": h}, f)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, POLICY)
+    print(json.dumps({"ok": True}))
+
+
 def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "status"
     table = {"set": cmd_set, "clear": cmd_clear, "require-password": cmd_require,
-             "state": cmd_state, "status": cmd_status, "test-password-used": cmd_attest}
+             "state": cmd_state, "status": cmd_status, "test-password-used": cmd_attest,
+             "settings": cmd_settings}
     if cmd not in table:
         print(__doc__.strip())
         sys.exit(2)

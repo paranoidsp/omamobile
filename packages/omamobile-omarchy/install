@@ -23,6 +23,7 @@ for f in lock-pattern-verify lock-pattern-pam lock-pattern-setup; do
 done
 install -Dm755 bin/omamobile-pattern "$d/usr/bin/omamobile-pattern"
 install -Dm644 pam/omarchy-lock-pattern "$d/etc/pam.d/omarchy-lock-pattern"
+install -Dm644 settings.d/50-lock.toml "$d/usr/share/omamobile/settings.d/50-lock.toml"
 install -Dm755 lib/modules-cleanup "$d/usr/lib/omamobile-omarchy/modules-cleanup"
 install -Dm755 lib/power-profile "$d/usr/lib/omamobile-omarchy/power-profile"
 u=$d/usr/lib/systemd/system
