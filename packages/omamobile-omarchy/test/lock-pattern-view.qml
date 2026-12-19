@@ -115,6 +115,31 @@ Item {
       toPin()
     }
 
+    // A "Wrong pattern" line belongs to its attempt (seen on the OP7,
+    // 2026-12-20: an old one showed on the next wake's grid). The rule is
+    // PatternModel.keepFailure; Service.qml applies it when the screen goes
+    // dark and when the verifier's state changes.
+    function test_failure_belongs_to_attempt() {
+      verify(PatternModel.keepFailure("ready", false), "kept while the grid stays up")
+      verify(!PatternModel.keepFailure("ready", true), "a dark screen ends the attempt")
+      verify(!PatternModel.keepFailure("wait", false), "a wait shows its countdown, then a clean grid")
+      verify(!PatternModel.keepFailure("password", false))
+      verify(!PatternModel.keepFailure("unset", false))
+      var xhr = new XMLHttpRequest()
+      xhr.open("GET", Qt.resolvedUrl("plugins/lock/Service.qml"), false)
+      xhr.send()
+      var src = xhr.responseText
+      var body = function(name) {
+        var at = src.indexOf("function " + name + "(")
+        verify(at >= 0, name + " is in Service.qml")
+        return src.slice(at, src.indexOf("\n  }\n", at))
+      }
+      verify(/keepFailure\(patternState, true\)\) patternFailure = ""/.test(body("markDark")),
+             "markDark clears the line")
+      verify(/keepFailure\(s\.state, false\)\) patternFailure = ""/.test(body("applyPatternState")),
+             "a state change clears the line")
+    }
+
     function test_model() {
       compare(PatternModel.between(1, 3), 2)
       compare(PatternModel.between(1, 9), 5)
