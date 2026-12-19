@@ -622,6 +622,87 @@ def cmd_verify(args):
     return 0
 
 
+# ---- settings backend (omamobile-set, settings.d/50-device-hotdogb.toml) ----
+DEFAULTS_FILE = os.environ.get('OP7T_CALL_DEFAULTS', '/etc/default/op7t-call')
+TOPOLOGIES = {'none': 0x10F70, 'sm-ecns': 0x10F71, 'dm-fluence': 0x10F72}
+SETTINGS = {
+    # key: (env var, choices, value as written to the file for each choice, packaged default)
+    'mute_amp': ('OP7T_CALL_MUTE_AMP', ('off', '0x34', '0x35'), {'off': '', '0x34': '0x34', '0x35': '0x35'}, '0x35'),
+    'tx_topology': ('OP7T_CALL_TX_TOPOLOGY', tuple(TOPOLOGIES), {k: '0x%X' % v for k, v in TOPOLOGIES.items()}, 'none'),
+}
+
+
+def read_defaults(path=None):
+    env = {}
+    try:
+        with open(path or DEFAULTS_FILE) as f:
+            for line in f:
+                k, sep, v = line.strip().partition('=')
+                if sep and not k.startswith('#'):
+                    env[k.strip()] = v.strip().strip('"')
+    except FileNotFoundError:
+        pass
+    return env
+
+
+def setting_get(key, path=None):
+    var, choices, written, default = SETTINGS[key]
+    env = read_defaults(path)
+    if var not in env:
+        return default
+    v = env[var]
+    try:
+        n = int(v, 0) if v else None
+    except ValueError:
+        return 'custom'
+    for c, w in written.items():
+        if (n is None and w == '') or (n is not None and w and int(w, 0) == n):
+            return c
+    return 'custom'
+
+
+def setting_set(key, value, path=None):
+    """Rewrite the key's line in the defaults file (other lines kept). Returns an error string or None."""
+    var, choices, written, default = SETTINGS[key]
+    if value not in choices:
+        return '%s must be one of %s' % (key, ', '.join(choices))
+    path = path or DEFAULTS_FILE
+    try:
+        with open(path) as f:
+            lines = [l for l in f.read().splitlines() if not l.startswith(var + '=')]
+    except FileNotFoundError:
+        lines = []
+    lines.append('%s=%s' % (var, written[value]))
+    tmp = path + '.new'
+    with open(tmp, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return None
+
+
+def cmd_setting(args):
+    """op7t-call-audio setting <mute_amp|tx_topology> get | set VALUE. set needs root; it refuses during a call
+    (restarting the daemon would drop the call audio) and restarts the daemon so the value applies to the next call."""
+    if len(args) < 2 or args[0] not in SETTINGS or args[1] not in ('get', 'set') or (args[1] == 'set') != (len(args) == 3):
+        print('usage: op7t-call-audio setting mute_amp|tx_topology get | set VALUE', file=sys.stderr)
+        return 1
+    key = args[0]
+    if args[1] == 'get':
+        print(setting_get(key))
+        return 0
+    rc, out = Sys().run(['mmcli', '-m', 'any', '--voice-list-calls'], timeout=15)
+    if rc == 0 and '/Call/' in out:
+        print(json.dumps({'error': 'a call is in progress; change call audio after it'}))
+        return 2
+    err = setting_set(key, args[2])
+    if err:
+        print(json.dumps({'error': err}))
+        return 2
+    subprocess.run(['systemctl', 'try-restart', 'omamobile-hotdogb-call-audio.service'], capture_output=True)
+    return 0
+
+
 def main():
     prog = os.path.basename(sys.argv[0])
     args = sys.argv[1:]
@@ -638,6 +719,8 @@ def main():
         return cmd_dial(args[1:])
     if mode == 'verify':
         return cmd_verify(args[1:])
+    if mode == 'setting':
+        return cmd_setting(args[1:])
     if mode == 'on':
         pcm = VoicePcm()
         cset(ROUTE); time.sleep(2.5); ok = pcm.open()

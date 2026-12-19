@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT
+// The lock's swipe pattern (patch 0053) under qmltestrunner;
+// test/lock-pattern-view runs this against the patched Omarchy shell. A
+// LockView as the lock Service makes it on a phone (keypad on), with the
+// pattern's state set here as the Service sets it from the verifier, and
+// what the view sends recorded. The patterns are throwaway test values.
+import QtQuick
+import QtTest
+import Quickshell
+import "plugins/lock"
+import "plugins/lock/PatternModel.js" as PatternModel
+import "TestEnv.js" as TestEnv
+
+Item {
+  id: harness
+  width: 480
+  height: 1040
+
+  property string password: ""
+  property var submitted: []
+  property var patterns: []
+  property var switches: []
+  property int tooShort: 0
+  property var view: null
+
+  readonly property string home: TestEnv.HOME
+
+  Component {
+    id: lockComponent
+    LockView {
+      anchors.fill: parent
+      keypad: true
+      fingerprintConfigured: false
+      inputEnabled: true
+      loadBackground: false
+      passwordText: harness.password
+      patternOffered: true
+      patternState: "ready"
+      onPasswordTextEdited: function(value) { harness.password = value }
+      onSubmitPassword: function(value) { harness.submitted = harness.submitted.concat([value]) }
+      onSubmitPattern: function(digits) { harness.patterns = harness.patterns.concat([digits]) }
+      onPatternTooShort: harness.tooShort += 1
+      onPatternUsePasswordRequested: function(use) { harness.switches = harness.switches.concat([use]); patternUsePassword = use }
+      onWakeRequested: displayDark = false
+    }
+  }
+
+  function writeFile(rel, text) {
+    var files = Quickshell.files
+    files[home + "/" + rel] = text
+    Quickshell.files = files
+    Quickshell.diskChanged()
+  }
+
+  TestCase {
+    id: test
+    name: "LockPattern"
+    when: windowShown
+
+    function findAll(item, pred, out) {
+      out = out || []
+      if (!item) return out
+      if (pred(item)) out.push(item)
+      var kids = item.children || []
+      for (var i = 0; i < kids.length; i++) findAll(kids[i], pred, out)
+      return out
+    }
+    function byName(name) { return findAll(harness.view, function(i) { return i.objectName === name }) }
+    function one(name) { var l = byName(name); verify(l.length > 0, "found " + name); return l[0] }
+    function settle() { wait(400) }
+    function texts() {
+      return findAll(harness.view, function(i) { return i.visible && i.opacity > 0 && i.text !== undefined })
+        .map(function(i) { return String(i.text) })
+    }
+
+    function swipeUp(item, x, y) {
+      mousePress(item, x, y)
+      for (var d = 10; d <= 200; d += 10) mouseMove(item, x, y - d, -1, Qt.LeftButton)
+      mouseRelease(item, x, y - 200)
+    }
+    function toPin() { swipeUp(harness.view, 240, 700); settle() }
+
+    // A stroke through dots (by number) on the grid, in small steps.
+    function draw(dots) {
+      var pad = one("lockPattern")
+      var c = function(d) { return Qt.point(((d - 1) % 3 + 0.5) * pad.width / 3, (Math.floor((d - 1) / 3) + 0.5) * pad.height / 3) }
+      var p = c(dots[0])
+      mousePress(pad, p.x, p.y)
+      for (var k = 1; k < dots.length; k++) {
+        var a = c(dots[k - 1]), b = c(dots[k])
+        for (var s = 1; s <= 8; s++) mouseMove(pad, a.x + (b.x - a.x) * s / 8, a.y + (b.y - a.y) * s / 8, -1, Qt.LeftButton)
+      }
+      var e = c(dots[dots.length - 1])
+      mouseRelease(pad, e.x, e.y)
+      settle()
+    }
+
+    function init() {
+      harness.password = ""
+      harness.submitted = []
+      harness.patterns = []
+      harness.switches = []
+      harness.tooShort = 0
+      Quickshell.vars = { HOME: harness.home, OMARCHY_PATH: harness.home + "/omarchy" }
+      Quickshell.started = []
+      Quickshell.executed = []
+      Quickshell.responder = function(argv) { return null }
+      writeFile(".local/state/omarchy/toggles/lock-hide-notification-text", "")
+      writeFile(".local/state/omamobile/weather.json", "")
+      writeFile(".config/omarchy/shell.json", "")
+      writeFile(".local/state/omarchy/toggles/credential-password", "")
+      harness.view = createTemporaryObject(lockComponent, harness)
+      verify(harness.view)
+      settle()
+      toPin()
+    }
+
+    // A "Wrong pattern" line belongs to its attempt (seen on the OP7,
+    // 2026-12-20: an old one showed on the next wake's grid). The rule is
+    // PatternModel.keepFailure; Service.qml applies it when the screen goes
+    // dark and when the verifier's state changes.
+    function test_failure_belongs_to_attempt() {
+      verify(PatternModel.keepFailure("ready", false), "kept while the grid stays up")
+      verify(!PatternModel.keepFailure("ready", true), "a dark screen ends the attempt")
+      verify(!PatternModel.keepFailure("wait", false), "a wait shows its countdown, then a clean grid")
+      verify(!PatternModel.keepFailure("password", false))
+      verify(!PatternModel.keepFailure("unset", false))
+      var xhr = new XMLHttpRequest()
+      xhr.open("GET", Qt.resolvedUrl("plugins/lock/Service.qml"), false)
+      xhr.send()
+      var src = xhr.responseText
+      var body = function(name) {
+        var at = src.indexOf("function " + name + "(")
+        verify(at >= 0, name + " is in Service.qml")
+        return src.slice(at, src.indexOf("\n  }\n", at))
+      }
+      verify(/keepFailure\(patternState, true\)\) patternFailure = ""/.test(body("markDark")),
+             "markDark clears the line")
+      verify(/keepFailure\(s\.state, false\)\) patternFailure = ""/.test(body("applyPatternState")),
+             "a state change clears the line")
+    }
+
+    function test_model() {
+      compare(PatternModel.between(1, 3), 2)
+      compare(PatternModel.between(1, 9), 5)
+      compare(PatternModel.between(7, 3), 5)
+      compare(PatternModel.between(1, 6), 0, "a knight's move has no dot between")
+      compare(PatternModel.between(2, 3), 0)
+      var s = []
+      ;[1, 3, 9].forEach(function(d) { s = PatternModel.extend(s, d) })
+      compare(PatternModel.digits(s), "12369", "dots passed straight over are taken")
+      s = PatternModel.extend(PatternModel.extend([5], 1), 9)
+      compare(PatternModel.digits(s), "519", "a taken dot is not taken again")
+      compare(PatternModel.extend([1, 2], 2).length, 2)
+      compare(PatternModel.dotAt(50, 50, 300), 1)
+      compare(PatternModel.dotAt(150, 150, 300), 5)
+      compare(PatternModel.dotAt(100, 100, 300), 0, "the corner between dots takes none")
+      compare(PatternModel.parseState("wait 30").wait, 30)
+      compare(PatternModel.parseState("password boot").reason, "boot")
+      compare(PatternModel.parseState("ready").state, "ready")
+      compare(PatternModel.parseState("").state, "unset", "no answer: the password")
+      compare(PatternModel.parseState("READY").state, "unset", "an unexpected answer: the password")
+      compare(PatternModel.parseState("wait 0").state, "ready")
+      verify(PatternModel.validDigits("14789"))
+      verify(!PatternModel.validDigits("1478 9"))
+      verify(!PatternModel.validDigits("1123"))
+      verify(!PatternModel.validDigits("147"))
+      verify(!PatternModel.validDigits("1;rm"))
+    }
+
+    function test_grid_replaces_the_pad() {
+      verify(one("lockPattern").visible, "the grid shows")
+      compare(one("lockKeypad").visible, false, "the PIN pad does not")
+      compare(one("inputSwitch").visible, false, "no ABC/123 switch over the grid")
+      verify(texts().indexOf("Draw your pattern") >= 0, "the field asks for the pattern")
+      verify(one("lockPatternSwitch").visible)
+      verify(texts().indexOf("Use password") >= 0)
+      verify(one("lockEmergencyCall").visible, "the emergency call stays")
+      var pad = one("lockPattern"), field = one("lockPinField")
+      verify(field.y + field.height <= pad.y, "the field sits above the grid")
+      verify(pad.y + pad.height <= harness.height, "the grid is on the screen")
+    }
+
+    function test_an_L_is_drawn_as_its_digits() {
+      draw([1, 4, 7, 8, 9])
+      compare(harness.patterns, ["14789"])
+      compare(harness.submitted, [], "nothing goes to the password")
+    }
+
+    function test_passing_over_a_dot_takes_it() {
+      draw([1, 3, 9, 7])
+      compare(harness.patterns, ["1236987"])
+    }
+
+    function test_a_tick_per_dot() {
+      draw([1, 2, 3, 6])
+      var ticks = Quickshell.executed.filter(function(a) { return a.join(" ").indexOf("fbcli -E button-pressed") >= 0 })
+      compare(ticks.length, 4)
+    }
+
+    function test_too_short_is_not_sent() {
+      draw([1, 2, 3])
+      compare(harness.patterns, [])
+      compare(harness.tooShort, 1)
+    }
+
+    function test_wrong_pattern_shakes_and_clears() {
+      draw([1, 5, 9, 6])
+      harness.view.patternFailure = PatternModel.failureText(false)
+      harness.view.patternSerial += 1
+      settle()
+      verify(texts().indexOf("Wrong pattern") >= 0)
+      verify(one("lockPattern").error, "the stroke turns red")
+      wait(1000)
+      compare(one("lockPattern").sequence.length, 0, "and clears")
+    }
+
+    function test_wait_counts_down_and_disables_the_grid() {
+      harness.view.patternState = "wait"
+      harness.view.patternWait = 25
+      settle()
+      verify(texts().indexOf("Try again in 25 s") >= 0)
+      compare(one("lockPattern").enabled, false)
+      draw([1, 4, 7, 8])
+      compare(harness.patterns, [], "no stroke while waiting")
+      harness.view.patternWait = 300
+      settle()
+      verify(texts().indexOf("Try again in 5 min") >= 0)
+      verify(one("lockPatternSwitch").visible, "the password is one tap away while waiting")
+    }
+
+    function test_use_password_and_back() {
+      mouseClick(one("lockPatternSwitch"))
+      settle()
+      compare(harness.switches, [true])
+      compare(one("lockPattern").visible, false)
+      verify(one("lockKeypad").visible, "the PIN pad is back")
+      verify(texts().indexOf("Use pattern") >= 0)
+      verify(texts().indexOf("Enter PIN") >= 0)
+      mouseClick(one("lockPatternSwitch"))
+      settle()
+      verify(one("lockPattern").visible, "and the grid again")
+    }
+
+    function test_password_due_says_why() {
+      harness.view.patternOffered = false
+      harness.view.patternState = "password"
+      harness.view.patternReason = "boot"
+      settle()
+      compare(one("lockPattern").visible, false)
+      verify(one("lockKeypad").visible)
+      compare(one("lockPatternSwitch").visible, false, "no way to the pattern while the password is due")
+      verify(one("lockPatternReason").visible)
+      compare(one("lockPatternReason").text, "Enter your password once after a restart, then the pattern unlocks")
+      harness.view.patternReason = "lockout"
+      compare(one("lockPatternReason").text, "Too many wrong patterns. Enter your password")
+      var note = one("lockPatternReason"), field = one("lockPinField")
+      verify(note.y + note.height <= field.y, "the reason sits above the field")
+    }
+
+    function test_no_pattern_is_the_old_lock() {
+      harness.view.patternOffered = false
+      harness.view.patternState = "unset"
+      settle()
+      compare(one("lockPattern").visible, false)
+      compare(one("lockPatternSwitch").visible, false)
+      compare(one("lockPatternReason").visible, false)
+      verify(one("lockKeypad").visible)
+      verify(one("inputSwitch").visible)
+    }
+
+    function test_a_computer_lock_never_shows_the_grid() {
+      harness.view.keypad = false
+      settle()
+      compare(one("lockPattern").visible, false)
+      compare(one("lockPatternSwitch").visible, false)
+    }
+  }
+}

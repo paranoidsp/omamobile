@@ -1,0 +1,59 @@
+# Desktop mode settings schema fragment (powerful-settings format, docs/plans/2026-12-20-powerful-settings.md section 2).
+# Backend: omamobile-sm8150-dock get|set. Page "Desktop mode" under Display.
+
+[desktop.enabled]
+title = "Desktop mode"
+description = "Switch to the large-screen layout when a monitor is plugged into the USB-C port, and back on unplug."
+page = "Display/Desktop mode"
+type = "bool"
+default = true
+scope = "user"
+get = ["omamobile-sm8150-dock", "get", "enabled"]
+set = ["omamobile-sm8150-dock", "set", "enabled", "{value}"]
+requires = "dp-altmode"
+apply = "live"
+risk = "safe"
+
+[desktop.internal]
+title = "Phone screen while docked"
+description = "Off, kept as a second screen, or used as a touchpad."
+page = "Display/Desktop mode"
+type = "choice"
+choices = ["off", "keep", "touchpad"]
+default = "off"
+scope = "user"
+get = ["omamobile-sm8150-dock", "get", "internal"]
+set = ["omamobile-sm8150-dock", "set", "internal", "{value}"]
+requires = "dp-altmode"
+apply = "live"
+risk = "safe"
+
+[desktop.scale]
+title = "Monitor scale"
+page = "Display/Desktop mode"
+type = "choice"
+choices = ["1", "1.25", "1.5", "2"]
+default = "1"
+scope = "user"
+get = ["omamobile-sm8150-dock", "get", "scale"]
+set = ["omamobile-sm8150-dock", "set", "scale", "{value}"]
+requires = "dp-altmode"
+apply = "live"
+risk = "safe"
+
+[desktop.debounce]
+title = "Settle time after plugging"
+description = "Seconds to wait for the monitor to finish appearing before switching."
+page = "Display/Desktop mode"
+type = "float"
+min = 0
+max = 10
+unit = "s"
+default = 1.5
+scope = "user"
+advanced = true
+get = ["omamobile-sm8150-dock", "get", "debounce"]
+set = ["omamobile-sm8150-dock", "set", "debounce", "{value}"]
+requires = "dp-altmode"
+apply = "live"
+risk = "safe"

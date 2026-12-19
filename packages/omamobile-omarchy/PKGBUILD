@@ -2,7 +2,7 @@
 # Maintainer: Derek Ross <derekross@gmail.com>
 pkgname=omamobile-omarchy
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1.5
+pkgrel=1.7
 pkgdesc="Omamobile's Omarchy patches, re-applied after every Omarchy upgrade, omamobile-update, Omarchy's update for a phone, a kernel module cleanup that keeps the next boot's modules, and power profiles that set the CPU ceilings"
 arch=(any)
 url="https://github.com/derekross/omamobile"
@@ -14,6 +14,7 @@ optdepends=('omamobile-shell: the update sheet')
 # omamobile-shell 0.2.162 saves Balanced as the phone's starting profile (lib/power-profile)
 conflicts=('omamobile-shell<0.2.162')
 checkdepends=(diffutils patch util-linux libarchive)
+backup=('etc/pam.d/omarchy-lock-pattern')
 install=omamobile-omarchy.install
 
 check() {

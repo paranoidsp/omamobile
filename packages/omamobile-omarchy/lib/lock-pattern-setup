@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The lock pattern's one line in the password stack: after the password was
+# accepted at the lock, tell the pattern's verifier, so the pattern may unlock
+# again (it needs the password after a restart, a lockout and every 72 h).
+# The line is `optional` and comes after every other auth line, so it is only
+# reached once the password is good and it can never fail an unlock.
+#
+# Also takes out mobile-os's earlier pattern hook (2026-12-15/19, the
+# "mobile-os pattern v2" stack that put the pattern into this file and its
+# failures into pam_faillock): such a file is replaced by Omarchy's own
+# stanza (lib/lock-pam), then given the line.
+#
+#   lock-pattern-setup [--root DIR] [--remove]     run as root
+set -euo pipefail
+root= remove=0
+while (($#)); do
+  case $1 in
+    --root) root=${2:?--root needs a directory}; shift ;;
+    --remove) remove=1 ;;
+    *) echo "usage: lock-pattern-setup [--root DIR] [--remove]" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ $root == / ]] && root=
+f=$root/etc/pam.d/omarchy-lock-password
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+line='auth       optional                    pam_exec.so quiet expose_authtok /usr/lib/omamobile-omarchy/lock-pattern-pam password'
+
+if [[ -f $f ]] && grep -q 'mobile-os-pattern-auth\|mobile-os pattern v' "$f"; then
+  mv -f "$f" "$f.mobile-os-pattern.bak"
+  chmod 600 "$f.mobile-os-pattern.bak"
+  "$here/lock-pam" ${root:+--root "$root"} >/dev/null
+  echo "lock-pattern-setup: replaced mobile-os's earlier pattern stack in $f (old copy: $f.mobile-os-pattern.bak)"
+fi
+[[ -f $f ]] || { echo "lock-pattern-setup: no $f (lib/lock-pam writes it)"; exit 0; }
+
+if ((remove)); then
+  if grep -qF 'lock-pattern-pam password' "$f"; then
+    tmp=$(mktemp "$root/etc/pam.d/.omarchy-lock-password.XXXXXX")
+    grep -vF 'lock-pattern-pam password' "$f" >"$tmp" || true
+    chmod 644 "$tmp"; mv -f "$tmp" "$f"
+    echo "lock-pattern-setup: took the password-used line out of $f"
+  fi
+  exit 0
+fi
+
+grep -qF 'lock-pattern-pam password' "$f" && exit 0
+# after the last auth line (Omarchy's ends its auth with pam_faillock authsucc)
+last=$(grep -n '^[[:space:]]*-\{0,1\}auth[[:space:]]' "$f" | tail -1 | cut -d: -f1)
+[[ -n $last ]] || { echo "lock-pattern-setup: no auth lines in $f; left alone" >&2; exit 0; }
+tmp=$(mktemp "$root/etc/pam.d/.omarchy-lock-password.XXXXXX")
+awk -v n="$last" -v l="$line" '{print} NR == n {print l}' "$f" >"$tmp"
+chmod 644 "$tmp"
+mv -f "$tmp" "$f"
+echo "lock-pattern-setup: $f now reports password use to the pattern's verifier"

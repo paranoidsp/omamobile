@@ -23,6 +23,8 @@ while IFS= read -r -d '' file; do
 done < <(find ucm2 -type f -print0)
 # feedbackd picks its theme by the DT's first compatible
 install -Dm644 "feedbackd/oneplus,hotdogb.json" "$destination/usr/share/feedbackd/themes/oneplus,hotdogb.json"
+# omamobile-set settings this package owns (call audio)
+for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
 # The shared OnePlus SM8150 scripts' per-phone settings
 install -Dm644 device.env "$destination/usr/share/omamobile/sm8150-oneplus/device.env"
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"

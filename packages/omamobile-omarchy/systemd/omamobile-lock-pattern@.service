@@ -1,0 +1,19 @@
+[Unit]
+Description=The lock screen pattern's verifier (one request)
+Documentation=file:///usr/lib/omamobile-omarchy/lock-pattern-verify
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/lib/omamobile-omarchy/lock-pattern-verify
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=60
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/omamobile /var/lib/omamobile

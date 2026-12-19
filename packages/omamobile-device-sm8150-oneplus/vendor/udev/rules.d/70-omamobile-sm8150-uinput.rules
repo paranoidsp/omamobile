@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# The desktop-mode touchpad (omamobile-sm8150-touchpad, a user unit) turns
+# touches into pointer events through /dev/uinput: the user at the seat gets
+# access (uaccess, applied by 73-seat-late), nobody else. Sorted before 73.
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
