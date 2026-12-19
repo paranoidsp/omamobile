@@ -42,7 +42,10 @@ TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
 # says: MANMUTE is register 0x13 bit 14 there (tfa9874_tfafieldnames.h 0x13e0), register 0x12 bit 5 on the TFA9894.
 MUTE_AMP = os.environ.get('OP7T_CALL_MUTE_AMP', '')
 TFA_REG_REV = 0x03
-TFA_MANMUTE = {0x74: (0x13, 1 << 14), 0x94: (0x12, 1 << 5)}   # revision low byte -> (register, bit)
+# revision low byte -> (register, bit, set_means_muted). On the 7T's 9874s a MANMUTE write (0x13 bit 14) does not stick
+# (reads back unchanged during playback, 2026-12-19 22:55), but clearing AMPE (register 0x00 bit 3, "activate
+# amplifier") does and holds: so the 9874 is silenced by turning its amplifier stage off for the call.
+TFA_MANMUTE = {0x74: (0x00, 1 << 3, False), 0x94: (0x12, 1 << 5, True)}
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -660,9 +663,9 @@ def tfa_set_mute(addr, on, dev=None):
             if rev not in TFA_MANMUTE:
                 log('mute amp 0x%x: unknown TFA revision 0x%02x' % (addr, rev))
                 return False
-            reg, bit = TFA_MANMUTE[rev]
+            reg, bit, set_mutes = TFA_MANMUTE[rev]
             v = rd(reg)
-            nv = (v | bit) if on else (v & ~bit)
+            nv = (v | bit) if on == set_mutes else (v & ~bit)
             if nv != v:
                 os.write(fd, bytes([reg, nv >> 8, nv & 0xff]))
             back = rd(reg)
