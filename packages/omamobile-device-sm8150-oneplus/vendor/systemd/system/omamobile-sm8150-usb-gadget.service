@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# USB networking (usb0) when the initramfs skipped the gadget because the UDC
+# registered late. No-op when the initramfs already bound one.
+[Unit]
+Description=OnePlus SM8150 USB network gadget fallback
+After=sys-kernel-config.mount systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/usb-gadget
+
+[Install]
+WantedBy=multi-user.target

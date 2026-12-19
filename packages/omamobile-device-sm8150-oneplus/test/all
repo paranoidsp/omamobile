@@ -155,3 +155,13 @@ grep -c 'rfkill_blocked && blocked_exit' libexec/bt-addr >/dev/null || fail "bt-
 grep -c 'btmgmt --index 0 power off' libexec/bt-addr | grep -qx 1 || fail "bt-addr powers the controller off only once, before changing a wrong address"
 grep -c '^\[where-am-i\]' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null || fail "geoclue allows where-am-i"
 pass "journald, bt-addr rfkill and geoclue checks"
+# USB gadget fallback: builds g1 on the UDC when no gadget is bound, leaves a bound one alone
+cg=$tmp/cfs; mkdir -p "$cg" "$tmp/udc/a600000.usb"
+printf 'USB_PRODUCT="OnePlus 7T"\nUSB_SERIAL=mobileos-op7t\nUSB_HOST_ADDR=02:00:00:00:07:02\n' >"$tmp/usbenv"
+cp libexec/usb-gadget "$tmp/usb-gadget"; sed -i "s#/etc/omamobile/sm8150-oneplus.conf#$tmp/usbenv#" "$tmp/usb-gadget"
+OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" >/dev/null || fail "usb-gadget runs"
+[[ $(<"$cg/g1/UDC") == a600000.usb && $(<"$cg/g1/strings/0x409/serialnumber") == mobileos-op7t && -L $cg/g1/configs/c.1/ncm.usb0 ]] || fail "usb-gadget binds ncm.usb0 with the device serial"
+[[ $(<"$cg/g1/functions/ncm.usb0/host_addr") == 02:00:00:00:07:02 ]] || fail "usb-gadget keeps the host MAC"
+OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" | grep -q 'already bound' || fail "usb-gadget leaves a bound gadget alone"
+[[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-usb-gadget.service ]] || fail "usb-gadget is enabled"
+pass "USB gadget fallback"
