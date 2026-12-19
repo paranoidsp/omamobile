@@ -7,7 +7,7 @@ Omamobile support for the OnePlus 7 (`guacamoleb`, SM8150). The modem, Wi-Fi, ce
 
 | What | File | Notes |
 | --- | --- | --- |
-| Speakers and mic | `ucm2/conf.d/sm8150/OnePlus 7.conf`, `ucm2/OnePlus/guacamoleb/HiFi.conf` | Two TFA9894 speakers on `QUAT_MI2S_RX`/MultiMedia1, the WCD9340 mic `ADC1 -> DEC7 -> SLIM TX7` on MultiMedia2. Both paths are set in the verb, so PipeWire's first probe at boot finds working routes. The mic is captured at S16LE (the shared package's WirePlumber rule) |
+| Speakers and mic | `ucm2/conf.d/sm8150/OnePlus 7.conf`, `ucm2/OnePlus/guacamoleb/HiFi.conf` | Two TFA9894 speakers on `QUAT_MI2S_RX`/MultiMedia1, the WCD9340 bottom mic `ADC4 -> DEC7 -> SLIM TX7` (ADC1 is silent; sweep 2026-12-19) on MultiMedia2. Both paths are set in the verb, so PipeWire's first probe at boot finds working routes. The mic is captured at S16LE (the shared package's WirePlumber rule) |
 | Amplifier driver | `modules-load.d/omamobile-guacamoleb-audio.conf` | `snd-soc-tfa98xx` has no OF modalias, so udev never loads it |
 | Sound nodes | `90-omamobile-guacamoleb-audio.rules` | `0666`, as on the phone's previous root |
 | Haptics | `feedbackd/oneplus,guacamoleb.json` | The PM8150B `spmi_haptics` is covered by feedbackd's own rules; this theme makes key and button presses 18 ms at 0.8 (stock 7 ms at 0.2) and the releases silent |

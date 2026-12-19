@@ -4,7 +4,7 @@ grep -c '^SLPI_PRJNAME=18857$' device.env >/dev/null && grep -c '^SLPI_PCBVERSIO
   grep -c '^SLPI_MODEMTYPE=3$' device.env >/dev/null || fail "OnePlus 7 SLPI ids 18857, 14, 3"
 grep -c '^DISPLAY_SCALE=2.25$' device.env >/dev/null || fail "OnePlus 7 scale 2.25"
 grep -c '^WLAN_BOARD=bdwlan.bin$' device.env >/dev/null || fail "OnePlus 7 board data bdwlan.bin"
-grep -c "AMIC MUX7' ADC1" ucm2/OnePlus/guacamoleb/HiFi.conf >/dev/null || fail "the OnePlus 7's mic is ADC1 on DEC7/TX7"
+grep -c "AMIC MUX7' ADC4" ucm2/OnePlus/guacamoleb/HiFi.conf >/dev/null || fail "the OnePlus 7's mic is ADC4 on DEC7/TX7 (ADC1 is silent)"
 grep -c '172.16.42.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.42.1"
 pass "OnePlus 7 values"
 [[ $(grep -c "name='stereo Profile' speaker" ucm2/OnePlus/guacamoleb/HiFi.conf) == 2 ]] || fail "OnePlus 7 TFA9894 stereo Profile speaker in verb and speaker device"
