@@ -186,5 +186,47 @@ class T(unittest.TestCase):
         self.assertEqual(M.norm_modes('gsm|lte'), {'gsm', 'lte'})
 
 
+class TfaMute(unittest.TestCase):
+    """Bottom-amp mute during calls: register math and bus lookup with the i2c device faked"""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+
+    def fake(self, reg_value):
+        from unittest import mock
+        writes = []
+        patches = [mock.patch.object(M.os, 'open', return_value=99), mock.patch.object(M.os, 'close'),
+                   mock.patch('fcntl.ioctl'),
+                   mock.patch.object(M.os, 'read', return_value=bytes([reg_value >> 8, reg_value & 0xff])),
+                   mock.patch.object(M.os, 'write', side_effect=lambda fd, b: writes.append(bytes(b)) or len(b))]
+        for x in patches:
+            x.start(); self.addCleanup(x.stop)
+        return writes
+
+    def test_mute_sets_manmute_only(self):
+        w = self.fake(0x0001)
+        self.assertTrue(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertEqual(w, [bytes([0x12]), bytes([0x12, 0x00, 0x21])])
+
+    def test_unmute_clears_and_skips_noop_write(self):
+        w = self.fake(0x0021)
+        self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
+        self.assertEqual(w[-1], bytes([0x12, 0x00, 0x01]))
+        w = self.fake(0x0001)
+        M.tfa_set_mute(0x35, False, dev='/dev/i2c-x')
+        self.assertEqual(w, [bytes([0x12])])   # already unmuted: read only
+
+    def test_find_bus(self):
+        import os
+        for n in ('1-0034', '1-0035', 'i2c-1'):
+            os.makedirs(os.path.join(self.d, n))
+        self.assertEqual(M.tfa_find_bus(0x35, root=self.d), 1)
+        self.assertIsNone(M.tfa_find_bus(0x36, root=self.d))
+
+    def test_topology_default_is_none(self):
+        self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)
+
+
 if __name__ == '__main__':
     unittest.main()
