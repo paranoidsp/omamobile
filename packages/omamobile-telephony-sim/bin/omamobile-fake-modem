@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""A scripted ModemManager 1.24 on a private bus, for testing the phone's
+call and message UI without a modem, a SIM or a person on the other end.
+
+It is a Python port of omatel's `omatel_mock::mm` (omatel-mock-mm), with
+the same object layout and the same control interface, so it runs on the
+phone (python-dbus is already there for the shell's call watcher) and on a
+build machine without Rust:
+
+    one registered modem /org/freedesktop/ModemManager1/Modem/0 with Modem,
+    Modem3gpp, Voice and Messaging; a SIM; calls under .../Call/N and
+    messages under .../SMS/N.
+
+Drive it through `org.omatel.MockModem` at `/org/omatel/MockModem`:
+
+    Ring(s number) -> o call            an incoming call, ringing
+    RemoteAnswer(o call)                the far end answers an outgoing call
+    RemoteHangup(o call)                the far end hangs up (or gives up ringing)
+    ReceiveSms(s number, s text) -> o   an incoming SMS
+    Deliver(o sms, u state)             a delivery report on the sent SMS
+    StatusReport(o sms, u state) -> o   a report as a separate status-report
+                                        SMS (how QMI modems send it)
+    SetAutoAnswer(b on)                 outgoing calls are answered by themselves
+    SetFailSends(b on)                  the network refuses every SMS
+    Record() -> s                       JSON: what clients did (sent SMS,
+                                        tones, accepted and hung-up calls,
+                                        deletions, live calls and messages)
+
+It only ever connects to the bus that DBUS_SYSTEM_BUS_ADDRESS names (or
+--address), and refuses the machine's real system bus: on a phone a real
+ModemManager owns that name.
+
+Nothing it is sent is logged.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+SERVICE = "org.freedesktop.ModemManager1"
+ROOT = "/org/freedesktop/ModemManager1"
+MODEM = ROOT + "/Modem/0"
+SIM = ROOT + "/SIM/0"
+CONTROL = "/org/omatel/MockModem"
+CONTROL_IFACE = "org.omatel.MockModem"
+
+I_MANAGER = "org.freedesktop.ModemManager1"
+I_MODEM = "org.freedesktop.ModemManager1.Modem"
+I_3GPP = "org.freedesktop.ModemManager1.Modem.Modem3gpp"
+I_VOICE = "org.freedesktop.ModemManager1.Modem.Voice"
+I_MESSAGING = "org.freedesktop.ModemManager1.Modem.Messaging"
+I_SIM = "org.freedesktop.ModemManager1.Sim"
+I_CALL = "org.freedesktop.ModemManager1.Call"
+I_SMS = "org.freedesktop.ModemManager1.Sms"
+I_PROPS = "org.freedesktop.DBus.Properties"
+I_OM = "org.freedesktop.DBus.ObjectManager"
+
+# MMCallState, MMCallStateReason, MMCallDirection
+CALL_UNKNOWN, CALL_DIALING, CALL_RINGING_OUT, CALL_RINGING_IN, CALL_ACTIVE = 0, 1, 2, 3, 4
+CALL_TERMINATED = 7
+REASON_OUTGOING_STARTED, REASON_INCOMING_NEW, REASON_ACCEPTED = 1, 2, 3
+REASON_TERMINATED, REASON_REFUSED_OR_BUSY = 4, 5
+DIR_INCOMING, DIR_OUTGOING = 1, 2
+# MMSmsState, MMSmsPduType
+SMS_UNKNOWN, SMS_RECEIVED, SMS_SENDING, SMS_SENT = 0, 3, 4, 5
+PDU_DELIVER, PDU_SUBMIT, PDU_STATUS_REPORT = 1, 2, 3
+DELIVERY_UNKNOWN = 0x100
+STORAGE_ME = 2
+
+
+class Failed(dbus.DBusException):
+    _dbus_error_name = "org.freedesktop.DBus.Error.Failed"
+
+
+class InvalidArgs(dbus.DBusException):
+    _dbus_error_name = "org.freedesktop.DBus.Error.InvalidArgs"
+
+
+def is_system_bus(address):
+    """True when `address` is the machine's own system bus."""
+    default = "unix:path=/run/dbus/system_bus_socket"
+    norm = address.replace("/var/run/", "/run/")
+    return norm == default or norm.startswith(default + ",")
+
+
+class PropObject(dbus.service.Object):
+    """An object whose properties live in a dict per interface, with
+    org.freedesktop.DBus.Properties and PropertiesChanged."""
+
+    def __init__(self, conn, path, props):
+        super().__init__(conn, path)
+        self.path = path
+        self.props = props  # {iface: {name: dbus value}}
+
+    def set_prop(self, iface, name, value):
+        self.props[iface][name] = value
+        self.PropertiesChanged(iface, {name: value}, [])
+
+    @dbus.service.method(I_PROPS, in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        try:
+            return self.props[iface][name]
+        except KeyError:
+            raise InvalidArgs("No such property %s.%s" % (iface, name))
+
+    @dbus.service.method(I_PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return dbus.Dictionary(self.props.get(str(iface), {}), signature="sv")
+
+    @dbus.service.method(I_PROPS, in_signature="ssv")
+    def Set(self, iface, name, value):
+        raise Failed("Read-only")
+
+    @dbus.service.signal(I_PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, iface, changed, invalidated):
+        pass
+
+
+def paths(items):
+    return dbus.Array([dbus.ObjectPath(p) for p in items], signature="o")
+
+
+class Root(dbus.service.Object):
+    def __init__(self, conn, modem):
+        super().__init__(conn, ROOT)
+        self.modem = modem
+
+    @dbus.service.method(I_OM, out_signature="a{oa{sa{sv}}}")
+    def GetManagedObjects(self):
+        out = {}
+        for obj in [self.modem.modem_obj, self.modem.sim_obj] + list(self.modem.calls.values()) + list(self.modem.messages.values()):
+            out[dbus.ObjectPath(obj.path)] = {i: dbus.Dictionary(p, signature="sv") for i, p in obj.props.items()}
+        return out
+
+    @dbus.service.signal(I_OM, signature="oa{sa{sv}}")
+    def InterfacesAdded(self, path, ifaces):
+        pass
+
+    @dbus.service.signal(I_OM, signature="oas")
+    def InterfacesRemoved(self, path, ifaces):
+        pass
+
+    @dbus.service.method(I_MANAGER)
+    def ScanDevices(self):
+        pass
+
+    @dbus.service.method(I_PROPS, in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        if iface == I_MANAGER and name == "Version":
+            return dbus.String("1.24.2")
+        raise InvalidArgs("No such property")
+
+    @dbus.service.method(I_PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return {"Version": dbus.String("1.24.2")} if iface == I_MANAGER else {}
+
+
+class ModemObj(PropObject):
+    """Modem/0: Modem, Modem3gpp, Voice, Messaging."""
+
+    def __init__(self, conn, sim):
+        super().__init__(conn, MODEM, {
+            I_MODEM: {
+                "State": dbus.Int32(8),  # registered
+                "StateFailedReason": dbus.UInt32(0),
+                "UnlockRequired": dbus.UInt32(1),  # none
+                "Sim": dbus.ObjectPath(SIM),
+                "OwnNumbers": dbus.Array([], signature="s"),
+                "SignalQuality": dbus.Struct((dbus.UInt32(64), dbus.Boolean(True)), signature="ub"),
+                "AccessTechnologies": dbus.UInt32(1 << 14),  # LTE
+                "PowerState": dbus.UInt32(3),
+                "EquipmentIdentifier": dbus.String(""),
+            },
+            I_3GPP: {
+                "RegistrationState": dbus.UInt32(1),
+                "OperatorName": dbus.String("Test Network"),
+                "OperatorCode": dbus.String("00101"),
+                "Imei": dbus.String(""),
+            },
+            I_VOICE: {
+                "Calls": paths([]),
+                "EmergencyOnly": dbus.Boolean(False),
+            },
+            I_MESSAGING: {
+                "Messages": paths([]),
+                "SupportedStorages": dbus.Array([dbus.UInt32(STORAGE_ME)], signature="u"),
+                "DefaultStorage": dbus.UInt32(STORAGE_ME),
+            },
+        })
+        self.sim = sim
+
+    # Modem
+    @dbus.service.method(I_MODEM, in_signature="b")
+    def Enable(self, enable):
+        pass
+
+    @dbus.service.signal(I_MODEM, signature="iiu")
+    def StateChanged(self, old, new, reason):
+        pass
+
+    # Voice
+    @dbus.service.method(I_VOICE, out_signature="ao")
+    def ListCalls(self):
+        return paths(self.sim.calls)
+
+    @dbus.service.method(I_VOICE, in_signature="a{sv}", out_signature="o")
+    def CreateCall(self, properties):
+        number = str(properties.get("number", "")).strip()
+        if not number:
+            raise InvalidArgs("Missing number")
+        return dbus.ObjectPath(self.sim.new_call(number, incoming=False))
+
+    @dbus.service.method(I_VOICE, in_signature="o")
+    def DeleteCall(self, path):
+        self.sim.delete_call(str(path))
+
+    @dbus.service.method(I_VOICE)
+    def HangupAll(self):
+        for p in list(self.sim.calls):
+            self.sim.calls[p].transition(CALL_TERMINATED, REASON_TERMINATED)
+
+    @dbus.service.method(I_VOICE)
+    def HoldAndAccept(self):
+        raise Failed("Not supported by the mock")
+
+    @dbus.service.method(I_VOICE)
+    def HangupAndAccept(self):
+        raise Failed("Not supported by the mock")
+
+    @dbus.service.signal(I_VOICE, signature="o")
+    def CallAdded(self, path):
+        pass
+
+    @dbus.service.signal(I_VOICE, signature="o")
+    def CallDeleted(self, path):
+        pass
+
+    # Messaging
+    @dbus.service.method(I_MESSAGING, out_signature="ao")
+    def List(self):
+        return paths(self.sim.messages)
+
+    @dbus.service.method(I_MESSAGING, in_signature="a{sv}", out_signature="o")
+    def Create(self, properties):
+        number = str(properties.get("number", ""))
+        text = str(properties.get("text", ""))
+        if not number.strip():
+            raise InvalidArgs("Missing number")
+        if not text:
+            raise InvalidArgs("Missing text")
+        report = bool(properties.get("delivery-report-request", False))
+        return dbus.ObjectPath(self.sim.add_sms(SMS_UNKNOWN, PDU_SUBMIT, number, text, "", report, received=False))
+
+    @dbus.service.method(I_MESSAGING, in_signature="o")
+    def Delete(self, path):
+        self.sim.delete_sms(str(path))
+
+    @dbus.service.signal(I_MESSAGING, signature="ob")
+    def Added(self, path, received):
+        pass
+
+    @dbus.service.signal(I_MESSAGING, signature="o")
+    def Deleted(self, path):
+        pass
+
+
+class SimObj(PropObject):
+    def __init__(self, conn):
+        super().__init__(conn, SIM, {I_SIM: {
+            "Active": dbus.Boolean(True),
+            "OperatorName": dbus.String("Test Network"),
+            "EmergencyNumbers": dbus.Array(["112", "911"], signature="s"),
+            "Imsi": dbus.String(""),
+        }})
+
+
+class CallObj(PropObject):
+    def __init__(self, conn, path, modem, number, incoming):
+        super().__init__(conn, path, {I_CALL: {
+            "State": dbus.Int32(CALL_RINGING_IN if incoming else CALL_UNKNOWN),
+            "StateReason": dbus.Int32(REASON_INCOMING_NEW if incoming else 0),
+            "Direction": dbus.Int32(DIR_INCOMING if incoming else DIR_OUTGOING),
+            "Number": dbus.String(number),
+            "Multiparty": dbus.Boolean(False),
+        }})
+        self.modem = modem
+
+    @property
+    def state(self):
+        return int(self.props[I_CALL]["State"])
+
+    def transition(self, state, reason):
+        old = self.state
+        if old == state or old == CALL_TERMINATED:
+            return
+        self.props[I_CALL]["State"] = dbus.Int32(state)
+        self.props[I_CALL]["StateReason"] = dbus.Int32(reason)
+        self.PropertiesChanged(I_CALL, {"State": dbus.Int32(state), "StateReason": dbus.Int32(reason)}, [])
+        self.StateChanged(old, state, reason)
+
+    @dbus.service.method(I_CALL)
+    def Start(self):
+        if int(self.props[I_CALL]["Direction"]) != DIR_OUTGOING or self.state != CALL_UNKNOWN:
+            raise Failed("This call can't be started")
+        self.transition(CALL_DIALING, REASON_OUTGOING_STARTED)
+
+        def ringing():
+            self.transition(CALL_RINGING_OUT, REASON_OUTGOING_STARTED)
+            if self.modem.auto_answer:
+                GLib.timeout_add(300, lambda: self.transition(CALL_ACTIVE, REASON_ACCEPTED) and False)
+            return False
+        GLib.timeout_add(100, ringing)
+
+    @dbus.service.method(I_CALL)
+    def Accept(self):
+        if self.state != CALL_RINGING_IN:
+            raise Failed("This call is not ringing")
+        self.modem.accepted.append(self.path)
+        self.transition(CALL_ACTIVE, REASON_ACCEPTED)
+
+    @dbus.service.method(I_CALL)
+    def Hangup(self):
+        if self.state == CALL_TERMINATED:
+            raise Failed("This call has ended")
+        self.modem.hung_up.append(self.path)
+        self.transition(CALL_TERMINATED, REASON_TERMINATED)
+
+    @dbus.service.method(I_CALL, in_signature="s")
+    def SendDtmf(self, dtmf):
+        if self.state != CALL_ACTIVE:
+            raise Failed("Touch tones need an active call")
+        if not dtmf or not all(c.isdigit() or c in "*#" for c in dtmf):
+            raise InvalidArgs("Touch tones are 0-9, * and #")
+        self.modem.dtmf.append(str(dtmf))
+
+    @dbus.service.signal(I_CALL, signature="iiu")
+    def StateChanged(self, old, new, reason):
+        pass
+
+    @dbus.service.signal(I_CALL, signature="s")
+    def DtmfReceived(self, dtmf):
+        pass
+
+
+class SmsObj(PropObject):
+    def __init__(self, conn, path, modem, state, pdu, number, text, timestamp, report):
+        super().__init__(conn, path, {I_SMS: {
+            "State": dbus.UInt32(state),
+            "PduType": dbus.UInt32(pdu),
+            "Number": dbus.String(number),
+            "Text": dbus.String(text),
+            "Data": dbus.Array([], signature="y"),
+            "Timestamp": dbus.String(timestamp),
+            "DeliveryState": dbus.UInt32(DELIVERY_UNKNOWN),
+            "MessageReference": dbus.UInt32(0),
+            "DeliveryReportRequest": dbus.Boolean(report),
+            "Storage": dbus.UInt32(STORAGE_ME),
+            "Class": dbus.Int32(-1),
+        }})
+        self.modem = modem
+
+    @dbus.service.method(I_SMS)
+    def Send(self):
+        p = self.props[I_SMS]
+        if int(p["PduType"]) != PDU_SUBMIT:
+            raise Failed("A received SMS cannot be sent")
+        if int(p["State"]) == SMS_SENT:
+            raise Failed("This SMS was already sent")
+        self.set_prop(I_SMS, "State", dbus.UInt32(SMS_SENDING))
+        if self.modem.fail_sends:
+            self.set_prop(I_SMS, "State", dbus.UInt32(SMS_UNKNOWN))
+            raise Failed("The network refused the SMS")
+        self.modem.next_reference += 1
+        self.modem.sent.append({"path": self.path, "number": str(p["Number"]), "text": str(p["Text"]),
+                                "deliveryReport": bool(p["DeliveryReportRequest"])})
+        self.set_prop(I_SMS, "State", dbus.UInt32(SMS_SENT))
+        self.set_prop(I_SMS, "MessageReference", dbus.UInt32(self.modem.next_reference))
+
+    @dbus.service.method(I_SMS, in_signature="u")
+    def Store(self, storage):
+        pass
+
+
+LOGIN1 = "org.freedesktop.login1"
+LOGIN_USER = "/org/freedesktop/login1/user/self"
+LOGIN_SESSION = "/org/freedesktop/login1/session/fake"
+
+
+class Login1(dbus.service.Object):
+    """Just enough of logind for omatel-agent's lock probe (User.Display,
+    Session.LockedHint) on the private bus. `locked` is True/False, or
+    None to mirror the real session's LockedHint from the machine's system
+    bus (read only)."""
+
+    SUPPORTS_MULTIPLE_OBJECT_PATHS = True
+
+    def __init__(self, conn, locked):
+        super().__init__(conn, LOGIN_USER)
+        self.add_to_connection(conn, LOGIN_SESSION)
+        self.locked = locked
+
+    def locked_hint(self):
+        if self.locked is not None:
+            return bool(self.locked)
+        try:
+            sysbus = dbus.SystemBus()
+            user = sysbus.get_object(LOGIN1, LOGIN_USER, introspect=False)
+            _, path = user.Get("org.freedesktop.login1.User", "Display", dbus_interface=I_PROPS, timeout=2)
+            if str(path) == "/":
+                return False
+            sess = sysbus.get_object(LOGIN1, path, introspect=False)
+            return bool(sess.Get("org.freedesktop.login1.Session", "LockedHint", dbus_interface=I_PROPS, timeout=2))
+        except dbus.DBusException:
+            return False
+
+    def _props(self, iface):
+        if iface == "org.freedesktop.login1.User":
+            return {"Display": dbus.Struct(("fake", dbus.ObjectPath(LOGIN_SESSION)), signature="so")}
+        if iface == "org.freedesktop.login1.Session":
+            return {"LockedHint": dbus.Boolean(self.locked_hint())}
+        return {}
+
+    @dbus.service.method(I_PROPS, in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        props = self._props(str(iface))
+        if name not in props:
+            raise InvalidArgs("No such property")
+        return props[name]
+
+    @dbus.service.method(I_PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return dbus.Dictionary(self._props(str(iface)), signature="sv")
+
+
+class Control(dbus.service.Object):
+    def __init__(self, conn, modem):
+        super().__init__(conn, CONTROL)
+        self.modem = modem
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="s", out_signature="o")
+    def Ring(self, number):
+        return dbus.ObjectPath(self.modem.new_call(str(number), incoming=True))
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="o")
+    def RemoteAnswer(self, call):
+        self.modem.call(str(call)).transition(CALL_ACTIVE, REASON_ACCEPTED)
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="o")
+    def RemoteHangup(self, call):
+        c = self.modem.call(str(call))
+        c.transition(CALL_TERMINATED, REASON_TERMINATED if c.state == CALL_ACTIVE else REASON_REFUSED_OR_BUSY)
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="ss", out_signature="o")
+    def ReceiveSms(self, number, text):
+        return dbus.ObjectPath(self.modem.add_sms(SMS_RECEIVED, PDU_DELIVER, str(number), str(text),
+                                                  GLib.DateTime.new_now_local().format_iso8601(), False, received=True))
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="ou")
+    def Deliver(self, sms, state):
+        self.modem.sms(str(sms)).set_prop(I_SMS, "DeliveryState", dbus.UInt32(state))
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="ou", out_signature="o")
+    def StatusReport(self, sms, state):
+        sent = self.modem.sms(str(sms))
+        p = self.modem.add_sms(SMS_RECEIVED, PDU_STATUS_REPORT, str(sent.props[I_SMS]["Number"]), "", "", False, received=True,
+                               reference=int(sent.props[I_SMS]["MessageReference"]), delivery=int(state))
+        return dbus.ObjectPath(p)
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="b")
+    def SetAutoAnswer(self, on):
+        self.modem.auto_answer = bool(on)
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="b")
+    def SetFailSends(self, on):
+        self.modem.fail_sends = bool(on)
+
+    @dbus.service.method(CONTROL_IFACE, in_signature="s")
+    def SetLocked(self, how):
+        """"yes", "no", or "mirror" (the real session's LockedHint)."""
+        if self.modem.login1 is None:
+            raise Failed("Started with --login1 none")
+        self.modem.login1.locked = {"yes": True, "no": False}.get(str(how))
+
+    @dbus.service.method(CONTROL_IFACE, out_signature="s")
+    def Record(self):
+        m = self.modem
+        return json.dumps({
+            "sent": m.sent, "dtmf": m.dtmf, "accepted": m.accepted, "hungUp": m.hung_up,
+            "deletedSms": m.deleted_sms, "deletedCalls": m.deleted_calls,
+            "calls": {p: {"state": c.state, "number": str(c.props[I_CALL]["Number"]),
+                          "direction": int(c.props[I_CALL]["Direction"])} for p, c in m.calls.items()},
+            "messages": {p: {"state": int(s.props[I_SMS]["State"]), "pdu": int(s.props[I_SMS]["PduType"]),
+                             "number": str(s.props[I_SMS]["Number"]), "text": str(s.props[I_SMS]["Text"]),
+                             "delivery": int(s.props[I_SMS]["DeliveryState"])} for p, s in m.messages.items()},
+        })
+
+
+class FakeModem:
+    def __init__(self, conn, login1="no"):
+        self.conn = conn
+        self.login1 = None if login1 == "none" else Login1(conn, {"yes": True, "no": False}.get(login1))
+        self.calls, self.messages = {}, {}
+        self.next_call = self.next_sms = self.next_reference = 0
+        self.auto_answer, self.fail_sends = True, False
+        self.sent, self.dtmf, self.accepted, self.hung_up = [], [], [], []
+        self.deleted_sms, self.deleted_calls = [], []
+        self.sim_obj = SimObj(conn)
+        self.modem_obj = ModemObj(conn, self)
+        self.root = Root(conn, self)
+        self.control = Control(conn, self)
+
+    def call(self, path):
+        try:
+            return self.calls[path]
+        except KeyError:
+            raise Failed("No such call")
+
+    def sms(self, path):
+        try:
+            return self.messages[path]
+        except KeyError:
+            raise Failed("No such SMS")
+
+    def _announce(self, obj):
+        self.root.InterfacesAdded(obj.path, {i: dbus.Dictionary(p, signature="sv") for i, p in obj.props.items()})
+
+    def new_call(self, number, incoming):
+        path = "%s/Call/%d" % (ROOT, self.next_call)
+        self.next_call += 1
+        c = CallObj(self.conn, path, self, number, incoming)
+        self.calls[path] = c
+        self._announce(c)
+        self.modem_obj.set_prop(I_VOICE, "Calls", paths(self.calls))
+        self.modem_obj.CallAdded(path)
+        return path
+
+    def delete_call(self, path):
+        c = self.call(path)
+        del self.calls[path]
+        self.deleted_calls.append(path)
+        c.remove_from_connection()
+        self.root.InterfacesRemoved(path, [I_CALL])
+        self.modem_obj.set_prop(I_VOICE, "Calls", paths(self.calls))
+        self.modem_obj.CallDeleted(path)
+
+    def add_sms(self, state, pdu, number, text, timestamp, report, received, reference=0, delivery=None):
+        path = "%s/SMS/%d" % (ROOT, self.next_sms)
+        self.next_sms += 1
+        s = SmsObj(self.conn, path, self, state, pdu, number, text, timestamp, report)
+        if reference:
+            s.props[I_SMS]["MessageReference"] = dbus.UInt32(reference)
+        if delivery is not None:
+            s.props[I_SMS]["DeliveryState"] = dbus.UInt32(delivery)
+        self.messages[path] = s
+        self._announce(s)
+        self.modem_obj.set_prop(I_MESSAGING, "Messages", paths(self.messages))
+        self.modem_obj.Added(path, received)
+        return path
+
+    def delete_sms(self, path):
+        s = self.sms(path)
+        del self.messages[path]
+        self.deleted_sms.append(path)
+        s.remove_from_connection()
+        self.root.InterfacesRemoved(path, [I_SMS])
+        self.modem_obj.set_prop(I_MESSAGING, "Messages", paths(self.messages))
+        self.modem_obj.Deleted(path)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description="A scripted ModemManager on a private bus (never the real one).")
+    ap.add_argument("--address", default=os.environ.get("DBUS_SYSTEM_BUS_ADDRESS"),
+                    help="the private bus (default: DBUS_SYSTEM_BUS_ADDRESS)")
+    ap.add_argument("--login1", choices=["yes", "no", "mirror", "none"], default="no",
+                    help="serve a logind stub saying the session is locked (yes), unlocked (no, the default), "
+                         "or what the real session says (mirror); none: no stub")
+    ap.add_argument("--ready-fd", type=int, help="write 'ready' to this fd once the name is owned")
+    args = ap.parse_args(argv)
+    if not args.address:
+        sys.exit("omamobile-fake-modem: set DBUS_SYSTEM_BUS_ADDRESS (or --address) to a private bus; this never uses the real one")
+    if is_system_bus(args.address):
+        sys.exit("omamobile-fake-modem: refusing the machine's system bus; a real ModemManager lives there")
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    conn = dbus.bus.BusConnection(args.address)
+    modem = FakeModem(conn, args.login1)  # noqa: F841 (holds the objects)
+    names = [dbus.service.BusName(SERVICE, conn, do_not_queue=True)]
+    if modem.login1 is not None:
+        names.append(dbus.service.BusName(LOGIN1, conn, do_not_queue=True))
+    print("omamobile-fake-modem: serving a mock ModemManager", file=sys.stderr, flush=True)
+    if args.ready_fd is not None:
+        os.write(args.ready_fd, b"ready\n")
+        os.close(args.ready_fd)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

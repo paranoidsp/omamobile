@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-telephony-sim's tests, with no modem and no phone:
+#  1. the fake ModemManager alone (test/fake-modem.py);
+#  2. the scenes (test/scenes.py): the real omatel-agent and the shell's
+#     call watcher against it, on private buses. They need omatel-agent:
+#     OMATEL_AGENT=/path/to/omatel-agent (cargo build -p omatel-agent in an
+#     omatel checkout), or one on PATH; without it they are skipped.
+# SCENES_OUT=DIR keeps each scene's states and notifications as JSON.
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+command -v dbus-run-session >/dev/null || { echo "ok - telephony-sim # SKIP no dbus-run-session"; exit 0; }
+python3 -c 'import dbus, gi' 2>/dev/null || { echo "ok - telephony-sim # SKIP no python-dbus/gobject"; exit 0; }
+status=0
+for f in bin/omamobile-telephony-sim test/all; do bash -n "$f" || { echo "not ok - bash -n $f"; status=1; }; done
+for f in bin/omamobile-fake-modem test/*.py; do python3 -m py_compile "$f" 2>/dev/null || { echo "not ok - py_compile $f"; status=1; }; done
+find bin test -name __pycache__ -exec rm -rf {} + 2>/dev/null
+dbus-run-session -- python3 test/fake-modem.py || status=1
+OMAMOBILE_SCENES_PRIVATE=1 dbus-run-session -- python3 test/scenes.py "$@" || status=1
+exit $status

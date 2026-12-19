@@ -1,0 +1,141 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Ring the phone without a modem: a fake ModemManager on a private bus and
+# a second omatel-agent bound to it, on the user's real session bus. The
+# shell's call card, the ringtone, the notifications and the Phone and
+# Messages apps then react as they would to a real call or SMS, so the
+# whole UI can be tested with nobody on the other end.
+#
+#   omamobile-telephony-sim start [--locked yes|no|mirror] [--agent BIN] [--keep-data]
+#   omamobile-telephony-sim ring [NUMBER]          prints the call's path
+#   omamobile-telephony-sim remote-answer|remote-hangup [CALL]   (default: the last call)
+#   omamobile-telephony-sim answer|decline|hangup [ID]  through the agent, as a tap would
+#   omamobile-telephony-sim sms [NUMBER] [TEXT]    prints the SMS's path
+#   omamobile-telephony-sim lock yes|no|mirror      what the agent's lock probe sees
+#   omamobile-telephony-sim calls                   the agent's calls (Phone1.ListCalls)
+#   omamobile-telephony-sim record                  JSON: what the agent did to the modem
+#   omamobile-telephony-sim status                  running or not
+#   omamobile-telephony-sim stop                    and give the real agent back
+#
+# While it runs, the real omatel-agent is stopped (so real calls aren't
+# answered: use it in a test window) and the sim agent keeps its call log
+# and messages in a scratch data directory, never the user's own. The real
+# agent is restarted by `stop` if it was running. Do Not Disturb, the
+# omatel settings and the lock state come from the user's real session.
+#
+# Numbers default to fictional ones (+1 202 555 01xx).
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+fake=${OMAMOBILE_FAKE_MODEM:-$here/omamobile-fake-modem}
+[[ -x $fake ]] || fake=/usr/lib/omamobile-telephony-sim/omamobile-fake-modem
+dir=${OMAMOBILE_TELSIM_DIR:-${XDG_RUNTIME_DIR:-/tmp}/omamobile-telephony-sim}
+bus="unix:path=$dir/bus"
+MM=org.freedesktop.ModemManager1
+CTL=(/org/omatel/MockModem org.omatel.MockModem)
+PHONE=(org.omamobile.Phone1 /org/omamobile/Phone1 org.omamobile.Phone1)
+
+die() { echo "omamobile-telephony-sim: $*" >&2; exit 1; }
+running() { [[ -f $dir/pids ]] && while read -r p; do kill -0 "$p" 2>/dev/null || return 1; done <"$dir/pids"; }
+ctl() { busctl --address="$bus" call "$MM" "${CTL[@]}" "$@"; }
+# busctl prints `o "/path"` or `s "..."`: the value alone.
+value() { sed -E 's/^[a-z]+ "?//; s/"$//'; }
+# OMAMOBILE_TELSIM_NO_SYSTEMD=1 (tests): leave the user's units alone.
+user_systemctl() { [[ -z ${OMAMOBILE_TELSIM_NO_SYSTEMD:-} ]] || return 1; systemctl --user "$@" 2>/dev/null; }
+
+start() {
+  local locked=mirror agent="" keep=0
+  while (($#)); do
+    case $1 in
+      --locked) locked=$2; shift 2 ;;
+      --agent) agent=$2; shift 2 ;;
+      --keep-data) keep=1; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  running && die "already running ($dir)"
+  [[ -n $agent ]] || agent=$(command -v omatel-agent || true)
+  [[ -x $agent ]] || die "no omatel-agent (install omatel-agent or pass --agent)"
+  mkdir -p "$dir"
+  ((keep)) || rm -rf "$dir/data"
+  mkdir -p "$dir/data"
+  rm -f "$dir/pids" "$dir/bus" "$dir/real-agent" "$dir/last-call" "$dir/last-sms"
+  cat >"$dir/bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>omamobile-telephony-sim</type>
+  <listen>$bus</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow user="$(id -un)"/>
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+  dbus-daemon --config-file="$dir/bus.conf" --nofork --nopidfile >"$dir/bus.log" 2>&1 &
+  echo $! >>"$dir/pids"
+  for _ in $(seq 50); do [[ -S $dir/bus ]] && break; sleep 0.1; done
+  [[ -S $dir/bus ]] || die "the private bus didn't start ($dir/bus.log)"
+  DBUS_SYSTEM_BUS_ADDRESS=$bus "$fake" --login1 "$locked" >"$dir/modem.log" 2>&1 &
+  echo $! >>"$dir/pids"
+  for _ in $(seq 50); do busctl --address="$bus" status "$MM" >/dev/null 2>&1 && break; sleep 0.1; done
+  busctl --address="$bus" status "$MM" >/dev/null 2>&1 || die "the fake modem didn't start ($dir/modem.log)"
+  if user_systemctl is-active --quiet omatel-agent; then
+    echo yes >"$dir/real-agent"
+    user_systemctl stop omatel-agent || true
+  fi
+  # Anything else still holding Phone1 (an agent started by hand) is in the way.
+  if busctl --user status org.omamobile.Phone1 >/dev/null 2>&1; then
+    stop_quiet; die "org.omamobile.Phone1 is owned by something else; stop it first"
+  fi
+  DBUS_SYSTEM_BUS_ADDRESS=$bus XDG_DATA_HOME=$dir/data RUST_LOG=${RUST_LOG:-info} "$agent" >"$dir/agent.log" 2>&1 &
+  echo $! >>"$dir/pids"
+  for _ in $(seq 100); do busctl --user status org.omamobile.Phone1 >/dev/null 2>&1 && break; sleep 0.1; done
+  busctl --user status org.omamobile.Phone1 >/dev/null 2>&1 || { stop_quiet; die "the sim agent didn't take org.omamobile.Phone1 ($dir/agent.log)"; }
+  echo "running: fake modem on $bus, omatel-agent pid $(tail -n1 "$dir/pids"), lock=$locked"
+}
+
+stop_quiet() {
+  if [[ -f $dir/pids ]]; then
+    tac "$dir/pids" | while read -r p; do kill "$p" 2>/dev/null || true; done
+    sleep 0.3
+    tac "$dir/pids" | while read -r p; do kill -9 "$p" 2>/dev/null || true; done
+    rm -f "$dir/pids"
+  fi
+  if [[ -f $dir/real-agent ]]; then
+    user_systemctl start omatel-agent || true
+    rm -f "$dir/real-agent"
+  fi
+}
+
+last() { [[ -f $dir/$1 ]] || die "no $1 yet"; cat "$dir/$1"; }
+
+need() { running || die "not running; start it first"; }
+
+cmd=${1:-}; shift || true
+case $cmd in
+  start) start "$@" ;;
+  stop) stop_quiet; echo stopped ;;
+  status) if running; then echo running; else echo stopped; exit 3; fi ;;
+  ring)
+    need
+    p=$(ctl Ring s "${1:-+12025550123}" | value); echo "$p" >"$dir/last-call"; echo "$p" ;;
+  remote-answer) need; ctl RemoteAnswer o "${1:-$(last last-call)}" >/dev/null ;;
+  remote-hangup) need; ctl RemoteHangup o "${1:-$(last last-call)}" >/dev/null ;;
+  answer|decline|hangup)
+    need
+    # The agent's call id is the modem's call path.
+    id=${1:-$(last last-call)}
+    [[ -n $id ]] || die "no call"
+    m=$(tr '[:lower:]' '[:upper:]' <<<"${cmd:0:1}")${cmd:1}
+    busctl --user call "${PHONE[@]}" "$m" s "$id" >/dev/null ;;
+  sms)
+    need
+    p=$(ctl ReceiveSms ss "${1:-+12025550142}" "${2:-Are we still on for 6?}" | value); echo "$p" >"$dir/last-sms"; echo "$p" ;;
+  lock) need; ctl SetLocked s "${1:?yes, no or mirror}" >/dev/null ;;
+  calls) need; busctl --user --json=short call "${PHONE[@]}" ListCalls ;;
+  record) need; ctl Record | value | sed 's/\\"/"/g' ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; [[ -z $cmd || $cmd == help || $cmd == -h ]] || exit 2 ;;
+esac
