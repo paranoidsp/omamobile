@@ -26,14 +26,18 @@ driver bails out on an unknown model, and PanVK returns
 
 - The patches above.
 - `arch=(aarch64)`.
-- Only drivers this phone can use:
-  - Gallium `panfrost` (which brings `kmsro`), `llvmpipe`, `softpipe` and `zink`.
-  - Vulkan `panfrost` (PanVK).
+- Only drivers the phones can use:
+  - Gallium `panfrost` (which brings `kmsro`), `freedreno` (Adreno: OnePlus 7
+    and 7T, Pixel 4 XL), `llvmpipe`, `softpipe` and `zink`.
+  - Vulkan `panfrost` (PanVK) and `freedreno` (Turnip).
   - The `device-select` and `anti-lag` layers.
-- Only three split packages: `mesa`, `vulkan-panfrost` and
-  `vulkan-mesa-implicit-layers` (which `vulkan-panfrost` depends on).
-- `pkgrel=1.4`. makepkg only accepts `integer[.integer]`, so the Omamobile
-  marker is in Mesa's version string instead: `26.2.4-arch1.1.4.omamobile4`.
+- Four split packages: `mesa`, `vulkan-panfrost`, `vulkan-freedreno` and
+  `vulkan-mesa-implicit-layers` (which both Vulkan drivers depend on).
+  freedreno is here since 1.5 because `[omamobile]` comes first in
+  `pacman.conf`: a Mali-only mesa there replaced the Adreno phones' driver on
+  `pacman -Syu` as soon as it was newer than Arch's.
+- `pkgrel=1.5`. makepkg only accepts `integer[.integer]`, so the Omamobile
+  marker is in Mesa's version string instead: `26.2.4-arch1.1.5.omamobile5`.
   That string shows up in `GL_VERSION` and in the `libgallium-*.so` file name.
 
 The other ALARM split packages (`vulkan-swrast`, `opencl-mesa` and so on)
@@ -99,9 +103,9 @@ sudo pacman -S --needed base-devel
 gpg --recv-keys 57551DE15B968F6341C248F68D8E31AFC32428A6   # Eric Engestrom, signed 26.2.4
 cd packages/mesa
 makepkg -s                       # pulls the makedepends listed in the PKGBUILD
-sudo pacman -U mesa-1:26.2.4-1.4-aarch64.pkg.tar.zst \
-  vulkan-panfrost-1:26.2.4-1.4-aarch64.pkg.tar.zst \
-  vulkan-mesa-implicit-layers-1:26.2.4-1.4-aarch64.pkg.tar.zst
+sudo pacman -U mesa-1:26.2.4-1.5-aarch64.pkg.tar.zst \
+  vulkan-panfrost-1:26.2.4-1.5-aarch64.pkg.tar.zst \
+  vulkan-mesa-implicit-layers-1:26.2.4-1.5-aarch64.pkg.tar.zst
 ```
 
 Until Panthor exposes `/dev/dri/renderD128`, nothing changes visibly:
