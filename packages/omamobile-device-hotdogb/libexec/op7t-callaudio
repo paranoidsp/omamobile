@@ -1,0 +1,86 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""org.mobian_project.CallAudio for the OnePlus 7T, in the user session.
+
+omatel-agent (and GNOME Calls) send in-call speaker and mute to callaudiod. The 7T's call audio is
+op7t-call-audio (a system service driving q6voice directly), so this small service speaks callaudiod's
+interface and forwards each request to it as one line on its control FIFO. Methods return False when the
+call daemon isn't there, so the UI can tell.
+"""
+import os, sys
+
+CONTROL = os.environ.get('OP7T_CALL_CONTROL', '/run/op7t-call/control')
+NAME, PATH = 'org.mobian_project.CallAudio', '/org/mobian_project/CallAudio'
+XML = '''<node><interface name="org.mobian_project.CallAudio">
+  <method name="SelectMode"><arg name="mode" type="u" direction="in"/><arg name="success" type="b" direction="out"/></method>
+  <method name="EnableSpeaker"><arg name="enable" type="b" direction="in"/><arg name="success" type="b" direction="out"/></method>
+  <method name="MuteMic"><arg name="mute" type="b" direction="in"/><arg name="success" type="b" direction="out"/></method>
+  <property name="AudioMode" type="u" access="read"/>
+  <property name="SpeakerState" type="u" access="read"/>
+  <property name="MicState" type="u" access="read"/>
+</interface></node>'''
+
+# callaudiod's enums: mode 0 default / 1 call; speaker and mic 0 off / 1 on / 2 unknown
+state = {'AudioMode': 0, 'SpeakerState': 0, 'MicState': 1}
+
+
+def send(cmd, path=None):
+    """Write one command line to the call daemon's FIFO; False if nobody is reading it."""
+    try:
+        fd = os.open(path or CONTROL, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        os.write(fd, (cmd + '\n').encode('ascii'))
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def handle(method, arg, path=None):
+    """(success, changed-properties) for one method call"""
+    if method == 'SelectMode':
+        ok = send('mode %d' % (1 if arg else 0), path)
+        prop = ('AudioMode', 1 if arg else 0)
+    elif method == 'EnableSpeaker':
+        ok = send('speaker %d' % (1 if arg else 0), path)
+        prop = ('SpeakerState', 1 if arg else 0)
+    elif method == 'MuteMic':
+        ok = send('mute %d' % (1 if arg else 0), path)
+        prop = ('MicState', 0 if arg else 1)
+    else:
+        return False, {}
+    if ok:
+        state[prop[0]] = prop[1]
+        return True, {prop[0]: prop[1]}
+    return False, {}
+
+
+def main():
+    from gi.repository import Gio, GLib
+    node = Gio.DBusNodeInfo.new_for_xml(XML)
+
+    def on_call(conn, sender, path, iface, method, params, inv):
+        ok, changed = handle(method, params.unpack()[0])
+        inv.return_value(GLib.Variant('(b)', (ok,)))
+        if changed:
+            conn.emit_signal(None, PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                             GLib.Variant('(sa{sv}as)', (NAME, {k: GLib.Variant('u', v) for k, v in changed.items()}, [])))
+
+    def on_get(conn, sender, path, iface, prop):
+        return GLib.Variant('u', state[prop])
+
+    def on_bus(conn, name):
+        conn.register_object(PATH, node.interfaces[0], on_call, on_get, None)
+
+    loop = GLib.MainLoop()
+    Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE, on_bus, None,
+                     lambda c, n: (print('lost %s (callaudiod running?)' % n, file=sys.stderr), loop.quit()))
+    loop.run()
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

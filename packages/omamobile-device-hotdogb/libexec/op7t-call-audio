@@ -56,6 +56,9 @@ GRACE = float(os.environ.get('OP7T_CALL_GRACE', '20'))        # seconds after th
 CS_TIMEOUT = float(os.environ.get('OP7T_CALL_CS_TIMEOUT', '75'))
 LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
 STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
+# In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
+# talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
+CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
 # the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
 DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
 QMI = os.environ.get('OP7T_CALL_QMI', 'qrtr://0')
@@ -473,6 +476,10 @@ def run_daemon():
     ctl.recover_on_start()
     mon = None
     sel = selectors.DefaultSelector()
+    cfd = open_control()
+    cbuf = b''
+    if cfd is not None:
+        sel.register(cfd, selectors.EVENT_READ, 'control')
     wait = 1.0
     deadline = time.monotonic()
     while True:
@@ -490,6 +497,17 @@ def run_daemon():
         events = sel.select(timeout=max(0.0, deadline - time.monotonic()))
         woke = False
         for key, _ in events:
+            if key.data == 'control':
+                try:
+                    cbuf += os.read(cfd, 4096)
+                except BlockingIOError:
+                    pass
+                while b'\n' in cbuf:
+                    raw, cbuf = cbuf.split(b'\n', 1)
+                    if not control_line(ctl.audio, raw.decode('ascii', 'replace')):
+                        log('control: ignored %r' % raw[:40])
+                cbuf = cbuf[-256:]
+                continue
             line = key.fileobj.readline()
             if not line:
                 time.sleep(2)
@@ -683,26 +701,80 @@ def tfa_set_mute(addr, on, dev=None):
         return False
 
 
+MIC_ON, MIC_OFF = [('AMIC MUX0', 'ADC4')], [('AMIC MUX0', 'ZERO')]
+
+
 class VoicePcmAudio(VoicePcm):
-    """VoicePcm + the mixer routing, as the Controller's audio object"""
+    """VoicePcm + the mixer routing, as the Controller's audio object. Earpiece mode keeps the bottom amp
+    (MUTE_AMP) off against echo; speaker mode lets it play. Mic mute disconnects the handset mic from DEC0."""
+
+    def __init__(self):
+        super().__init__()
+        self.speaker = False
+        self.mic_muted = False
 
     def route(self):
         cset(ROUTE)
+        if self.mic_muted:
+            cset(MIC_OFF)
 
     def unroute(self):
         cset(UNROUTE)
+        self.speaker = self.mic_muted = False   # every call starts on the earpiece, unmuted
 
     def open(self):
         ok = super().open()
-        if ok and MUTE_AMP:
+        if ok and MUTE_AMP and not self.speaker:
             time.sleep(0.5)  # the amps start (TFA warm start) when the PCM opens; mute after that
             tfa_set_mute(int(MUTE_AMP, 0), True)
         return ok
 
     def close(self):
-        if MUTE_AMP and self.is_open:
+        if MUTE_AMP and self.is_open and not self.speaker:
             tfa_set_mute(int(MUTE_AMP, 0), False)  # never leave the speaker muted for media
         return super().close()
+
+    def set_speaker(self, on):
+        if on != self.speaker and MUTE_AMP and self.is_open:
+            tfa_set_mute(int(MUTE_AMP, 0), not on)
+        self.speaker = on
+        log('speaker %s' % ('on' if on else 'off (earpiece)'))
+        return True
+
+    def set_mute(self, on):
+        self.mic_muted = on
+        cset(MIC_OFF if on else MIC_ON)
+        log('mic %s' % ('muted' if on else 'unmuted'))
+        return True
+
+
+def control_line(audio, line):
+    """Apply one command from the session's CallAudio service. Returns True if understood."""
+    parts = line.split()
+    if len(parts) != 2 or parts[1] not in ('0', '1'):
+        return False
+    on = parts[1] == '1'
+    if parts[0] == 'speaker':
+        return audio.set_speaker(on)
+    if parts[0] == 'mute':
+        return audio.set_mute(on)
+    if parts[0] == 'mode':
+        return True   # call mode follows ModemManager's calls here
+    return False
+
+
+def open_control(path=None):
+    """The command FIFO, writable by the session user (one phone, one user: the commands only touch call audio)."""
+    path = path or CONTROL
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.exists(path):
+            os.mkfifo(path)
+        os.chmod(path, 0o622)
+        return os.open(path, os.O_RDWR | os.O_NONBLOCK)   # RDWR: never sees EOF when the writer leaves
+    except OSError as e:
+        log('no control FIFO %s: %s' % (path, e))
+        return None
 
 
 if __name__ == '__main__':

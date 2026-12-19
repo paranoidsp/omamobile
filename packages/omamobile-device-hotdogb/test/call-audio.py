@@ -255,5 +255,62 @@ class TfaMute(unittest.TestCase):
         self.assertEqual(M.MUTE_AMP, '0x35')
 
 
+class CallAudioControl(unittest.TestCase):
+    """In-call speaker/mute: the session CallAudio service -> control FIFO -> the call daemon's audio object"""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        S = Path(__file__).resolve().parents[1] / 'libexec/op7t-callaudio'
+        ld = importlib.machinery.SourceFileLoader('op7t_callaudio', str(S))
+        sp = importlib.util.spec_from_loader('op7t_callaudio', ld)
+        self.shim = importlib.util.module_from_spec(sp)
+        ld.exec_module(self.shim)
+
+    def audio(self):
+        from unittest import mock
+        a = M.VoicePcmAudio.__new__(M.VoicePcmAudio)
+        a.pcms, a.speaker, a.mic_muted = [object()], False, False   # an open voice PCM
+        self.csets, self.amp = [], []
+        for x in (mock.patch.object(M, 'cset', side_effect=lambda p: self.csets.extend(p)),
+                  mock.patch.object(M, 'tfa_set_mute', side_effect=lambda a, on: self.amp.append((a, on)) or True),
+                  mock.patch.object(M, 'MUTE_AMP', '0x35')):
+            x.start(); self.addCleanup(x.stop)
+        return a
+
+    def test_fifo_round_trip(self):
+        import os
+        fifo = os.path.join(self.d, 'control')
+        self.assertFalse(self.shim.send('speaker 1', fifo))       # no daemon: the UI is told it failed
+        fd = M.open_control(fifo)
+        self.assertEqual(oct(os.stat(fifo).st_mode & 0o777), '0o622')
+        ok, changed = self.shim.handle('EnableSpeaker', True, fifo)
+        self.assertTrue(ok)
+        self.assertEqual(changed, {'SpeakerState': 1})
+        self.assertTrue(self.shim.handle('MuteMic', True, fifo)[0])
+        self.assertEqual(os.read(fd, 100), b'speaker 1\nmute 1\n')
+        os.close(fd)
+
+    def test_speaker_brings_the_bottom_amp_back(self):
+        a = self.audio()
+        self.assertTrue(M.control_line(a, 'speaker 1'))
+        self.assertEqual(self.amp, [(0x35, False)])
+        self.assertTrue(M.control_line(a, 'speaker 0'))
+        self.assertEqual(self.amp[-1], (0x35, True))
+        self.assertTrue(M.control_line(a, 'mode 1'))
+        self.assertFalse(M.control_line(a, 'reboot 1'))
+        self.assertFalse(M.control_line(a, 'speaker yes'))
+
+    def test_mute_disconnects_the_mic_and_unroute_resets(self):
+        a = self.audio()
+        M.control_line(a, 'mute 1')
+        self.assertEqual(self.csets[-1], ('AMIC MUX0', 'ZERO'))
+        M.control_line(a, 'mute 0')
+        self.assertEqual(self.csets[-1], ('AMIC MUX0', 'ADC4'))
+        M.control_line(a, 'mute 1'); M.control_line(a, 'speaker 1')
+        a.unroute()
+        self.assertFalse(a.speaker or a.mic_muted)
+
+
 if __name__ == '__main__':
     unittest.main()

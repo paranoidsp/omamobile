@@ -30,3 +30,11 @@ python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
 pass "voldown self-test"
 PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-audio.py >"$tmp/ca" 2>&1 || { cat "$tmp/ca" >&2; fail "call state machine (mocked ModemManager)"; }
 pass "call state machine (mocked ModemManager)"
+
+# In-call speaker/mute: the session's CallAudio service (op7t-callaudio) is shipped and enabled for every user
+[[ -x $r/usr/lib/omamobile/hotdogb/op7t-callaudio ]] || fail "op7t-callaudio is installed"
+[[ -f $r/usr/lib/systemd/user/omamobile-hotdogb-callaudio.service ]] || fail "the CallAudio user unit is installed"
+[[ -L $r/usr/lib/systemd/user/default.target.wants/omamobile-hotdogb-callaudio.service ]] || fail "the CallAudio user unit is enabled"
+grep -c 'BusName=org.mobian_project.CallAudio' "$r/usr/lib/systemd/user/omamobile-hotdogb-callaudio.service" >/dev/null || fail "the unit owns org.mobian_project.CallAudio"
+grep -c 'CONTROL' "$r/usr/lib/omamobile/hotdogb/op7t-call-audio" >/dev/null || fail "the call daemon reads the control FIFO"
+pass "in-call speaker and mute (CallAudio -> op7t-call-audio)"
