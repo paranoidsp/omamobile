@@ -224,6 +224,13 @@ class TfaMute(unittest.TestCase):
         self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
         self.assertEqual(regs[0x00], 0x0018)
 
+    def test_tfa9874_unmute_leaves_powered_down_amp_alone(self):
+        regs = {0x03: 0x0c74, 0x00: 0x0011}
+        w = self.fake(regs)
+        self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x00], 0x0011)
+        self.assertFalse(any(len(b) == 3 for b in w))
+
     def test_tfa9894_mute_is_reg12_bit5(self):
         regs = {0x03: 0x0a94, 0x12: 0x0001}
         self.fake(regs)
