@@ -15,8 +15,11 @@
 #   nightlight    on while hyprsunset runs warmer than identity
 #   stayawake     on while Omarchy's stay-awake indicator exists
 #   record        on while omamobile-screenrecord (wf-recorder) records
-#   data          on while omamobile-sit-data.service is active; none
-#                 without omamobile-sitd running
+#   data          on while omamobile-sit-data.service is active, or, with
+#                 no omamobile-sitd, while NetworkManager's mobile (gsm)
+#                 connection to ModemManager's modem is up; none without
+#                 either
+#   data_backend  mm when data comes from ModemManager
 #   data_status   the operator's name (never a bare network code) and the
 #                 technology when registered, else "No signal"; with no
 #                 modem, the one line omamobile-modem-start left in
@@ -141,6 +144,63 @@ if name.replace(" ", "").isdigit():
 words = [w for w in (name, str(m.get("tech") or "").strip()) if w]
 print("data_status=" + " ".join(words))
 ' "$state"
+elif have mmcli && have python3 && mm=$(t mmcli -J -m any) && [ -n "$mm" ]; then
+  # ModemManager (phones whose modem has no omamobile-sitd, such as the
+  # Qualcomm ones): data is on while NetworkManager's mobile connection is
+  # up, which is what tile-action.sh brings up and down. data_backend=mm tells the sheet the Mobile network
+  # page, which reads sitd, has nothing to show for this modem.
+  # Data is NetworkManager's mobile connection being up, not the modem's
+  # "connected" state, which an IMS bearer (VoLTE) also holds with mobile
+  # data off.
+  echo "data_backend=mm"
+  if t nmcli -t -f TYPE,STATE connection show --active | grep -qx 'gsm:activated'; then
+    echo "data=on"
+  else
+    echo "data=off"
+  fi
+  printf '%s' "$mm" | python3 -I -c '
+import json, sys
+try:
+    m = json.load(sys.stdin).get("modem") or {}
+except ValueError:
+    m = {}
+g = m.get("generic") or {}
+gpp = m.get("3gpp") or {}
+state = str(g.get("state") or "")
+reason = str(g.get("state-failed-reason") or "")
+if state == "failed":
+    print("data_signal=-1")
+    print("data_status=" + ("No SIM" if "sim-missing" in reason else "Modem failed"))
+    sys.exit(0)
+if state == "locked":
+    print("data_signal=-1")
+    print("data_status=SIM locked")
+    sys.exit(0)
+if state in ("disabled", "disabling") or g.get("power-state") == "low":
+    print("data_signal=-1")
+    print("data_status=Modem off")
+    sys.exit(0)
+if state not in ("registered", "connecting", "connected", "disconnecting"):
+    print("data_signal=-1")
+    print("data_status=No signal")
+    sys.exit(0)
+try:
+    signal = max(0, min(100, int((g.get("signal-quality") or {}).get("value") or 0)))
+except (TypeError, ValueError, AttributeError):
+    signal = 0
+print("data_signal=%d" % signal)
+name = str(gpp.get("operator-name") or "").strip()
+if name.replace(" ", "").isdigit() or name == "--":
+    name = ""
+techs = g.get("access-technologies") or []
+if isinstance(techs, str):
+    techs = [techs]
+order = ["5gnr", "lte", "hspa-plus", "hspa", "umts", "edge", "gprs", "gsm"]
+label = {"5gnr": "5G", "lte": "LTE", "hspa-plus": "H+", "hspa": "H", "umts": "3G", "edge": "E", "gprs": "G", "gsm": "2G"}
+tech = next((label[t] for t in order if t in techs), "")
+words = [w for w in (name, tech) if w]
+print("data_status=" + " ".join(words))
+'
 else
   echo "data=none"
   refused=${OMAMOBILE_MODEM_REFUSED:-/run/omamobile/modem-refused}
