@@ -32,6 +32,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
          usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
          usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
+         usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do

@@ -180,3 +180,23 @@ offline)
 	;;
 *) log "modem already $(cat "$RP/state")" ;;
 esac
+
+# 6. let the modem's GLINK edge wake the phone from suspend-to-idle (incoming
+# SMS and calls), on kernels that make the edge wakeup-capable (the
+# glink-smem RX wake patch; off by default there). Only the modem's edge: the
+# sensor hub and audio DSP edges talk several times a second. The edge device
+# appears once the modem runs, and has no subsystem, so no udev rule can do it.
+if [ "${OMAMOBILE_SM8150_MODEM_WAKE:-1}" = 1 ]; then
+	i=0
+	while [ "$i" -lt 30 ]; do
+		W=$(ls -d "$RP"/*:glink-edge/power/wakeup "$RP"/*/*:glink-edge/power/wakeup 2>/dev/null | head -n 1)
+		[ -n "$W" ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+	if [ -n "$W" ]; then
+		echo enabled > "$W" && log "modem GLINK edge may wake the phone ($W)"
+	else
+		log "no wakeup-capable modem GLINK edge (kernel without the RX wake patch): SMS/calls wake the phone only with another wake"
+	fi
+fi
