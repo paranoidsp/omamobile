@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Clear Omarchy's restart marker (~/.local/state/omarchy/reboot-required) once
+# the phone has restarted, however it was restarted.
+[Unit]
+Description=Clear the restart marker from before this boot
+ConditionUser=!@system
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/reboot-required-clear

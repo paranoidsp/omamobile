@@ -174,3 +174,11 @@ OMAMOBILE_PASSWD=$rr/passwd OMAMOBILE_HOME_ROOT=$rr bash libexec/reboot-required
 [[ ! -e $rr/home/sys/.local ]] || fail "reboot-required skips nologin accounts"
 grep -c '^Type = Path' hooks/omamobile-sm8150-reboot-required.hook >/dev/null || fail "reboot-required hook is path-triggered"
 pass "reboot-required marker"
+# reboot-required-clear: a marker from before this boot goes, one from after it stays
+st=$tmp/st; mkdir -p "$st"; touch -d @1000 "$st/reboot-required"
+OMAMOBILE_STATE_DIR=$st OMAMOBILE_BTIME=2000 sh libexec/reboot-required-clear >/dev/null || fail "reboot-required-clear runs"
+[[ ! -e $st/reboot-required ]] || fail "a marker older than the boot is cleared"
+touch -d @3000 "$st/reboot-required"; OMAMOBILE_STATE_DIR=$st OMAMOBILE_BTIME=2000 sh libexec/reboot-required-clear >/dev/null
+[[ -e $st/reboot-required ]] || fail "a marker from this boot stays"
+[[ -L vendor/systemd/user/default.target.wants/omamobile-sm8150-reboot-required-clear.service ]] || fail "reboot-required-clear runs at login"
+pass "reboot-required marker cleared after a restart"
