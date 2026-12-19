@@ -86,7 +86,14 @@ case $tile in
     fi
     ;;
   mobile-data)
-    exec omamobile-sit data "$want"
+    if command -v omamobile-sit >/dev/null 2>&1; then exec omamobile-sit data "$want"; fi
+    # ModemManager: NetworkManager's first mobile (gsm) connection, by
+    # UUID so a name with a colon can't split the line. Bringing it down
+    # by hand also stops NetworkManager reconnecting it until it is
+    # brought up again.
+    uuid=$(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == "gsm" { print $1; exit }')
+    [ -n "$uuid" ] || { echo "tile-action.sh: no mobile connection" >&2; exit 1; }
+    if [ "$want" = on ]; then exec nmcli connection up uuid "$uuid"; else exec nmcli connection down uuid "$uuid"; fi
     ;;
   dictation)
     # The voice bar (omamobile.voice), the same bar as the bottom bar's mic:
