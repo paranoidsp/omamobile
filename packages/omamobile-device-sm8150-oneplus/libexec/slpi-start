@@ -1,0 +1,48 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Start the SLPI (sensor DSP) from userspace with the firmware from the STOCK slot (modem_a, mounted read-only).
+# Why: the modem_b SLPI image (SLPI.HY.2.2-00121, OOS12 era) only registers proximity; the OOS10-era
+# SLPI.HY.2.2-00083 in modem_a registers accel/gyro/mag/light/proximity with the stock vendor config
+# (found via github.com/Sr-0w/hotdog-linux-bringup; verified on the OP7 and 7T). Nothing is written to any partition.
+# Needs: DT firmware-name = "slpi-manual.mbn" (kernel/dts) so the kernel does not autostart it, and qcom_q6v5_pas loaded.
+# Run by omamobile-sm8150-slpi.service at boot; also safe by hand. Idempotent: does nothing when the SLPI is already running.
+# Exit codes: 0 running, 1 failed (reason on stderr / the journal).
+SRC=${SLPI_FW_PART:-modem_a}
+T=/run/msm-firmware-loader/target
+log() { echo "omamobile-sm8150-slpi: $*"; }
+MNT=/run/omamobile-sm8150/slpi-fw
+# The partition by label, else by PARTNAME (a root without by-partlabel links)
+part_dev() {
+	[ -b "/dev/disk/by-partlabel/$1" ] && { echo "/dev/disk/by-partlabel/$1"; return 0; }
+	for u in /sys/class/block/*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" 2>/dev/null && { echo "/dev/$(basename "$(dirname "$u")")"; return 0; }
+	done
+	return 1
+}
+find_rproc() { for r in /sys/class/remoteproc/*; do [ -r "$r/name" ] && [ "$(cat "$r/name")" = slpi ] && { echo "$r"; return 0; }; done; return 1; }
+wait_for() { # wait_for SECONDS COMMAND...
+	n=$1; shift; while ! "$@" >/dev/null 2>&1; do n=$((n - 1)); [ "$n" -gt 0 ] || return 1; sleep 1; done
+}
+R=$(find_rproc || true)
+if [ -z "$R" ]; then
+	grep -q '^qcom_q6v5_pas ' /proc/modules || modprobe qcom_q6v5_pas || log "modprobe qcom_q6v5_pas failed"
+	wait_for 30 find_rproc || { log "no slpi remoteproc (is &remoteproc_slpi enabled in the DT?)"; exit 1; }
+	R=$(find_rproc)
+fi
+case $(cat "$R/state") in
+running) log "slpi already running ($R)"; exit 0 ;;
+offline) ;;
+*) log "slpi remoteproc in state '$(cat "$R/state")', not starting (reboot to retry; a restart after a crash is not clean)"; exit 1 ;;
+esac
+wait_for 30 test -d "$T" || { log "$T missing (msm-firmware-loader.service not up)"; exit 1; }
+wait_for 30 part_dev "$SRC" || { log "partition $SRC not found"; exit 1; }
+mkdir -p "$MNT"
+mountpoint -q "$MNT" || mount -o ro,nodev,nosuid,noexec -t vfat "$(part_dev "$SRC")" "$MNT" || { log "mount $SRC failed"; exit 1; }
+[ -e $MNT/image/slpi.mdt ] || { log "no image/slpi.mdt in $SRC"; exit 1; }
+log "firmware $(grep -ao 'SLPI\.HY\.[0-9.]*-[0-9]*-[A-Z0-9]*-[0-9]' $MNT/image/slpi.b0* 2>/dev/null | head -1 | cut -d: -f2-) from $SRC"
+echo disabled > "$R/recovery"
+for f in $MNT/image/slpi.b[0-9]*; do ln -sfn "$f" "$T/slpi-manual.${f##*.}"; done
+ln -sfn $MNT/image/slpi.mdt "$T/slpi-manual.mbn"
+echo start > "$R/state" || { log "echo start failed"; exit 1; }
+wait_for 20 grep -qx running "$R/state" || { log "slpi did not reach running ($(cat "$R/state"))"; exit 1; }
+log "slpi running ($R); omamobile-sm8150-sensors (hexagonrpcd) must attach within ~40 s (started by udev on /dev/fastrpc-sdsp)"

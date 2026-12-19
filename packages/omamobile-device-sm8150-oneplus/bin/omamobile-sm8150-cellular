@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Turn cellular (SIM provisioning, ModemManager, mobile data) on or off on a
+# OnePlus 7 or 7T. Off by default: until it is on, the modem runs for Wi-Fi
+# only (on the OnePlus 7 from a clean EFS; see EFS_SEED in device.env).
+#   omamobile-sm8150-cellular status
+#   omamobile-sm8150-cellular on [APN]    (root; reboot afterwards)
+#   omamobile-sm8150-cellular off         (root; reboot afterwards)
+# "on" needs this phone's own EFS seed in /var/lib/mobile-os/efs-seed
+# (copies of its modemst1/2, fsg and fsc, carried over by the installer; the
+# modem never reaches the real partitions). With an APN it also makes the
+# NetworkManager profile mobile data uses (DATA_CONN, default mobileos-cell),
+# autoconnect off, route metric 700 so Wi-Fi stays preferred.
+set -eu
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+	# shellcheck source=/dev/null
+	[ -r "$f" ] && . "$f"
+done
+DATA_CONN=${DATA_CONN:-mobileos-cell}
+MARK=/etc/omamobile/sm8150-cellular
+SEED=/var/lib/mobile-os/efs-seed
+UNITS="ModemManager.service omamobile-sm8150-cellular-prep.service omamobile-sm8150-mobile-data.service omamobile-sm8150-sim-watch.service ${CELLULAR_EXTRA_UNITS:-}"
+case "${1:-status}" in
+status)
+	[ -e "$MARK" ] && echo "cellular: on" || echo "cellular: off"
+	[ -s "$SEED/modem_fs1" ] && [ -s "$SEED/modem_fsg" ] && echo "EFS seed: present" || echo "EFS seed: missing"
+	for u in $UNITS; do printf '%s: %s\n' "$u" "$(systemctl is-enabled "$u" 2>/dev/null || true)"; done
+	;;
+on)
+	[ -s "$SEED/modem_fs1" ] && [ -s "$SEED/modem_fsg" ] || { echo "no EFS seed in $SEED: copy this phone's own seed there first"; exit 1; }
+	[ "$(systemctl is-enabled rmtfs.service 2>/dev/null || true)" = masked ] || { echo "rmtfs.service must be masked"; exit 1; }
+	if [ -n "${2:-}" ] && ! nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$DATA_CONN"; then
+		nmcli connection add type gsm con-name "$DATA_CONN" ifname '*' gsm.apn "$2" \
+			connection.autoconnect no ipv4.route-metric 700 ipv6.route-metric 700 >/dev/null
+		echo "made NetworkManager profile $DATA_CONN"
+	fi
+	mkdir -p "${MARK%/*}"
+	: > "$MARK"
+	# shellcheck disable=SC2086
+	systemctl enable $UNITS
+	echo "cellular ON; reboot to apply (the modem start order changes at boot)"
+	;;
+off)
+	# shellcheck disable=SC2086
+	systemctl disable $UNITS 2>/dev/null || true
+	rm -f "$MARK"
+	echo "cellular OFF; reboot to apply"
+	;;
+*)
+	echo "usage: $0 status|on [APN]|off" >&2
+	exit 2
+	;;
+esac

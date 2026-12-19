@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""omamobile-sm8150-autobrightness: ambient-light auto-brightness daemon for Hyprland/omamobile.
+
+Phosh used gnome-settings-daemon (ambient-enabled=true); Hyprland/omamobile has no ALS loop.
+Claims LightLevel from iio-sensor-proxy (net.hadess.SensorProxy) on the system D-Bus and maps
+lux -> panel backlight percentage via brightnessctl (log curve, deadband, skips when screen off).
+Exits cleanly with 0 if iio-sensor-proxy is absent or reports HasAmbientLight=false.
+"""
+import glob
+import math
+import os
+import signal
+import subprocess
+import sys
+import time
+
+try:
+    from gi.repository import Gio, GLib
+except ImportError:
+    print("omamobile-sm8150-autobrightness: python-gobject missing; exiting", file=sys.stderr)
+    sys.exit(0)
+
+BUS_NAME = "net.hadess.SensorProxy"
+OBJ_PATH = "/net/hadess/SensorProxy"
+IFACE = "net.hadess.SensorProxy"
+MIN_PCT = int(os.environ.get("AUTOBRIGHTNESS_MIN_PCT", "8"))
+MAX_PCT = int(os.environ.get("AUTOBRIGHTNESS_MAX_PCT", "100"))
+DEADBAND_PCT = int(os.environ.get("AUTOBRIGHTNESS_DEADBAND", "4"))
+MIN_INTERVAL = float(os.environ.get("AUTOBRIGHTNESS_INTERVAL", "1.0"))
+
+
+def screen_is_off():
+    for d in glob.glob("/sys/class/backlight/*"):
+        try:
+            with open(os.path.join(d, "bl_power")) as f:
+                if f.read().strip() != "0":
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def lux_to_pct(lux):
+    lux = max(0.0, float(lux))
+    # Smooth perceptual log curve: 0 lux -> MIN_PCT, 10 lux -> ~28%, 100 lux -> ~52%,
+    # 1000 lux -> ~76%, 10000+ lux -> MAX_PCT.
+    pct = MIN_PCT + (MAX_PCT - MIN_PCT) * (math.log10(lux + 1.0) / 4.0)
+    return int(round(max(MIN_PCT, min(MAX_PCT, pct))))
+
+
+def set_brightness(pct):
+    subprocess.run(
+        ["brightnessctl", "-q", "--class=backlight", "set", f"{pct}%"],
+        check=False,
+    )
+
+
+def main():
+    try:
+        proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SYSTEM,
+            Gio.DBusProxyFlags.NONE,
+            None,
+            BUS_NAME,
+            OBJ_PATH,
+            IFACE,
+            None,
+        )
+    except GLib.Error as e:
+        print(f"omamobile-sm8150-autobrightness: cannot connect to {BUS_NAME}: {e}", file=sys.stderr)
+        return 0
+
+    has_als = proxy.get_cached_property("HasAmbientLight")
+    if not has_als or not has_als.unpack():
+        print("omamobile-sm8150-autobrightness: no ambient light sensor (HasAmbientLight=false); exiting", flush=True)
+        return 0
+
+    try:
+        proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
+    except GLib.Error as e:
+        print(f"omamobile-sm8150-autobrightness: ClaimLight failed: {e}", file=sys.stderr)
+        return 1
+
+    state = {"last_pct": None, "last_ts": 0.0}
+
+    def apply_lux(lux):
+        if screen_is_off():
+            return
+        now = time.monotonic()
+        if now - state["last_ts"] < MIN_INTERVAL:
+            return
+        pct = lux_to_pct(lux)
+        if state["last_pct"] is not None and abs(pct - state["last_pct"]) < DEADBAND_PCT:
+            return
+        set_brightness(pct)
+        state["last_pct"] = pct
+        state["last_ts"] = now
+
+    init_lux = proxy.get_cached_property("LightLevel")
+    if init_lux is not None:
+        apply_lux(init_lux.unpack())
+
+    def on_props(_proxy, changed, _invalidated):
+        d = changed.unpack()
+        if "LightLevel" in d:
+            apply_lux(d["LightLevel"])
+
+    proxy.connect("g-properties-changed", on_props)
+    loop = GLib.MainLoop()
+
+    def stop(*_args):
+        loop.quit()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        loop.run()
+    finally:
+        try:
+            proxy.call_sync("ReleaseLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+        except GLib.Error:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

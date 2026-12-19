@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# rmtfs.service would serve the modem's real modemst1/2, fsg and fsc
+# partitions: keep it masked (omamobile-sm8150-rmtfs serves files instead,
+# and every modem start checks the mask). Never unmasked on removal.
+mask_rmtfs() {
+  systemctl mask rmtfs.service >/dev/null 2>&1 ||
+    ln -sfn /dev/null /etc/systemd/system/rmtfs.service
+}
+
+post_install() {
+  mask_rmtfs
+  systemd-sysusers >/dev/null 2>&1 || true
+  echo "==> OnePlus SM8150: cellular is off; turn it on with"
+  echo "    sudo omamobile-sm8150-cellular on [APN]   (needs /var/lib/mobile-os/efs-seed)"
+}
+
+post_upgrade() {
+  mask_rmtfs
+}

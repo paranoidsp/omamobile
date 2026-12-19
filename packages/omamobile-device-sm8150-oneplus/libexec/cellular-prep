@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Cellular prep before ModemManager (OnePlus 7 and 7T):
+# SIM provisioning session, LTE-only, veth stand-in net port.
+# Recipe and evidence: docs/problems/2026-12-11-modem-rflm-qlink-assert.md (2026-12-12). Never writes partitions.
+#  - The modem must have booted from the EFS seed (omamobile-sm8150-modem, EFS_SEED) so it is 'shutting-down', not 'offline'.
+#  - LTE-only: a voice call with GSM allowed crashed the modem (mmoc.c MMOC sanity expired) on 2026-12-12; voice needs
+#    VoLTE/IMS later. Data/SMS work on LTE.
+#  - Android's qcril opens the UIM provisioning session; without it the modem never registers.
+set -u
+log() { logger -t omamobile-sm8150-cellular "$*" 2>/dev/null || true; echo "omamobile-sm8150-cellular: $*"; }
+qmi() { timeout 20 qmicli -d qrtr://0 "$@"; }
+
+i=0
+while [ "$i" -lt 60 ]; do
+	qrtr-lookup 2>/dev/null | grep -q "User Identity" && break
+	i=$((i + 1))
+	sleep 1
+done
+[ "$i" -lt 60 ] || { log "no UIM service after 60 s; skipping"; exit 0; }
+sleep 5
+mode=$(qmi --dms-get-operating-mode 2>/dev/null | grep -o "Mode: '[a-z-]*'" || true)
+log "modem ${mode:-unknown}"
+# Same order as the manual run that registered and kept the modem up (2026-12-12 01:0x): low-power, LTE-only,
+# online, THEN the provisioning session. Opening the session while 'shutting-down' and letting ModemManager go online
+# gave an emergency-only attach and the RFLM assert ~1 s later (2026-12-12 05:5x, r12 and r14 alike).
+qmi --dms-set-operating-mode=low-power >/dev/null 2>&1 && log "low-power"
+qmi --nas-set-system-selection-preference=lte >/dev/null 2>&1 && log "mode preference LTE-only"
+qmi --dms-set-operating-mode=online >/dev/null 2>&1 && log "online"
+# The card/USIM application appears some seconds after the UIM service; wait up to 60 s for it.
+AID=""
+i=0
+while [ "$i" -lt 30 ]; do
+	AID=$(qmi --uim-get-card-status 2>/dev/null | grep -A1 "Application ID:" | grep -m1 -oE "([0-9A-F]{2}:){15}[0-9A-F]{2}" || true)
+	[ -n "$AID" ] && break
+	i=$((i + 1))
+	sleep 2
+done
+if [ -n "$AID" ]; then
+	if qmi "--uim-change-provisioning-session=activate=yes,session-type=primary-gw-provisioning,slot=1,aid=$AID" >/dev/null 2>&1; then
+		log "UIM primary GW provisioning session active (slot 1)"
+	else
+		log "provisioning session failed (already active?)"
+	fi
+else
+	log "no USIM application found (no SIM?)"
+fi
+st=""
+i=0
+while [ "$i" -lt 15 ]; do
+	st=$(qmi --nas-get-serving-system 2>/dev/null | grep -m1 -o "Registration state: '[a-z-]*'" || true)
+	case "$st" in *"'registered'"*) break ;; esac
+	i=$((i + 1))
+	sleep 2
+done
+log "serving system: ${st:-unknown}"
+# veth stand-in net port only without IPA: with rmnet_ipa0 present ModemManager must use it (it picked the stand-in
+# and failed "Unsupported QMI kernel driver" otherwise, 2026-12-12).
+if ip link show rmnet_ipa0 >/dev/null 2>&1; then
+	ip link del qmi-standin0 2>/dev/null || true
+	log "rmnet_ipa0 present: no stand-in"
+else
+	ip link show qmi-standin0 >/dev/null 2>&1 || ip link add qmi-standin0 type veth peer name qmi-standin1
+fi
+udevadm settle 2>/dev/null || true
+exit 0

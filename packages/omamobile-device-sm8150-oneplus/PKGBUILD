@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Shared OnePlus SM8150 (OnePlus 7 guacamoleb, OnePlus 7T hotdogb) support,
+# installed by omamobile-device-guacamoleb and omamobile-device-hotdogb.
+pkgname=omamobile-device-sm8150-oneplus
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile glue shared by the OnePlus 7 and 7T (SM8150): firmware partitions, guarded modem and Wi-Fi start, file-backed rmtfs, cellular, GNSS, SLPI sensors, Bluetooth address, RTC, watchdog, battery log"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+# rmtfs, tqftpserv, pd-mapper, qrtr and hexagonrpc are this repository's
+# packages (built only when named); hexagonrpc carries the OnePlus
+# oppoVersion patch for the SLPI's board ids.
+depends=(bash systemd util-linux e2fsprogs python python-gobject bluez-utils brightnessctl
+         networkmanager modemmanager libqmi geoclue iio-sensor-proxy libssc
+         rmtfs 'tqftpserv>=1.3' pd-mapper qrtr hexagonrpc)
+optdepends=('alsa-utils: amixer for the device packages call audio')
+backup=(etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf)
+install=omamobile-device-sm8150-oneplus.install
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}

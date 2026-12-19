@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Boot gate: wait (bounded) until the SLPI publishes the accelerometer, so iio-sensor-proxy, which enumerates
+# sensors ONCE at startup, and the session do not start before the sensors exist (race documented by
+# Sr-0w/hotdog-linux-bringup). Never fails the boot: on timeout it logs and exits 0.
+MAX=${SENSORS_WAIT_MAX:-45}
+t=0
+while [ "$t" -lt "$MAX" ]; do
+	if systemctl is-active --quiet omamobile-sm8150-sensors.service &&
+	   timeout 5 ssccli --sensor accelerometer 2>&1 | grep -q 'X='; then
+		echo "omamobile-sm8150-sensors-ready: accelerometer published after ${t}s"; exit 0
+	fi
+	t=$((t + 3)); sleep 1
+done
+echo "omamobile-sm8150-sensors-ready: WARNING accelerometer not published after ${MAX}s (sensors: $(systemctl is-active omamobile-sm8150-sensors.service)); continuing" >&2
+exit 0

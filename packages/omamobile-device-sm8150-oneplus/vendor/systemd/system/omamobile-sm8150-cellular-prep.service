@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Off by default: omamobile-sm8150-cellular on enables it.
+[Unit]
+Description=OnePlus SM8150 cellular prep (SIM provisioning, LTE-only, net port stand-in) before ModemManager
+After=omamobile-sm8150-modem.service
+Requires=omamobile-sm8150-modem.service
+Before=ModemManager.service
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+ConditionPathExists=/usr/bin/qmicli
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/cellular-prep
+
+[Install]
+WantedBy=multi-user.target

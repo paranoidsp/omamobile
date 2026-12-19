@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: MIT -->
+# omamobile-device-sm8150-oneplus
+
+What the OnePlus 7 ([`omamobile-device-guacamoleb`](../omamobile-device-guacamoleb)) and OnePlus 7T ([`omamobile-device-hotdogb`](../omamobile-device-hotdogb)) share: Snapdragon 855 (SM8150) glue for the modem, Wi-Fi, cellular, GNSS, the SLPI sensors and a few board quirks. Each device package depends on this one and adds its own `device.env` (`/usr/share/omamobile/sm8150-oneplus/device.env`), which the scripts here read; `/etc/omamobile/sm8150-oneplus.conf` overrides it on a phone.
+
+**Status: testing, community port (paranoidsp).** Everything here ran on both phones on an Alpine-based root with Phosh, and most of it on the OnePlus 7 under Omarchy as a second root (from the owner's [mobile-os](https://github.com/paranoidsp/mobile-os) repository: `devices/common/sessions/omamobile/ports/`, `devices/sm8150-sensors-overlay/`, `devices/oneplus-7t/rootfs-overlay/`). As a package it has not yet run on either phone. Written with an AI assistant; a human `Signed-off-by` from the owner is pending.
+
+## What it installs
+
+| Piece | Files | On by default |
+| --- | --- | --- |
+| Firmware partitions | `omamobile-sm8150-firmware.service`, `firmware-loader`: mounts the booted slot's `modem`, `bluetooth`, `dsp` and `vendor` read-only (`ro,nodev,nosuid,noexec`), links their files into `/run/msm-firmware-loader/target` and sets `firmware_class.path`. Never `persist`, `modemst1/2`, `fsg` or `fsc` | yes (sysinit) |
+| Modem and Wi-Fi | `omamobile-sm8150-modem.service`, `modem-start`/`modem-stop`: guards (rmtfs.service masked, `qcom_scm.download_mode` off unless a crash-dump override file with a future `expires=` exists, `recovery=disabled`, the TCSR dload node on the 7T), the Wi-Fi board data, an optional replacement `wlanmdsp.mbn` (7T), the EFS files, IPA, `rmtfs` and `tqftpserv`, then `start` on the modem remoteproc | yes; gated on `/usr/bin/rmtfs` and `/usr/bin/tqftpserv` |
+| Modem file system | `omamobile-sm8150-rmtfs.service`: `rmtfs -r -v -o /var/lib/rmtfs` (files, RAM shadow; no `-P`, no `-s`); refuses unless `rmtfs.service` is masked. The pacman install script masks `rmtfs.service`, a drop-in keeps it from ever starting, and `/etc/udev/rules.d/{65-,}rmtfs.rules` are masked | started by the modem unit |
+| Cellular | `omamobile-sm8150-cellular on [APN]\|off\|status`; `-cellular-prep` (UIM provisioning session, LTE-only, a veth stand-in net port without IPA), `-mobile-data` (connects the NetworkManager profile after registration, gives up at once without a SIM), `-sim-watch` (SIM hot insert); `78-…-mm-qcom-soc.rules`, the ModemManager ordering drop-in, IPA kept runtime-active (`90-…-ipa.rules`) and blacklisted from autoload | **no**: `on` needs the phone's own EFS seed in `/var/lib/mobile-os/efs-seed` |
+| GNSS | `omamobile-sm8150-gnss.service` (`gnss-bridge`: QMI LOC over QRTR as NMEA on `/run/gps-share.sock`, engine on only while a client listens), `/etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf` | yes; gated on `qrtr-lookup` |
+| Sensors | `omamobile-sm8150-slpi.service` (starts the SLPI with the stock slot's firmware from `modem_a`, read-only), `omamobile-sm8150-sensors.service` (hexagonrpcd, started by udev on `/dev/fastrpc-sdsp`, serving `/var/lib/fastrpc/hexagonrpc`: socinfo, the OnePlus `oppoVersion` board ids, the vendor sensor config and a copy of the persist registry read with `debugfs -c`), `-sensors-ready` (holds iio-sensor-proxy up to 45 s), `81-…-libssc.rules` (all four SLPI sensors, accelerometer mount matrix) | yes; gated on `/usr/bin/hexagonrpcd` |
+| Auto-brightness | user unit `omamobile-sm8150-autobrightness` (iio-sensor-proxy light to brightnessctl) | yes (exits without a light sensor) |
+| Bluetooth | `omamobile-sm8150-bt-addr.service` (a stable locally administered address from `/etc/machine-id`; WCN3998 has no fused one), `60-…-bt-no-wake.rules` (the BT UART's wake IRQ ended s2idle in 1-4 s) | yes |
+| Clock, watchdog, battery | `omamobile-sm8150-rtc-offset.service` (PM8150 RTC refuses writes: RTC plus a saved offset), `system.conf.d/10-…-watchdog.conf` (30 s runtime, 10 min reboot), `omamobile-sm8150-battery` and its service (a sample every 5 min in `/var/lib/mobile-os/battery`) | yes |
+| GPU, audio, network | `FD_MESA_DEBUG=sysmem` for the session and the shell (Adreno 640 CCU faults; no Mesa or Hyprland pin), `LIBCAMERA_SOFTISP_MODE=cpu`, the internal mic's capture at S16LE 48 kHz (WirePlumber), Wi-Fi scan MAC randomization off, ADSP before SLIMbus (modprobe softdep) | yes |
+| Display scale | `omamobile-sm8150-display-scale.service`: `DISPLAY_SCALE` into the user's `monitors.lua` once, after firstboot | yes |
+
+## What the phone needs beyond packages
+
+These are per-phone files the package can't ship; the installer carries them over from the phone's previous root:
+
+- `/var/lib/mobile-os/efs-seed/modem_fs{1,2,g,c}`: copies of this phone's own EFS (for cellular). Never commit or share them.
+- `/var/lib/rtc-offset` (optional: the clock is right after the first network time sync).
+- On the 7T, the Wi-Fi firmware named in its `device.env` (see that package).
+- Optionally `/usr/share/hexagonrpcd-oneplus/sensors/{config,sns_reg_config}`; otherwise the vendor partition's copy is used.
+
+## Kernel expectations
+
+The owner's SM8150 kernels: `firmware-name = "slpi-manual.mbn"` on the SLPI (so the kernel doesn't autostart it), the modem remoteproc named `modem`, IPA, `qcom_pd_mapper` (else the `pd-mapper` daemon is started), `snd-soc-tfa98xx`.
+
+## Tests
+
+`test/all` runs offline: the scripts parse, the staged layout, wants links and gates, the modem safety invariants (rmtfs flags and mask, read-only mounts, no persist mount), the modem guard refusing without the mask, the GNSS parser self-test, the battery tool, and the display scale.
+
+## Credits
+
+The SLPI start with the OOS10-era firmware, the mount matrix and the sensors-ready gate follow Sr-0w/hotdog-linux-bringup; the persist read with `debugfs -c` follows `omamobile-device-hotdog` (OnePlus 7T Pro, [#931](https://github.com/derekross/omamobile/pull/931), johannSo). The qcom-soc ModemManager rule follows the Surface Duo's (Linux-duo, GPL-2.0+).

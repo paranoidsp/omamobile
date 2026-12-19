@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Assemble /var/lib/fastrpc/hexagonrpc for hexagonrpcd -s (layout: github.com/linux-msm/hexagonrpc "hexagonfs"):
+#   dsp -> DSP shared libs (dsp_b/sdsp from the phone's own firmware partition, read-only)
+#   socinfo -> copy of /sys/devices/soc0 with hw_platform=MTP; oppoVersion -> board ids from the cmdline
+#   sensors/config + sensors/sns_reg.conf  vendor sensor config: /usr/share/hexagonrpcd-oneplus/sensors if an
+#     installer copied it there, else the phone's own vendor partition (mounted read-only by the firmware loader)
+#   sensors/registry  WRITABLE COPY of the phone's own persist registry (calibration), read with debugfs -c
+#     (read-only, never mounted) when persist is not mounted; persist itself is never written
+# Board ids (oppoVersion) come from the cmdline, else the device package's device.env (SLPI_PRJNAME,
+# SLPI_PCBVERSION, SLPI_MODEMTYPE); /etc/omamobile/sm8150-oneplus.conf or /etc/mobile-os/sensors-board.conf override.
+# Runs as root (ExecStartPre=+). Idempotent; the registry is only seeded once (the SLPI updates it afterwards).
+set -eu
+R=/var/lib/fastrpc/hexagonrpc
+M=/run/msm-firmware-loader/mnt
+S=/usr/share/hexagonrpcd-oneplus/sensors
+mkdir -p "$R/sensors"
+for d in dsp_b dsp_a vendor_b/dsp; do [ -d "$M/$d" ] && { ln -sfn "$M/$d" "$R/dsp"; break; }; done
+[ -e "$R/dsp" ] || echo "warning: no dsp partition mounted under $M" >&2
+# socinfo: static copy of /sys/devices/soc0 (no serial_number) with hw_platform forced to MTP: the OnePlus
+# sensor JSONs filter on socinfo/hw_platform=MTP, mainline reports none.
+rm -rf "$R/socinfo"; mkdir -p "$R/socinfo"
+for f in family machine platform_subtype platform_subtype_id platform_version revision soc_id; do
+	[ -r /sys/devices/soc0/$f ] && cp /sys/devices/soc0/$f "$R/socinfo/$f"
+done
+echo "${HW_PLATFORM:-MTP}" > "$R/socinfo/hw_platform"
+# oppoVersion: the OnePlus SLPI firmware reads /proc/oppoVersion/{prjName,pcbVersion,modemType} (patched hexagonrpcd
+# serves them from $R/oppoVersion). Values come from the bootloader cmdline; /etc/mobile-os/sensors-board.conf may override.
+cmd() { sed -n "s/.*[ ^]androidboot\\.$1=\\([^ ]*\\).*/\\1/p" /proc/cmdline | tail -1; }
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+	# shellcheck source=/dev/null
+	[ -r "$f" ] && . "$f"
+done
+PRJNAME=$(cmd prj_version); PCBVERSION=$(cmd hw_version); MODEMTYPE=$(cmd rf_version)
+PRJNAME=${PRJNAME:-${SLPI_PRJNAME:-}}; PCBVERSION=${PCBVERSION:-${SLPI_PCBVERSION:-}}; MODEMTYPE=${MODEMTYPE:-${SLPI_MODEMTYPE:-}}
+# shellcheck source=/dev/null
+[ -r /etc/mobile-os/sensors-board.conf ] && . /etc/mobile-os/sensors-board.conf
+mkdir -p "$R/oppoVersion"
+printf '%s' "${PRJNAME:-0}" > "$R/oppoVersion/prjName"
+printf '%s' "${PCBVERSION:-0}" > "$R/oppoVersion/pcbVersion"
+printf '%s' "${MODEMTYPE:-0}" > "$R/oppoVersion/modemType"
+# persist registry bookkeeping files the SLPI reads (empty copies; persist itself is never written)
+for f in sns_reg_version file1 file2; do [ -e "$R/sensors/$f" ] || : > "$R/sensors/$f"; done
+slot=$(sed -n 's/.*androidboot\.slot_suffix=\(_[ab]\).*/\1/p' /proc/cmdline); slot=${slot:-_b}
+[ -d "$S/config" ] || S="$M/vendor$slot/etc/sensors"
+if [ -d "$S/config" ]; then
+	rm -rf "$R/sensors/config"; cp -a "$S/config" "$R/sensors/config"
+	cp -a "$S/sns_reg_config" "$R/sensors/sns_reg.conf"
+else
+	echo "warning: no sensor config (neither /usr/share/hexagonrpcd-oneplus/sensors nor vendor$slot/etc/sensors)" >&2
+fi
+if [ ! -d "$R/sensors/registry" ]; then
+	src="$M/persist/sensors/registry/registry"
+	if [ -d "$src" ]; then
+		cp -r "$src" "$R/sensors/registry"
+	else
+		# persist is not mounted (and never mounted by this package): read it with debugfs in its
+		# read-only catastrophic mode (-c), which opens the device read-only
+		pdev=""
+		for u in /sys/class/block/*/uevent; do
+			grep -qx 'PARTNAME=persist' "$u" 2>/dev/null && { pdev=/dev/$(basename "$(dirname "$u")"); break; }
+		done
+		tmp=$(mktemp -d "$R/.persist.XXXXXX")
+		if [ -n "$pdev" ] && command -v debugfs >/dev/null 2>&1 &&
+		   debugfs -c -R "rdump /sensors/registry/registry $tmp" "$pdev" >/dev/null 2>&1 && [ -d "$tmp/registry" ]; then
+			mv "$tmp/registry" "$R/sensors/registry"
+		else
+			echo "warning: no persist registry (persist: ${pdev:-not found}); sensors run uncalibrated" >&2
+			mkdir -p "$R/sensors/registry"
+		fi
+		rm -rf "$tmp"
+	fi
+fi
+chown -R fastrpc:fastrpc "$R/sensors" 2>/dev/null || chown -R fastrpc "$R/sensors"
+chmod -R u+rwX,go+rX "$R/sensors"
+chown fastrpc:fastrpc /var/lib/fastrpc "$R" 2>/dev/null || true

@@ -1,0 +1,115 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline tests for omamobile-device-sm8150-oneplus: scripts parse, the
+# staged layout, the modem safety invariants, and the pieces that run
+# without a phone (GNSS parser self-test, battery tool, display scale, the
+# modem guard).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+
+bash -n install || fail "install parses"
+for f in libexec/* bin/*; do
+  case $(head -1 "$f") in
+    *python*) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses" ;;
+    *bash*) bash -n "$f" || fail "$f parses" ;;
+    *sh*) sh -n "$f" || fail "$f parses" ;;
+    *) fail "$f has no known interpreter" ;;
+  esac
+  sed -n 2p "$f" | grep -c 'SPDX-License-Identifier' >/dev/null || fail "$f has no SPDX header"
+done
+pass "scripts parse and carry SPDX headers"
+
+grep -c '\.\./\.\.' install >/dev/null && fail "install reaches outside the package directory"
+./install "$tmp/root"
+r=$tmp/root
+for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-oneplus/firmware-loader \
+         usr/lib/systemd/system/omamobile-sm8150-modem.service usr/lib/systemd/system/omamobile-sm8150-rmtfs.service \
+         usr/lib/systemd/system/rmtfs.service.d/50-omamobile-sm8150-never.conf \
+         usr/lib/udev/rules.d/90-omamobile-sm8150-ipa.rules usr/lib/udev/rules.d/60-omamobile-sm8150-bt-no-wake.rules \
+         usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
+         usr/lib/omamobile/shell-env.d/50-omamobile-sm8150-gpu.conf usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
+         usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
+         etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
+         usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
+  [[ -f $r/$f ]] || fail "install stages $f"
+done
+for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
+  [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
+done
+grep -c '^FD_MESA_DEBUG=sysmem$' "$r/usr/lib/environment.d/50-omamobile-sm8150-gpu.conf" >/dev/null || fail "FD_MESA_DEBUG=sysmem is set"
+pass "install stages the layout"
+
+# Every wants link names a unit the package ships; every unit's program exists
+while IFS= read -r -d '' l; do
+  [[ -f $(dirname "$l")/$(readlink "$l") ]] || fail "dangling wants link $l"
+done < <(find "$r/usr/lib/systemd" -type l -print0)
+for u in "$r"/usr/lib/systemd/system/*.service "$r"/usr/lib/systemd/user/*.service; do
+  while read -r p; do
+    [[ -x $r$p ]] || fail "${u##*/} runs $p, which is not staged"
+  done < <(grep -o '/usr/lib/omamobile/sm8150-oneplus/[a-z-]*' "$u" || true)
+  grep -c '^\[Service\]' "$u" >/dev/null || fail "${u##*/} has no [Service]"
+done
+for u in multi-user.target.wants/omamobile-sm8150-modem.service sysinit.target.wants/omamobile-sm8150-firmware.service; do
+  [[ -L $r/usr/lib/systemd/system/$u ]] || fail "$u is enabled"
+done
+for u in cellular-prep mobile-data sim-watch; do
+  [[ ! -e $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-sm8150-$u.service ]] || fail "$u is off by default"
+  grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' "$r/usr/lib/systemd/system/omamobile-sm8150-$u.service" >/dev/null || fail "$u needs cellular on"
+done
+pass "units: wants links resolve, programs are staged, cellular is opt-in"
+
+# Units needing programs from other packages are gated, so a missing one never breaks boot
+grep -c '^ConditionPathExists=/usr/bin/rmtfs$' "$r/usr/lib/systemd/system/omamobile-sm8150-modem.service" >/dev/null || fail "modem gated on rmtfs"
+grep -c '^ConditionPathExists=/usr/bin/tqftpserv$' "$r/usr/lib/systemd/system/omamobile-sm8150-modem.service" >/dev/null || fail "modem gated on tqftpserv"
+for u in slpi sensors sensors-ready; do
+  grep -c '^ConditionPathExists=/usr/bin/hexagonrpcd$' "$r/usr/lib/systemd/system/omamobile-sm8150-$u.service" >/dev/null || fail "$u gated on hexagonrpcd"
+done
+grep -c '^ConditionPathExists=/usr/bin/btmgmt$' "$r/usr/lib/systemd/system/omamobile-sm8150-bt-addr.service" >/dev/null || fail "bt-addr gated on btmgmt"
+pass "units that need other packages' programs are gated"
+
+# Modem safety: rmtfs only with -r on files, never partitions, never rmtfs.service
+u=$r/usr/lib/systemd/system/omamobile-sm8150-rmtfs.service
+grep -c '^ExecStart=/usr/bin/rmtfs -r -v -o /var/lib/rmtfs$' "$u" >/dev/null || fail "rmtfs runs read-only on /var/lib/rmtfs"
+grep -E '^ExecStart=.* -(P|s)( |$)' "$u" && fail "rmtfs never gets -P or -s"
+grep -c 'must be masked' "$u" >/dev/null || fail "rmtfs refuses when rmtfs.service is not masked"
+grep -c 'systemctl mask rmtfs.service' omamobile-device-sm8150-oneplus.install >/dev/null || fail "the install script masks rmtfs.service"
+grep -c 'mount -o ro,nodev,nosuid,noexec' libexec/firmware-loader >/dev/null || fail "firmware partitions are mounted read-only"
+for p in '"modem$slot"' '"bluetooth$slot"' '"dsp$slot"' '"vendor$slot"'; do
+  grep -c "$p" libexec/firmware-loader >/dev/null || fail "the loader mounts $p"
+done
+grep -E '^for p in ' libexec/firmware-loader | grep -E 'persist|modemst|fsg|fsc' && fail "the loader mounts a modem NV or persist partition"
+grep -c 'debugfs -c' libexec/sensors-prepare >/dev/null || fail "persist is read with debugfs -c only"
+grep -E 'mount .*persist' libexec/* && fail "nothing mounts persist"
+pass "modem and persist partitions are never written or mounted"
+
+# The modem guard refuses without the rmtfs mask, before touching anything
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\n[ "$1" = is-enabled ] && echo enabled\nexit 0\n' >"$tmp/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/logger"
+chmod +x "$tmp/bin/"*
+if PATH=$tmp/bin:$PATH libexec/modem-start >"$tmp/out" 2>&1; then fail "modem-start refuses without the rmtfs mask"; fi
+grep -c "must be masked" "$tmp/out" >/dev/null || fail "modem-start says why it refused"
+pass "modem-start refuses unless rmtfs.service is masked"
+
+python3 libexec/gnss-bridge --selftest >/dev/null || fail "GNSS bridge self-test"
+pass "GNSS NMEA parser self-test"
+rc=0; BATTERY_SYSFS=$tmp/none python3 bin/omamobile-sm8150-battery now >/dev/null 2>&1 || rc=$?
+[[ $rc == 1 ]] || fail "battery tool reports no battery offline (rc $rc)"
+BATTERY_LOG_DIR=$tmp/bat python3 bin/omamobile-sm8150-battery summary >/dev/null 2>&1 || true
+pass "battery tool runs offline"
+
+# Display scale: seeds monitors.lua once and claims omamobile-setup-user's marker
+h=$tmp/home/u; mkdir -p "$h/.config/hypr"
+printf 'local omarchy_gdk_scale = 2\nlocal omarchy_monitor_scale = "auto"\n' >"$h/.config/hypr/monitors.lua"
+printf 'u:x:1000:1000::%s:/bin/bash\n' "$h" >"$tmp/passwd"
+printf '#!/bin/sh\n[ "$1" = passwd ] && grep "^$2:" "%s"\n' "$tmp/passwd" >"$tmp/bin/getent"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/chown"
+chmod +x "$tmp/bin/getent" "$tmp/bin/chown"
+DISPLAY_SCALE=2.25 OMAMOBILE_PASSWD=$tmp/passwd OMAMOBILE_SM8150_SCALE_DONE=$tmp/done PATH=$tmp/bin:$PATH \
+  libexec/display-scale >/dev/null || fail "display-scale runs"
+grep -c '^local omarchy_monitor_scale = 2.25$' "$h/.config/hypr/monitors.lua" >/dev/null || fail "display-scale writes the scale"
+[[ -e $h/.local/state/omarchy/done/omamobile-monitor-scale && -e $tmp/done ]] || fail "display-scale claims the marker"
+pass "display scale is seeded once"

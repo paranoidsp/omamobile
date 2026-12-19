@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Bring up mobile data (NetworkManager profile $DATA_CONN, autoconnect=no; omamobile-sm8150-cellular makes it) only after omamobile-sm8150-cellular-prep has finished and
+# ModemManager reports the modem registered. NM autoconnect during boot (modem still 'enabling', prep running) left
+# the phone unreachable (pings, no SSH) on 2026-12-12 06:28; connecting after registration worked every time.
+set -u
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+	# shellcheck source=/dev/null
+	[ -r "$f" ] && . "$f"
+done
+DATA_CONN=${DATA_CONN:-mobileos-cell}
+log() { logger -t omamobile-sm8150-mobile-data "$*" 2>/dev/null || true; echo "omamobile-sm8150-mobile-data: $*"; }
+ip link show rmnet_ipa0 >/dev/null 2>&1 || { log "no rmnet_ipa0 (no IPA): skipping"; exit 0; }
+# No SIM: ModemManager puts the modem in state 'failed' (sim-missing); give up at once instead of holding
+# multi-user.target for 120-200 s every boot (2026-12-15: delayed the session keys ~3 min).
+i=0
+while [ "$i" -lt 120 ]; do
+	S=$(mmcli -m any 2>/dev/null || true)
+	printf '%s\n' "$S" | grep -q "state: registered\|state: connected" && break
+	if [ "$i" -ge 20 ] && printf '%s\n' "$S" | grep -q "state: failed"; then
+		reason=$(printf '%s\n' "$S" | sed -n 's/.*failed reason: *//p' | head -n1)
+		log "modem failed (${reason:-unknown}): skipping"
+		exit 0
+	fi
+	i=$((i + 1))
+	sleep 1
+done
+[ "$i" -lt 120 ] || { log "modem not registered after 120 s: skipping"; exit 0; }
+if timeout 60 nmcli c up "$DATA_CONN" >/dev/null 2>&1; then
+	log "mobile data up"
+else
+	log "nmcli c up $DATA_CONN failed"
+fi
+exit 0

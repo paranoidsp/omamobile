@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Battery usage tracker (omamobile-sm8150-battery, a sample every 5 minutes)
+
+[Service]
+ExecStart=/usr/bin/omamobile-sm8150-battery daemon
+StateDirectory=mobile-os/battery
+Restart=on-failure
+RestartSec=30
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
