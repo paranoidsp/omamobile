@@ -165,3 +165,11 @@ OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bas
 OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" | grep -c 'already bound' >/dev/null || fail "usb-gadget leaves a bound gadget alone"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-usb-gadget.service ]] || fail "usb-gadget is enabled"
 pass "USB gadget fallback"
+# reboot-required: a restart marker for each regular user, none for system accounts or nologin
+rr=$tmp/rr; mkdir -p "$rr/home/kv" "$rr/home/sys"
+printf 'root:x:0:0::/root:/bin/bash\nkv:x:%s:%s::/home/kv:/bin/bash\nsvc:x:1001:1001::/home/sys:/usr/bin/nologin\n' "$(id -u)" "$(id -g)" > "$rr/passwd"
+OMAMOBILE_PASSWD=$rr/passwd OMAMOBILE_HOME_ROOT=$rr bash libexec/reboot-required >/dev/null || fail "reboot-required runs"
+[[ -f $rr/home/kv/.local/state/omarchy/reboot-required ]] || fail "reboot-required marks the user"
+[[ ! -e $rr/home/sys/.local ]] || fail "reboot-required skips nologin accounts"
+grep -c '^Type = Path' hooks/omamobile-sm8150-reboot-required.hook >/dev/null || fail "reboot-required hook is path-triggered"
+pass "reboot-required marker"
