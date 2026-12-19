@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# A guaranteed wake: every 15 minutes the RTC wakes the phone from s2idle
+# (WakeSystem) so SSH and Tailscale can reach it, whatever else is or isn't
+# a wake source. Turn it off with: touch /etc/omamobile/heartbeat-off
+[Unit]
+Description=Wake the phone every 15 minutes for remote reachability (omamobile heartbeat)
+ConditionPathExists=!/etc/omamobile/heartbeat-off
+
+[Timer]
+OnCalendar=*:0/15
+WakeSystem=true
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
