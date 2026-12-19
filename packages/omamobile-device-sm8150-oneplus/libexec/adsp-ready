@@ -42,6 +42,12 @@ ipcrtr_failed() { # the endpoint create of the current ADSP boot gave up
 }
 load_slimbus() {
 	modprobe "$MOD" && log "loaded $MOD" || { log "modprobe $MOD failed"; exit 1; }
+	# Only now the in-kernel PD mapper (blacklisted from udev): slim-ngd's PDR "audio PD up"
+	# callback must not run before its controller probe has initialised ngd_up_work
+	# (7.0-sm8150 registers the PDR lookup first: WARN in __queue_work, no card).
+	# Upstream 7.3 initialises the work first; drop this ordering once the kernel has it.
+	sleep 1
+	modprobe qcom_pd_mapper && log "loaded qcom_pd_mapper" || log "modprobe qcom_pd_mapper failed"
 }
 
 wait_for 60 find_adsp >/dev/null || { log "no adsp remoteproc; loading $MOD anyway"; load_slimbus; exit 0; }
@@ -50,6 +56,7 @@ PDEV=$(basename "$(readlink -f "$R/device")")
 if [ -d "/sys/module/$MOD" ]; then
 	# Already loaded (built in, or by hand): an ADSP restart now would not bring SLIMbus back.
 	ipcrtr_bound || log "WARNING: $MOD is already loaded and the ADSP's IPCRTR is not up; reboot to get the sound card"
+	modprobe qcom_pd_mapper || true
 	exit 0
 fi
 wait_for 90 state_is running || log "adsp is '$(cat "$R/state")' after 90 s"
