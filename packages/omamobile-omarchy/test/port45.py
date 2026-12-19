@@ -113,6 +113,14 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
        and 'Qt.rgba(0, 0, 0, 0.55)' in glance,
        'real4.5: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
+    gate = lock_wiring.find('id: testUnlockCheck')
+    ok(gate > 0 and 'function testUnlock(): string {' in lock_wiring
+       and '"$(stat -c %u:%a -- "$t")" = 0:600' in lock_wiring
+       and '"$(stat -c %u:%a -- "$d")" = 0:755' in lock_wiring
+       and '"$(stat -c %u -- "$f")" = 0' in lock_wiring
+       and '-le 30 ] && echo granted' in lock_wiring
+       and lock_wiring.find('root.finishUnlock()', gate) > gate,
+       'real4.5: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
     about = read(root, 'usr/bin/omarchy-launch-about')
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
