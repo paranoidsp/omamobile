@@ -347,6 +347,8 @@ def real_package(t):
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
         # The glance under qmltestrunner, on the family phones run
         lock_glance_run(root45, ex, "real4.5")
+        # The swipe pattern's view (0053), on the same patched root
+        lock_pattern_view_run(root45, "real4.5")
         return
 
     root, _ = make_root("real", os.path.join(ex, ".MTREE"))
@@ -566,6 +568,21 @@ def lock_glance_run(root, ex, label):
     out = p.stdout + p.stderr
     totals = [l for l in out.splitlines() if l.startswith("Totals:")]
     ok(p.returncode == 0, "%s: the glance under qmltestrunner (0023: %s)" % (label, totals[-1] if totals else "no result"))
+    if p.returncode != 0:
+        print("\n".join(l for l in out.splitlines() if l.startswith(("FAIL", "   ", "QWARN")))[:4000])
+
+
+def lock_pattern_view_run(root, label):
+    """test/lock-pattern-view (qmltestrunner, offscreen): patch 0053's grid,
+    stroke, countdown, password switch and reasons on the patched lock."""
+    p = subprocess.run(["bash", os.path.join(HERE, "lock-pattern-view"), os.path.join(root, "usr/share/omarchy/shell")],
+                       capture_output=True, text=True)
+    if p.returncode == 77:
+        print("ok - %s: the pattern view under qmltestrunner # SKIP no qmltestrunner" % label)
+        return
+    out = p.stdout + p.stderr
+    totals = [l for l in out.splitlines() if l.startswith("Totals:")]
+    ok(p.returncode == 0, "%s: the pattern view under qmltestrunner (0053: %s)" % (label, totals[-1] if totals else "no result"))
     if p.returncode != 0:
         print("\n".join(l for l in out.splitlines() if l.startswith(("FAIL", "   ", "QWARN")))[:4000])
 

@@ -1,0 +1,12 @@
+#%PAM-1.0
+# omamobile: the lock screen's swipe pattern (omamobile-omarchy, patch 0053).
+# Only the lock's pattern view uses this service. The drawn pattern (digits
+# 1-9 by grid position) goes to a root verifier that keeps its own count of
+# wrong patterns, so it never touches pam_faillock, and sudo, polkit and SSH
+# never see it. With no pattern set, or the password due, it fails and the
+# lock shows the password. See /usr/lib/omamobile-omarchy/lock-pattern-verify.
+# pam_exec reports a helper's "no" as a system error; the deny below makes
+# a wrong pattern an ordinary authentication failure.
+auth       [success=done default=ignore]  pam_exec.so quiet expose_authtok /usr/lib/omamobile-omarchy/lock-pattern-pam check
+auth       requisite                      pam_deny.so
+account    include                        system-local-login
