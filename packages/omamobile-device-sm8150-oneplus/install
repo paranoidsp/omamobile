@@ -35,3 +35,4 @@ ln -sfn /dev/null "$destination/etc/udev/rules.d/65-rmtfs.rules"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
+for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done

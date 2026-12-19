@@ -202,3 +202,27 @@ touch -d @3000 "$st/reboot-required"; OMAMOBILE_STATE_DIR=$st OMAMOBILE_BTIME=20
 [[ -e $st/reboot-required ]] || fail "a marker from this boot stays"
 [[ -L vendor/systemd/user/default.target.wants/omamobile-sm8150-reboot-required-clear.service ]] || fail "reboot-required-clear runs at login"
 pass "reboot-required marker cleared after a restart"
+# desktop mode: dock settings backend, the pure layout plan, touchpad gesture model, units
+dk=$tmp/dock; mkdir -p "$dk"; export MOBILE_OS_DOCK_CONF=$dk/dock.json MOBILE_OS_DOCK_STATE=$dk/state
+[[ $(python3 bin/omamobile-sm8150-dock get internal) == off ]] || fail "dock: default internal is off"
+python3 bin/omamobile-sm8150-dock set internal touchpad && python3 bin/omamobile-sm8150-dock set enabled false
+[[ $(python3 bin/omamobile-sm8150-dock get internal) == touchpad && $(python3 bin/omamobile-sm8150-dock get enabled) == False ]] || fail "dock: set/get round trip"
+python3 - bin/omamobile-sm8150-dock <<'PY' || fail "dock: layout plan"
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("dock", sys.argv[1]); s = importlib.util.spec_from_loader("dock", l); d = importlib.util.module_from_spec(s); l.exec_module(d)
+c = dict(d.DEFAULTS)
+p = d.plan("desktop", ["DSI-1", "DP-1"], c)
+assert p[0].startswith('hl.monitor({output="DP-1"') and 'output="DSI-1", disabled=true' in p[1], p
+assert d.want(["DSI-1"], c) == "phone" and d.want(["DSI-1", "DP-1"], c) == "desktop"
+assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
+assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
+PY
+unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
+grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
+[[ ! -e vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-touchpad.service ]] || fail "touchpad is started only by the dock"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb"))["desktop"]; assert all(v["get"][0]=="omamobile-sm8150-dock" for v in d.values())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
+[[ -f $r/usr/lib/udev/rules.d/70-omamobile-sm8150-uinput.rules ]] || fail "uinput rule staged"
+[[ -f $r/usr/share/omamobile/settings.d/desktop-mode.toml && -x $r/usr/bin/omamobile-sm8150-dock ]] || fail "desktop mode staged"
+pass "desktop mode (dock, touchpad, settings fragment)"

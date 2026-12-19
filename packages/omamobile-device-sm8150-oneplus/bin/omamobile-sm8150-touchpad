@@ -1,0 +1,115 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-sm8150-touchpad: the phone's touchscreen as a laptop touchpad while docked (desktop mode, internal=touchpad).
+Grabs the touchscreen and emits relative pointer events through /dev/uinput: one finger moves the pointer,
+a short tap clicks, a two-finger tap right-clicks, two fingers dragging scroll. stdlib only.
+  omamobile-sm8150-touchpad run [--device /dev/input/eventN] [--gain 1.6]   (default: first touchscreen with ABS_MT_POSITION_X)
+Started/stopped by omamobile-sm8150-dock. The gesture model (Pad) is pure and unit-tested (test/touchpad.py)."""
+import fcntl, os, struct, sys
+
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+REL_X, REL_Y, REL_WHEEL = 0, 1, 8
+BTN_LEFT, BTN_RIGHT = 0x110, 0x111
+ABS_MT_SLOT, ABS_MT_X, ABS_MT_Y, ABS_MT_ID = 0x2F, 0x35, 0x36, 0x39
+TAP_S, TAP_MOVE, SCROLL_STEP = 0.25, 25, 60
+
+
+class Pad:
+    """feed(type, code, value, t) per event; EV_SYN code 0 processes the frame. Results accumulate in .out as (type, code, value)."""
+    def __init__(self, gain=1.6):
+        self.gain, self.slot, self.s, self.out = gain, 0, {}, []
+        self.t0 = None; self.maxn = 0; self.moved = 0; self.sy = 0.0
+
+    def _f(self):
+        return self.s.setdefault(self.slot, {"x": None, "y": None, "dx": 0, "dy": 0})
+
+    def feed(self, typ, code, val, t=0.0):
+        if typ == EV_ABS:
+            if code == ABS_MT_SLOT:
+                self.slot = val
+            elif code == ABS_MT_ID:
+                if val < 0:
+                    self.s.pop(self.slot, None)
+                else:
+                    self._f()
+            elif code in (ABS_MT_X, ABS_MT_Y):
+                f = self._f(); k = "x" if code == ABS_MT_X else "y"
+                if f[k] is not None:
+                    f["d" + k] += val - f[k]
+                f[k] = val
+        elif typ == EV_SYN and code == 0:
+            self._frame(t)
+
+    def _frame(self, t):
+        n = len(self.s)
+        if n and self.t0 is None:
+            self.t0, self.maxn, self.moved, self.sy = t, 0, 0, 0.0
+        self.maxn = max(self.maxn, n)
+        dx = sum(f["dx"] for f in self.s.values()); dy = sum(f["dy"] for f in self.s.values())
+        for f in self.s.values():
+            f["dx"] = f["dy"] = 0
+        if n:
+            self.moved += abs(dx) + abs(dy)
+            if n == 1 and self.maxn == 1:
+                mx, my = round(dx * self.gain), round(dy * self.gain)
+                if mx: self.out.append((EV_REL, REL_X, mx))
+                if my: self.out.append((EV_REL, REL_Y, my))
+            elif n >= 2:
+                self.sy += dy / n
+                while abs(self.sy) >= SCROLL_STEP:
+                    st = 1 if self.sy > 0 else -1
+                    self.out.append((EV_REL, REL_WHEEL, -st)); self.sy -= st * SCROLL_STEP   # natural: fingers down, content down
+        elif self.t0 is not None:
+            if t - self.t0 <= TAP_S and self.moved <= TAP_MOVE:
+                b = BTN_RIGHT if self.maxn >= 2 else BTN_LEFT
+                self.out += [(EV_KEY, b, 1), (EV_SYN, 0, 0), (EV_KEY, b, 0)]
+            self.t0 = None
+
+
+def find_touch():
+    for d in sorted(os.listdir("/dev/input")):
+        if not d.startswith("event"):
+            continue
+        try:
+            absbits = int(open("/sys/class/input/%s/device/capabilities/abs" % d).read().split()[-1], 16)
+            if absbits & (1 << ABS_MT_X) and "touch" in open("/sys/class/input/%s/device/name" % d).read().lower():
+                return "/dev/input/" + d
+        except (OSError, ValueError):
+            pass
+    sys.exit("no touchscreen found")
+
+
+def uinput():
+    u = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    for ioc, v in ((0x40045564, EV_KEY), (0x40045564, EV_REL), (0x40045564, EV_SYN), (0x40045565, BTN_LEFT), (0x40045565, BTN_RIGHT),
+                   (0x40045566, REL_X), (0x40045566, REL_Y), (0x40045566, REL_WHEEL)):
+        fcntl.ioctl(u, ioc, v)
+    fcntl.ioctl(u, 0x405c5503, struct.pack("HHHH80sI", 0x06, 0x1209, 0x0001, 1, b"mobile-os touchpad", 0))
+    fcntl.ioctl(u, 0x5501)
+    return u
+
+
+def run(dev, gain):
+    fd = os.open(dev, os.O_RDONLY)
+    fcntl.ioctl(fd, 0x40044590, 1)          # EVIOCGRAB: the compositor no longer sees raw touches
+    u, pad, sz = uinput(), Pad(gain), struct.calcsize("llHHi")
+    try:
+        while True:
+            b = os.read(fd, sz * 64)
+            for i in range(0, len(b) - sz + 1, sz):
+                s, us, typ, code, val = struct.unpack("llHHi", b[i:i + sz])
+                pad.feed(typ, code, val, s + us / 1e6)
+                if pad.out:
+                    for o in pad.out:
+                        os.write(u, struct.pack("llHHi", 0, 0, *o))
+                    os.write(u, struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
+                    pad.out = []
+    finally:
+        fcntl.ioctl(u, 0x5502); os.close(u)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] != ["run"]:
+        print(__doc__); sys.exit(2)
+    run(a[a.index("--device") + 1] if "--device" in a else find_touch(), float(a[a.index("--gain") + 1]) if "--gain" in a else 1.6)
