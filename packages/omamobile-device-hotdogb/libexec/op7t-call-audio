@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""OnePlus 7T call handling: in-call audio (q6voice) + network mode (LTE <-> 2G/3G) around voice calls.
+
+Audio part adapted from Linux-duo's duo-call-audio (README "Dzwiek rozmowy (q6voice)"; the VoicePcm class is theirs).
+Holding the VoiceMMode1 PCM open (playback 48 kHz stereo to QUAT_MI2S_RX = TFA earpiece, capture 8 kHz mono from the
+AMIC4 handset mic) starts the ADSP voice path; no audio data passes through the PCM. ModemManager has no audio policy.
+
+Network part (docs/runbooks/7t-call-test.md, docs/problems/2026-12-15-7t-call-handling.md): Airtel LTE here is
+VoLTE-only (no CS voice on LTE), so a call needs a CS-capable mode (2G; Airtel has no 3G). The modem sits LTE-only
+the rest of the time (data). This daemon: outgoing call seen while LTE-only -> switch to CS, restart ModemManager
+(MM refuses calls until restarted in the new mode), then start the call if MM still has it unstarted, otherwise
+tell the user to redial; call over (+grace) -> back to LTE, restart mobile data. `mode cs [min]` holds CS mode for
+incoming calls (no CSFB/VoLTE on LTE) and expires by itself. Idle cost: zero (blocks on `busctl monitor`).
+
+usage: op7t-call-audio daemon            follow ModemManager (op7t-call-audio.service)
+       op7t-call-audio on|off            route + open / close audio by hand (testing)
+       op7t-call-audio mode status|cs [minutes]|lte|restore    network mode (also: op7t-call-mode ...)
+       op7t-call-audio dial - [--hold SEC]   dial the number read from stdin (also: op7t-dial -); never logs the number
+       op7t-call-audio verify            print audio/mode evidence of the running call (also: op7t-call-verify)
+Settings (/etc/default/op7t-call, read by omamobile-hotdogb-call-audio.service, or env): see CONFIG below.
+"""
+import ctypes, json, os, re, selectors, subprocess, sys, time
+
+# ---- config ----
+CARD = os.environ.get('OP7T_CALL_CARD', 'O7T')
+VOICE_PCM = 'VoiceMMode1'
+EAR_VOLUME = os.environ.get('OP7T_CALL_EAR_VOLUME', '84')
+EAR_PA = os.environ.get('OP7T_CALL_EAR_PA', '4')
+MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
+TX_TOPOLOGY_NONE = 0x10F70  # SM_ECNS (default) needs ACDB calibration and mutes the mic
+# network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
+POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
+CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
+IDLE_MODES = os.environ.get('OP7T_CALL_IDLE_MODES', 'lte')    # 'lte' keeps data; 'gsm|lte' = try CSFB (see runbook)
+GRACE = float(os.environ.get('OP7T_CALL_GRACE', '20'))        # seconds after the last call before leaving CS mode
+CS_TIMEOUT = float(os.environ.get('OP7T_CALL_CS_TIMEOUT', '75'))
+LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
+STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
+# the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
+DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
+QMI = os.environ.get('OP7T_CALL_QMI', 'qrtr://0')
+DATA_CONN = os.environ.get('OP7T_CALL_DATA_CONN', 'mobileos-cell')
+
+
+def log(msg):
+    print(msg, flush=True)
+    try:
+        with open('/dev/kmsg', 'w') as k:
+            k.write('op7t-call-audio: %s\n' % msg)
+    except OSError:
+        pass
+
+
+def cset(pairs):
+    for n, v in pairs:
+        r = subprocess.run(['amixer', '-c', CARD, '-q', 'cset', 'name=%s' % n, str(v)], capture_output=True, text=True)
+        if r.returncode:
+            log('amixer %s=%s failed: %s' % (n, v, r.stderr.strip()))
+
+
+# --- voice PCM ---
+class VoicePcm:
+    def __init__(self):
+        a = self.a = ctypes.CDLL('libasound.so.2')
+        VP, UL = ctypes.c_void_p, ctypes.c_ulong
+        a.snd_strerror.restype = ctypes.c_char_p
+        a.snd_pcm_open.argtypes = [ctypes.POINTER(VP), ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+        a.snd_pcm_set_params.argtypes = [VP, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_int,
+                                         ctypes.c_uint]
+        a.snd_pcm_sw_params_malloc.argtypes = [ctypes.POINTER(VP)]
+        a.snd_pcm_sw_params_current.argtypes = [VP, VP]
+        a.snd_pcm_sw_params_get_boundary.argtypes = [VP, ctypes.POINTER(UL)]
+        a.snd_pcm_sw_params_set_stop_threshold.argtypes = [VP, VP, UL]
+        a.snd_pcm_sw_params.argtypes = [VP, VP]
+        a.snd_pcm_sw_params_free.argtypes = [VP]
+        a.snd_pcm_start.argtypes = [VP]
+        a.snd_pcm_close.argtypes = [VP]
+        self.VP, self.UL, self.pcms = VP, UL, []
+
+    @staticmethod
+    def device():
+        try:
+            with open('/proc/asound/pcm') as f:
+                for line in f:
+                    m = re.match(r'(\d+)-(\d+): %s ' % re.escape(VOICE_PCM), line)
+                    if m:
+                        return 'hw:%s,%d' % (CARD, int(m.group(2)))
+        except OSError:
+            pass
+        return None
+
+    def open(self):
+        a, dev = self.a, self.device()
+        if not dev:
+            log('no %s PCM (q6voice modules not loaded?)' % VOICE_PCM)
+            return False
+        for stream in (0, 1):  # playback (RX) and capture (TX): the ADSP starts the path when both are open
+            p = self.VP()
+            r = a.snd_pcm_open(ctypes.byref(p), dev.encode(), stream, 0)
+            if r < 0:
+                log('open %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
+                self.close()
+                return False
+            self.pcms.append(p)
+            # S16_LE, interleaved (prepares). The QUAT_MI2S_RX back end (TFA amps) only takes 48 kHz stereo (DPCM restricts the
+            # front end to it; 8 kHz mono gives EINVAL); the SLIMBUS_0_TX capture back end takes 8 kHz mono. No audio flows here.
+            r = a.snd_pcm_set_params(p, 2, 3, 2 if stream == 0 else 1, 48000 if stream == 0 else 8000, 0, 500000)
+            sw, bnd = self.VP(), self.UL()
+            a.snd_pcm_sw_params_malloc(ctypes.byref(sw))
+            a.snd_pcm_sw_params_current(p, sw)
+            a.snd_pcm_sw_params_get_boundary(sw, ctypes.byref(bnd))
+            a.snd_pcm_sw_params_set_stop_threshold(p, sw, bnd)
+            a.snd_pcm_sw_params(p, sw)
+            a.snd_pcm_sw_params_free(sw)
+            if r < 0:
+                log('set_params %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
+                self.close()
+                return False
+        for p in self.pcms:
+            r = a.snd_pcm_start(p)
+            if r < 0:
+                log('start %s: %s' % (dev, a.snd_strerror(r).decode()))
+        log('voice path on (%s)' % dev)
+        return True
+
+    def close(self):
+        for p in self.pcms:
+            self.a.snd_pcm_close(p)
+        if self.pcms:
+            log('voice path off')
+        self.pcms = []
+
+    @property
+    def is_open(self):
+        return bool(self.pcms)
+
+
+# The 7T earpiece is the TOP TFA9894 amp (ALSA left channel) on QUAT_MI2S_RX, not the wcd9340 EAR output (which is
+# unconnected), so the voice downlink goes to QUAT_MI2S_RX (the bottom amp plays it too; no per-channel control yet).
+# The handset (bottom) microphone is AMIC4 -> ADC4 (found by playing a tone and surveying AMIC1..5, 2026-12-12; AMIC1 is
+# silent) -> DEC0 -> SLIM TX0 -> SLIMBUS_0_TX.
+ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 1),
+         ('%s TX Topology' % VOICE_PCM, TX_TOPOLOGY_NONE),
+         ('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
+         ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', MIC_VOLUME)]
+UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0),
+           ('AIF1_CAP Mixer SLIM TX0', 0), ('AMIC MUX0', 'ZERO'), ('CDC_IF TX0 MUX', 'ZERO')]
+
+DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
+LIVE = (UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, 'held', 'waiting')
+
+
+class Sys:
+    """All side effects (processes, clock, files) in one place so the controller can be tested with a fake."""
+
+    def run(self, argv, timeout=30, input=None):
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input)
+            return r.returncode, r.stdout + r.stderr
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 127, str(e)
+
+    def now(self):
+        return time.monotonic()
+
+    def wall(self):
+        return time.time()
+
+    def sleep(self, s):
+        time.sleep(s)
+
+    def read(self, path):
+        try:
+            with open(path) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def remove(self, path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def norm_modes(s):
+    """'gsm|umts' / 'allowed: 2g, 3g; preferred: none' -> frozenset of {'gsm','umts','lte'}"""
+    s = s.lower()
+    out = set()
+    for tok, key in (('gsm', 'gsm'), ('2g', 'gsm'), ('umts', 'umts'), ('3g', 'umts'), ('lte', 'lte'), ('4g', 'lte')):
+        if tok in s:
+            out.add(key)
+    return frozenset(out)
+
+
+class Modem:
+    """ModemManager / qmicli / NetworkManager control for mode switching. Never touches modem partitions."""
+
+    def __init__(self, sysi):
+        self.s = sysi
+
+    def info(self):
+        """-> dict(state, techs(list), modes(frozenset or None)) or None when there is no modem"""
+        rc, out = self.s.run(['mmcli', '-m', 'any', '-J'], timeout=20)
+        if rc:
+            return None
+        try:
+            g = json.loads(out)['modem']['generic']
+        except (ValueError, KeyError):
+            return None
+        return {'state': g.get('state', ''), 'techs': g.get('access-technologies') or [],
+                'modes': norm_modes(g.get('current-modes', ''))}
+
+    def wait_registered(self, tech_ok, timeout):
+        """wait until MM reports registered/connected on an access technology in tech_ok"""
+        t0 = self.s.now()
+        i = None
+        while self.s.now() - t0 < timeout:
+            i = self.info()
+            if i and i['state'] in ('registered', 'connected') and any(t in tech_ok for t in i['techs']):
+                return True
+            self.s.sleep(2)
+        return False
+
+    def set_pref(self, pref):
+        rc, out = self.s.run(['qmicli', '-d', QMI, '--nas-set-system-selection-preference=%s' % pref], timeout=30)
+        if rc:
+            log('qmicli set preference %s failed: %s' % (pref, out.strip()[:200]))
+        return rc == 0
+
+    def data_down(self):
+        self.s.run(['nmcli', 'connection', 'down', DATA_CONN], timeout=30)
+
+    def data_up(self):
+        # same path as boot: the mobile-data unit waits for registration, then `nmcli c up DATA_CONN`
+        rc, out = self.s.run(['systemctl', 'restart', DATA_UNIT], timeout=240)
+        if rc:
+            log('%s restart failed: %s' % (DATA_UNIT, out.strip()[:200]))
+        return rc == 0
+
+    def data_is_up(self):
+        rc, out = self.s.run(['nmcli', '-t', '-f', 'NAME', 'connection', 'show', '--active'], timeout=15)
+        return rc == 0 and DATA_CONN in out.split()
+
+    def to_cs(self):
+        """LTE -> CS-capable mode. Data goes away. True when MM is registered on gsm/umts with calls allowed."""
+        log('network: -> CS mode (%s); mobile data pauses' % CS_MODES)
+        self.data_down()
+        if not self.set_pref(CS_MODES):
+            return False
+        self.s.run(['systemctl', 'restart', 'ModemManager'], timeout=60)   # MM refuses calls until restarted in the new mode
+        ok = self.wait_registered(('gsm', 'umts'), CS_TIMEOUT)
+        log('network: CS mode %s' % ('ready' if ok else 'NOT registered (timeout)'))
+        return ok
+
+    def to_idle(self):
+        """back to the idle preference (LTE) and bring mobile data up again"""
+        log('network: -> idle mode (%s)' % IDLE_MODES)
+        self.data_down()
+        ok = self.set_pref(IDLE_MODES)
+        if ok:
+            self.s.run(['systemctl', 'restart', 'ModemManager'], timeout=60)
+            ok = self.wait_registered(('lte',) if 'lte' in IDLE_MODES else ('gsm', 'umts'), LTE_TIMEOUT)
+        if ok:
+            ok = self.data_up()
+        log('network: idle mode %s' % ('restored, data requested' if ok else 'RESTORE FAILED (see runbook undo)'))
+        return ok
+
+
+class Controller:
+    """The call state machine. Audio object: route()/unroute()/open()/close()/is_open. Time and processes via Sys."""
+
+    def __init__(self, sysi, audio, modem=None, notify=None):
+        self.s, self.audio = sysi, audio
+        self.modem = modem or Modem(sysi)
+        self.notify = notify or (lambda text: None)
+        self.routed = False
+        self.t_routed = 0.0
+        self.last_try = 0.0
+        self.idle_since = sysi.now()
+        self.in_cs = False          # we switched to CS and have not switched back
+        self.switch_failed = 0
+        self.seen_outgoing = set()  # call ids we already handled
+        self.had_call = False
+        self.sdir = STATE_DIR
+        if (self.s.read(self.sdir + '/in-cs') or '').strip() == '1':
+            self.in_cs = True        # daemon restarted while in CS mode: keep handling it
+
+    # -- call listing --
+    def calls(self):
+        rc, out = self.s.run(['mmcli', '-m', 'any', '--voice-list-calls', '-J'], timeout=20)
+        if rc:
+            return []
+        try:
+            paths = json.loads(out).get('modem.voice.call', [])
+        except ValueError:
+            return []
+        res = []
+        for p in paths:
+            cid = p.rsplit('/', 1)[-1]
+            rc, c = self.s.run(['mmcli', '-o', cid, '-J'], timeout=20)
+            try:
+                pr = json.loads(c)['call']['properties']
+                res.append({'id': cid, 'state': pr.get('state', ''), 'direction': pr.get('direction', '')})
+            except (ValueError, KeyError):
+                pass
+        return res
+
+    def cs_until(self):
+        t = (self.s.read(self.sdir + '/cs-until') or '').strip()
+        try:
+            return float(t)
+        except ValueError:
+            return 0.0
+
+    def set_in_cs(self, v):
+        self.in_cs = v
+        if v:
+            self.s.write(self.sdir + '/in-cs', '1')
+        else:
+            self.s.remove(self.sdir + '/in-cs')
+
+    def modes_enabled(self):
+        return POLICY == 'auto'
+
+    def enter_cs(self):
+        if self.in_cs:
+            return True
+        i = self.modem.info()
+        if i and i['techs'] and all(t in ('gsm', 'umts') for t in i['techs']) and i['state'] in ('registered', 'connected'):
+            self.set_in_cs(True)      # already on CS (someone else switched): we still restore later
+            return True
+        ok = self.modem.to_cs()
+        self.set_in_cs(True)          # even on failure: leave through to_idle to repair the mode
+        return ok
+
+    def leave_cs(self):
+        ok = self.modem.to_idle()
+        if ok:
+            self.set_in_cs(False)
+            self.s.remove(self.sdir + '/cs-until')
+            self.switch_failed = 0
+        else:
+            self.switch_failed += 1
+        return ok
+
+    # -- one evaluation, called on every D-Bus event / timer tick; returns seconds until the next tick is useful --
+    def step(self):
+        now = self.s.now()
+        calls = self.calls()
+        live = [c for c in calls if c['state'] in LIVE]
+        # audio: route on dialing/ringing, open the voice PCM once ringing-out/active (unchanged r19 behaviour)
+        st = [c['state'] for c in live if c['state'] in (DIALING, RINGING_OUT, RINGING_IN, ACTIVE)]
+        if st:
+            self.idle_since = now
+            self.had_call = True
+            if not self.routed:
+                self.audio.route(); self.routed = True; self.t_routed = now
+                log('earpiece + mic routed (%s)' % st)
+            if not self.audio.is_open and any(x in (RINGING_OUT, ACTIVE) for x in st) and now - self.t_routed > 2.5 \
+                    and now - self.last_try > 5:
+                self.last_try = now
+                self.audio.open()
+        elif self.routed and now - self.idle_since > 3:   # a call object vanishing for a moment is not a hang-up
+            self.audio.close(); self.audio.unroute(); self.routed = False; log('call over, unrouted')
+        # network mode
+        if self.modes_enabled():
+            for c in live:
+                if c['direction'] == 'outgoing' and c['state'] in (UNKNOWN, DIALING) and c['id'] not in self.seen_outgoing \
+                        and not self.in_cs:
+                    self.seen_outgoing.add(c['id'])
+                    log('outgoing call %s while on LTE: switching to CS' % c['id'])
+                    self.handle_outgoing_on_lte(c)
+                    return 1.0
+            if live:
+                self.idle_since = now
+            if self.in_cs and not live and now - self.idle_since > GRACE and self.s.wall() > self.cs_until():
+                self.leave_cs()
+                return 5.0 if self.in_cs else 60.0
+            if not self.in_cs and not live and self.had_call:
+                # a CSFB-style call (idle mode with GSM allowed) ended: the data bearer may have died with the RAT change
+                self.had_call = False
+                if 'lte' in IDLE_MODES and not self.modem.data_is_up():
+                    i = self.modem.info()
+                    if i and 'lte' in i['techs']:
+                        log('call over; mobile data down, restarting it')
+                        self.modem.data_up()
+        elif live:
+            self.idle_since = now
+        if live or self.routed:
+            return 1.0
+        if self.in_cs:
+            return max(2.0, min(30.0, GRACE))
+        return 60.0
+
+    def handle_outgoing_on_lte(self, call):
+        ok = self.enter_cs()
+        if not ok:
+            self.notify('Call mode switch failed; restoring LTE')
+            self.leave_cs()
+            return
+        # the call object Calls created before the switch is usually dead (Start failed on LTE); if it is still
+        # there and unstarted, start it for the user, otherwise ask to redial
+        c2 = [c for c in self.calls() if c['id'] == call['id']]
+        if c2 and c2[0]['state'] == UNKNOWN:
+            rc, out = self.s.run(['mmcli', '-o', call['id'], '--start'], timeout=60)
+            log('started pending call %s (rc=%d)' % (call['id'], rc))
+            if rc == 0:
+                return
+        elif c2 and c2[0]['state'] in (DIALING, RINGING_OUT, ACTIVE):
+            return   # the call is already going (it started on CS): nothing to ask
+        self.notify('2G call mode ready: dial again (mobile data is paused during the call)')
+        log('CS mode ready; dial again')
+        # hold CS for a few minutes so the redial works, then the normal grace/expiry restores LTE
+        self.s.write(self.sdir + '/cs-until', str(self.s.wall() + 180))
+
+    # -- user commands --
+    def mode_cs(self, minutes):
+        ok = self.enter_cs()
+        self.s.write(self.sdir + '/cs-until', str(self.s.wall() + 60 * minutes))
+        return ok
+
+    def mode_restore(self):
+        self.s.remove(self.sdir + '/cs-until')
+        return self.leave_cs()
+
+    def recover_on_start(self):
+        """daemon (re)start while the in-cs marker exists but nothing is going on: nothing to do here, the loop
+        restores after GRACE / cs-until. Without the marker (e.g. after a reboot, /run is empty) the boot prep already
+        set LTE-only."""
+        return
+
+
+def run_daemon():
+    ctl = Controller(Sys(), VoicePcmAudio(), notify=notify_user)
+    log('call handling daemon up (policy %s)' % POLICY)
+    ctl.recover_on_start()
+    mon = None
+    sel = selectors.DefaultSelector()
+    wait = 1.0
+    deadline = time.monotonic()
+    while True:
+        if mon is None or mon.poll() is not None:
+            if mon:
+                sel.unregister(mon.stdout)
+            mon = subprocess.Popen(
+                # No service-name argument: with one, busctl also matches every message to/from MM plus
+                # NameOwnerChanged, and each mmcli run by step() then woke the loop again (2026-12-15 7T:
+                # ~40 mmcli/s, 25% CPU). The explicit match alone resolves the well-known sender.
+                ['busctl', 'monitor', '--json=short',
+                 "--match=type='signal',sender='org.freedesktop.ModemManager1',path_namespace='/org/freedesktop/ModemManager1'"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            sel.register(mon.stdout, selectors.EVENT_READ)
+        events = sel.select(timeout=max(0.0, deadline - time.monotonic()))
+        woke = False
+        for key, _ in events:
+            line = key.fileobj.readline()
+            if not line:
+                time.sleep(2)
+                break
+            # only call objects, the object manager and Modem state/mode changes are interesting (signal quality is not)
+            if '/Call' in line or 'InterfacesAdded' in line or 'InterfacesRemoved' in line or '"State"' in line:
+                woke = True
+        # step on a relevant signal or when the step's own poll interval is due; irrelevant bus
+        # traffic never triggers mmcli
+        if not (woke or time.monotonic() >= deadline):
+            continue
+        try:
+            wait = ctl.step()
+        except Exception as e:  # keep the daemon alive; a call must not depend on one bad parse
+            log('step error: %r' % (e,))
+            wait = 5.0
+        deadline = time.monotonic() + wait
+
+
+def notify_user(text):
+    # best effort desktop notification for the phosh user (uid 10000/1000: first logged-in user with a runtime dir)
+    for uid in (10000, 1000):
+        bus = '/run/user/%d/bus' % uid
+        if os.path.exists(bus):
+            subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % uid, '--init-groups', 'env',
+                            'DBUS_SESSION_BUS_ADDRESS=unix:path=%s' % bus, 'notify-send', 'Phone', text],
+                           capture_output=True)
+            return
+
+
+# ---- user-facing commands ----
+def cmd_mode(args):
+    ctl = Controller(Sys(), None)
+    a = args[0] if args else 'status'
+    if a == 'status':
+        i = ctl.modem.info() or {}
+        print('modem: %s techs=%s modes=%s in-cs-marker=%s cs-until=%s' % (
+            i.get('state'), i.get('techs'), sorted(i.get('modes') or []), ctl.in_cs,
+            time.strftime('%H:%M:%S', time.localtime(ctl.cs_until())) if ctl.cs_until() else '-'))
+        return 0
+    if a == 'cs':
+        mins = float(args[1]) if len(args) > 1 else 10
+        ok = ctl.mode_cs(mins)
+        print('CS mode %s; holds %.0f min (or until the call ends + %ds); `op7t-call-mode restore` undoes it' % (
+            'READY' if ok else 'FAILED', mins, GRACE))
+        return 0 if ok else 1
+    if a in ('lte', 'restore'):
+        return 0 if ctl.mode_restore() else 1
+    print(__doc__)
+    return 2
+
+
+def cmd_dial(args):
+    """dial the number read from stdin ('-'): switch to CS if needed, create + start the call, optionally hold and hang up"""
+    hold = 0.0
+    if '--hold' in args:
+        hold = float(args[args.index('--hold') + 1])
+    s = Sys()
+    ctl = Controller(s, None)
+    number = sys.stdin.readline().strip() if '-' in args else ''
+    if not number:
+        print('usage: echo NUMBER | op7t-dial - [--hold SEC]')
+        return 2
+    ctl.mode_cs(10)
+    rc, out = s.run(['mmcli', '-m', 'any', '--voice-create-call=number=%s' % number], timeout=30)
+    m = re.search(r'/Call/(\d+)', out)
+    if rc or not m:
+        print('create-call failed: %s' % out.replace(number, '<number>').strip()[:200])
+        return 1
+    cid = m.group(1)
+    rc, out = s.run(['mmcli', '-o', cid, '--start'], timeout=60)
+    print('start rc=%d %s' % (rc, out.replace(number, '<number>').strip()[:200]))
+    if rc:
+        return 1
+    t0 = s.now()
+    state = ''
+    while s.now() - t0 < 60 + hold:
+        _, o = s.run(['mmcli', '-o', cid, '-J'], timeout=20)
+        try:
+            st = json.loads(o)['call']['properties']['state']
+        except (ValueError, KeyError):
+            st = 'gone'
+        if st != state:
+            state = st
+            print('%s call %s: %s' % (time.strftime('%H:%M:%S'), cid, st), flush=True)
+        if st == ACTIVE and hold:
+            s.sleep(3)   # let the voice path come up, then give the operator time to listen/verify
+            cmd_verify([])
+            s.sleep(hold)
+            cmd_verify([])
+            s.run(['mmcli', '-o', cid, '--hangup'], timeout=20)
+            print('hung up')
+            return 0
+        if st in ('terminated', 'gone'):
+            return 0 if st == 'terminated' else 1
+        s.sleep(1)
+    s.run(['mmcli', '-o', cid, '--hangup'], timeout=20)
+    return 1
+
+
+def cmd_verify(args):
+    """evidence for the runbook: PCM states, key mixer controls, mic rms (voice downlink heard by the handset mic)"""
+    s = Sys()
+    for d in ('pcm4p', 'pcm4c'):
+        t = s.read('/proc/asound/card0/%s/sub0/status' % d)
+        print('%s: %s' % (d, (t or 'n/a').split('\n')[0]))
+    for n in ('QUAT_MI2S_RX Voice Mixer VoiceMMode1', 'VoiceMMode1 Capture Mixer SLIMBUS_0_TX', 'AMIC MUX0', 'CDC_IF TX0 MUX'):
+        rc, o = s.run(['amixer', '-c', CARD, 'cget', 'name=%s' % n], timeout=10)
+        print('%s = %s' % (n, (o.strip().split(': values=')[-1] if rc == 0 else 'n/a')))
+    i = Modem(s).info() or {}
+    print('modem: %s %s' % (i.get('state'), i.get('techs')))
+    return 0
+
+
+def main():
+    prog = os.path.basename(sys.argv[0])
+    args = sys.argv[1:]
+    if prog == 'op7t-dial':
+        return cmd_dial(args)
+    if prog == 'op7t-call-mode':
+        return cmd_mode(args)
+    if prog == 'op7t-call-verify':
+        return cmd_verify(args)
+    mode = args[0] if args else 'daemon'
+    if mode == 'mode':
+        return cmd_mode(args[1:])
+    if mode == 'dial':
+        return cmd_dial(args[1:])
+    if mode == 'verify':
+        return cmd_verify(args[1:])
+    if mode == 'on':
+        pcm = VoicePcm()
+        cset(ROUTE); time.sleep(2.5); ok = pcm.open()
+        while ok:  # hold it open until killed
+            time.sleep(3600)
+        return 0
+    if mode == 'off':
+        cset(UNROUTE)
+        return 0
+    return run_daemon()
+
+
+class VoicePcmAudio(VoicePcm):
+    """VoicePcm + the mixer routing, as the Controller's audio object"""
+
+    def route(self):
+        cset(ROUTE)
+
+    def unroute(self):
+        cset(UNROUTE)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

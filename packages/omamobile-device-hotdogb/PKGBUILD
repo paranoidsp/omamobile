@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-device-hotdogb
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the OnePlus 7T (hotdogb): sound and in-call audio (q6voice), alert slider, AW8697 haptics, Volume Down bridge, USB networking, and the OnePlus SM8150 modem, Wi-Fi, cellular, GNSS and sensors"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+# The package's files are MIT; the call-audio daemon (op7t-call-audio) is
+# GPL-2.0-or-later (its PCM code comes from Linux-duo's duo-call-audio).
+license=(MIT GPL-2.0-or-later)
+depends=(bash systemd python omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.1.0' alsa-lib alsa-utils alsa-ucm-conf
+         feedbackd pipewire wireplumber modemmanager libqmi networkmanager)
+provides=(omamobile-device)
+conflicts=(omamobile-device omamobile-device-guacamoleb)
+backup=(etc/pacman.d/omamobile-mirrorlist)
+install=omamobile-device-hotdogb.install
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}

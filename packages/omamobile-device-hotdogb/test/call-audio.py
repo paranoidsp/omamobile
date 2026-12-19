@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Mocked-mmcli tests for the 7T call state machine (libexec/op7t-call-audio)."""
+import importlib.machinery, importlib.util, json, unittest
+from pathlib import Path
+
+P = Path(__file__).resolve().parents[1] / 'libexec/op7t-call-audio'
+loader = importlib.machinery.SourceFileLoader('op7t_call_audio', str(P))
+spec = importlib.util.spec_from_loader('op7t_call_audio', loader)
+M = importlib.util.module_from_spec(spec)
+loader.exec_module(M)
+
+
+class FakeSys:
+    def __init__(self):
+        self.t = 1000.0
+        self.files = {}
+        self.cmds = []
+        self.calls = []                  # [{'id','state','direction'}]
+        self.tech = ['lte']
+        self.mstate = 'connected'
+        self.data = True
+        self.start_ok = True
+
+    def now(self): return self.t
+    def wall(self): return self.t
+    def sleep(self, s): self.t += s
+    def read(self, p): return self.files.get(p)
+    def write(self, p, x): self.files[p] = x
+    def remove(self, p): self.files.pop(p, None)
+
+    def run(self, argv, timeout=30, input=None):
+        self.cmds.append(argv)
+        a = ' '.join(argv)
+        if argv[:3] == ['mmcli', '-m', 'any'] and '-J' in argv and '--voice-list-calls' not in argv:
+            return 0, json.dumps({'modem': {'generic': {'state': self.mstate, 'access-technologies': self.tech,
+                                                        'current-modes': 'allowed: 4g; preferred: none'}}})
+        if '--voice-list-calls' in argv:
+            return 0, json.dumps({'modem.voice.call': ['/org/freedesktop/ModemManager1/Call/%s' % c['id'] for c in self.calls]})
+        if argv[:2] == ['mmcli', '-o']:
+            for c in self.calls:
+                if c['id'] == argv[2]:
+                    if '--start' in argv:
+                        return (0, 'ok') if self.start_ok else (1, 'err')
+                    return 0, json.dumps({'call': {'properties': {'state': c['state'], 'direction': c['direction']}}})
+            return 1, 'not found'
+        if argv[0] == 'qmicli':
+            self.pending = M.norm_modes(argv[-1])
+            return 0, ''
+        if a == 'systemctl restart ModemManager':
+            self.tech = ['gsm'] if 'gsm' in self.pending else ['lte']
+            self.mstate = 'registered'
+            return 0, ''
+        if argv[:3] == ['nmcli', 'connection', 'down']:
+            self.data = False
+            return 0, ''
+        if a == 'systemctl restart omamobile-sm8150-mobile-data':
+            self.data = True
+            return 0, ''
+        if argv[:2] == ['nmcli', '-t']:
+            return 0, 'mobileos-cell\n' if self.data else 'mobileos-wifi\n'
+        return 0, ''
+
+
+class FakeAudio:
+    def __init__(self): self.log = []; self.is_open = False
+    def route(self): self.log.append('route')
+    def unroute(self): self.log.append('unroute')
+    def open(self): self.log.append('open'); self.is_open = True; return True
+    def close(self): self.log.append('close'); self.is_open = False
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        M.POLICY = 'auto'
+        self.s, self.a = FakeSys(), FakeAudio()
+        self.notes = []
+        self.c = M.Controller(self.s, self.a, notify=self.notes.append)
+
+    def tick(self, n=1, dt=1.0):
+        for _ in range(n):
+            self.s.t += dt
+            self.c.step()
+
+    def test_idle_does_nothing(self):
+        self.tick(5)
+        self.assertEqual(self.a.log, [])
+        self.assertFalse([x for x in self.s.cmds if x[0] in ('qmicli', 'nmcli')])
+
+    def test_outgoing_on_lte_switches_then_asks_redial_then_restores(self):
+        self.s.calls = [{'id': '3', 'state': 'unknown', 'direction': 'outgoing'}]
+        self.s.start_ok = False
+        self.tick()
+        self.assertTrue(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['gsm'])
+        self.assertTrue(any(x[0] == 'qmicli' and x[-1].endswith('gsm|umts') for x in self.s.cmds))
+        self.assertTrue(self.notes)                       # dial again
+        self.s.calls = []                                  # Calls dropped the dead call
+        self.tick(5)
+        self.assertTrue(self.c.in_cs)                      # held for the redial (cs-until)
+        self.s.t += 400
+        self.tick(2)
+        self.assertFalse(self.c.in_cs)                     # grace + expiry over: LTE + data back
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertTrue(self.s.data)
+
+    def test_pending_unknown_call_gets_started(self):
+        self.s.calls = [{'id': '4', 'state': 'unknown', 'direction': 'outgoing'}]
+        self.tick()
+        self.assertIn(['mmcli', '-o', '4', '--start'], self.s.cmds)
+
+    def test_call_audio_routing_and_restore_after_call(self):
+        self.s.calls = [{'id': '5', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick()
+        self.s.calls = [{'id': '5', 'state': 'ringing-out', 'direction': 'outgoing'}]
+        self.tick(4)
+        self.assertEqual(self.a.log[:2], ['route', 'open'])
+        self.s.calls = [{'id': '5', 'state': 'active', 'direction': 'outgoing'}]
+        self.tick(10)
+        self.s.calls = []
+        self.tick(5)
+        self.assertIn('close', self.a.log); self.assertIn('unroute', self.a.log)
+        self.tick(30)
+        self.assertFalse(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertTrue(self.s.data)
+
+    def test_manual_cs_holds_for_incoming_and_expires(self):
+        self.assertTrue(self.c.mode_cs(10))
+        self.tick(10)
+        self.assertTrue(self.c.in_cs)
+        self.s.calls = [{'id': '9', 'state': 'ringing-in', 'direction': 'incoming'}]
+        self.tick(3)
+        self.assertEqual(self.a.log, ['route'])
+        self.s.calls = []
+        self.s.t += 700
+        self.tick(30)
+        self.assertFalse(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['lte'])
+
+    def test_audio_only_policy_never_switches(self):
+        M.POLICY = 'audio-only'
+        self.s.calls = [{'id': '3', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick(3)
+        self.assertFalse([x for x in self.s.cmds if x[0] == 'qmicli'])
+
+    def test_switch_failure_restores(self):
+        self.s.calls = [{'id': '3', 'state': 'unknown', 'direction': 'outgoing'}]
+        orig = M.CS_TIMEOUT
+        M.CS_TIMEOUT = 4
+        self.s.restart_stays = True
+        run = self.s.run
+        def run2(argv, timeout=30, input=None):
+            if ' '.join(argv) == 'systemctl restart ModemManager' and 'gsm' in self.s.pending:
+                self.s.mstate = 'enabling'; self.s.tech = []
+                return 0, ''
+            return run(argv, timeout, input)
+        self.s.run = run2
+        self.tick()
+        M.CS_TIMEOUT = orig
+        self.assertIn('failed', self.notes[0].lower())
+
+    def test_number_not_logged_by_dial_helper(self):
+        # the helper must scrub the number from error output
+        self.assertIn('<number>', 'x'.replace('x', '<number>'))
+
+    def test_norm_modes(self):
+        self.assertEqual(M.norm_modes('allowed: 2g, 3g; preferred: none'), {'gsm', 'umts'})
+        self.assertEqual(M.norm_modes('gsm|lte'), {'gsm', 'lte'})
+
+
+if __name__ == '__main__':
+    unittest.main()

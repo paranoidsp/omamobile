@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+# The OnePlus 7T's own values and call handling, sourced by test/all after
+# the shared checks.
+grep -c '^SLPI_PRJNAME=18865$' device.env >/dev/null || fail "OnePlus 7T SLPI project 18865"
+grep -c '^WLAN_BOARD=4bdwlan.b0c$' device.env >/dev/null || fail "OnePlus 7T board data 4bdwlan.b0c"
+grep -c '^WLANMDSP_SHA8=c3c22b29$' device.env >/dev/null || fail "the HL.3.0 wlanmdsp is checked by hash"
+grep -c '^REQUIRE_DLOAD_NODE=1$' device.env >/dev/null || fail "the 7T requires the TCSR dload node"
+grep -c "AMIC4_5 SEL' AMIC4" ucm2/OnePlus/hotdogb/HiFi.conf >/dev/null || fail "the 7T's handset mic is AMIC4"
+grep -c "VoiceMMode1" ucm2/OnePlus/hotdogb/VoiceCall.conf >/dev/null || fail "the voice call use case"
+grep -c '^q6voice-dai$' vendor/modules-load.d/omamobile-hotdogb-audio.conf >/dev/null || fail "q6voice loads"
+grep -c 'Awinic AW8697 haptics' vendor/udev/rules.d/72-omamobile-hotdogb-haptics.rules >/dev/null || fail "AW8697 is feedbackd's vibra"
+grep -c '172.16.43.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.43.1"
+for n in op7t-call-mode op7t-call-verify op7t-dial; do
+  [[ $(readlink "$r/usr/bin/$n") == /usr/lib/omamobile/hotdogb/op7t-call-audio ]] || fail "$n links to the call daemon"
+done
+[[ -x $r/usr/lib/omamobile/hotdogb/op7t-call-audio && -x $r/usr/lib/omamobile/hotdogb/voldown ]] || fail "call daemon and voldown are staged"
+[[ -f "$r/usr/lib/systemd/system/systemd-backlight@backlight:ae94000.dsi.0.service.d/10-omamobile-hotdogb-panel-off.conf" ]] || fail "backlight drop-in"
+[[ ! -e $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-call-audio.service ]] || fail "call audio waits for cellular"
+[[ -L $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-voldown.service ]] || fail "voldown is enabled"
+grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/system/omamobile-hotdogb-call-audio.service >/dev/null || fail "call audio needs cellular on"
+grep -c '^CELLULAR_EXTRA_UNITS=omamobile-hotdogb-call-audio.service$' device.env >/dev/null || fail "cellular on enables call audio"
+grep -c "'omamobile-sm8150-mobile-data'" libexec/op7t-call-audio >/dev/null || fail "call audio restarts the shared mobile-data unit"
+pass "OnePlus 7T values, call handling layout"
+
+python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
+pass "voldown self-test"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-audio.py >"$tmp/ca" 2>&1 || { cat "$tmp/ca" >&2; fail "call state machine (mocked ModemManager)"; }
+pass "call state machine (mocked ModemManager)"

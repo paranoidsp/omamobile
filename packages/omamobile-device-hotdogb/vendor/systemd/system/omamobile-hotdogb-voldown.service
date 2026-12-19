@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Volume Down from PM8150 GPIO 7 through uinput, for a device tree without
+# gpio-keys; exits at once when an input device already has the key.
+[Unit]
+Description=OnePlus 7T Volume Down (PM8150 GPIO to uinput)
+After=systemd-udevd.service
+Before=display-manager.service
+
+[Service]
+ExecStart=/usr/lib/omamobile/hotdogb/voldown
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

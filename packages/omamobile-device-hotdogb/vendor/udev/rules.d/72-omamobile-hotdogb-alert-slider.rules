@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# The three-position alert slider: feedbackd switches its profile (Silent,
+# Vibrate, Ring) from it.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="Alert slider", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="alert-slider"
