@@ -5,7 +5,8 @@
 
 ["lock.pattern"]
 title = "Swipe pattern"
-page = "Lock"
+page = "Lock & Security"
+section = "Pattern"
 summary = "Unlock the screen with a drawn pattern. The password is still asked after a restart, after too many wrong patterns, and every few days. Turning it off forgets the pattern; drawing a new one is under Lock."
 type = "bool"
 default = false
@@ -18,7 +19,8 @@ per_device = true
 
 ["lock.password_after_hours"]
 title = "Ask for the password every"
-page = "Lock"
+page = "Lock & Security"
+section = "Pattern"
 summary = "With a pattern set, the lock asks for the password again this long after it was last used."
 type = "int"
 min = 24

@@ -1,50 +1,59 @@
-# Desktop mode settings schema fragment (powerful-settings format, docs/plans/2026-12-20-powerful-settings.md section 2).
-# Backend: omamobile-sm8150-dock get|set. Page "Desktop mode" under Display.
+# Desktop mode settings schema fragment (powerful-settings format, docs/plans/2026-12-20-powerful-settings.md 1.3/10).
+# Backend: /usr/bin/omamobile-sm8150-dock get|set KEY VALUE (~/.config/mobile-os/dock.json). Category "Desktop mode".
+# Checked by `omamobile-set build --check` in test/all.
 
-[desktop.enabled]
+["desktop.enabled"]
 title = "Desktop mode"
-description = "Switch to the large-screen layout when a monitor is plugged into the USB-C port, and back on unplug."
-page = "Display/Desktop mode"
+short = "docking"
+glance = true
+summary = "Switch to the large-screen layout when a monitor is plugged into the USB-C port, and back on unplug."
+page = "Desktop mode"
+section = "Docking"
 type = "bool"
 default = true
 scope = "user"
-get = ["omamobile-sm8150-dock", "get", "enabled"]
-set = ["omamobile-sm8150-dock", "set", "enabled", "{value}"]
-requires = "dp-altmode"
+get = ["/usr/bin/omamobile-sm8150-dock", "get", "enabled"]
+set = ["/usr/bin/omamobile-sm8150-dock", "set", "enabled", "{value}"]
+map = { on = "true", off = "false" }
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-sm8150-dock"]
 apply = "live"
 risk = "safe"
 
-[desktop.internal]
+["desktop.internal"]
 title = "Phone screen while docked"
-description = "Off, kept as a second screen, or used as a touchpad."
-page = "Display/Desktop mode"
-type = "choice"
+summary = "Off, kept as a second screen, or used as a touchpad. Off asks you to keep it: if the monitor fails, the phone's own screen is the way back."
+page = "Desktop mode"
+section = "Monitor"
+type = "enum"
 choices = ["off", "keep", "touchpad"]
+labels = { off = "phone screen off", keep = "second screen", touchpad = "touchpad" }
 default = "off"
 scope = "user"
-get = ["omamobile-sm8150-dock", "get", "internal"]
-set = ["omamobile-sm8150-dock", "set", "internal", "{value}"]
-requires = "dp-altmode"
+get = ["/usr/bin/omamobile-sm8150-dock", "get", "internal"]
+set = ["/usr/bin/omamobile-sm8150-dock", "set", "internal", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-sm8150-dock"]
 apply = "live"
-risk = "safe"
+risk = "lockout"
 
-[desktop.scale]
+["desktop.scale"]
 title = "Monitor scale"
-page = "Display/Desktop mode"
-type = "choice"
+page = "Desktop mode"
+section = "Monitor"
+type = "enum"
 choices = ["1", "1.25", "1.5", "2"]
 default = "1"
 scope = "user"
-get = ["omamobile-sm8150-dock", "get", "scale"]
-set = ["omamobile-sm8150-dock", "set", "scale", "{value}"]
-requires = "dp-altmode"
+get = ["/usr/bin/omamobile-sm8150-dock", "get", "scale"]
+set = ["/usr/bin/omamobile-sm8150-dock", "set", "scale", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-sm8150-dock"]
 apply = "live"
 risk = "safe"
 
-[desktop.debounce]
+["desktop.debounce"]
 title = "Settle time after plugging"
-description = "Seconds to wait for the monitor to finish appearing before switching."
-page = "Display/Desktop mode"
+summary = "Seconds to wait for the monitor to finish appearing before switching."
+page = "Desktop mode"
+section = "Monitor"
 type = "float"
 min = 0
 max = 10
@@ -52,8 +61,8 @@ unit = "s"
 default = 1.5
 scope = "user"
 advanced = true
-get = ["omamobile-sm8150-dock", "get", "debounce"]
-set = ["omamobile-sm8150-dock", "set", "debounce", "{value}"]
-requires = "dp-altmode"
+get = ["/usr/bin/omamobile-sm8150-dock", "get", "debounce"]
+set = ["/usr/bin/omamobile-sm8150-dock", "set", "debounce", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-sm8150-dock"]
 apply = "live"
 risk = "safe"
