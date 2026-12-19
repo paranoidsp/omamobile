@@ -46,6 +46,22 @@ grep -c '^wifi.powersave=3$' "$r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-w
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- '--mode=block' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.service" >/dev/null || fail "the heartbeat holds a block inhibitor"
+# heartbeat profiles write a drop-in and the hold
+hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"
+grep -c '^OnCalendar=\*:0/15$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat lab is every 15 min"
+grep -c '^OMAMOBILE_HEARTBEAT_HOLD=60$' "$hb/omamobile/heartbeat.conf" >/dev/null || fail "heartbeat lab holds 60 s"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" carry >/dev/null; grep -c '^OnCalendar=\*-\*-\* 0/1:00:00$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat carry is hourly"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" 7 >/dev/null 2>&1 && fail "heartbeat refuses 7 min"
+command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
+grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.service" >/dev/null || fail "heartbeat hold defaults to 30 s"
+# charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
+cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
+CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
+sleep 0.6; [[ $(cat "$cl/pm8150b-charger/status") == Unknown ]] || fail "charge-limit suspends the input at the limit"
+echo 74 > "$cl/qcom-battery/capacity"; sleep 0.6; [[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit charges below limit-5"
+echo 90 > "$cl/qcom-battery/capacity"; sleep 0.6; kill $clp; wait $clp 2>/dev/null
+[[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit restores charging when stopped"
+grep -c '^ConditionPathExists=/etc/omamobile/charge-limit$' "$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service" >/dev/null || fail "charge-limit is opt-in"
 grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
 grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
 grep -c "'absent'" "$r/usr/lib/omamobile/sm8150-oneplus/cellular-prep" >/dev/null || fail "cellular-prep stops waiting without a SIM"

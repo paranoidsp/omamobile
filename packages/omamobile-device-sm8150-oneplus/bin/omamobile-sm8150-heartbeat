@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Set the heartbeat (a periodic RTC wake that keeps the phone reachable).
+#   omamobile-sm8150-heartbeat lab        every 15 min, 60 s awake (bench phones)
+#   omamobile-sm8150-heartbeat carry      every 60 min, 30 s awake (default)
+#   omamobile-sm8150-heartbeat off
+#   omamobile-sm8150-heartbeat MINUTES [HOLD_SECONDS]
+#   omamobile-sm8150-heartbeat status
+set -euo pipefail
+ETC=${OMAMOBILE_ETC:-/etc}
+D=$ETC/systemd/system/omamobile-sm8150-heartbeat.timer.d
+apply() {
+  local min=$1 hold=$2
+  [[ $min =~ ^[0-9]+$ && $hold =~ ^[0-9]+$ ]] && ((min >= 1 && min <= 1440 && hold >= 5 && hold <= 600)) ||
+    { echo "minutes 1-1440, hold 5-600 s" >&2; exit 2; }
+  local cal
+  if ((min % 60 == 0)); then cal="*-*-* 0/$((min / 60)):00:00"; elif ((60 % min == 0)); then cal="*:0/$min"; else
+    echo "minutes must divide 60 or be a multiple of 60" >&2; exit 2; fi
+  mkdir -p "$D" "$ETC/omamobile"; rm -f "$ETC/omamobile/heartbeat-off"
+  printf '# written by omamobile-sm8150-heartbeat\n[Timer]\nOnCalendar=\nOnCalendar=%s\n' "$cal" >"$D/50-profile.conf"
+  printf '# written by omamobile-sm8150-heartbeat\nOMAMOBILE_HEARTBEAT_HOLD=%s\n' "$hold" >"$ETC/omamobile/heartbeat.conf"
+  echo "heartbeat: every $min min ($cal), $hold s awake"
+}
+case ${1:-status} in
+  lab) apply 15 60 ;;
+  carry) apply 60 30 ;;
+  off) mkdir -p "$ETC/omamobile"; : >"$ETC/omamobile/heartbeat-off"; echo "heartbeat: off" ;;
+  status) [[ -e $ETC/omamobile/heartbeat-off ]] && echo off || { cat "$D/50-profile.conf" "$ETC/omamobile/heartbeat.conf" 2>/dev/null | grep -v '^#' || echo "default (carry)"; }; exit 0 ;;
+  [0-9]*) apply "$1" "${2:-30}" ;;
+  *) sed -n '3,9p' "$0" >&2; exit 2 ;;
+esac
+[[ -n ${OMAMOBILE_ETC:-} ]] || { systemctl daemon-reload; systemctl restart omamobile-sm8150-heartbeat.timer 2>/dev/null || systemctl stop omamobile-sm8150-heartbeat.timer; }
