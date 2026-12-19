@@ -112,7 +112,7 @@ type = "int"
 ENV = dict(os.environ, HOME=home, OMAMOBILE_SETTINGS_REPO=repo, OMAMOBILE_SETTINGS_STATE=state,
            OMAMOBILE_SETTINGS_SCHEMA_DIRS=schema, OMAMOBILE_USER_PHONE="op7", OMAMOBILE_SETTINGS_TEST="1",
            OMAMOBILE_PROFILE="", PATH=fakebin + ":" + os.environ["PATH"], FAKE_DIR=fake,
-           OMAMOBILE_SETTINGS_CONFIRM_S="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+           OMAMOBILE_SETTINGS_CONFIRM_S="1", OMAMOBILE_SETTINGS_TRUST_DIRS=schema, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 for k in ("SSH_CONNECTION", "MOBILE_OS_AGENT", "CLAUDECODE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
           "OMAMOBILE_PROFILE_FILE", "OMAMOBILE_ACTOR"):
     ENV.pop(k, None)
@@ -370,6 +370,13 @@ t10 = os.path.join(schema, "10-test.toml")
 open(t10, "w").write(open(t10).read().replace('["bad entry"]\ntype = "int"\n', ""))
 r = cli("build", "--check", "--rev", "main")
 ok(r.returncode == 0, "hub check passes once fixed", r.stderr)
+
+# --- a schema dir the user owns may not declare backends
+udir = os.path.join(tmp, "userschema")
+os.makedirs(udir)
+open(os.path.join(udir, "x.toml"), "w").write('["evil.two"]\ntype = "bool"\nset = ["touch", "X"]\n')
+r = cli("list", "--json", env={"OMAMOBILE_SETTINGS_SCHEMA_DIRS": schema + ":" + udir})
+ok("evil.two" not in r.stdout and "may not declare" in r.stderr, "an untrusted schema dir may not declare backends")
 
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")

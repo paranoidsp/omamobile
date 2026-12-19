@@ -130,6 +130,18 @@ PRESENTATION_KEYS = ("title", "page", "section", "summary", "order", "advanced",
 SCHEMA_ERRORS = []
 
 
+def trusted_dir(d):
+    """A schema dir may declare backends only if it and its files are root-owned and not writable by others
+    (packaged: /usr/share/omamobile/settings.d, /etc/omamobile/settings.d). Tests name trusted dirs explicitly."""
+    if TEST and os.environ.get("OMAMOBILE_SETTINGS_TRUST_DIRS") is not None:
+        return d in os.environ["OMAMOBILE_SETTINGS_TRUST_DIRS"].split(":")
+    try:
+        paths = [d] + [os.path.join(d, f) for f in os.listdir(d)]
+        return all(os.stat(p).st_uid == 0 and not os.stat(p).st_mode & 0o022 for p in paths)
+    except OSError:
+        return False
+
+
 def load_schema(repo_fragments=()):
     """Trusted fragments (package dirs outside $HOME: /usr/share, /etc) may declare backends. Untrusted ones (the
     user repo's settings/schema/*.toml, then dirs under $HOME) may only restyle a packaged id (PRESENTATION_KEYS) or
@@ -175,7 +187,7 @@ def load_schema(repo_fragments=()):
                     walk(tomllib.load(f), "", path, trusted)
             except (OSError, tomllib.TOMLDecodeError) as e:
                 SCHEMA_ERRORS.append(f"{path}: {e}")
-    home_dirs = [d for d in SCHEMA_DIRS if d.startswith(HOME + "/")]
+    home_dirs = [d for d in SCHEMA_DIRS if not trusted_dir(d)]
     for d in SCHEMA_DIRS:
         if d not in home_dirs:
             load_dir(d, True)
