@@ -49,6 +49,13 @@ test("pickTorch finds white:torch, a torch LED, or the flash LEDs", () => {
   assert.deepStrictEqual(M.pickTorch(""), { devices: [], on: false })
 })
 
+test("dataOffStatus: a modem problem shows instead of Off", () => {
+  assert.strictEqual(M.dataOffStatus("No SIM"), "No SIM")
+  assert.strictEqual(M.dataOffStatus("Modem failed"), "Modem failed")
+  assert.strictEqual(M.dataOffStatus("IND airtel LTE"), "Off")
+  assert.strictEqual(M.dataOffStatus(undefined), "Off")
+})
+
 test("stayAwakeStatus: off, on until switched off, on until a time", () => {
   const now = new Date(2026, 11, 19, 19, 0, 0)
   assert.strictEqual(M.stayAwakeStatus(false, 0, now), "Off")

@@ -1095,7 +1095,7 @@ Item {
     // off, or no network (TilesModel.dataIcon).
     readonly property string icon: TilesModel.dataIcon(available, enabled, root.probed.data_signal)
     readonly property string status: !available ? (root.probed.data_status || "No modem")
-      : !enabled ? "Off" : (root.probed.data_status || "On")
+      : !enabled ? TilesModel.dataOffStatus(root.probed.data_status) : (root.probed.data_status || "On")
     function toggle() { if (available) root.runTileAction("mobile-data", !enabled) }
     // The chevron (and a long press): the Mobile network page
     // (omamobile.mobilenetwork), through the CLI, since a plugin only
