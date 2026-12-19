@@ -33,8 +33,10 @@ MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
 # CVP TX topology: 0x10F70 NONE (no echo cancellation), 0x10F71 SM_ECNS (single-mic echo + noise suppression, the
 # kernel default; the vocproc runs EC_INT_MIXING so the DSP has its own echo reference), 0x10F72 DM_FLUENCE (dual mic).
 # NONE came from the Surface Duo port ("SM_ECNS needs ACDB calibration and mutes the mic"), untested on the 7T: callers
-# heard an echo of themselves (2026-12-19). SM_ECNS + the bottom-amp mute below: no echo on KV's 23:45 test call.
-TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F71'), 0)
+# heard an echo of themselves (2026-12-19). SM_ECNS without ACDB calibration silences the uplink: with it on, KV heard
+# neither his echo nor anything from the phone (23:45 and 00:05 calls), so NONE stays the default; ECNS is opt-in
+# until voice calibration is loaded.
+TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
 # (default 0x35; on the 9874 by turning its amplifier stage off); empty = off. Volatile amp state only.

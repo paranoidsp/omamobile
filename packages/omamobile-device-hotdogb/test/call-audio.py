@@ -251,7 +251,7 @@ class TfaMute(unittest.TestCase):
         self.assertIsNone(M.tfa_find_bus(0x36, root=self.d))
 
     def test_echo_defaults(self):
-        self.assertIn(('VoiceMMode1 TX Topology', 0x10F71), M.ROUTE)   # SM_ECNS
+        self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)   # NONE: uncalibrated SM_ECNS mutes the uplink
         self.assertEqual(M.MUTE_AMP, '0x35')
 
 

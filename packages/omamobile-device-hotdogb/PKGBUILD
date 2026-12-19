@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-device-hotdogb
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=5
+pkgrel=6
 pkgdesc="Omamobile support for the OnePlus 7T (hotdogb): sound and in-call audio (q6voice), VoLTE (81voltd), alert slider, AW8697 haptics, Volume Down bridge, USB networking, and the OnePlus SM8150 modem, Wi-Fi, cellular, GNSS and sensors"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
