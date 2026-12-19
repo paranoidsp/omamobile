@@ -75,6 +75,7 @@ private:
              const QString &program = {}, const QByteArray &input = {});
     void change(const QStringList &args, const QString &okText);
     void loadBuild(const QByteArray &json);
+    void rebuildCategories();
     void say(const QString &text, bool error);
     QString m_program, m_patternCli, m_pkexec, m_patternState;
     bool m_ready = false;

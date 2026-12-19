@@ -80,9 +80,26 @@ void SettingsStore::reload() {
                 if (!m.hasMatch()) { m_pending.append(QVariantMap{{"id", line.section(' ', 0, 0)}, {"text", line}}); continue; }
                 const auto id = m.captured(1);
                 const auto title = setting(id).value("title", id).toString();
+                // the phone runs the new value until it is kept or goes back: show that value, marked pending
+                const auto type = setting(id).value("type").toString();
+                const auto deflt = setting(id).value("default");
+                auto typed = [&type, &deflt](const QString &t) -> QVariant {
+                    if (t == "(default)") return deflt;
+                    if (type == "bool") return t == "on";
+                    if (type == "int" || type == "float") return t.toDouble();
+                    return t;
+                };
+                for (auto &v : m_settings) {
+                    auto s = v.toMap();
+                    if (s.value("id").toString() != id) continue;
+                    s["value"] = typed(m.captured(3));
+                    s["pending"] = true;
+                    v = s;
+                }
                 m_pending.append(QVariantMap{{"id", id}, {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
-                    .arg(title, display(m.captured(3), id), display(m.captured(2), id), m.captured(4))}});
+                    .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
             }
+            if (!m_pending.isEmpty()) rebuildCategories();
             emit changed();
         });
         run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
@@ -132,6 +149,12 @@ void SettingsStore::loadBuild(const QByteArray &json) {
     m_phone = doc.value("phone").toString();
     m_profile = doc.value("profile").toString();
     m_head = doc.value("rev").toString();
+    rebuildCategories();
+    m_ready = !m_settings.isEmpty();
+    emit changed();
+}
+
+void SettingsStore::rebuildCategories() {
     m_categories.clear();
     m_changedCount = 0;
     for (const auto &c : kCategories) {
@@ -153,8 +176,6 @@ void SettingsStore::loadBuild(const QByteArray &json) {
         m_categories.append(QVariantMap{{"name", c.name}, {"icon", c.icon}, {"blurb", c.blurb}, {"count", count},
                                         {"changed", changed}, {"glance", glance.isEmpty() ? QString(c.blurb) : glance.join("  ·  ")}});
     }
-    m_ready = !m_settings.isEmpty();
-    emit changed();
 }
 
 QVariantMap SettingsStore::setting(const QString &id) const {

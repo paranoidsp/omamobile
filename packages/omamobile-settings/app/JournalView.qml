@@ -122,11 +122,12 @@ Item {
                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; maximumLineCount: 1; Layout.fillWidth: true
                 }
                 Flow {
-                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout")
+                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout" || row.s.pending === true)
                     Layout.fillWidth: true; spacing: 6
+                    Chip { visible: row.s.pending === true; text: qsTr("pending: keep?"); tone: SettingsStyle.warning; solid: true }
                     Chip { visible: row.changed; text: root.layerLabel(row.s.layer); tone: root.accent; solid: true }
                     Chip { visible: row.s.locked; text: qsTr("pinned by profile") }
-                    Chip { visible: row.s.risk === "lockout"; text: qsTr("asks to keep"); tone: SettingsStyle.warning }
+                    Chip { visible: row.s.risk === "lockout" && row.s.pending !== true; text: qsTr("asks to keep"); tone: SettingsStyle.warning }
                 }
                 SettingsLabel {
                     visible: row.raw
@@ -244,11 +245,11 @@ Item {
             }
             // search results replace the home page's content
             Repeater {
-                model: root.query !== "" ? store.search(root.query) : []
+                model: root.query !== "" ? (store.settings, store.search(root.query)) : []
                 delegate: SettingRow { required property var modelData; s: modelData }
             }
             SettingsLabel {
-                visible: root.query !== "" && store.search(root.query).length === 0
+                visible: root.query !== "" && (store.settings, store.search(root.query)).length === 0
                 text: qsTr("No setting matches “%1”.").arg(root.query); color: root.muted
             }
             ColumnLayout {
@@ -369,13 +370,13 @@ Item {
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: store.settingsIn(category).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
+            readonly property var rows: (store.settings, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
                 return out
             }
-            PageHeader { title: cp.category; subtitle: store.category(cp.category).glance || "" }
+            PageHeader { title: cp.category; subtitle: (store.categories, store.category(cp.category)).glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
                 visible: cp.lockPage
@@ -416,8 +417,8 @@ Item {
         PageScroll {
             id: dp
             property string settingId
-            readonly property var s: store.setting(settingId)
-            readonly property var hist: store.historyOf(settingId)
+            readonly property var s: (store.settings, store.setting(settingId))
+            readonly property var hist: (store.history, store.historyOf(settingId))
             readonly property bool locked: s.locked === true
             PageHeader { title: dp.s.title || dp.settingId; subtitle: dp.s.summary || "" }
 
@@ -501,7 +502,12 @@ Item {
                         color: root.fg; Layout.fillWidth: true
                     }
                     SettingsLabel { text: qsTr("Takes effect"); color: root.muted }
-                    SettingsLabel { text: ({ live: qsTr("at once"), session: qsTr("until the next login"), reboot: qsTr("after a restart") })[dp.s.apply] || qsTr("at once"); color: root.fg; Layout.fillWidth: true }
+                    SettingsLabel {
+                        // journal-only: kept and versioned, but nothing on the phone reads it yet (say so, don't pretend)
+                        text: dp.s.backend === "journal" ? qsTr("saved; nothing on this phone uses it yet")
+                            : (({ live: qsTr("at once"), session: qsTr("at the next login"), reboot: qsTr("after a restart") })[dp.s.apply] || qsTr("at once"))
+                        color: dp.s.backend === "journal" ? SettingsStyle.warning : root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
                     SettingsLabel { text: qsTr("Key"); color: root.muted }
                     SettingsLabel { text: dp.settingId; color: root.fg; font.family: "monospace"; Layout.fillWidth: true; elide: Text.ElideMiddle }
                 }
