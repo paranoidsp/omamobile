@@ -13,7 +13,8 @@
 #
 # Each package's check() runs in the container (its test/all). Packages are
 # built in the order given; a later one may depend on an earlier one (the
-# finished ones are offered to it as a local repository). Writes
+# finished ones are offered to it as a local repository). An epoch's ":" in
+# a file name becomes "." (as on GitHub release assets). Writes
 # OUTDIR/*.pkg.tar.zst, OUTDIR/SHA256SUMS and OUTDIR/BUILDINFO.txt.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -75,6 +76,11 @@ for p; do
       ls /work/out/*.pkg.tar.zst >/dev/null
     ' || { rm -rf "$work"; alarm_die "$name: build failed"; }
   rm -f "$work"/out/*-debug-*.pkg.tar.zst   # debug splits stay off the release
+  # An epoch's colon (mesa-1:26.3.2-...) is not allowed in Actions artifact
+  # names, and GitHub turns it into "." in release asset names anyway: use
+  # that name from the start. pacman reads the version from .PKGINFO, and the
+  # publisher's repo-add records whatever file name it is given.
+  for f in "$work"/out/*:*.pkg.tar.zst; do [[ -e $f ]] && mv "$f" "${f//:/.}"; done
   cp "$work"/out/*.pkg.tar.zst "$OUT/"
   cp "$work"/out/*.pkg.tar.zst "$repo/"
   rm -rf "$work"
