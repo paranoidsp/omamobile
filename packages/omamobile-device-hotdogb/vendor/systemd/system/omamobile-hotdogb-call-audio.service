@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # OnePlus 7T calls: holds the q6voice VoiceMMode1 PCM open while a call is
 # up (the modem's voice runs inside the ADSP: handset mic AMIC4, earpiece on
-# the top TFA9894), and switches the network to 2G for a call and back to
-# LTE after it (VoLTE-only networks have no voice on LTE). Follows
+# the top TFA9894). With IMS registered (81voltd) calls stay on LTE as
+# VoLTE; without it, it switches the network to 2G for a call and back to
+# LTE after it (VoLTE-only networks have no CS voice on LTE). Follows
 # ModemManager's calls; idle, it blocks on busctl monitor. Off until
 # cellular is on (omamobile-sm8150-cellular on enables it).
 [Unit]

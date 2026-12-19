@@ -20,6 +20,10 @@ done
 grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/system/omamobile-hotdogb-call-audio.service >/dev/null || fail "call audio needs cellular on"
 grep -c '^CELLULAR_EXTRA_UNITS=omamobile-hotdogb-call-audio.service$' device.env >/dev/null || fail "cellular on enables call audio"
 grep -c "'omamobile-sm8150-mobile-data'" libexec/op7t-call-audio >/dev/null || fail "call audio restarts the shared mobile-data unit"
+[[ $(readlink "$r/usr/lib/systemd/system/ModemManager.service.wants/81voltd.service") == /usr/lib/systemd/system/81voltd.service ]] || fail "81voltd (VoLTE IMS data) starts with ModemManager"
+grep -c "81voltd" PKGBUILD >/dev/null || fail "the package depends on 81voltd"
+[[ -x $r/usr/lib/omamobile/hotdogb/ims-status ]] || fail "ims-status is staged"
+grep -c "IMS_STATUS, '--check', 'voice'" libexec/op7t-call-audio >/dev/null || fail "the call daemon keeps VoLTE calls on LTE"
 pass "OnePlus 7T values, call handling layout"
 
 python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
