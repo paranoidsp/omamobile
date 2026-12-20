@@ -272,6 +272,20 @@ OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV
 grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
 grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
 pass "modem-stop is bounded"
+u=vendor/systemd/system/omamobile-sm8150-modem.service
+for dep in omamobile-sm8150-rmtfs.service tqftpserv.service; do
+  grep -E "^After=.*\b$dep\b" "$u" >/dev/null || fail "modem unit: After=$dep (so it stops before $dep on shutdown)"
+  grep -E "^Wants=.*\b$dep\b" "$u" >/dev/null || fail "modem unit: Wants=$dep"
+done
+grep -E "^(After|Requires|Wants|BindsTo)=.*omamobile-sm8150-modem" vendor/systemd/system/omamobile-sm8150-rmtfs.service >/dev/null && fail "rmtfs unit must not order after the modem (cycle)"
+if command -v systemd-analyze >/dev/null; then
+  d=$(mktemp -d); cp vendor/systemd/system/omamobile-sm8150-modem.service "$d/"
+  for x in omamobile-sm8150-rmtfs tqftpserv omamobile-sm8150-firmware; do printf '[Service]\nExecStart=/bin/true\n' >"$d/$x.service"; done
+  sed -i '/^Condition/d; s#^ExecStart=.*#ExecStart=/bin/true#; s#^ExecStop=.*#ExecStop=/bin/true#' "$d/omamobile-sm8150-modem.service"
+  SYSTEMD_LOG_LEVEL=err systemd-analyze verify --man=no "$d/omamobile-sm8150-modem.service" 2>&1 | grep -v "^$" | grep -iE "error|invalid|cycle" && fail "systemd-analyze verify modem unit"
+  rm -rf "$d"
+fi
+pass "modem unit stops before rmtfs and tqftpserv"
 # pacman.conf: at most 3 parallel downloads and no low-speed abort (OP7 Wi-Fi stalls), edited in place, idempotent
 pc=$tmp/pacman.conf
 printf '[options]\nHoldPkg = pacman glibc\nParallelDownloads = 5\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n' >"$pc"
