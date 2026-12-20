@@ -39,7 +39,7 @@ Item {
   property int confirmPid: 0
   property string killMessage: ""
 
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
   readonly property color foreground: Commons.Color.popups.text
   readonly property string pluginId: (manifest && manifest.id) || "omamobile.sysmon"
@@ -731,7 +731,7 @@ Item {
     id: glyphItem
     property string glyph: ""
     property color foreground: Commons.Color.popups.text
-    readonly property int touchSize: Math.max(44, Style.space(48))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     signal tapped()
     width: glyphItem.touchSize
     height: glyphItem.touchSize
@@ -763,7 +763,7 @@ Item {
     property string label: ""
     property bool primary: false
     property color foreground: Commons.Color.popups.text
-    readonly property int touchSize: Math.max(44, Style.space(48))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     signal tapped()
     height: actionItem.touchSize
     radius: Style.cornerRadius

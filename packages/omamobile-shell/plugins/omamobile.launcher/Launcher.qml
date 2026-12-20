@@ -273,7 +273,7 @@ Item {
   // ---------------------------------------------------------------- geometry
 
   readonly property color foreground: Commons.Color.menu.text
-  readonly property int touch: Math.max(44, Style.space(44))
+  readonly property int touch: Math.max(56, Style.space(56))
   readonly property int inputHeight: Math.max(48, Style.space(48))
   // On a phone with rounded glass the pill ends higher, so its lower
   // corners are not cut off (LauncherModel.cornerClearance); elsewhere the
