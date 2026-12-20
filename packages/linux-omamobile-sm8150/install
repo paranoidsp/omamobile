@@ -1,0 +1,64 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Stage linux-omamobile-sm8150 into DESTDIR from a prebuilt/ directory that
+# ./stage filled:
+#
+#   /usr/lib/modules/<release>/...            the modules (kmod's hook runs depmod)
+#   /usr/share/omamobile/sm8150/Image.gz      the kernel both phones boot
+#   /usr/share/omamobile/sm8150/dtbs/qcom/    both phones' DTBs
+#   /usr/share/omamobile/sm8150/kernel.release, SOURCE
+#   /usr/share/omamobile/sm8150/<codename>/boot.img, boot.img.sha256, compatible
+#       (codename guacamoleb = OnePlus 7, hotdogb = OnePlus 7T; the image is
+#       exactly the one tested with `fastboot boot`)
+#   /usr/bin/omamobile-sm8150-boot-update, the pacman hook, a config example
+#
+#   ./install DESTDIR [PREBUILT]     (PREBUILT: default prebuilt/)
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+d=${1:?Usage: ./install DESTDIR [PREBUILT]}
+pre=${2:-prebuilt}
+die() { printf 'linux-omamobile-sm8150 install: %s\n' "$*" >&2; exit 1; }
+[[ $d == /* && $d != "/" ]] || die "use an absolute staging directory"
+[[ -f $pre/kernel.release && -f $pre/SHA256SUMS ]] || die "no staged kernel in $pre (run ./stage)"
+(cd "$pre" && sha256sum --quiet --strict -c SHA256SUMS) || die "$pre fails its checksums"
+rel=$(cat "$pre/kernel.release")
+./lib/pkgver "$rel" >/dev/null
+for f in Image.gz SOURCE boot-guacamoleb.img boot-hotdogb.img dtbs/qcom/sm8150-oneplus-guacamoleb.dtb \
+         dtbs/qcom/sm8150-oneplus-hotdogb.dtb modules.tar; do
+  grep -qE "  $f$" "$pre/SHA256SUMS" || die "$pre/SHA256SUMS does not cover $f"
+done
+
+m=$d/usr/lib/modules
+mkdir -p "$m"
+top=$(tar -tf "$pre/modules.tar" | sed 's|^\./||; s|/.*||' | sort -u)
+[[ $top == "$rel" ]] || die "modules.tar holds '$top', not $rel"
+tar -xf "$pre/modules.tar" -C "$m" --no-same-owner --no-same-permissions
+r=$m/$rel
+rm -f "$r/build" "$r/source"
+# depmod's files are made on the phone by kmod's hook
+for f in modules.alias modules.alias.bin modules.builtin.alias.bin modules.builtin.bin modules.dep modules.dep.bin \
+         modules.devname modules.softdep modules.symbols modules.symbols.bin modules.weakdep; do
+  rm -f "$r/$f"
+done
+[[ -f $r/modules.order ]] || die "the modules have no modules.order"
+echo linux-omamobile-sm8150 > "$r/pkgbase"
+chmod -R u+rwX,go+rX,go-w "$r"
+
+s=$d/usr/share/omamobile/sm8150
+install -Dm644 "$pre/Image.gz" "$s/Image.gz"
+install -Dm644 "$pre/dtbs/qcom/sm8150-oneplus-guacamoleb.dtb" "$s/dtbs/qcom/sm8150-oneplus-guacamoleb.dtb"
+install -Dm644 "$pre/dtbs/qcom/sm8150-oneplus-hotdogb.dtb" "$s/dtbs/qcom/sm8150-oneplus-hotdogb.dtb"
+install -Dm644 "$pre/SOURCE" "$s/SOURCE"
+printf '%s\n' "$rel" > "$s/kernel.release"; chmod 644 "$s/kernel.release"
+for pair in guacamoleb:oneplus,guacamoleb hotdogb:oneplus,hotdogb; do
+  cn=${pair%%:*}; compat=${pair#*:}
+  install -Dm644 "$pre/boot-$cn.img" "$s/$cn/boot.img"
+  printf '%s  boot.img\n' "$(sha256sum < "$pre/boot-$cn.img" | cut -d' ' -f1)" > "$s/$cn/boot.img.sha256"
+  printf '%s\n' "$compat" > "$s/$cn/compatible"
+  chmod 644 "$s/$cn/boot.img.sha256" "$s/$cn/compatible"
+done
+install -Dm755 bin/omamobile-sm8150-boot-update "$d/usr/bin/omamobile-sm8150-boot-update"
+install -Dm644 libalpm/90-omamobile-sm8150-boot.hook "$d/usr/share/libalpm/hooks/90-omamobile-sm8150-boot.hook"
+# An example only: /etc/omamobile/boot-update.conf belongs to the owner; absent = AUTO_WRITE=no
+install -Dm644 etc/boot-update.conf "$d/usr/share/omamobile/boot-update/sm8150-boot-update.conf.example"
+install -Dm644 version "$s/version"

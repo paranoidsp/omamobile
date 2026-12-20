@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# lib/pkgver RELEASE: the pacman pkgver for a kernel release string. The
+# release is `<x.y.z>-sm8150-omamobile-r<N>` (tag omamobile-<x.y.z>-<N> of
+# paranoidsp/linux-sm8150-oneplus) and the pkgver is `<x.y.z>.r<N>`, so
+# 7.0.0-sm8150-omamobile-r10 is 7.0.0.r10 (package 7.0.0.r10-1). Anything
+# else is refused: a development build never gets a package version.
+set -euo pipefail
+rel=${1:-}
+if [[ $rel =~ ^([0-9]+\.[0-9]+\.[0-9]+)-sm8150-omamobile-r([0-9]+)$ ]]; then
+  printf '%s.r%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+else
+  echo "pkgver: '$rel' is not <x.y.z>-sm8150-omamobile-r<N>" >&2
+  exit 1
+fi

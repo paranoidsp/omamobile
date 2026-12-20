@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# ./stage BUILD_DIR|APK OP7_BOOT_IMG OP7T_BOOT_IMG TAG COMMIT [PREBUILT]
+# Fill prebuilt/ from a finished SM8150 kernel release: the daresso build
+# directory of mobile-os tools/kernel-build.sh (Image.gz, both DTBs,
+# modules-<release>.tar, SHA256SUMS; the unified path) or, for old releases,
+# the pmbootstrap kernel apk; plus the two boot images built from it with
+# tools/kernel-bootimg.sh. Checks each boot image carries that kernel.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+apk=${1:?Usage: ./stage APK OP7_BOOT_IMG OP7T_BOOT_IMG TAG COMMIT [PREBUILT]}
+op7=${2:?op7 boot image}; op7t=${3:?op7t boot image}; tag=${4:?tag}; commit=${5:?commit}
+pre=${6:-prebuilt}
+die() { printf 'stage: %s\n' "$*" >&2; exit 1; }
+[[ $tag =~ ^omamobile-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || die "tag must look like omamobile-7.0.0-10"
+[[ $commit =~ ^[0-9a-f]{7,40}$ ]] || die "commit must be a hex sha"
+rm -rf "$pre"; mkdir -p "$pre/x" "$pre/dtbs/qcom"
+if [[ -d $apk ]]; then
+  (cd "$apk" && sha256sum -c --quiet SHA256SUMS) || die "$apk: SHA256SUMS mismatch"
+  mt=$(find "$apk" -maxdepth 1 -name "modules-*.tar" | head -n1); [[ -f $apk/Image.gz && -f $mt ]] || die "$apk: no Image.gz / modules-*.tar"
+  mkdir -p "$pre/x/boot/dtbs/qcom" "$pre/x/usr/lib/modules"
+  cp "$apk/Image.gz" "$pre/x/boot/vmlinuz"; cp "$apk"/sm8150-oneplus-*.dtb "$pre/x/boot/dtbs/qcom/"
+  tar -xf "$mt" -C "$pre/x/usr/lib/modules"
+  src_sum=$(sha256sum < "$apk/SHA256SUMS" | cut -d' ' -f1); src_kind=build_sha256sums_sha256
+else
+  tar -xzf "$apk" -C "$pre/x" boot usr/lib/modules 2>/dev/null
+  src_sum=$(sha256sum < "$apk" | cut -d' ' -f1); src_kind=apk_sha256
+fi
+rel=$(ls "$pre/x/usr/lib/modules")
+[[ $(wc -l <<<"$rel") == 1 ]] || die "apk must hold exactly one module release"
+./lib/pkgver "$rel" >/dev/null
+[[ $tag == "omamobile-$(./lib/pkgver "$rel" | sed 's/\.r/-/')" ]] || die "tag $tag does not match release $rel"
+cp "$pre/x/boot/vmlinuz" "$pre/Image.gz"
+for cn in guacamoleb hotdogb; do cp "$pre/x/boot/dtbs/qcom/sm8150-oneplus-$cn.dtb" "$pre/dtbs/qcom/"; done
+tar -C "$pre/x/usr/lib/modules" -cf "$pre/modules.tar" "$rel"
+# each boot image must carry exactly this Image.gz and that phone's DTB
+t=$(mktemp -d -p "${HOME}/mobile-os-artifacts/scratch" kpkg-stage.XXXX); trap 'rm -rf "$t" "$pre/x"' EXIT
+n=$(stat -c %s "$pre/Image.gz")
+for pair in guacamoleb:"$op7" hotdogb:"$op7t"; do
+  cn=${pair%%:*}; img=${pair#*:}
+  [[ $(head -c8 "$img") == 'ANDROID!' ]] || die "$img is not a boot image"
+  unpack_bootimg --boot_img "$img" --out "$t/$cn" >/dev/null
+  cmp -n "$n" "$t/$cn/kernel" "$pre/Image.gz" || die "$img does not carry this kernel"
+  cp "$img" "$pre/boot-$cn.img"
+done
+rm -rf "$pre/x"
+printf '%s\n' "$rel" > "$pre/kernel.release"
+printf "tag %s\ncommit %s\nrepo https://github.com/paranoidsp/linux-sm8150-oneplus\n$src_kind %s\n" "$tag" "$commit" "$src_sum" > "$pre/SOURCE"
+(cd "$pre" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > ../SHA256SUMS.new && mv ../SHA256SUMS.new SHA256SUMS)
+echo "staged $rel into $pre"
