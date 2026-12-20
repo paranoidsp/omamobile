@@ -33,17 +33,23 @@ cat >"$t/bin/pgrep" <<M
 #!/bin/bash
 [[ -f "$t/pgrep" ]] && grep -qx "\${2:-}" "$t/pgrep"
 M
+cat >"$t/bin/teardown" <<M
+#!/bin/bash
+echo ran >>"$t/teardown.log"
+[[ -f "$t/teardown-fails" ]] && exit 1
+exit 0
+M
 chmod +x "$t/bin"/*
 run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says otherwise
   echo "${CG_UPTIME_S:-100}.00 1" >"$t/uptime"
-  rm -f "$t/systemctl.log"
+  rm -f "$t/systemctl.log" "$t/teardown.log"
   PATH=$t/bin:$PATH CG_CARDS=$t/cards CG_STATE=$t/var/card-guard CG_OFF=$t/etc/off CG_COMPAT=$t/compat CG_UPTIME=$t/uptime \
-    CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/db.lck CG_KMSG=/dev/null CG_POLL=0.05 CG_GRACE=45 CG_SESSION_MIN=2 CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
+    CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/db.lck CG_KMSG=/dev/null CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
     "$G" >"$t/out" 2>&1 || true
 }
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
 state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
-reset() { rm -f "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
+reset() { rm -f "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
 
 reset; echo ' 0 [sm8150tfa9894 ]: sm8150 - OnePlus 7' >"$t/cards"; run
 ! rebooted && [[ $(state) == 0 ]] || fail "card present: no reboot, counter 0"
@@ -70,10 +76,14 @@ reset; : >"$t/db.lck"; run
 reset; echo pacman >"$t/pgrep"; run
 ! rebooted || fail "no reboot while pacman runs"; pass "no reboot while pacman runs (process)"
 
-reset; printf 'Class=user\nState=active\nTimestampMonotonic=%s\n' 60000000 >"$t/session"; CG_UPTIME_S=100 run
-! rebooted || fail "no reboot with a 40 s old user session"; pass "no reboot while the user session is younger than 2 min"
-reset; printf 'Class=user\nState=active\nTimestampMonotonic=%s\n' 20000000 >"$t/session"; CG_UPTIME_S=300 run
-rebooted || fail "old session: reboot"; pass "an older user session does not block"
+reset; touch "$t/input"; run
+! rebooted || fail "no reboot with touch input just now"; pass "no reboot while there was touch/key input in the last 60 s"
+reset; touch -d '-5 minutes' "$t/input"; run
+rebooted || fail "old input: reboot"; pass "input older than 60 s does not block"
+reset; : >"$t/teardown-fails"; run
+! rebooted && [[ -z $(state) ]] || fail "teardown refusal: no reboot, counter untouched"; rm -f "$t/teardown-fails"; pass "camera teardown refused: no reboot"
+reset; run
+grep -qx ran "$t/teardown.log" || fail "teardown runs before the reboot"; pass "teardown runs before the reboot"
 
 reset; touch "$t/etc/off"; run
 ! rebooted && [[ -z $(state) ]] || fail "opt-out file"; pass "opt-out file disables it"

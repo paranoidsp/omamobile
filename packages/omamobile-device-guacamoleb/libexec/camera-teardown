@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Teardown before a reboot, the same as tools/phone-reboot.sh does on the OP7: stop each user's wireplumber/pipewire,
+# check nothing holds a camera device, then unload the camera modules (an open subdev does not pin its module, and
+# closing it later runs on freed driver memory: oops at shutdown). Exit 1 and unload nothing if a camera is still held.
+mods="imx471 imx586 imx481 qcom_camss camcc_sm8150 i2c_qcom_cci"
+for u in $(loginctl list-users --no-legend | awk '{print $2}'); do
+  uid=$(id -u "$u") || continue
+  for unit in wireplumber pipewire-pulse.socket pipewire-pulse pipewire.socket pipewire; do
+    sudo -u "$u" XDG_RUNTIME_DIR=/run/user/$uid systemctl --user stop "$unit" 2>/dev/null
+  done
+done
+sleep 2
+holders=$(for p in /proc/[0-9]*; do ls -l "$p/fd" 2>/dev/null | grep -qE "/dev/(video|media|v4l-subdev)" && echo "holder: ${p#/proc/} $(cat "$p/comm")"; done)
+if [[ -n $holders ]]; then
+  echo "camera devices still held, not unloading anything:"; echo "$holders" | head -20; exit 1
+fi
+for _ in 1 2 3; do
+  for m in $mods; do lsmod | grep -q "^$m " && modprobe -r "$m" 2>/dev/null; done
+  lsmod | grep -qE '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) ' || break
+  sleep 2
+done
+if lsmod | grep -qE '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) '; then
+  echo "camera modules still loaded:"; lsmod | grep -E '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) '; exit 1
+fi
+sync
+exit 0
