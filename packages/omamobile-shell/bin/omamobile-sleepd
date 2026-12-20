@@ -315,7 +315,7 @@ watch() {
       # the phone sits dark and locked (the 7T spent 4.4 h that way on
       # 2026-12-20 with no line in the journal). Say so once per dark spell.
       if [[ -z $off_said ]] && ! enabled && screen_off && secure; then
-        log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; omarchy-toggle omamobile-sleep on)"
+        log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; Settings > Power & Battery > Sleep when the screen is off)"
         off_said=1
       elif [[ -n $off_said ]] && ! screen_off; then
         off_said=
