@@ -341,7 +341,7 @@ pass "notification bridge"
 
 # Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
 t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log
-for c in gsettings qs; do printf '#!/bin/sh\necho "%s $*" >>%s\n' "$c" "$log" >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
+for c in gsettings qs omamobile-sound-osd; do printf '#!/bin/sh\necho "%s $*" >>%s\n' "$c" "$log" >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
 python3 - "$t/ev" <<'PY'
 import struct, sys
 with open(sys.argv[1], "wb") as f:
@@ -351,8 +351,8 @@ with open(sys.argv[1], "wb") as f:
 PY
 : >"$t/state/dnd-prev-profile"
 SLIDER_DEV=$t/ev SLIDER_BIN=$t/bin SLIDER_STATE=$t/state python3 "$r/usr/lib/omamobile/sm8150-oneplus/alert-slider" >/dev/null || fail "alert-slider runs"
-exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\ngsettings set org.sigxcpu.feedbackd profile full\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\ngsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off'
-[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,0,2,0,1 to quiet/silent+dnd/full/silent+dnd/quiet (got: $(<"$log"))"
+exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile full\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd ring\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate'
+[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,0,2,0,1 to quiet/silent+dnd/full/silent+dnd/quiet, with the sound OSD on each move (the boot read, an ioctl on the real device, shows none) (got: $(<"$log"))"
 [[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
 rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
