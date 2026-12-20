@@ -14,6 +14,9 @@
 #  - 0004: the input-method side (surrounding text, delete + commit in one
 #    input-method commit, Backspace undo), the strip in panel.c, gsettings
 #    keys autocorrect/suggestions in sm.puri.Squeekboard.
+#  - 0005: BackSpace key fallback when the app's surrounding text is stale
+#    (Chromium 159 resolves delete_surrounding_text against the surrounding
+#    text it last sent) or missing (foot).
 # Source tree with history: ~/src/squeekboard on daresso, branch
 # omamobile-autocorrect (patches = git format-patch v1.43.1..).
 
@@ -36,12 +39,14 @@ source=("$_pkgname-v$pkgver.tar.gz::https://gitlab.gnome.org/World/Phosh/squeekb
         0001-data-Add-systemd-unit-file.patch
         0002-Fix-build-with-Rust-1.98.0.patch
         0003-autocorrect-engine-lexicon-QWERTY-weighted-distance-.patch
-        0004-autocorrect-input-method-integration-surrounding-tex.patch)
+        0004-autocorrect-input-method-integration-surrounding-tex.patch
+        0005-autocorrect-BackSpace-fallback-when-the-app-s-surrou.patch)
 sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             '58c6bfce82b94669dfef20e0747b18e3c82cdb0a4105fc04b424255504188da6'
             'abe21e674f3d0e03385dece0ca3ed190be69a1db162a9bb063859909a7e86ced'
             'fb00c493ff8e1d605f683a2e65f0d88a114dbb4962e085cb5f2d39315f0be5e5'
-            '2628c5d775ea83c4382b473c060d1579aa6701449f99eec51045a4a44f6083fd')
+            '2628c5d775ea83c4382b473c060d1579aa6701449f99eec51045a4a44f6083fd'
+            'ec4d5858a0cbcd8149eebce42744bb67f8ad5ca5fb1a0c83b40defeaf76cdbc5')
 
 prepare() {
   cd "$_pkgname-v$pkgver"
