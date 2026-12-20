@@ -1,15 +1,33 @@
 # SPDX-License-Identifier: MIT
-pkgname=omamobile-settings
+# Two packages from one tree (KV, 2026-12-20): the headless settings core, which agents, the fleet hub (daresso) and
+# the VM twins use without Qt, and the Qt Settings app on top of it.
+pkgbase=omamobile-settings
+pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Native mobile Settings framework and device information"
+pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=(omarchy bash coreutils git systemd brightnessctl polkit python qt6-base qt6-declarative qt6-svg)
-makedepends=(gcc make)
-checkdepends=(dbus python)
+makedepends=(gcc make qt6-base qt6-declarative qt6-svg)
+checkdepends=(dbus python git)
 
 build() { "$startdir/bin/build"; }
 check() { "$startdir/test/all"; }
-package() { "$startdir/install" "$pkgdir"; }
+
+package_omamobile-settings() {
+  pkgdesc="Journaled settings core: omamobile-set, schema fragments, rollback units, the agent skill (no GUI)"
+  arch=(any)
+  depends=(bash coreutils git python systemd)
+  optdepends=('omarchy: the Omarchy-backed settings (theme, font, idle, night light, ...)'
+              'brightnessctl: display brightness'
+              'polkit: root-backed settings and pattern enrolment'
+              'omamobile-settings-app: the Settings app')
+  "$startdir/install" "$pkgdir" core
+}
+
+package_omamobile-settings-app() {
+  pkgdesc="The omamobile Settings app (Qt): categories, history and undo for every setting"
+  depends=(omamobile-settings omarchy polkit qt6-base qt6-declarative qt6-svg)
+  "$startdir/install" "$pkgdir" app
+}
