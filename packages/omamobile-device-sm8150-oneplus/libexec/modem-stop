@@ -57,6 +57,13 @@ fi
 for RP_DIR in $running; do
 	RP_NAME=$(cat "$RP_DIR/name" 2>/dev/null || basename "$RP_DIR")
 	if [ -w "$RP_DIR/recovery" ]; then echo disabled > "$RP_DIR/recovery" 2>/dev/null || true; fi
+	# modem-start lets the modem's GLINK edge wake the phone (power/wakeup = enabled). Stopping the modem with
+	# that set panics kernels with the RX-wake patch before the fix (glink double-unregister of the edge's wakeup
+	# child; 7T r8, every reboot/poweroff; kernel fix 80280672d in r11). Clear it first: nothing needs the wake
+	# once the modem is going down, and modem-start sets it again on the next start.
+	for W in "$RP_DIR"/*:glink-edge/power/wakeup "$RP_DIR"/*/*:glink-edge/power/wakeup; do
+		[ -w "$W" ] && { echo disabled > "$W" 2>/dev/null && log "modem GLINK edge wake off before stop ($W)"; }
+	done
 	(echo stop > "$RP_DIR/state") 2>/dev/null &
 	i=0 ST=running
 	while [ "$i" -lt "$STOP_WAIT" ]; do

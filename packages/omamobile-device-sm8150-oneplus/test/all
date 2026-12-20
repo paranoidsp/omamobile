@@ -277,6 +277,11 @@ OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV
 grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
 grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
 pass "modem-stop is bounded"
+mkdir -p "$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power"; we="$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power/wakeup"
+echo enabled >"$we"; echo running >"$ms/rp/remoteproc1/state"; (sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+msrun >/dev/null 2>&1; wait
+[[ $(<"$we") == disabled ]] || fail "modem-stop turns the modem GLINK edge's wakeup off before the stop (7T r8 reboot panic)"
+pass "modem-stop clears the modem edge wakeup first"
 u=vendor/systemd/system/omamobile-sm8150-modem.service
 for dep in omamobile-sm8150-rmtfs.service tqftpserv.service; do
   grep -E "^After=.*\b$dep\b" "$u" >/dev/null || fail "modem unit: After=$dep (so it stops before $dep on shutdown)"
