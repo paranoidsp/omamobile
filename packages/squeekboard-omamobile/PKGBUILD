@@ -53,9 +53,9 @@ prepare() {
 
 build() {
   arch-meson "$_pkgname-v$pkgver" build --buildtype=release
-  # meson runs cargo on a copy of Cargo.toml in build/src; without the lock
+  # meson runs cargo on a copy of Cargo.toml in build/; without the lock
   # beside it, offline resolution picks a yanked crate (pin-project-lite)
-  cp "$_pkgname-v$pkgver/Cargo.lock" build/src/Cargo.lock
+  cp "$_pkgname-v$pkgver/Cargo.lock" build/Cargo.lock
   # No LTO / single codegen unit (Arch's): the aarch64 build runs under qemu
   CARGO_NET_OFFLINE=true meson compile -C build
 }
