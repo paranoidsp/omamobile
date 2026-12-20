@@ -55,7 +55,6 @@ page = "Display"
 section = "Screen"
 order = 15
 type = "bool"
-default = false
 get = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "get", "on"]
 set = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "set", "on", "{value}"]
 requires = ["/usr/lib/omamobile-settings/autobrightness", "--probe"]

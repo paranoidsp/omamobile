@@ -35,6 +35,11 @@ printf 'on=0\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 
 touch "$d/stop"; wait $pid; ok "it stops cleanly"
 b=$here/backends/autobrightness.sh; rm -f "$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
 [[ $("$b" get on) == off ]] || no "default off"; echo on=1 >"$AUTOBRIGHTNESS_DEFAULT"; [[ $("$b" get on) == on ]] || no "device default on"
+# No schema default, so nothing writes "off" over the device's choice: no on= line + device on=1 reads on (the 7T
+# state read on:false against the sm8150 on=1, 2026-12-20)
+python3 -c 'import sys, tomllib; e = tomllib.load(open(sys.argv[1], "rb"))["display.autobrightness"]; sys.exit("default" in e)' \
+  "$here/settings.d/40-input.toml" || no "display.autobrightness has no schema default (the device default rules)"
+sed -i "/^on=/d" "$XDG_CONFIG_HOME/omamobile/autobrightness.conf" 2>/dev/null || true; [[ $("$b" get on) == on ]] || no "no on= line and device on=1 reads on"
 "$b" set on off; [[ $("$b" get on) == off ]] || no off; "$b" set on on; [[ $("$b" get on) == on ]] || no on
 "$b" set bias -15; [[ $("$b" get bias) == -15 && $("$b" get on) == on ]] || no bias; "$b" set bias 40 >/dev/null && no "bias 40"
 ok "the setting backend: on/off with a device default, bias -30..30, one file"
