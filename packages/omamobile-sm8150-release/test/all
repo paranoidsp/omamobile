@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline tests for omamobile-sm8150-release: staging, /etc/omamobile-release, MATCH and drift.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+export PYTHONDONTWRITEBYTECODE=1
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+bash -n install || fail "install parses"
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-sm8150-release || fail "tool parses"
+./install "$tmp/root"
+v=$(sed -n 's/^version = "\(.*\)"/\1/p' release.toml | head -1)
+grep -qx "OMAMOBILE_SM8150_RELEASE=$v" "$tmp/root/etc/omamobile-release" || fail "/etc/omamobile-release names v$v"
+pass "staged, /etc/omamobile-release = $v"
+export OMAMOBILE_RELEASE_DIR=$tmp/root/usr/share/omamobile-sm8150/release OMAMOBILE_MIRRORLIST=$tmp/ml
+echo 'Server = https://github.com/paranoidsp/omamobile-sm8150-repo/releases/download/testing/$repo' > "$tmp/ml"
+# the release's own packages (device packages: only the 7T's)
+python3 - release.toml > "$tmp/q" <<'PY'
+import sys, tomllib
+for p in tomllib.load(open(sys.argv[1], "rb"))["package"]:
+    if p["group"] == "ours" and p["name"] != "omamobile-device-guacamoleb":
+        print(p["name"], p["version"])
+PY
+OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release check >/dev/null || fail "exact set is MATCH"
+[[ $(OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release show) == "v$v (testing)" ]] || fail "show"
+pass "MATCH + show"
+sed -i '1s/ [^ ]*$/ 0.0.0-0/' "$tmp/q"
+if OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release check >/dev/null; then fail "drift detected"; fi
+OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release show | grep -q "+drift(1)" || fail "show drift"
+{ OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release check --json || true; } | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["match"] and len(d["drift"])==1' || fail "json"
+pass "drift: exit 1, show +drift(1), json"

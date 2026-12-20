@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-sm8150-release into DESTDIR.   ./install DESTDIR
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+destination=${1:?Usage: ./install DESTDIR}
+[[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' release.toml | head -1)
+[[ -n $version ]] || { echo "release.toml has no version" >&2; exit 1; }
+sha=$(sha256sum release.toml | cut -d' ' -f1)
+install -Dm755 bin/omamobile-sm8150-release "$destination/usr/bin/omamobile-sm8150-release"
+install -Dm644 release.toml "$destination/usr/share/omamobile-sm8150/release/release.toml"
+install -Dm644 NOTES.md "$destination/usr/share/omamobile-sm8150/release/NOTES.md"
+install -d "$destination/etc"
+printf 'OMAMOBILE_SM8150_RELEASE=%s\nOMAMOBILE_SM8150_MANIFEST_SHA256=%s\n' "$version" "$sha" > "$destination/etc/omamobile-release"
+chmod 644 "$destination/etc/omamobile-release"

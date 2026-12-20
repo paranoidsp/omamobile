@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""omamobile-sm8150-release: which system release this phone runs.
+
+  omamobile-sm8150-release            same as show
+  omamobile-sm8150-release show       version, channel, MATCH/drift in one line ("v0.5.1 (testing)" or
+                                      "v0.5.1+drift(3) (testing)")
+  omamobile-sm8150-release check [--json]
+                                      compare installed packages with the release's own packages; exit 0 MATCH,
+                                      1 drift (lists each), 2 no release data
+  omamobile-sm8150-release notes      the release notes
+
+Only our packages (group "ours" in the manifest) are compared; upstream packages are recorded, not part of a
+release. A device package of the other phone (omamobile-device-<codename> not installed) is skipped.
+Env (tests): OMAMOBILE_RELEASE_DIR, OMAMOBILE_PACMAN_Q (file with `pacman -Q` output), OMAMOBILE_MIRRORLIST.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+DIR = Path(os.environ.get("OMAMOBILE_RELEASE_DIR", "/usr/share/omamobile-sm8150/release"))
+MIRRORLIST = Path(os.environ.get("OMAMOBILE_MIRRORLIST", "/etc/pacman.d/omamobile-sm8150-mirrorlist"))
+
+
+def release():
+    try:
+        return tomllib.loads((DIR / "release.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        print(f"no release data: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def installed():
+    f = os.environ.get("OMAMOBILE_PACMAN_Q")
+    text = Path(f).read_text() if f else subprocess.run(["pacman", "-Q"], capture_output=True, text=True).stdout
+    return dict(line.split(None, 1) for line in text.splitlines() if line.strip())
+
+
+def channel():
+    try:
+        for line in MIRRORLIST.read_text().splitlines():
+            m = re.match(r"\s*Server\s*=\s*\S+/releases/download/([^/\s]+)/", line)
+            if m:
+                return m.group(1)
+    except OSError:
+        pass
+    return "unknown"
+
+
+def drift(rel, inst):
+    out = []
+    for p in rel.get("package", []):
+        n = p["name"]
+        if p.get("group") != "ours":
+            continue
+        if n.startswith("omamobile-device-") and n != "omamobile-device-sm8150-oneplus" and n not in inst:
+            continue
+        have = inst.get(n)
+        if have != p["version"]:
+            out.append({"name": n, "release": p["version"], "installed": have})
+    return out
+
+
+def main(argv):
+    cmd = argv[0] if argv else "show"
+    rel = release()
+    v = rel["release"]["version"]
+    if cmd == "notes":
+        print((DIR / "NOTES.md").read_text(), end="")
+        return 0
+    d = drift(rel, installed())
+    if cmd == "show":
+        print(f"v{v}{f'+drift({len(d)})' if d else ''} ({channel()})")
+        return 0
+    if cmd == "check":
+        if "--json" in argv:
+            print(json.dumps({"release": v, "channel": channel(), "match": not d, "drift": d}))
+        else:
+            for x in d:
+                print(f"DRIFT {x['name']}: release {x['release']}, installed {x['installed'] or 'missing'}")
+            print(f"{'MATCH' if not d else 'DRIFT'} v{v}")
+        return 1 if d else 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

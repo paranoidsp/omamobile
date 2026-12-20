@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# System release marker for the OnePlus SM8150 phones (mobile-os): which system release vX.Y.Z this phone
+# was built to run, the release manifest, its notes, and `omamobile-sm8150-release check` (MATCH or drift).
+# release.toml and NOTES.md are staged by mobile-os `tools/release/cut --stage-fork`; pkgver follows them
+# (0.5.1-rc1 -> 0.5.1rc1, which vercmp orders before 0.5.1). It pins nothing: drift is reported, not refused.
+pkgname=omamobile-sm8150-release
+pkgver=$(sed -n 's/^version = "\(.*\)"/\1/p' "${startdir:-.}/release.toml" | head -1 | tr -d '-')
+pkgrel=1
+pkgdesc="System release marker for OnePlus 7/7T omamobile (mobile-os): /etc/omamobile-release, manifest, notes, drift check"
+arch=(any)
+url="https://github.com/paranoidsp/omamobile"
+license=(MIT)
+depends=(python pacman)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}
