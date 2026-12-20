@@ -39,7 +39,8 @@ FLOOR = 5
 STEP = 3              # percent per tick when moving
 DEADBAND = 4          # start moving only at this difference (hysteresis); a move runs on until within 1
 ALPHA = 0.25          # smoothing per tick, on log10(1 + lux)
-USER_JUMP = 2         # a backlight change this far from ours is the user's
+USER_JUMP = 2         # a backlight change this far from ours is not ours
+LEARN_TICKS = 3       # ... and it is the user's when it holds still this many ticks
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "omamobile",
                     "autobrightness.conf")
 DEFAULT = os.environ.get("AUTOBRIGHTNESS_DEFAULT", "/usr/share/omamobile/autobrightness.default")
@@ -100,6 +101,7 @@ class Controller:
         self.ours = None       # the percent we last wrote
         self.moving = False
         self.was_on = False
+        self.pending = None    # (value, ticks) of an unexplained backlight change, until it has held still
 
     def sample(self, lux):
         if lux is not None and lux >= 0:
@@ -109,13 +111,17 @@ class Controller:
         return None if self.level is None else 10 ** self.level - 1
 
     def tick(self):
-        on = read_on() and self.hw.lit()
+        enabled = read_on()
+        lit = self.hw.lit()
+        self.enabled, self.lit = enabled, lit
+        on = enabled and lit
         if not on:
             if self.was_on:
                 self.hw.claim(False)
                 self.was_on = False
             self.ours = None
             self.moving = False
+            self.pending = None
             self.report()
             return
         if not self.was_on:
@@ -129,13 +135,25 @@ class Controller:
             self.report()
             return          # no real sample yet: leave the screen alone
         if self.ours is not None and abs(now - self.ours) >= USER_JUMP:
-            # the user moved the brightness: learn the offset from the curve
-            bias = max(-30, min(30, now - curve(self.lux(), 0)))
-            if bias != read_bias():
-                write_bias(bias)
-            self.ours = now
-            self.moving = False
+            # something other than us moved the backlight. Learn from it only when it has held still for LEARN_TICKS
+            # ticks (a ramp of ours that is still being applied, or a dim for idle, passes) and is not at a limit,
+            # where the curve could not have produced it (the floor/ceiling clamp would teach a bogus offset).
+            if self.pending is None or abs(self.pending[0] - now) >= 1:
+                self.pending = (now, 1)
+            else:
+                self.pending = (now, self.pending[1] + 1)
+            if self.pending[1] >= LEARN_TICKS:
+                if FLOOR + 2 < now < 98 and curve(self.lux(), 0) not in (FLOOR, 100):
+                    bias = max(-30, min(30, now - curve(self.lux(), 0)))
+                    if bias != read_bias():
+                        write_bias(bias)
+                        print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d" %
+                              (now, self.lux(), bias), file=sys.stderr, flush=True)
+                self.ours = now
+                self.moving = False
+                self.pending = None
         else:
+            self.pending = None
             want = curve(self.lux(), read_bias())
             diff = want - now
             if abs(diff) >= (1 if self.moving else DEADBAND):
@@ -149,7 +167,9 @@ class Controller:
         self.report()
 
     def report(self):
-        self.hw.report({"time": int(time.time()), "on": self.was_on, "sample": self.raw is not None,
+        self.hw.report({"time": int(time.time()), "on": self.was_on,
+                        "enabled": getattr(self, "enabled", None), "screen_off": not getattr(self, "lit", True),
+                        "sample": self.raw is not None,
                         "lux": None if self.raw is None else round(self.raw, 1),
                         "brightness": self.hw.brightness(), "bias": read_bias()})
 
@@ -300,8 +320,17 @@ def run_real(hw):
 
     hw.proxy.connect("g-properties-changed", hw._on_props)
     GLib.timeout_add(1000, tick)
+    try:
+        from gi.repository import GLibUnix
+        add = GLibUnix.signal_add
+    except ImportError:
+        add = GLib.unix_signal_add
     for s in (signal.SIGTERM, signal.SIGINT):
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, lambda: loop.quit() or False)
+        def bye(s=s):
+            print("autobrightness: signal %d, stopping" % s, file=sys.stderr, flush=True)
+            loop.quit()
+            return False
+        add(GLib.PRIORITY_DEFAULT, s, bye)
     try:
         loop.run()
     finally:
