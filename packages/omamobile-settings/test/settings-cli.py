@@ -473,6 +473,42 @@ b = json.loads(cli("build", "--probe", "--out", "-").stdout)
 row = {x["id"]: x for x in b["settings"]}
 ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", str(row["radio.wifi"]))
 
+# --- the session environment: over ssh (fleet profile/undo, reapply) backends still reach the running Hyprland
+import socket as _socket
+rt = os.path.join(tmp, "rt"); os.makedirs(os.path.join(rt, "hypr", "LIVE")); os.makedirs(os.path.join(rt, "hypr", "OLD"))
+def _sock(path, listen):
+    sk = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM); sk.bind(path)
+    if listen:
+        sk.listen(4); return sk
+    sk.close()   # leaves the file behind, as a crashed compositor does
+live_h = _sock(os.path.join(rt, "hypr", "LIVE", ".socket.sock"), True)
+_sock(os.path.join(rt, "hypr", "OLD", ".socket.sock"), False)
+os.utime(os.path.join(rt, "hypr", "OLD"), (time.time() + 60, time.time() + 60))   # newest, but dead
+_sock(os.path.join(rt, "wayland-0"), False)
+live_w = _sock(os.path.join(rt, "wayland-1"), True)
+open(os.path.join(fakebin, "hyprctl"), "w").write(
+    '#!/bin/sh\n[ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] || { echo "jq: parse error: Refusing unsafe monitor name" >&2; exit 1; }\n'
+    'case $1 in set) echo "$HYPRLAND_INSTANCE_SIGNATURE $WAYLAND_DISPLAY $XDG_RUNTIME_DIR" > "$FAKE_DIR/hyprenv"; echo "$2" > "$FAKE_DIR/hv";;\n'
+    '  get) cat "$FAKE_DIR/hv" 2>/dev/null || echo 1;; esac\n')
+os.chmod(os.path.join(fakebin, "hyprctl"), 0o755)
+open(os.path.join(schema, "32-hypr.toml"), "w").write(
+    '["test.hypr"]\ntype = "int"\nmin = 1\nmax = 9\nset = ["hyprctl", "set", "{value}"]\nget = ["hyprctl", "get"]\n')
+def ssh_cli(*a, **extra):
+    e = {k: v for k, v in ENV.items() if k not in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR")}
+    e.update(extra)
+    return subprocess.run([sys.executable, CLI, *a], capture_output=True, text=True, env=e)
+r = ssh_cli("set", "test.hypr", "3", XDG_RUNTIME_DIR=rt)
+ok(r.returncode == 0 and open(os.path.join(fake, "hyprenv")).read().split() == ["LIVE", "wayland-1", rt],
+   "no session env (ssh): backends get the live Hyprland instance and Wayland socket, not the dead newer ones", r.stderr)
+r = ssh_cli("set", "test.hypr", "4", XDG_RUNTIME_DIR=rt, HYPRLAND_INSTANCE_SIGNATURE="OLD", WAYLAND_DISPLAY="wayland-0")
+ok(r.returncode == 0 and open(os.path.join(fake, "hyprenv")).read().split()[:2] == ["LIVE", "wayland-1"],
+   "a stale signature from the environment is replaced", r.stderr)
+rt2 = os.path.join(tmp, "rt-empty"); os.makedirs(rt2)
+r = ssh_cli("set", "test.hypr", "5", XDG_RUNTIME_DIR=rt2)
+ok(r.returncode != 0 and "no Hyprland session is running" in r.stderr and "jq" not in r.stderr,
+   "no session at all: a clear error, not hyprctl's", r.stderr)
+live_h.close(); live_w.close()
+
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")
 

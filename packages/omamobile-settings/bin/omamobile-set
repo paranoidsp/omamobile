@@ -51,6 +51,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -539,6 +540,64 @@ class World:
 
 # ---------- backends ----------
 
+def _live_socket(path):
+    """True if a server is listening on the unix socket at path (a crashed compositor leaves its file behind)."""
+    try:
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            return False
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(0.5)
+            c.connect(path)
+        return True
+    except OSError:
+        return False
+
+
+_SESSION = None
+
+
+def session_env():
+    """The environment backends run with. Over ssh or from a system unit (fleet profile/undo, `reapply`) the
+    graphical session's variables are missing, and hyprctl/omarchy then fail in odd ways ("Refusing unsafe monitor
+    name"). Fill XDG_RUNTIME_DIR, HYPRLAND_INSTANCE_SIGNATURE (the newest instance whose socket is live) and
+    WAYLAND_DISPLAY from the running session, keeping values already set that work. Returns (env, has_session)."""
+    global _SESSION
+    if _SESSION is None:
+        env = dict(os.environ)
+        rt = env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        env.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+        hypr = os.path.join(rt, "hypr")
+        sig = env.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+        if not (sig and _live_socket(os.path.join(hypr, sig, ".socket.sock"))):
+            env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+            try:
+                cands = sorted(os.listdir(hypr), key=lambda d: os.path.getmtime(os.path.join(hypr, d)), reverse=True)
+            except OSError:
+                cands = []
+            for d in cands:
+                if _live_socket(os.path.join(hypr, d, ".socket.sock")):
+                    env["HYPRLAND_INSTANCE_SIGNATURE"] = d
+                    break
+        wd = env.get("WAYLAND_DISPLAY", "")
+        if not (wd and _live_socket(os.path.join(rt, wd))):
+            env.pop("WAYLAND_DISPLAY", None)
+            try:
+                socks = sorted(n for n in os.listdir(rt) if re.fullmatch(r"wayland-\d+", n))
+            except OSError:
+                socks = []
+            for n in socks:
+                if _live_socket(os.path.join(rt, n)):
+                    env["WAYLAND_DISPLAY"] = n
+                    break
+        _SESSION = (env, "HYPRLAND_INSTANCE_SIGNATURE" in env)
+    return _SESSION
+
+
+def _needs_session(argv):
+    words = " ".join(argv)
+    return bool(re.search(r"\bhyprland\b|\bhyprctl\b|/backends/(display|accessibility)\.sh", words))
+
+
 def run(argv, value=None, timeout=20, vmap=None):
     if value is not None:
         token = fmt(value) if isinstance(value, bool) else str(value)
@@ -547,9 +606,12 @@ def run(argv, value=None, timeout=20, vmap=None):
     a = list(argv)
     a = [os.path.expanduser(x) if x.startswith("~/") else x for x in a]
     try:
-        r = subprocess.run(a, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        env, has_session = session_env()
+        r = subprocess.run(a, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, "", str(e)
+    if r.returncode != 0 and not has_session and _needs_session(a):
+        return r.returncode, r.stdout, f"no Hyprland session is running (needed for {os.path.basename(a[0])})"
     return r.returncode, r.stdout, r.stderr
 
 
@@ -639,7 +701,11 @@ def apply_changes(schema, before, after):
             continue
         s = schema[sid]
         if not available(s):
-            print(f"omamobile-set: {sid} not available here; recorded only", file=sys.stderr)
+            if not session_env()[1] and _needs_session(s.get("requires", []) + s.get("set", [])):
+                print(f"omamobile-set: {sid}: no Hyprland session is running; recorded, applied when the session "
+                      "starts", file=sys.stderr)
+            else:
+                print(f"omamobile-set: {sid} not available here; recorded only", file=sys.stderr)
             continue
         try:
             apply_one(s, after[sid])
