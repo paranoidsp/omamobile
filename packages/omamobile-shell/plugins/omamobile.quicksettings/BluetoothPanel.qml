@@ -52,7 +52,7 @@ Item {
   // The switch: the owner turns the radio on or off (omarchy-bluetooth-power).
   signal powerToggleRequested()
 
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
   readonly property int visibleSeconds: 120
 

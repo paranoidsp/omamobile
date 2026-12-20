@@ -12,7 +12,7 @@ Item {
   property string glyph: ""
   property bool spinning: false
   property color foreground: Commons.Color.popups.text
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   signal tapped()
 
   width: glyphButton.touchSize

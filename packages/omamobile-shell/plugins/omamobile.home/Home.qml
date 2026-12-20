@@ -62,7 +62,7 @@ Item {
   readonly property color foreground: Commons.Color.menu.text
   readonly property color dimForeground: Util.alpha(Commons.Color.menu.text, 0.68)
   readonly property color cardColor: Util.alpha(Commons.Color.menu.background, 0.8)
-  readonly property int touch: Math.max(44, Style.space(44))
+  readonly property int touch: Math.max(56, Style.space(56))
   readonly property int gap: Style.spacing.md
 
   // ---------------------------------------------------------------- state
