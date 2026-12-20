@@ -438,6 +438,15 @@ grep -qx "omamobile-volume up" "$log" && grep -qx "osd -i volume-high -m Calls Â
 echo media >"$t/role"
 reset; keys volume-up
 grep -qx "osd -i volume-high -p 45" "$log" || fail "media keeps Omarchy's level bar (a message would replace it)"
+# review F2: a failed role step must not fall through to Omarchy's (hardware sink) volume
+cat >"$t/bin/omamobile-volume" <<STUB
+#!/bin/bash
+case \$1 in active) cat "$t/role" ;; up|down) echo "omamobile-volume \$1" >>"$log"; exit 4 ;; esac
+STUB
+echo call >"$t/role"
+reset; keys volume-up
+grep -qx "omamobile-volume up" "$log" && ! grep -q "^volume " "$log" && grep -qx "osd -i volume-muted -m Volume not changed" "$log" ||
+  fail "a failed role volume step does not change the hardware sink (shows an OSD instead)"
 echo default >"$t/role"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
 rm -f "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
