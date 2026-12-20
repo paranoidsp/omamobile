@@ -4,7 +4,8 @@
 # (free for public repositories). Unsigned: Image.gz, both DTBs, the module tree and SHA256SUMS go to the
 # prerelease "ci-kernel-<tag>" of THIS repository. No boot image is built (it needs the phone's ramdisk,
 # which stays on daresso: tools/kernel-bootimg.sh) and nothing here holds or uses a signing key.
-# Triggers: manual (tag input) or a daily check that builds the newest omamobile-* tag that has no release yet.
+# Trigger: manual only (tag input). Builds run on daresso by default (KV, 2026-12-20: GitHub Actions minutes are
+# limited, daresso is always available); the daily cron and the run-on-workflow-edit push trigger were removed.
 # The config is ci/sm8150/kernel/config-omamobile-sm8150.aarch64 (pmaports r10 config); update it with the kernel.
 name: kernel-sm8150
 
@@ -14,11 +15,6 @@ on:
       tag:
         description: "tag of paranoidsp/linux-sm8150-oneplus, e.g. omamobile-7.0.0-10"
         required: true
-  schedule:
-    - cron: "17 3 * * *"
-  push:
-    paths:
-      - .github/workflows/kernel-sm8150.yml
 
 permissions:
   contents: read
