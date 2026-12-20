@@ -23,7 +23,7 @@ outlines:
     paste:         { width: 106.971, height: 40 }
     emoji:         { width: 71.314, height: 40 }
     hide:          { width: 71.314, height: 40 }
-    spaceline-letters: { width: 124.8, height: 52 }
+    spaceline-letters: { width: 115.886, height: 52 }
     pad:           { width: 89.142, height: 52 }
 
 views:
@@ -77,7 +77,7 @@ buttons:
     show_numbers:
         action:
             set_view: "numbers"
-        outline: "special"
+        outline: "change-view"
         label: "123"
     show_numbers_from_symbols:
         action:
