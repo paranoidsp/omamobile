@@ -245,6 +245,7 @@ python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-alert-slider.service ]] || fail "the alert slider handler is enabled in the graphical session"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-notify-feedback.service ]] || fail "the notification bridge is enabled in the graphical session"
 [[ ! -e vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-touchpad.service ]] || fail "touchpad is started only by the dock"
 python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert all(k.startswith("desktop.") and v["get"][0]=="/usr/bin/omamobile-sm8150-dock" for k,v in d.items())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
 # every fragment here passes the settings core's own validation (omamobile-settings beside this package)
@@ -314,6 +315,20 @@ printf '[options]\nXferCommand = /usr/bin/wget -c -O %%o %%u\n' >"$pc"
 OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
 [[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -c 'wget' "$pc" >/dev/null || fail "pacman.conf: a user's own XferCommand stays"
 pass "pacman.conf download tuning"
+
+# User units enabled at login: a preset ships and the install script applies it globally
+[[ -f vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset ]] || fail "a user preset ships"
+grep -q '^enable omamobile-sm8150-alert-slider.service' vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset || fail "preset enables the alert slider"
+grep -q '^enable omamobile-sm8150-notify-feedback.service' vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset || fail "preset enables the notification bridge"
+printf '#!/bin/sh\necho "$*" >>%s\n' "$tmp/sctl.log" >"$tmp/sctl"; chmod +x "$tmp/sctl"
+OMAMOBILE_SYSTEMCTL=$tmp/sctl bash -c 'source ./omamobile-device-sm8150-oneplus.install; preset_user_units'
+grep -q -- '--global preset omamobile-sm8150-alert-slider.service omamobile-sm8150-notify-feedback.service' "$tmp/sctl.log" || fail "install presets the user units globally"
+grep -c 'preset_user_units' omamobile-device-sm8150-oneplus.install | grep -qx 3 || fail "post_install and post_upgrade preset the user units"
+pass "user units enabled at login (preset + systemctl --global preset)"
+
+# Notification bridge: notifications -> feedbackd events (mapping, DND, burst, end to end on a private bus)
+python3 test/notify-feedback.py "$r/usr/lib/omamobile/sm8150-oneplus/notify-feedback" 2>&1 | grep -v '^dbus-daemon' || fail "notify-feedback"
+pass "notification bridge"
 
 # Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
 t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log
