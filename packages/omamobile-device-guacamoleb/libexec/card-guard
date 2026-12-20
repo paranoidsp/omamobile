@@ -7,8 +7,8 @@
 # is up and a grace period has passed, no card means one `systemctl reboot`.
 #
 # One retry in a row: /var/lib/omamobile/card-guard holds attempts=N; a boot with
-# a card resets it to 0. Never reboots during a call, while a user session is
-# younger than CG_SESSION_MIN minutes, or while pacman/omamobile-update runs;
+# a card resets it to 0. Never reboots during a call, while the phone is
+# busy (touch or key input in the last 60 s), or while pacman/omamobile-update runs;
 # those wait (up to CG_MAX_DEFER seconds), then it gives up and logs. Opt out
 # with /etc/omamobile/card-guard-off. Never touches the ADSP.
 # Every path and limit below can be overridden by a CG_* variable (the tests do).
@@ -22,7 +22,9 @@ RPGLOB=${CG_REMOTEPROC:-/sys/class/remoteproc}
 PACLOCK=${CG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
 GRACE=${CG_GRACE:-45}            # seconds after boot before a missing card counts
 ADSP_WAIT=${CG_ADSP_WAIT:-120}   # give up if the ADSP is not running by then
-SESSION_MIN=${CG_SESSION_MIN:-2} # minutes a user session must have been active
+INPUT_IDLE=${CG_INPUT_IDLE:-60}  # seconds without touch/key input before a reboot is allowed
+LAST_INPUT=${CG_LAST_INPUT:-/run/omamobile-card-guard-input}
+HELPERS=${CG_HELPERS:-/usr/lib/omamobile/guacamoleb}
 MAX_DEFER=${CG_MAX_DEFER:-600}   # longest wait for the safety conditions
 POLL=${CG_POLL:-2}
 KMSG=${CG_KMSG:-/dev/kmsg}
@@ -58,23 +60,20 @@ if (( a >= 1 )); then log "no sound card again after a retry (attempts=$a): not 
 
 # safety: nothing that a reboot would hurt
 busy() { # prints the reason and returns 0 while a reboot is unsafe
-  local calls ids id age cls act ts
+  local calls age
   calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
   (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
   [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
   pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; return 0; }
   pgrep -x omamobile-update >/dev/null 2>&1 && { echo "omamobile-update is running"; return 0; }
-  for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
-    cls= act= ts=
-    while IFS== read -r k v; do
-      case $k in Class) cls=$v ;; State) act=$v ;; TimestampMonotonic) ts=$v ;; esac
-    done < <(loginctl show-session "$id" -p Class -p State -p TimestampMonotonic 2>/dev/null)
-    [[ $cls == user && $act == active && $ts =~ ^[0-9]+$ ]] || continue
-    age=$(( $(now) - ts / 1000000 ))
-    (( age < SESSION_MIN * 60 )) && { echo "user session $id active for ${age}s (< ${SESSION_MIN} min)"; return 0; }
-  done
+  if [[ -e $LAST_INPUT ]]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
+    (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
+  fi
   return 1
 }
+# watch touch/key input from now on (a human using the phone defers the reboot)
+if [[ -z ${CG_NO_WATCH:-} ]] && [[ -x $HELPERS/card-guard-input ]]; then "$HELPERS/card-guard-input" "$LAST_INPUT" & watcher=$!; trap 'kill $watcher 2>/dev/null' EXIT; fi
 t0=$SECONDS
 while why=$(busy); do
   (( SECONDS - t0 >= MAX_DEFER )) && { log "no sound card, but still unsafe to reboot after ${MAX_DEFER}s ($why): not rebooting"; exit 0; }
@@ -83,6 +82,9 @@ while why=$(busy); do
 done
 has_card && { save 0; log "card appeared, nothing to do"; exit 0; }
 [[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
+TEARDOWN=${CG_TEARDOWN:-$HELPERS/camera-teardown}
+log "no sound card: camera/audio teardown before the reboot"
+"$TEARDOWN" || { log "teardown refused (camera still held): not rebooting"; exit 0; }
 save $((a + 1))
 log "no sound card ${SECONDS}s after the service started (uptime $(now)s, attempts=$((a + 1))): rebooting once"
 exec systemctl reboot
