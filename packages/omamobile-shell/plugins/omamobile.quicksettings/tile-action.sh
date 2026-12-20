@@ -8,8 +8,10 @@ set -u
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
 tile=${1:-}
 want=${2:-}
-case $want in on | off) ;; more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
-  *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more)" >&2; exit 2 ;; esac
+case $want in on | off) ;;
+  more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
 
 case $tile in
   airplane)
@@ -119,6 +121,39 @@ case $tile in
     uuid=$(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == "gsm" { print $1; exit }')
     [ -n "$uuid" ] || { echo "tile-action.sh: no mobile connection" >&2; exit 1; }
     if [ "$want" = on ]; then exec nmcli connection up uuid "$uuid"; else exec nmcli connection down uuid "$uuid"; fi
+    ;;
+  sound)
+    # The ringer, as feedbackd's profile (the alert slider and Settings > Sound
+    # move the same one): full = ring, quiet = vibrate, silent = silent.
+    # "cycle" steps ring, vibrate, silent, ring; on = silent, off = ring.
+    cur=$(gsettings get org.sigxcpu.feedbackd profile 2>/dev/null | tr -d "'")
+    case $want in
+      on) next=silent ;;
+      off) next=full ;;
+      *) case $cur in full) next=quiet ;; quiet) next=silent ;; *) next=full ;; esac ;;
+    esac
+    exec gsettings set org.sigxcpu.feedbackd profile "$next"
+    ;;
+  dnd)
+    # Do not disturb also silences the phone (KV: "dnd just needs to mute the
+    # speakers/vibrate"): on remembers the ringer and goes silent, off puts it
+    # back unless something else (the alert slider, Settings) moved it since.
+    # The banners themselves are Omarchy's setDnd, called by the sheet.
+    prev="$state_dir/dnd-prev-profile"
+    cur=$(gsettings get org.sigxcpu.feedbackd profile 2>/dev/null | tr -d "'")
+    if [ "$want" = on ]; then
+      mkdir -p "$state_dir"
+      # a second "on" while already silent keeps the first one's memory
+      if [ "$cur" != silent ] || [ ! -e "$prev" ]; then printf '%s\n' "${cur:-full}" >"$prev"; fi
+      [ "$cur" = silent ] || gsettings set org.sigxcpu.feedbackd profile silent
+    else
+      [ "$cur" = silent ] || { rm -f "$prev"; exit 0; }
+      back=$(head -n1 "$prev" 2>/dev/null)
+      case $back in full | quiet | silent) ;; *) back=full ;; esac
+      rm -f "$prev"
+      [ "$back" = silent ] || gsettings set org.sigxcpu.feedbackd profile "$back"
+    fi
+    exit 0
     ;;
   dictation)
     # The voice bar (omamobile.voice), the same bar as the bottom bar's mic:
