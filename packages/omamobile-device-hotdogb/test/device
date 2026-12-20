@@ -59,6 +59,24 @@ PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-ok" libexec/ims-check >/dev/null || f
 printf '#!/bin/sh\necho "  /org/freedesktop/ModemManager1/Call/1 incoming (active)"\n' > "$tmp/bin/mmcli"
 PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" libexec/ims-check >/dev/null || fail "ims-check leaves a call alone"
 [[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing during a call"
+# review F3: mmcli erroring, or audio.json saying in_call, counts as a call (fail closed)
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/mmcli"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" libexec/ims-check >/dev/null || fail "ims-check exits 0 when mmcli errors"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing when mmcli errors"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
+echo '{"in_call": true, "route": "earpiece"}' > "$tmp/audio.json"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/audio.json" libexec/ims-check >/dev/null || fail "ims-check exits 0 when the call daemon says in_call"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing when audio.json says in_call"
+# review F12: no SIM -> exit 0, nothing restarted
+printf '#!/bin/sh\ncase "$*" in *-K*) echo "modem.generic.sim                           : --"; echo "modem.generic.state                         : enabled" ;; esac\nexit 0\n' > "$tmp/bin/mmcli"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null || fail "ims-check exits 0 with no SIM"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing with no SIM"
+# a repairable case still repairs (SIM present, no call): 81voltd restarted
+printf '#!/bin/sh\ncase "$*" in *-K*) echo "modem.generic.sim                           : /org/freedesktop/ModemManager1/SIM/0"; echo "modem.generic.state                         : registered" ;; esac\nexit 0\n' > "$tmp/bin/mmcli"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null 2>&1 || true
+grep -c 'restart 81voltd' "$tmp/calls" >/dev/null || fail "ims-check still repairs when there is a SIM and no call"
+rm -f "$tmp/calls" "$tmp/bin/sleep"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
 WAIT_MM_MODEM_TIMEOUT=0 PATH="$tmp/bin:$PATH" libexec/wait-mm-modem >/dev/null || fail "wait-mm-modem never fails its unit"
 pass "IMS after boot: 81voltd waits for the modem, the check repairs only when needed"
