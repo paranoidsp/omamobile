@@ -40,6 +40,12 @@ test("the saved place and the config read safely", () => {
   assert.strictEqual(M.readConfig('{"enabled":false}').enabled, false)
 })
 
+test("a tap opens the voice popup unless bubble.json says tap: agent (bubble v2)", () => {
+  assert.strictEqual(M.readConfig("").tap, "voice")
+  assert.strictEqual(M.readConfig('{"tap":"agent"}').tap, "agent")
+  assert.strictEqual(M.readConfig('{"tap":"rm -rf"}').tap, "voice")
+})
+
 test("the running dot follows the agent's window class", () => {
   assert.strictEqual(M.agentOpen([{ appId: "foot" }]), false)
   assert.strictEqual(M.agentOpen([{ appId: "foot" }, { appId: M.AGENT_APP_ID }]), true)

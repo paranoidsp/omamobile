@@ -473,6 +473,7 @@ if command -v node >/dev/null; then
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
   node test/bubble-model.js || fail "screen agent bubble model"
+  node test/bubble-popup-model.js || fail "screen agent bubble v2 popup model (mic released, confirm steps)"
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
   node test/switcher-model.js || fail "recent apps' app names"
   # Our OWL runtime's core: probes against the reference runtime's recorded
@@ -907,6 +908,7 @@ pass "user widgets"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-launch || fail "omamobile-launch parses"
 python3 -B test/launch.py || fail "omamobile-launch"
 python3 -B test/bubble-helper.py || fail "omamobile-bubble (start the agent without focus, swap, confirm risky steps)"
+python3 -B test/bubble-route.py || fail "omamobile-bubble-route (bubble v2: classify fixtures, contacts never ambiguous, phone tools in dry run, feedback pinned to paranoidsp/mobile-os and scrubbed)"
 # Nothing launches around it: not Omarchy's AppLibrary.launch, not Qt's
 # openUrlExternally (a link opened wherever the browser was), not a bare
 # gtk-launch or the agent prompt.
