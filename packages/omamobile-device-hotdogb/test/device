@@ -10,7 +10,7 @@ grep -c "VoiceMMode1" ucm2/OnePlus/hotdogb/VoiceCall.conf >/dev/null || fail "th
 grep -c '^q6voice-dai$' vendor/modules-load.d/omamobile-hotdogb-audio.conf >/dev/null || fail "q6voice loads"
 grep -c 'Awinic AW8697 haptics' vendor/udev/rules.d/72-omamobile-hotdogb-haptics.rules >/dev/null || fail "AW8697 is feedbackd's vibra"
 grep -c '172.16.43.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.43.1"
-for n in op7t-call-mode op7t-call-verify op7t-dial; do
+for n in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
   [[ $(readlink "$r/usr/bin/$n") == /usr/lib/omamobile/hotdogb/op7t-call-audio ]] || fail "$n links to the call daemon"
 done
 [[ -x $r/usr/lib/omamobile/hotdogb/op7t-call-audio && -x $r/usr/lib/omamobile/hotdogb/voldown ]] || fail "call daemon and voldown are staged"

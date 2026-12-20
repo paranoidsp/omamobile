@@ -31,7 +31,7 @@ install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mir
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-hotdogb/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/device-hotdogb/version"
 # Call handling's own commands (the program picks its mode by its name)
-for name in op7t-call-mode op7t-call-verify op7t-dial; do
+for name in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
   install -d "$destination/usr/bin"
   ln -sfn /usr/lib/omamobile/hotdogb/op7t-call-audio "$destination/usr/bin/$name"
 done
