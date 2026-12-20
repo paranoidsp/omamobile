@@ -126,7 +126,8 @@ def now_iso():
 
 # ---------- schema ----------
 
-BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope")
+BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
+                "choices_from", "enforce")
 PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels")
 SCHEMA_ERRORS = []
 
@@ -213,14 +214,32 @@ def load_schema(repo_fragments=()):
     return schema
 
 
+_CHOICES = {}
+
+
+def choices_of(s):
+    """Fixed choices, or the lines a packaged `choices_from` command prints (themes, fonts: what is installed now).
+    Cached per run. When the command fails the list is empty and any one-line value is accepted; the backend's
+    own set then decides (a theme that is not installed fails there and nothing is committed)."""
+    if "choices_from" not in s:
+        return s.get("choices") or []
+    if s["id"] not in _CHOICES:
+        try:
+            rc, out, _ = run(s["choices_from"], timeout=10)
+        except Fail:
+            rc, out = 1, ""
+        _CHOICES[s["id"]] = [x.strip() for x in out.splitlines() if x.strip()][:200] if rc == 0 else []
+    return _CHOICES[s["id"]]
+
+
 def schema_error(s):
     if not ID_RE.match(s["id"]):
         return "id must be dotted lowercase words"
     if s["type"] not in TYPES:
         return f"type must be one of {TYPES}"
-    if s["type"] == "enum" and not (isinstance(s.get("choices"), list) and s["choices"]):
-        return "enum needs choices"
-    for k in ("set", "get", "requires", "try", "after"):
+    if s["type"] == "enum" and not (isinstance(s.get("choices"), list) and s["choices"]) and "choices_from" not in s:
+        return "enum needs choices (or choices_from)"
+    for k in ("set", "get", "requires", "try", "after", "choices_from"):
         if k in s and not (isinstance(s[k], list) and s[k] and all(isinstance(x, str) for x in s[k])):
             return f"{k} must be a non-empty argv list of strings"
     if "map" in s and not (isinstance(s["map"], dict) and all(isinstance(x, str) for x in s["map"].values())):
@@ -286,8 +305,11 @@ def coerce(s, raw):
                 raise ValueError
         elif t == "enum":
             v = str(raw)
-            if v not in [str(c) for c in s["choices"]]:
-                raise Fail(f"{s['id']} must be one of {', '.join(str(c) for c in s['choices'])}", 2)
+            ok_ = [str(c) for c in choices_of(s)]
+            if ok_ and v not in ok_:
+                raise Fail(f"{s['id']} must be one of {', '.join(ok_)}", 2)
+            if not ok_ and ("\n" in v or "\x00" in v or not v.strip()):
+                raise Fail(f"{s['id']}: one non-empty line", 2)
         else:
             v = str(raw)
             if "\n" in v or "\x00" in v:
@@ -1018,6 +1040,8 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             s = ctx.schema.get(i)
             if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
                 continue
+            if s.get("enforce") is False:
+                continue   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
             v = w.effective(i)
             if v is None or not available(s):
                 continue
@@ -1131,6 +1155,8 @@ def row(ctx, w, s, probe=False):
              pending=os.path.exists(pending_path(i)))
     if probe:
         d["available"] = available(s)
+        if "choices_from" in s:
+            d["choices"] = choices_of(s)
     return d
 
 
@@ -1195,13 +1221,17 @@ def cmd_build(ctx, a):
     errors, warnings = check_world(ctx, w)
     rows = []
     for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
-        d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try")}
+        d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try",
+                                                     "choices_from")}
         d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
                  backend=backend_kind(s), schema_source=s["source"])
         if a.get("probe"):
             # --probe (the Settings app): is it available here, and, where nothing chose a value, what is it now
             d["available"] = available(s)
-            if d["available"] and d["value"] is None and ("get" in s or "toggle" in s):
+            if d["available"] and "choices_from" in s:
+                d["choices"] = choices_of(s)   # what is installed now (themes, fonts)
+            # live: the real state wherever the journal has no say (nothing set, or a state the quick settings change too)
+            if d["available"] and (d["layer"] == "default" or s.get("enforce") is False) and ("get" in s or "toggle" in s):
                 try:
                     d["live"] = live_get(s)
                 except Fail:

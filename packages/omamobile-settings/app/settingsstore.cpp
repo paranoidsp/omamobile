@@ -135,7 +135,10 @@ void SettingsStore::loadBuild(const QByteArray &json) {
     for (const auto &r : doc.value("settings").toArray()) {
         auto s = r.toObject().toVariantMap();
         if (s.value("available", true).toBool() == false) continue;   // its hardware or command is not on this phone
-        if ((!s.value("value").isValid() || s.value("value").isNull()) && s.contains("live")) s["value"] = s.value("live");
+        // the phone's real state where the journal has no say (nothing chosen, or a state the quick settings change)
+        if (s.contains("live") && (s.value("layer").toString() == "default" || !s.value("value").isValid() || s.value("value").isNull()
+                                    || s.value("enforce", true).toBool() == false))
+            s["value"] = s.value("live");
         // short page names from other packages' fragments ("Lock", "Power") land in their category
         static const QHash<QString, QString> alias{{"Lock", "Lock & Security"}, {"Security", "Lock & Security"},
             {"Power", "Power & Battery"}, {"Battery", "Power & Battery"}, {"Sound", "Sound & Haptics"}, {"Haptics", "Sound & Haptics"}};

@@ -415,6 +415,36 @@ b = json.loads(cli("build", "--probe", "--out", "-").stdout)
 row = {x["id"]: x for x in b["settings"]}
 ok(all("available" in x for x in b["settings"]) and row["audio.volume"]["available"] is True, "build --probe reports availability")
 
+# --- choices_from: an enum whose choices are what a packaged command lists now (themes, fonts)
+with open(os.path.join(fakebin, "list-themes"), "w") as f:
+    f.write("#!/bin/sh\nprintf 'tokyo-night\\nflexoki-light\\n'\n")
+os.chmod(os.path.join(fakebin, "list-themes"), 0o755)
+open(os.path.join(schema, "30-dyn.toml"), "w").write(
+    '["look.theme"]\ntype = "enum"\nchoices_from = ["%s"]\nset = ["%s", "set", "theme", "{value}"]\n'
+    % (os.path.join(fakebin, "list-themes"), os.path.join(fakebin, "fake-backend")))
+r = cli("set", "look.theme", "no-such-theme")
+ok(r.returncode == 2 and "must be one of tokyo-night, flexoki-light" in r.stderr, "choices_from refuses what is not installed", r.stderr)
+ok(cli("set", "look.theme", "flexoki-light").returncode == 0, "choices_from accepts an installed choice")
+b = json.loads(cli("build", "--probe", "--out", "-").stdout)
+row = {x["id"]: x for x in b["settings"]}
+ok(row["look.theme"].get("choices") == ["tokyo-night", "flexoki-light"] and "choices_from" not in row["look.theme"],
+   "build --probe lists the dynamic choices, not the command")
+open(os.path.join(udir, "y.toml"), "w").write('["evil.three"]\ntype = "enum"\nchoices_from = ["touch", "Y"]\n')
+r = cli("list", "--json", env={"OMAMOBILE_SETTINGS_SCHEMA_DIRS": schema + ":" + udir})
+ok("evil.three" not in r.stdout, "an untrusted schema may not declare choices_from (it runs a command)")
+
+# --- enforce = false: set when asked, never re-asserted by reapply (radios, do not disturb)
+open(os.path.join(schema, "31-radio.toml"), "w").write(
+    '["radio.wifi"]\ntype = "int"\nenforce = false\nset = ["%s", "set", "radio", "{value}"]\nget = ["%s", "get", "radio"]\nget_path = "v"\n'
+    % (os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+ok(cli("set", "radio.wifi", "1").returncode == 0, "an enforce=false setting can be set")
+open(os.path.join(fake, "radio"), "w").write("0\n")   # the quick settings turned it off behind the journal's back
+cli("reapply", "--actor", "boot")
+ok(open(os.path.join(fake, "radio")).read().strip() == "0", "reapply leaves an enforce=false setting as the phone has it")
+b = json.loads(cli("build", "--probe", "--out", "-").stdout)
+row = {x["id"]: x for x in b["settings"]}
+ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", str(row["radio.wifi"]))
+
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")
 

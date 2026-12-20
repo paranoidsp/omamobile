@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: MIT
+# Settings that are Omarchy's own: theme, font, night light, do not disturb, radios, power profile, workspace layout.
+# Each goes through Omarchy's command (directly where it is "show or set", else through backends/omarchy.sh),
+# so the Settings app, the shell's menus and `omarchy ...` in a terminal all change the same thing.
+
+["look.theme"]
+title = "Theme"
+short = ""
+glance = true
+summary = "Colours for the whole phone: the shell, apps, terminal and lock screen."
+page = "Display"
+section = "Look"
+order = 300
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "choices", "theme"]
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "theme"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "theme", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-theme-set"]
+apply = "live"
+
+["look.font"]
+title = "Font"
+summary = "The monospace font everything uses."
+page = "Display"
+section = "Look"
+order = 310
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "choices", "font"]
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "font"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "font", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-font-set"]
+apply = "live"
+
+["display.nightlight"]
+enforce = false
+title = "Night light"
+short = "night light"
+glance = true
+summary = "Warmer colours (4000 K) to go easy on the eyes at night."
+page = "Display"
+section = "Screen"
+order = 40
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "nightlight"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "nightlight", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-toggle-nightlight"]
+apply = "live"
+
+["notifications.dnd"]
+enforce = false
+title = "Do not disturb"
+short = "dnd"
+glance = true
+summary = "Silence notification banners and sounds. They still collect in the shade."
+page = "Sound & Haptics"
+section = "Notifications"
+order = 10
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "dnd"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "dnd", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-shell"]
+apply = "live"
+
+["connectivity.wifi"]
+enforce = false
+title = "Wi-Fi"
+short = "wi-fi"
+glance = true
+summary = "The Wi-Fi radio. Networks are chosen from the quick settings. Over Wi-Fi this cuts the link you may be using, so it asks you to keep it."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 10
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "wifi"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "wifi", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-network-wifi"]
+apply = "live"
+risk = "lockout"
+
+["connectivity.wifi_band"]
+title = "Wi-Fi band"
+summary = "Pin the frequency band, or let the phone choose."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 20
+type = "enum"
+choices = ["auto", "2.4", "5", "6"]
+labels = { auto = "automatic", "2.4" = "2.4 GHz", "5" = "5 GHz", "6" = "6 GHz" }
+default = "auto"
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "wifi_band"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "wifi_band", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-network-wifi"]
+apply = "live"
+risk = "lockout"
+advanced = true
+
+["connectivity.bluetooth"]
+enforce = false
+title = "Bluetooth"
+short = "bluetooth"
+glance = true
+summary = "The Bluetooth radio, remembered across restarts. Devices are paired from the quick settings."
+page = "Connectivity"
+section = "Bluetooth"
+order = 30
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "bluetooth"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "bluetooth", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-bluetooth-power"]
+apply = "live"
+
+["power.profile"]
+title = "Power profile"
+summary = "How hard the processor works: saving battery, balanced, or performance."
+page = "Power & Battery"
+section = "Performance"
+order = 50
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "choices", "power_profile"]
+labels = { power-saver = "power saver", balanced = "balanced", performance = "performance" }
+get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "power_profile"]
+set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "power_profile", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/powerprofilesctl"]
+apply = "live"
+
+["desktop.workspace_layout"]
+title = "Window layout"
+summary = "How windows share a screen: scrolling (side by side, swipe between), tiled, or floating."
+page = "Desktop mode"
+section = "Windows"
+order = 60
+type = "enum"
+choices = ["scrolling", "dwindle", "floating"]
+labels = { scrolling = "scrolling", dwindle = "tiled", floating = "floating" }
+get = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default"]
+set = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-hyprland-workspace-layout-default"]
+apply = "live"
