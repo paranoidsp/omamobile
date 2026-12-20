@@ -60,3 +60,4 @@ grep -q 'install -Dm755 omamobile-claude-fit "$pkgdir/usr/bin/omamobile-claude-f
   grep -q 'omamobile-claude-fit.hook "$pkgdir/usr/share/libalpm/hooks/' "$here/PKGBUILD" || fail "claude-fit and its hook are installed"
 ok "omamobile-claude-fit and its pacman hook are installed"
 "$here/test/claude-fit"
+"$here/test/claude-ime"
