@@ -1,0 +1,85 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The settings' root helper (S4): the only way the Settings app, omamobile-set and agents change something that needs
+# root. It runs as root from omamobile-settings-root@ACTION:VALUE.service, which the polkit rule
+# 50-omamobile-settings-root.rules lets the active local user start (over ssh, the phone user's sudo starts it). It
+# is an allowlist: a fixed set of actions, each with its own value check, and nothing else.
+#   wifi_powersave on|off         NetworkManager's wifi.powersave (a conf.d file that sorts last) and, live, iw
+#   timezone AREA/CITY            one of timedatectl's list-timezones
+#   update_channel NAME           omamobile-update channel NAME (stable, development or local)
+#   location on|off               geoclue: off disables every source in a conf.d file read last
+#   NAME VALUE                    an action an owner package declares in /usr/share/omamobile/settings-root.d/*.conf,
+#                                 one per line: NAME VALUE-REGEX /absolute/command [args, {value} for the value]
+#                                 (the file, its directory and the command must be root's and not writable by others)
+# The value must also be one plain word (letters, digits, . _ / + : -, not starting with - or /, no ..), so it can
+# never be an option or a path outside what the action means. Every run is logged to the journal with its result.
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin
+root=${OMAMOBILE_SETTINGS_ROOT_PREFIX:-}   # tests only: a staging prefix for the files written and read
+registry=$root/usr/share/omamobile/settings-root.d
+log() { logger -t omamobile-settings-root -- "$*" 2>/dev/null || true; echo "omamobile-settings-root: $*" >&2; }
+die() { log "refused: $*"; exit 2; }
+
+arg=${1:-}
+action=${arg%%:*}; value=${arg#*:}
+[[ $arg == *:* && $action =~ ^[a-z][a-z0-9_]{0,31}$ ]] || die "usage: root-helper ACTION:VALUE"
+[[ $value =~ ^[A-Za-z0-9_][A-Za-z0-9._/+:-]{0,63}$ && $value != *..* ]] || die "$action: not a plain value"
+
+safe_owner() {  # root-owned, not writable by group or others
+  local f=$1 st
+  [[ -n $root ]] && return 0
+  st=$(stat -Lc '%u %a' -- "$f") || return 1
+  [[ ${st%% *} == 0 && $(( 8#${st#* } & 8#022 )) == 0 ]]
+}
+
+case $action in
+  wifi_powersave)
+    case $value in on) nm=3 ;; off) nm=2 ;; *) die "wifi_powersave: on or off" ;; esac
+    conf=$root/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf
+    mkdir -p "${conf%/*}"
+    printf '# Written by the Settings app (connectivity.wifi_powersave); sorts after the device package'"'"'s zz- file.\n[connection]\nwifi.powersave=%s\n' "$nm" >"$conf.new"
+    mv -f "$conf.new" "$conf"
+    if [[ -z $root ]]; then
+      nmcli general reload conf >/dev/null 2>&1 || true
+      for d in /sys/class/net/*/wireless; do d=${d%/wireless}; iw dev "${d##*/}" set power_save "$value" 2>/dev/null || true; done
+    fi ;;
+  timezone)
+    [[ -f /usr/share/zoneinfo/$value ]] || die "timezone: no zone $value"
+    timedatectl list-timezones | grep -qxF -- "$value" || die "timezone: $value is not in timedatectl's list"
+    [[ -n $root ]] || timedatectl set-timezone "$value" ;;
+  location)
+    # off: every geoclue source disabled in a conf.d file that is read last; on: the file is gone, so the packages'
+    # own geoclue configuration (GNSS, Wi-Fi, ...) is what counts again
+    conf=$root/etc/geoclue/conf.d/99-omamobile-settings-location.conf
+    case $value in
+      off) mkdir -p "${conf%/*}"
+           printf '# Written by the Settings app (privacy.location = off): no source gives a location.\n' >"$conf.new"
+           for src in network-nmea 3g cdma modem-gps wifi compass static-source ip; do printf '[%s]\nenable=false\n' "$src" >>"$conf.new"; done
+           mv -f "$conf.new" "$conf" ;;
+      on) rm -f "$conf" ;;
+      *) die "location: on or off" ;;
+    esac
+    [[ -n $root ]] || systemctl try-restart geoclue.service 2>/dev/null || true ;;
+  update_channel)
+    case $value in stable|development|local) ;; *) die "update_channel: stable, development or local" ;; esac
+    [[ -n $root ]] || omamobile-update channel "$value" >/dev/null ;;
+  *)
+    line=''
+    if [[ -d $registry ]] && safe_owner "$registry"; then
+      for f in "$registry"/*.conf; do
+        [[ -f $f ]] && safe_owner "$f" || continue
+        l=$(grep -E "^$action[[:space:]]" "$f" | head -n1) || continue
+        [[ -n $l ]] && { line=$l; break; }
+      done
+    fi
+    [[ -n $line ]] || die "no action $action"
+    read -r -a w <<<"$line"
+    (( ${#w[@]} >= 3 )) || die "$action: bad declaration"
+    [[ $value =~ ^(${w[1]})$ ]] || die "$action: $value is not allowed"
+    cmd=${w[2]}
+    [[ $cmd == /* ]] && [[ -x $root$cmd ]] && safe_owner "$root$cmd" || die "$action: $cmd is not a root-owned program"
+    argv=("$root$cmd")
+    for a in "${w[@]:3}"; do argv+=("${a//\{value\}/$value}"); done
+    "${argv[@]}" >/dev/null ;;
+esac
+log "$action $value: done (for ${SUDO_USER:-uid ${PKEXEC_UID:-?}})"

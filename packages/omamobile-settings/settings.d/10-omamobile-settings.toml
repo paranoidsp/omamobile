@@ -144,6 +144,10 @@ unit = "%"
 default = 40
 per_device = true
 apply = "live"
+summary = "The tap you feel on keyboard keys and buttons. 0 turns it off."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keypress", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keypress"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
 
 ["haptics.notification.strength"]
 title = "Notification buzz strength"
@@ -158,6 +162,11 @@ step = 5
 unit = "%"
 default = 70
 per_device = true
+summary = "How hard notifications and messages buzz. 0: no buzz, the sound and banner still come."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
 
 # ---- Power: Omarchy's idle toggle and omamobile-sleepd's flag ----
 ["power.stay_awake"]
@@ -197,3 +206,36 @@ summary = "Start the session behind the lock. Profiles set it (carry on, lab off
 type = "bool"
 toggle = "lock-on-start"
 risk = "safe"
+
+["haptics.max"]
+title = "Vibration limit"
+summary = "A cap over every vibration, whatever an app or event asks for."
+page = "Sound & Haptics"
+section = "Vibration"
+order = 30
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "max", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "max"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+advanced = true
+
+["sound.mode"]
+enforce = false
+title = "Sound mode"
+short = ""
+glance = true
+summary = "Ring, vibrate only, or silent (LEDs only). The alert slider moves this too."
+page = "Sound & Haptics"
+section = "Mode"
+order = 1
+type = "enum"
+choices = ["ring", "vibrate", "silent"]
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "profile", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "profile"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"

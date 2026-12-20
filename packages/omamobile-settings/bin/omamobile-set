@@ -228,7 +228,7 @@ def choices_of(s):
             rc, out, _ = run(s["choices_from"], timeout=10)
         except Fail:
             rc, out = 1, ""
-        _CHOICES[s["id"]] = [x.strip() for x in out.splitlines() if x.strip()][:200] if rc == 0 else []
+        _CHOICES[s["id"]] = [x.strip() for x in out.splitlines() if x.strip()][:1000] if rc == 0 else []
     return _CHOICES[s["id"]]
 
 

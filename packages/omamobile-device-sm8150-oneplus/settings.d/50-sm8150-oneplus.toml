@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # OnePlus 7/7T (SM8150) settings for omamobile-set; installed in /usr/share/omamobile/settings.d.
-# Both write /etc, so they run through `sudo -n` for now (the phones' user has passwordless sudo);
-# S4's polkit-gated root helper replaces that.
+# Both write /etc, so they go through the settings' root helper (S4): settings-root.d/50-sm8150-oneplus.conf
+# declares exactly these two actions and their values; polkit lets the phone's user start them, no sudo needed.
 
 ["power.heartbeat"]
 title = "Wake heartbeat"
@@ -14,7 +14,8 @@ type = "enum"
 choices = ["lab", "carry", "off"]
 default = "carry"            # the lab profile sets "power.heartbeat" = "lab" in settings/profiles/lab.toml
 scope = "system"
-set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-heartbeat", "{value}"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "heartbeat", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/lib/omamobile-settings/backends/root.sh"]
 get = ["/usr/bin/omamobile-sm8150-heartbeat", "get"]
 risk = "safe"
 apply = "live"
@@ -32,7 +33,8 @@ unit = "%"
 default = "off"
 scope = "system"
 per_device = true
-set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-charge-limit", "set", "{value}"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "charge_limit", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/lib/omamobile-settings/backends/root.sh"]
 get = ["/usr/bin/omamobile-sm8150-charge-limit", "get"]
 get_path = "limit"
 risk = "safe"

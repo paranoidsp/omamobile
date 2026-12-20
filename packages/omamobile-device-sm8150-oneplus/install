@@ -33,7 +33,7 @@ install -Dm644 geoclue/92-omamobile-sm8150-oneplus.conf \
 install -d "$destination/etc/udev/rules.d"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/65-rmtfs.rules"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
-for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
+for file in settings-root.d/*.conf; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings-root.d/${file##*/}"; done

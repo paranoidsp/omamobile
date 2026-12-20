@@ -78,6 +78,13 @@ with open(os.path.join(dst, "10-demo.toml"), "w") as f:
     for sid, e in entries.items():
         e = dict(e)
         for k in ("get", "get_path", "requires", "map", "after", "toggle", "toggle_inverted", "verify", "try", "confirm_seconds"): e.pop(k, None)
+        if e.pop("choices_from", None) is not None:   # what the phone would list: a few plausible ones
+            e["choices"] = {"look.theme": ["tokyo-night", "catppuccin", "gruvbox", "flexoki-light", "rose-pine"],
+                            "look.font": ["JetBrainsMono Nerd Font", "CaskaydiaMono Nerd Font", "Iosevka Nerd Font"],
+                            "power.profile": ["power-saver", "balanced", "performance"],
+                            "system.timezone": ["Asia/Kolkata", "Europe/Berlin", "UTC"],
+                            "keyboard.layout": ["us", "de", "in+eng"]}.get(sid, ["a", "b"])
+            e.setdefault("default", e["choices"][0])
         e["set"] = [fake, "set", sid, "{value}"]
         e["get"] = [fake, "get", sid, str(e.get("default", "")).lower() if isinstance(e.get("default"), bool) else str(e.get("default", ""))]
         e["verify"] = False

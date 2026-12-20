@@ -17,14 +17,14 @@ namespace {
 // know joins System. Recent changes, Profiles and Advanced are views, not schema pages.
 struct Category { const char *name, *icon, *blurb; };
 const Category kCategories[] = {
-    {"Display", "display", "Brightness, scale, text and look"},
-    {"Sound & Haptics", "sound", "Vibration and the alert slider"},
+    {"Display", "display", "Brightness, night light, theme and font"},
+    {"Sound & Haptics", "sound", "Sound mode, vibration, do not disturb"},
     {"Power & Battery", "battery", "Charging, sleep and the wake heartbeat"},
     {"Connectivity", "network", "Wi-Fi, mobile data, hotspot, Bluetooth"},
     {"Calls", "call", "Call audio and routing"},
-    {"Lock & Security", "lock", "Pattern, password and fingerprint"},
+    {"Lock & Security", "lock", "Pattern, password, fingerprint, location"},
     {"Desktop mode", "desktop", "A big screen, keyboard and mouse"},
-    {"System", "system", "Updates, storage and housekeeping"},
+    {"System", "system", "Updates, time zone, keyboard, housekeeping"},
 };
 const QRegularExpression kId("\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)+\\z");
 const QRegularExpression kCommit("\\A[0-9a-f]{7,40}\\z");
