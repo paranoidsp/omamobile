@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omamobile.bubble",
+  "name": "Screen agent bubble",
+  "version": "0.1.0",
+  "author": "Omamobile",
+  "license": "MIT",
+  "description": "A floating button over every app: tap it to start Claude Code in a background window (the app in front keeps the focus), tap again to swap to it and back. The agent looks at the screen and taps, types or opens apps only when asked, and asks before anything that sends, posts, buys or deletes.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Bubble.qml"
+  }
+}
