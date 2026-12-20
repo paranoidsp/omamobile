@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# IMS registered for voice? If not: restart 81voltd, wait; still not: restart ModemManager once, wait.
+# Run by omamobile-hotdogb-ims-check.timer 5 min after boot. Never during a call.
+ims=${IMS_STATUS:-/usr/lib/omamobile/hotdogb/ims-status}
+wait_ims() {   # $1 seconds
+  local t=0
+  while (( t < $1 )); do "$ims" --check voice >/dev/null 2>&1 && return 0; sleep 5; t=$((t + 5)); done
+  return 1
+}
+in_call() { mmcli -m any --voice-list-calls 2>/dev/null | grep -q '/Call/'; }
+if "$ims" --check voice >/dev/null 2>&1; then echo "ims-check: IMS registered (voice)"; exit 0; fi
+if in_call; then echo "ims-check: not registered, but a call is up; leaving it"; exit 0; fi
+echo "ims-check: IMS not registered; restarting 81voltd"
+systemctl restart 81voltd.service
+if wait_ims 90; then echo "ims-check: registered after the 81voltd restart"; exit 0; fi
+if in_call; then exit 0; fi
+echo "ims-check: still not registered; restarting ModemManager (last resort)"
+systemctl restart ModemManager.service
+if wait_ims 150; then echo "ims-check: registered after the ModemManager restart"; exit 0; fi
+echo "ims-check: IMS still not registered" >&2
+exit 1

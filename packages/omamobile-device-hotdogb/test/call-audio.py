@@ -262,10 +262,10 @@ class TfaMute(unittest.TestCase):
     def test_gain_limits(self):
         regs = {0x03: 0x0c74, 0x61: 0x013c}
         w = self.fake(regs)
-        self.assertIsNone(M.tfa_spkg(0x34, 11, dev='/dev/i2c-x'))
+        self.assertIsNone(M.tfa_spkg(0x34, 16, dev='/dev/i2c-x'))   # 4-bit field
         self.assertIsNone(M.tfa_spkg(0x34, -1, dev='/dev/i2c-x'))
         self.assertFalse(any(len(b) == 3 for b in w))
-        self.assertIsNone(M.gain_value('15'))
+        self.assertIsNone(M.gain_value('16'))
         self.assertIsNone(M.gain_value('x'))
         self.assertIsNone(M.gain_value(''))
         self.assertEqual(M.gain_value('0x2'), 2)
@@ -383,13 +383,27 @@ class CallAudioControl(unittest.TestCase):
         self.assertEqual(self.amps, {0x34: 4, 0x35: 4})
         self.assertEqual(a.gain_saved, {})
 
+    def test_steps_are_relative_to_each_amps_own_value(self):
+        from unittest import mock
+        a = self.gain_audio('', '')
+        self.amps = {0x34: 13, 0x35: 4}                   # measured 2026-12-20: receiver profile 13, speaker 4
+        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '1'),
+                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 6, 'speaker': 8})):
+            x.start(); self.addCleanup(x.stop)
+        a.apply_gain()
+        self.assertEqual(self.amps, {0x34: 15, 0x35: 4})  # earpiece +2 from 13; bottom amp untouched
+        M.control_line(a, 'speaker 1')
+        self.assertEqual(self.amps, {0x34: 15, 0x35: 6})  # +2 from each amp's original value, not from 15
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
+
     def test_no_gain_configured_writes_nothing(self):
         a = self.gain_audio('', '')
         a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
         self.assertEqual(self.gw, [])
 
     def test_out_of_range_gain_is_ignored(self):
-        a = self.gain_audio('14', '')
+        a = self.gain_audio('16', '')
         a.apply_gain()
         self.assertEqual(self.gw, [])
 
@@ -443,17 +457,18 @@ class CallVolume(unittest.TestCase):
         self.assertEqual(self.run_cmd('get', '--json')[0], 3)
 
     def test_step_mapping_is_capped(self):
-        self.assertIsNone(M.step_spkg('earpiece', 10, ''))          # direction not measured: leave the amp alone
-        self.assertEqual(M.step_spkg('earpiece', 4, '1'), 4)        # zero step = container value
-        self.assertEqual(M.step_spkg('earpiece', 10, '1'), 10)      # +6 max
-        self.assertEqual(M.step_spkg('earpiece', 10, '-1'), 0)      # louder = lower: the register floor caps it (+4)
-        self.assertEqual(M.step_spkg('earpiece', 0, '-1'), 8)
-        self.assertEqual(M.step_spkg('speaker', 10, '1'), 8)        # +4 max on both amps
-        self.assertEqual(M.step_spkg('speaker', 0, '1'), 0)         # quietest step clamps at the register floor
+        self.assertIsNone(M.step_spkg('earpiece', 10, 13, ''))          # direction not measured: leave the amp alone
+        self.assertEqual(M.step_spkg('earpiece', 4, 13, '1'), 13)        # zero step = the amp's own value (13 = receiver)
+        self.assertEqual(M.step_spkg('earpiece', 10, 13, '1'), 15)      # +6 asked, the 4-bit field caps it at 15
+        self.assertEqual(M.step_spkg('earpiece', 10, 13, '-1'), 7)      # louder = lower: 13 - 6
+        self.assertEqual(M.step_spkg('earpiece', 10, 4, '-1'), 0)       # the register floor caps it
+        self.assertEqual(M.step_spkg('earpiece', 0, 4, '-1'), 8)
+        self.assertEqual(M.step_spkg('speaker', 10, 4, '1'), 8)        # +4 max on both amps
+        self.assertEqual(M.step_spkg('speaker', 0, 4, '1'), 0)         # quietest step clamps at the register floor
         for r in ('earpiece', 'speaker'):
-            for d in ('1', '-1'):
+            for d, b in [(d, b) for d in ('1', '-1') for b in (0, 4, 13, 15)]:
                 for st in range(11):
-                    self.assertIn(M.step_spkg(r, st, d), M.TFA_SPKG_RANGE)
+                    self.assertIn(M.step_spkg(r, st, b, d), M.TFA_SPKG_RANGE)
 
 class SettingsBackend(unittest.TestCase):
     """omamobile-set backend: op7t-call-audio setting KEY get | set VALUE on /etc/default/op7t-call"""
