@@ -28,10 +28,12 @@ HELPERS=${CG_HELPERS:-/usr/lib/omamobile/guacamoleb}
 MAX_DEFER=${CG_MAX_DEFER:-600}   # longest wait for the safety conditions
 POLL=${CG_POLL:-2}
 KMSG=${CG_KMSG:-/dev/kmsg}
+FORCE=${CG_FORCE:-/etc/omamobile/card-guard-force-nocard}  # test only: a one-shot file that makes the next boot count as card-less
 
 log() { echo "card-guard: $*"; [[ -w $KMSG ]] && echo "card-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
 now() { cut -d. -f1 "$UPTIME"; }
-has_card() { grep -q '^ *[0-9][0-9]* \[' "$CARDS" 2>/dev/null; }
+has_card() { [[ -e $FORCE && $(attempts) == 0 ]] && return 1; real_card; }
+real_card() { grep -q '^ *[0-9][0-9]* \[' "$CARDS" 2>/dev/null; }
 attempts() { local a; a=$(sed -n 's/^attempts=//p' "$STATE" 2>/dev/null | head -n1); [[ $a =~ ^[0-9]+$ ]] && echo "$a" || echo 0; }
 save() { mkdir -p "$(dirname "$STATE")" && printf 'attempts=%s\nupdated=%s\n' "$1" "$(date +%FT%T%z)" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
 
@@ -86,5 +88,6 @@ TEARDOWN=${CG_TEARDOWN:-$HELPERS/camera-teardown}
 log "no sound card: camera/audio teardown before the reboot"
 "$TEARDOWN" || { log "teardown refused (camera still held): not rebooting"; exit 0; }
 save $((a + 1))
+[[ -e $FORCE ]] && { rm -f "$FORCE"; log "forced no-card test trigger consumed"; }
 log "no sound card ${SECONDS}s after the service started (uptime $(now)s, attempts=$((a + 1))): rebooting once"
 exec systemctl reboot
