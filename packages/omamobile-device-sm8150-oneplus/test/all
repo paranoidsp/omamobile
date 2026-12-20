@@ -248,3 +248,21 @@ fi
 [[ -f $r/usr/lib/udev/rules.d/70-omamobile-sm8150-uinput.rules ]] || fail "uinput rule staged"
 [[ -f $r/usr/share/omamobile/settings.d/desktop-mode.toml && -x $r/usr/bin/omamobile-sm8150-dock ]] || fail "desktop mode staged"
 pass "desktop mode (dock, touchpad, settings fragment)"
+# modem-stop is bounded (OP7 shutdown hang, 2026-12-20): no modem -> immediate; a stop that never completes is
+# waited for at most OMAMOBILE_MODEM_STOP_WAIT seconds; a normal stop is logged as offline
+ms=$tmp/ms; mkdir -p "$ms/rp/remoteproc0" "$ms/rp/remoteproc1" "$ms/ath"
+echo adsp >"$ms/rp/remoteproc0/name"; echo running >"$ms/rp/remoteproc0/state"
+echo modem >"$ms/rp/remoteproc1/name"; echo offline >"$ms/rp/remoteproc1/state"
+msrun() { OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=2 sh libexec/modem-stop; }
+out=$(msrun) || fail "modem-stop exits 0 with no modem running"
+grep -c 'nothing to stop' <<<"$out" >/dev/null || fail "modem-stop returns at once with no modem running (got: $out)"
+[[ $(<"$ms/rp/remoteproc0/state") == running ]] || fail "modem-stop never touches the ADSP"
+echo running >"$ms/rp/remoteproc1/state"; s=$SECONDS
+out=$(msrun) || fail "modem-stop exits 0 when the modem does not stop"
+((SECONDS - s <= 4)) || fail "modem-stop waits at most OMAMOBILE_MODEM_STOP_WAIT for a stuck modem"
+grep -c 'still .* after 2s' <<<"$out" >/dev/null || fail "modem-stop says it stopped waiting (got: $out)"
+echo running >"$ms/rp/remoteproc1/state"; (sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=5 sh libexec/modem-stop); wait
+grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
+grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
+pass "modem-stop is bounded"

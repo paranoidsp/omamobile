@@ -3,9 +3,15 @@
 # Stop the OnePlus SM8150 modem (MPSS) cleanly: Wi-Fi down, ath10k unbound
 # (so it does not retry QMI against a dead modem), then the modem remoteproc,
 # matched by name. ExecStop of omamobile-sm8150-modem.service.
+# Bounded: with no modem running it returns at once; the remoteproc stop (a
+# sysfs write the kernel holds ~11 s on the OP7 while it waits for the modem)
+# is waited for at most OMAMOBILE_MODEM_STOP_WAIT seconds (default 15).
 set -u
 
-DM_FILE=/sys/module/qcom_scm/parameters/download_mode
+DM_FILE=${OMAMOBILE_DM_FILE:-/sys/module/qcom_scm/parameters/download_mode}
+RP_CLASS=${OMAMOBILE_RP_CLASS:-/sys/class/remoteproc}
+ATH10K=${OMAMOBILE_ATH10K_DRV:-/sys/bus/platform/drivers/ath10k_snoc}
+STOP_WAIT=${OMAMOBILE_MODEM_STOP_WAIT:-15}
 
 log() {
 	T=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo "?")
@@ -13,53 +19,59 @@ log() {
 	echo "omamobile-sm8150-modem [$T]: $*"
 }
 
+is_modem() {
+	case "$1" in modem | *mpss* | *4080000*) return 0 ;; esac
+	return 1
+}
+
+running=""
+for RP_DIR in "$RP_CLASS"/remoteproc*; do
+	[ -f "$RP_DIR/state" ] || continue
+	is_modem "$(cat "$RP_DIR/name" 2>/dev/null || basename "$RP_DIR")" || continue
+	[ "$(cat "$RP_DIR/state" 2>/dev/null)" = running ] && running="$running $RP_DIR"
+done
+if [ -z "$running" ] && [ ! -e "$ATH10K/18800000.wifi" ]; then
+	log "modem not running, Wi-Fi not bound: nothing to stop"
+	exit 0
+fi
+
 log "begin shutdown teardown"
-if command -v nmcli >/dev/null 2>&1; then
-	nmcli -w 5 dev disconnect wlan0 >/dev/null 2>&1 || true
+if command -v nmcli >/dev/null 2>&1 && [ -z "${OMAMOBILE_MODEM_STOP_NO_NM:-}" ]; then
+	nmcli -w 2 dev disconnect wlan0 >/dev/null 2>&1 || true
 fi
 if ip link show wlan0 >/dev/null 2>&1; then
 	ip link set wlan0 down >/dev/null 2>&1 || true
 fi
-sleep 1
-log "wlan0 down complete"
-if [ -e /sys/bus/platform/drivers/ath10k_snoc/18800000.wifi ]; then
-	echo 18800000.wifi > /sys/bus/platform/drivers/ath10k_snoc/unbind 2>/dev/null || true
+if [ -e "$ATH10K/18800000.wifi" ]; then
+	echo 18800000.wifi > "$ATH10K/unbind" 2>/dev/null || true
 fi
+log "Wi-Fi down"
 
 # Keep download_mode while the crash-dump override file exists (a service restart must not disarm the dump).
 if [ -w "$DM_FILE" ] && [ ! -e /etc/mobile-os/allow-modem-with-dload ] && [ ! -e /etc/omamobile/sm8150-allow-modem-with-dload ]; then
 	echo off > "$DM_FILE" 2>/dev/null || true
 fi
 
-# Stop MPSS (modem) only — matched by name so an ADSP remoteproc cannot shift its index.
+# Stop MPSS (modem) only, matched by name so an ADSP remoteproc cannot shift its index.
 # Do NOT force-stop ADSP via sysfs while GLINK/APR clients are active (triggers 05c6:900e).
-for RP_DIR in /sys/class/remoteproc/remoteproc*; do
-	[ -f "$RP_DIR/state" ] || continue
+for RP_DIR in $running; do
 	RP_NAME=$(cat "$RP_DIR/name" 2>/dev/null || basename "$RP_DIR")
-	case "$RP_NAME" in
-		modem | *mpss* | *4080000*) ;;
-		*) continue ;;
-	esac
-	if [ -w "$RP_DIR/recovery" ]; then
-		echo disabled > "$RP_DIR/recovery" 2>/dev/null || true
-	fi
-	ST=$(cat "$RP_DIR/state" 2>/dev/null || echo "unknown")
-	log "$(basename "$RP_DIR") ($RP_NAME) initial state=$ST"
-	if [ "$ST" = "running" ]; then
-		echo stop > "$RP_DIR/state" 2>/dev/null || true
-		i=0
-		while [ "$i" -lt 10 ]; do
-			ST=$(cat "$RP_DIR/state" 2>/dev/null || echo "unknown")
-			if [ "$ST" = "offline" ]; then
-				break
-			fi
-			i=$((i + 1))
-			sleep 1
-		done
-		log "$(basename "$RP_DIR") ($RP_NAME) post-stop state=$ST (waited ${i}s)"
+	if [ -w "$RP_DIR/recovery" ]; then echo disabled > "$RP_DIR/recovery" 2>/dev/null || true; fi
+	(echo stop > "$RP_DIR/state") 2>/dev/null &
+	i=0 ST=running
+	while [ "$i" -lt "$STOP_WAIT" ]; do
+		ST=$(cat "$RP_DIR/state" 2>/dev/null || echo unknown)
+		[ "$ST" = offline ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+	if [ "$ST" = offline ]; then
+		log "$(basename "$RP_DIR") ($RP_NAME) offline after ${i}s"
+	else
+		log "$(basename "$RP_DIR") ($RP_NAME) still $ST after ${STOP_WAIT}s: not waiting longer"
 	fi
 done
 
-sleep 2
 sync
 log "shutdown teardown complete"
+exit 0
