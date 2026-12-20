@@ -33,10 +33,8 @@ ln -sfn /dev/null "$destination/etc/udev/rules.d/65-rmtfs.rules"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
-# Suspend (s2idle) works on the OP7 and 7T: turn auto-sleep on once at first
-# login (omamobile-setup-user). Without this flag the omamobile-sleep toggle
-# stays off and the phone never sleeps (7t-sleeps-when-locked, 2026-12-20).
-install -Dm644 /dev/null "$destination/usr/share/omamobile/auto-sleep-default"
+# auto-sleep-default is per phone (omamobile-device-guacamoleb ships it for the
+# OP7): KV, 2026-12-20, "Not yet" for auto-sleep on the 7T.
 install -Dm644 share/autobrightness.default "$destination/usr/share/omamobile/autobrightness.default"
 for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
 for file in settings-root.d/*.conf; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings-root.d/${file##*/}"; done
