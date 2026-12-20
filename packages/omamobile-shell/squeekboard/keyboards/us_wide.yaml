@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # squeekboard 1.43.1's us_wide.yaml (https://gitlab.gnome.org/World/Phosh/squeekboard,
-# tag v1.43.1, GPL-3.0-or-later), with two changes for Omamobile: the
-# action row (Mic, Paste, Emoji, Hide; XF86 keysyms that hypr/phone.lua
-# binds for squeekboard only) on top of every view, and the globe key
-# sending XF86MediaLanguageMenu (the shell's language sheet) instead of
-# opening squeekboard's popover. Made by
-# squeekboard/generate (change the generator, not this file). The row
-# sums to the widest row's 537.6: 2 x 161.28 + 2 x 107.52.
+# tag v1.43.1, GPL-3.0-or-later), as squeekboard/generate makes it (the
+# action row; the globe sending XF86MediaLanguageMenu), then changed by hand
+# for KV (2026-12-20): the letters views have a comma where the globe was and
+# a 0-9 key that opens a phone-style number pad (view numpad: 1-9, 0, comma,
+# full stop, space, Backspace, Return, ABC back to the letters). The space bar
+# gave up the width. The globe stays on the 123 and symbols views.
+# Hand-made: squeekboard/generate leaves this file alone.
 # omamobile-setup-user links it into ~/.local/share/squeekboard/keyboards/.
 # Language: English (US)
 ---
@@ -23,6 +23,8 @@ outlines:
     paste:         { width: 161.28, height: 32 }
     emoji:         { width: 107.52, height: 32 }
     hide:          { width: 107.52, height: 32 }
+    spaceline-letters: { width: 215.04, height: 42 }
+    pad:           { width: 134.4,  height: 42 }
 
 views:
     base:
@@ -30,13 +32,13 @@ views:
         - "q w e r t y u i o p"
         - "a s d f g h j k l"
         - "show_upper z x c v b n m BackSpace"
-        - "show_numbers preferences space . Return"
+        - "show_numbers comma space-letters . show_numpad Return-letters"
     upper:
         - "Mic Paste Emoji Hide"
         - "Q W E R T Y U I O P"
         - "A S D F G H J K L"
         - "show_upper Z X C V B N M BackSpace"
-        - "show_numbers preferences space . Return"
+        - "show_numbers comma space-letters . show_numpad Return-letters"
     numbers:
         - "Mic Paste Emoji Hide"
         - "1 2 3 4 5 6 7 8 9 0"
@@ -50,6 +52,12 @@ views:
         - "show_numbers_from_symbols \\ / < > = [ ] BackSpace"
         - "show_letters preferences space . Return"
 
+    numpad:
+        - "Mic Paste Emoji Hide"
+        - "1-pad 2-pad 3-pad BackSpace-pad"
+        - "4-pad 5-pad 6-pad space-pad"
+        - "7-pad 8-pad 9-pad Return-pad"
+        - "comma-pad 0-pad .-pad show_letters-pad"
 buttons:
     show_upper:
         action:
@@ -69,7 +77,7 @@ buttons:
     show_numbers:
         action:
             set_view: "numbers"
-        outline: "change-view-2"
+        outline: "change-view"
         label: "123"
     show_numbers_from_symbols:
         action:
@@ -112,3 +120,73 @@ buttons:
         outline: "hide"
         keysym: "XF86Keyboard"
         label: "󰌏 Hide"
+    # Omamobile: comma in place of the globe, the number pad key (KV 2026-12-20)
+    comma:
+        outline: "large"
+        text: ","
+    space-letters:
+        outline: "spaceline-letters"
+        text: " "
+    Return-letters:
+        outline: "change-view"
+        icon: "key-enter"
+        keysym: "Return"
+    show_numpad:
+        action:
+            set_view: "numpad"
+        outline: "special"
+        label: "0-9"
+    # The number pad view: 3x4 phone pad, one tap from the letters and back
+    1-pad:
+        outline: "pad"
+        text: "1"
+    2-pad:
+        outline: "pad"
+        text: "2"
+    3-pad:
+        outline: "pad"
+        text: "3"
+    4-pad:
+        outline: "pad"
+        text: "4"
+    5-pad:
+        outline: "pad"
+        text: "5"
+    6-pad:
+        outline: "pad"
+        text: "6"
+    7-pad:
+        outline: "pad"
+        text: "7"
+    8-pad:
+        outline: "pad"
+        text: "8"
+    9-pad:
+        outline: "pad"
+        text: "9"
+    0-pad:
+        outline: "pad"
+        text: "0"
+    comma-pad:
+        outline: "pad"
+        text: ","
+    .-pad:
+        outline: "pad"
+        text: "."
+    space-pad:
+        outline: "pad"
+        text: " "
+        label: "space"
+    BackSpace-pad:
+        outline: "pad"
+        icon: "edit-clear-symbolic"
+        action: "erase"
+    Return-pad:
+        outline: "pad"
+        icon: "key-enter"
+        keysym: "Return"
+    show_letters-pad:
+        action:
+            set_view: "base"
+        outline: "pad"
+        label: "ABC"

@@ -19,3 +19,19 @@ A meta package: the apps a phone needs that desktop Omarchy doesn't ship.
 An app moves from `optdepends` to `depends` when the hardware behind it
 works on the reference device, or when it is useful without that hardware
 and shows clearly what is missing (Phone and Messages).
+
+## Fitting other apps to the phone
+
+`omamobile-claude-fit` fits Claude Desktop (`claude-desktop`, from Omarchy's
+repository) to a phone-width screen. The app clamps its window minimum to
+600x400, or to the screen's work area when smaller (450 pt on a 1080 px
+screen at scale 2.4), and Chromium then adds its window-shadow insets on
+Wayland, so the window asks for more than the screen's width and Hyprland
+cuts its right edge off (the send and close buttons). The tool makes a
+same-length edit of `resources/app.asar` (that minimum, and the
+third-party-inference setup window's 720, become 300), found by the code's
+shape rather than minified names, and updates the asar's integrity hashes.
+If the code no longer matches exactly once it writes nothing and logs why in
+`/var/log/omamobile-claude-fit.log`. A pacman hook re-applies it after every
+`claude-desktop` install or upgrade. `omamobile-claude-fit check` reports
+the state; `revert` undoes it (as does reinstalling `claude-desktop`).

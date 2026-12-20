@@ -285,4 +285,8 @@ printf '[options]\nHoldPkg = pacman\n' >"$pc"
 OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
 [[ $(sed -n 2p "$pc") == 'ParallelDownloads = 3' && $(sed -n 3p "$pc") == DisableDownloadTimeout ]] || fail "pacman.conf: added under [options] when missing (got: $(tr '\n' '|' <"$pc"))"
 grep -c '^  tune_pacman_downloads' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade tune pacman.conf"
+grep -cx 'XferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u' "$pc" >/dev/null || fail "pacman.conf: curl XferCommand with resume and retries (got: $(tr '\n' '|' <"$pc"))"
+printf '[options]\nXferCommand = /usr/bin/wget -c -O %%o %%u\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -c 'wget' "$pc" >/dev/null || fail "pacman.conf: a user's own XferCommand stays"
 pass "pacman.conf download tuning"
