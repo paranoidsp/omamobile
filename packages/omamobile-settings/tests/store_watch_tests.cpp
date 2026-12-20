@@ -65,6 +65,39 @@ private slots:
         QVERIFY(on);
         QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);   // let the chained probe finish before the store goes
     }
+    // The sheet lists exactly what `omamobile-profile list` prints (regression profile-list-mismatch, 2026-12-20: the
+    // sheet offered a hard-coded lab/carry on a phone whose tool had none).
+    void profileListIsTheToolsList() {
+        const auto script = [&](const QString &name, const QString &body) {
+            const auto path = m_dir.path() + "/" + name;
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly)) return QString();
+            f.write(body.toUtf8());
+            return path;
+        };
+        {
+            qputenv("OMAMOBILE_PROFILE_TOOL", script("list-two.py", "import sys\nprint('  carry'); print('* lab')\n").toUtf8());
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.profilesKnown(), 30000);
+            QCOMPARE(store.profiles(), (QStringList{"carry", "lab"}));
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        }
+        {
+            qputenv("OMAMOBILE_PROFILE_TOOL", script("list-none.py", "import sys\n").toUtf8());
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.profilesKnown(), 30000);
+            QVERIFY(store.profiles().isEmpty());   // never a hard-coded fallback
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        }
+        qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
+    }
+    void switchErrorsArePlainWords() {
+        QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
+                 QStringLiteral("This phone has no profile called lab yet. Profiles arrive with the next config sync."));
+        QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: sudo needs a password"),
+                 QStringLiteral("Sudo needs a password."));
+        QCOMPARE(SettingsStore::plainSwitchError(""), QStringLiteral("The switch failed without saying why."));
+    }
 };
 
 int main(int argc, char **argv) {

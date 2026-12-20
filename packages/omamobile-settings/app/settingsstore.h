@@ -34,6 +34,7 @@ class SettingsStore : public QObject {
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
     Q_PROPERTY(QStringList profiles READ profiles NOTIFY changed)
+    Q_PROPERTY(bool profilesKnown READ profilesKnown NOTIFY changed)
     Q_PROPERTY(QString shotFile READ shotFile CONSTANT)
     Q_PROPERTY(QString shotRoute READ shotRoute CONSTANT)
 public:
@@ -56,6 +57,7 @@ public:
     QString version() const;
     QString switchingTo() const { return m_switchingTo; }
     QStringList profiles() const { return m_profiles; }
+    bool profilesKnown() const { return m_profilesKnown; }   // `omamobile-profile list` has answered
     QString shotRoute() const { return m_shotRoute; }
 
     Q_INVOKABLE void reload();
@@ -75,6 +77,7 @@ public:
     Q_INVOKABLE void clearMessage() { say({}, false); }
     Q_INVOKABLE void setPattern(const QString &digits);
     Q_INVOKABLE void switchProfile(const QString &name);
+    static QString plainSwitchError(const QString &stderrText);
     void setProgram(const QString &program) { m_program = program; }
 signals:
     void changed();
@@ -92,6 +95,7 @@ private:
     void say(const QString &text, bool error);
     QString m_program, m_patternCli, m_pkexec, m_patternState, m_profileTool, m_switchingTo;
     QStringList m_profiles;
+    bool m_profilesKnown = false;
     QString m_justSet;
     bool m_ready = false;
     bool m_loading = true;

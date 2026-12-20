@@ -118,9 +118,13 @@ void SettingsStore::refresh(bool probe) {
             run({m_profileTool, "list"}, [this](int c, const QByteArray &o, const QByteArray &) {
                 if (c != 0) return;
                 QStringList names;
-                for (auto line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) names << line.remove(0, 2).trimmed();
-                if (names != m_profiles) { m_profiles = names; emit changed(); }
+                for (auto line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) {
+                    const auto n = line.remove(0, 2).trimmed();   // "* active" / "  other"
+                    if (!n.isEmpty()) names << n;
+                }
+                if (names != m_profiles || !m_profilesKnown) { m_profiles = names; m_profilesKnown = true; emit changed(); }
             }, QStringLiteral("/usr/bin/python3"));
+        else if (!m_profilesKnown) { m_profilesKnown = true; emit changed(); }   // no tool: no profiles to offer
         run({"history", "--json", "-n", "200"}, [this](int c, const QByteArray &o, const QByteArray &) {
             if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
         });
@@ -374,6 +378,19 @@ QString SettingsStore::version() const {
     return rev.isEmpty() ? QStringLiteral("omamobile-settings %1").arg(ver) : QStringLiteral("omamobile-settings %1 (%2)").arg(ver, rev);
 }
 
+// "omamobile-profile: no profile 'lab' (have: none)" -> a sentence a person can act on.
+QString SettingsStore::plainSwitchError(const QString &stderrText) {
+    auto why = stderrText.trimmed().section('\n', -1).trimmed();
+    if (why.startsWith("omamobile-profile:")) why = why.mid(18).trimmed();
+    static const QRegularExpression missing("^no profile '([^']*)'");
+    const auto m = missing.match(why);
+    if (m.hasMatch())
+        return tr("This phone has no profile called %1 yet. Profiles arrive with the next config sync.").arg(m.captured(1));
+    if (why.isEmpty()) return tr("The switch failed without saying why.");
+    why[0] = why[0].toUpper();
+    return why.endsWith('.') ? why : why + ".";
+}
+
 // The profile switch: omamobile-profile switch NAME (it asks for the password itself, through pkexec, when the
 // switch leaves carry or turns the test unlock on; otherwise sudo -n). Up to 5 minutes for a password prompt.
 void SettingsStore::switchProfile(const QString &name) {
@@ -394,8 +411,7 @@ void SettingsStore::switchProfile(const QString &name) {
         } else if (code == 126 || code == 127 || err.contains("(rc 126)") || err.contains("(rc 127)"))
             say(tr("The password was not confirmed; nothing changed."), true);
         else {
-            const auto why = QString::fromUtf8(err).trimmed().section('\n', -1);
-            say(tr("Nothing changed%1").arg(why.isEmpty() ? "." : ": " + why), true);
+            say(tr("Nothing changed. %1").arg(plainSwitchError(QString::fromUtf8(err))), true);
         }
         emit changed();
         reload();
