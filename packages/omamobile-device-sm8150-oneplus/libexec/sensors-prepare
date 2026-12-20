@@ -49,7 +49,10 @@ if [ -d "$S/config" ]; then
 else
 	echo "warning: no sensor config (neither /usr/share/hexagonrpcd-oneplus/sensors nor vendor$slot/etc/sensors)" >&2
 fi
-if [ ! -d "$R/sensors/registry" ]; then
+# seed once; also when an earlier run left it empty (persist not found yet): the SLPI ambient light / proximity sensors
+# stay silent without their calibration records (OP7, 2026-12-20: an empty registry from 2026-12-15 meant no lux ever)
+if [ ! -d "$R/sensors/registry" ] || [ -z "$(ls -A "$R/sensors/registry" 2>/dev/null)" ]; then
+	rm -rf "$R/sensors/registry"
 	src="$M/persist/sensors/registry/registry"
 	if [ -d "$src" ]; then
 		cp -r "$src" "$R/sensors/registry"
