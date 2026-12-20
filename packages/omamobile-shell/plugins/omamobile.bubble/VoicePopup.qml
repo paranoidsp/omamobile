@@ -15,9 +15,11 @@ import "PopupModel.js" as Model
 // omamobile-voice-preview shows the words live, chunked with tiny.en, as
 // the voice bar does. Done stops the recording and the words come back
 // editable; Cancel throws them away. "Do it" hands them to
-// omamobile-bubble-route: a small model sorts them into phone control,
-// work for daresso, feedback, or other; a call, a text and a feedback issue
-// wait for a confirm step that shows exactly what will happen.
+// omamobile-bubble-route: local rules (no model, offline) turn phone-control
+// phrases into an action; a call, a text, the hotspot and a feedback issue
+// wait for a confirm step that shows exactly what will happen. A phrase no
+// rule matches shows the words with Ask Claude (the one button that sends
+// them to a cloud model), Type into app, and Cancel.
 //
 // The microphone: the preview's capture runs only while listening (its
 // Process stops with SIGTERM the moment the phase leaves "listening"), and
@@ -102,6 +104,29 @@ Item {
     planProc.running = false
     planProc.command = Model.planArgv(text)
     planProc.running = true
+    return "ok"
+  }
+
+  // The explicit cloud step: only the Ask Claude button calls this.
+  function askClaude() {
+    var text = plan && plan.text ? plan.text : Model.clean(editor.text)
+    if (phase !== "unmatched" || text === "") return "nothing"
+    phase = "routing"
+    message = "Asking Claude (uses your Claude plan)…"
+    planProc.running = false
+    planProc.command = Model.askArgv(text)
+    planProc.running = true
+    return "ok"
+  }
+
+  function typeIntoApp() {
+    if (phase !== "unmatched" || !plan || !plan.text) return "nothing"
+    plan = Model.typePlan(plan.text)
+    phase = "running"
+    message = ""
+    runProc.running = false
+    runProc.command = Model.runArgv(plan, false)
+    runProc.running = true
     return "ok"
   }
 
@@ -439,6 +464,26 @@ Item {
             onTapped: popup.act()
           }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Again"; onTapped: popup.listen() }
+          PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Cancel"; onTapped: popup.close() }
+        }
+
+        Row {
+          width: parent.width; height: popup.touchSize; spacing: Style.spacing.lg
+          layoutDirection: Qt.RightToLeft
+          visible: popup.phase === "unmatched"
+          PopupAction {
+            objectName: "askClaude"
+            width: (parent.width - parent.spacing * 2) / 3
+            label: "Ask Claude"
+            primary: true
+            onTapped: popup.askClaude()
+          }
+          PopupAction {
+            objectName: "typeIntoApp"
+            width: (parent.width - parent.spacing * 2) / 3
+            label: "Type into app"
+            onTapped: popup.typeIntoApp()
+          }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Cancel"; onTapped: popup.close() }
         }
 

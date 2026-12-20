@@ -4,8 +4,11 @@
 
   omamobile-bubble-route transcript FILE [--wait S]   wait for Voxtype's recording to end, print the cleaned
                                                       transcript of FILE as JSON {"text"}
-  omamobile-bubble-route plan TEXT                    phase 1: classify with the small model and, for phone
-                                                      control, pick one tool; prints the plan as JSON
+  omamobile-bubble-route plan TEXT                    classify LOCALLY (rules, offline, free): a phone-control
+                                                      plan, or {"category":"unmatched"}. Never calls a model.
+  omamobile-bubble-route ask TEXT                     the explicit cloud step ("Ask Claude"): classify with
+                                                      the small model (`claude -p`, the owner's plan), prints a plan
+  omamobile-bubble-route grammar                      the local grammar table (name, examples) as JSON
   omamobile-bubble-route run PLAN_JSON [--confirmed]  carry the plan out: phone action, daresso session,
                                                       feedback draft, or the on-phone agent
   omamobile-bubble-route file DRAFT_JSON              file a feedback draft as a GitHub issue (paranoidsp/mobile-os)
@@ -15,7 +18,11 @@
   omamobile-bubble-route contacts QUERY               resolve a contact (JSON: match, number, or candidates)
   omamobile-bubble-route mic                          is a recording or the live preview still holding the mic?
 
-Categories (phase 1, Claude Haiku 5.5 through the phone's own Claude Code login, `claude -p`):
+Bubble v3 (2026-12-20): `plan` never touches the network or a model. Phone control is a small closed grammar
+(LOCAL_GRAMMAR below); anything else is "unmatched" and the popup offers Ask Claude / Type into app / Cancel.
+`claude -p` runs only from `ask`, i.e. after the owner taps "Ask Claude"; there is no automatic fallback.
+
+Categories (for `ask`: Claude Haiku 5.5 through the phone's own Claude Code login, `claude -p`):
   phone     simple phone control, done here with a fixed tool set: call, sms, setting, open_app, alarm.
             A call or an SMS always needs --confirmed (the popup shows the resolved contact and number first);
             an ambiguous contact is never acted on.
@@ -70,9 +77,13 @@ SETTINGS = {
     "sound.volume.ring": (0, 100),
     "sound.volume.calls": (0, 100),
     "display.brightness": (5, 100),
+    # Switching the hotspot on drops the Wi-Fi client link, so a plan for it always waits for a confirm step.
+    "connectivity.hotspot": "bool",
 }
-TOOLS = ("call", "sms", "setting", "open_app", "alarm", "none")
+CONFIRM_SETTINGS = {"connectivity.hotspot"}
+TOOLS = ("call", "sms", "setting", "open_app", "alarm", "volume", "none")
 CATEGORIES = ("phone", "work", "feedback", "other")
+UNMATCHED = "unmatched"   # `plan` found no local rule; the popup shows the words with Ask Claude / Type / Cancel
 # Never dialled or texted from here (omatel-agent refuses them too).
 EMERGENCY = {"100", "101", "102", "108", "110", "112", "911", "999", "000", "119", "118", "1091", "1098"}
 MAX_TEXT = 2000
@@ -391,6 +402,249 @@ def classify(text):
     return claude_classify(text, cfg.get("classifyModel") or CLASSIFY_MODEL), CLASSIFY_MODEL
 
 
+# ----------------------------------------------------------------- local grammar (bubble v3)
+#
+# Phone control is a small closed grammar, matched offline and for free. To add a command: write one function
+# that takes the match and returns a proposal dict (same keys the model used to return: tool, setting_id,
+# value, app, ...) or None to decline, then add a rule(...) row to LOCAL_GRAMMAR with a regex and 2+ examples.
+# Rules are tried in order, each must match the WHOLE utterance (so "turn on the wifi analyzer app" is not
+# "turn on wifi"), after the text is lowercased, stripped of punctuation and of politeness ("please", "hey",
+# "can you"). `plan` validates every proposal again (allowlist, ranges, contacts), exactly as for the model.
+# Examples double as tests: test/bubble-route.py checks every example matches its own rule.
+
+POLITE_HEAD = re.compile(r"^(?:(?:hey|ok|okay|please|kindly|could you|can you|would you|will you|i want you to|"
+                         r"i want to|i would like to|i'd like to|go ahead and)\s+)+")
+POLITE_TAIL = re.compile(r"(?:\s+(?:please|now|for me|thanks|thank you))+$")
+
+
+def normalize(text):
+    t = re.sub(r"[\u2018\u2019`]", "'", str(text or "")).strip().lower()
+    t = re.sub(r"[.!?,;:]+(?=\s|$)", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    while True:
+        u = POLITE_TAIL.sub("", POLITE_HEAD.sub("", t)).strip()
+        if u == t:
+            return t
+        t = u
+
+
+ON_WORDS = r"(?:turn on|switch on|enable|activate|start|put on)"
+OFF_WORDS = r"(?:turn off|switch off|disable|deactivate|stop|shut off|kill)"
+# Longest first: "wifi hotspot" before "wifi".
+TARGETS = [
+    (r"(?:wi-?fi |mobile |phone )?hot ?spot|tethering", "connectivity.hotspot"),
+    (r"wi-?fi|wireless", "connectivity.wifi"),
+    (r"bluetooth", "connectivity.bluetooth"),
+    (r"(?:mobile|cellular) data|data connection", "connectivity.mobile_data"),
+    (r"do not disturb|don't disturb|dnd", "notifications.dnd"),
+    (r"night ?light|blue light filter", "display.nightlight"),
+]
+TARGET_RX = "(?:%s)" % "|".join("(%s)" % t for t, _ in TARGETS)
+WORD_NUM = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+            "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100}
+LEVEL_WORDS = {"max": 100, "maximum": 100, "full": 100, "half": 50, "min": 5, "minimum": 5, "lowest": 5}
+LEVEL = r"(\d{1,3}|%s)(?:\s?(?:%%|percent))?" % "|".join(sorted(list(WORD_NUM) + list(LEVEL_WORDS), key=len, reverse=True))
+ART = r"(?:the |my |this )?"
+
+
+def target_id(m, first=1):
+    for i, (_, sid) in enumerate(TARGETS):
+        if m.group(first + i):
+            return sid
+    return None
+
+
+def level_of(tok):
+    if tok.isdigit():
+        return str(int(tok))
+    return str(WORD_NUM.get(tok, LEVEL_WORDS.get(tok)))
+
+
+def r_toggle_a(m):   # turn on wifi
+    return {"tool": "setting", "setting_id": target_id(m, 2), "value": "on" if m.group(1) else "off"}
+
+
+def r_toggle_c(m):   # turn wifi on / wifi off
+    return {"tool": "setting", "setting_id": target_id(m, 1), "value": m.group(len(TARGETS) + 1)}
+
+
+def r_sound_mode(m):
+    word = m.group(1) or m.group(2) or m.group(3)
+    word = {"silent": "silent", "silence": "silent", "mute": "silent", "vibrate": "vibrate", "vibration": "vibrate",
+            "ring": "ring", "ringer": "ring", "ringing": "ring", "normal": "ring", "loud": "ring",
+            "general": "ring"}[word]
+    return {"tool": "setting", "setting_id": "sound.mode", "value": word}
+
+
+def r_brightness(m):
+    return {"tool": "setting", "setting_id": "display.brightness", "value": level_of(m.group(1))}
+
+
+def r_volume_level(m):
+    kind = (m.group(1) or "").strip()
+    sid = "sound.volume.ring" if kind in ("ring", "ringer", "ringtone") else \
+          "sound.volume.calls" if kind in ("call", "calls", "in call") else "sound.volume.media"
+    return {"tool": "setting", "setting_id": sid, "value": level_of(m.group(2))}
+
+
+def r_volume_step(m):
+    way = "up" if re.search(r"\bup\b|increase|raise|louder", m.group(0)) else "down"
+    return {"tool": "volume", "value": way}
+
+
+BAD_NAME_HEAD = re.compile(r"^(?:me|a|an|the|it|us|back|up|off|out|in|for|that|this|them|someone|somebody|"
+                           r"anyone|when|if|my phone|home)\b")
+
+
+def r_call(m):
+    who = re.sub(r"^my\s+", "", m.group(1).strip())
+    if not who or BAD_NAME_HEAD.match(who) or len(who.split()) > 3:
+        return None
+    return {"tool": "call", "contact": who}
+
+
+def r_sms(m):
+    who = re.sub(r"^my\s+", "", m.group(1).strip().lower())
+    if not who or BAD_NAME_HEAD.match(who) or len(who.split()) > 3 or not m.group(2).strip():
+        return None
+    return {"tool": "sms", "contact": who, "text": m.group(2).strip()}
+
+
+NOT_AN_APP = re.compile(r"\b(?:fix|debug|issue|ticket|bug|file|folder|door|window|account|conversation|"
+                        r"discussion|new|up|down|https?|www)\b|[./:]")
+APP_ALIASES = {"photo": "camera", "photos": "camera", "picture": "camera", "pictures": "camera",
+               "selfie": "camera", "snap": "camera"}
+
+
+def r_open(m):
+    app = re.sub(r"^the\s+", "", m.group(1).strip())
+    if not app or NOT_AN_APP.search(app) or len(app.split()) > 3 or re.match(r"^(?:a|an|my|some|that|this|it)\b", app):
+        return None
+    return {"tool": "open_app", "app": app}
+
+
+def r_camera(m):
+    return {"tool": "open_app", "app": "camera"}
+
+
+def clock(h, mi, ap):
+    h, mi = int(h), int(mi or 0)
+    if ap:
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if ap == "pm" else 0)
+    if not (0 <= h <= 23 and 0 <= mi <= 59):
+        return None
+    return "%02d:%02d" % (h, mi)
+
+
+def r_alarm_at(m):
+    when = clock(m.group(1), m.group(2), m.group(3))
+    return {"tool": "alarm", "when": when, "label": "Alarm"} if when else None
+
+
+def r_alarm_in(m):
+    n = int(m.group(1))
+    unit = m.group(2)[0]
+    if not 1 <= n <= 999:
+        return None
+    return {"tool": "alarm", "when": "+%d%s" % (n, "m" if unit == "m" else "h" if unit == "h" else "s"),
+            "label": "Alarm"}
+
+
+def rule(name, rx, fn, examples, raw=False):
+    return {"name": name, "rx": re.compile(rx, re.I if raw else 0), "fn": fn, "examples": examples, "raw": raw}
+
+
+CLOCK = r"(\d{1,2})(?::(\d{2}))?\s?(am|pm)?"
+LOCAL_GRAMMAR = [
+    rule("toggle: turn on/off X", r"(?:(%s)|%s) %s%s" % (ON_WORDS, OFF_WORDS, ART, TARGET_RX), r_toggle_a,
+         ["turn on wifi", "switch off bluetooth", "enable the hotspot", "disable mobile data",
+          "turn on do not disturb"]),
+    rule("toggle: turn X on/off", r"(?:turn |switch |set )?%s%s (on|off)" % (ART, TARGET_RX), r_toggle_c,
+         ["wifi off", "turn the bluetooth on", "dnd on", "switch night light off", "hotspot on"]),
+    rule("sound mode", r"(?:(?:put|set|switch|turn|go)(?: the)?(?: phone| it| ringer)?(?: to| on| into| in)? "
+         r"(silent|silence|mute|vibrate|vibration|ring|ringer|ringing|normal|loud|general)(?: mode)?(?: on)?"
+         r"|(silent|vibrate|ring|ringer|normal|general) mode(?: on)?"
+         r"|(silent|vibrate|vibration)(?: the phone)?)", r_sound_mode,
+         ["silent mode", "vibrate mode", "put the phone on silent", "set ringer to ring", "normal mode"]),
+    rule("brightness", r"(?:set |turn |change |put )?(?:the )?(?:screen )?brightness(?: to| at| on)? %s" % LEVEL,
+         r_brightness, ["set brightness to 40", "brightness 70 percent", "screen brightness to max",
+                        "set the brightness to fifty"]),
+    rule("volume level", r"(?:set |turn |change |put )?(?:the )?(media |ring |ringer |ringtone |call |calls |in call )?"
+         r"volume(?: to| at)? %s" % LEVEL, r_volume_level,
+         ["set volume to 30", "ring volume 50", "call volume to 80 percent", "volume to max"]),
+    rule("volume up/down", r"(?:turn |make )?(?:the )?volume (?:up|down)|(?:turn|make) (?:it|the volume|the sound) (?:up|down|louder|quieter)"
+         r"|(?:turn )?(?:up|down) the (?:volume|sound)|(?:increase|raise|decrease|lower|reduce) the volume|(?:louder|quieter)",
+         r_volume_step,
+         ["volume up", "volume down", "turn the volume down", "increase the volume", "lower the volume"]),
+    rule("camera", r"(?:open |launch |start )?(?:the )?camera(?: app)?|take (?:a |an )?(photo|picture|selfie|snap)"
+         r"|open the camera", r_camera, ["open camera", "launch the camera app", "take a photo", "camera"]),
+    rule("call", r"(?:call|ring|dial|phone) (.+)", r_call, ["call mom", "call Ramya Iyer", "dial +91 98450 12345",
+                                                           "ring my dad"]),
+    rule("text", r"(?:text|sms|message|send (?:a )?(?:text|sms|message) to) (.+?) (?:saying|that says|that|:) (.+)",
+         r_sms, ["text Ramya saying I'll be late", "message mom that I'm home"], raw=True),
+    rule("alarm at time", r"(?:set (?:an |the )?)?alarm (?:for|at) %s|wake me(?: up)? at %s" % (CLOCK, CLOCK),
+         lambda m: r_alarm_at(_clock_groups(m)),
+         ["set an alarm for 7:30", "alarm at 6 am", "wake me up at 5:45 am", "set alarm for 22:15"]),
+    rule("alarm in N", r"(?:set (?:an |a )?(?:alarm|timer) |wake me(?: up)? )?in (\d{1,3}) (minutes?|mins?|hours?|hrs?|seconds?|secs?)",
+         r_alarm_in, ["set an alarm in 10 minutes", "wake me up in 2 hours"]),
+    rule("open app", r"(?:open|launch|start up|start) (.+?)(?: app)?", r_open,
+         ["open firefox", "launch the files app", "open settings", "open phone"]),
+]
+
+
+class _Groups:
+    def __init__(self, vals): self.vals = vals
+    def group(self, i): return self.vals[i - 1]
+
+
+def _clock_groups(m):
+    g = [m.group(i) for i in range(1, m.re.groups + 1)]
+    for i in range(0, len(g), 3):
+        if g[i]:
+            return _Groups(g[i:i + 3])
+    return _Groups([None, None, None])
+
+
+def local_intent(text):
+    """The proposal for an utterance, or None. Matches the whole utterance; nothing here touches a model."""
+    t = normalize(text)
+    if not t:
+        return None
+    # Rules marked raw keep the speaker's case (the text of an SMS): same cleanup, case kept.
+    raw = re.sub(r"\s+", " ", re.sub(r"[.!?,;]+$", "", str(text).strip()))
+    raw = re.sub(r"^(?:(?:hey|ok|okay|please|kindly|can you|could you|would you)[, ]+)+", "", raw, flags=re.I)
+    for r in LOCAL_GRAMMAR:
+        m = r["rx"].fullmatch(raw if r["raw"] else t)
+        if not m:
+            continue
+        try:
+            prop = r["fn"](m)
+        except (ValueError, KeyError, IndexError):
+            prop = None
+        if prop:
+            prop.setdefault("category", "phone")
+            prop.setdefault("reply", "Okay.")
+            prop["rule"] = r["name"]
+            return prop
+    return None
+
+
+def plan_local(text):
+    """`plan`: local rules only. No match -> category "unmatched" (the popup then offers Ask Claude / Type / Cancel)."""
+    text = str(text or "").strip()[:MAX_TEXT]
+    if not text:
+        return {"ok": False, "error": "nothing was said"}
+    prop = local_intent(text)
+    if prop is None:
+        return {"ok": True, "text": text, "category": UNMATCHED, "model": "local", "confirm": False,
+                "summary": "No local command matches. Ask Claude, type it into the app, or cancel."}
+    p = plan(text, model_out=prop, source="local")
+    p["rule"] = prop["rule"]
+    return p
+
+
 def bool_value(v):
     v = str(v).strip().lower()
     if v in ("on", "true", "yes", "enable", "enabled", "1"):
@@ -417,18 +671,23 @@ def check_setting(sid, value):
     return str(n) if kind[0] <= n <= kind[1] else None
 
 
-def plan(text, model_out=None):
-    """The validated plan: what the popup shows and `run` does. The model only proposes; this checks."""
+def plan(text, model_out=None, allow_cloud=False, source="given"):
+    """The validated plan: what the popup shows and `run` does. The proposal (local rules or the model) only
+    proposes; this checks. With no proposal it asks the model, and only when allow_cloud is set (`ask`)."""
     text = str(text or "").strip()[:MAX_TEXT]
     if not text:
         return {"ok": False, "error": "nothing was said"}
     if model_out is None:
+        if not allow_cloud:
+            raise RuntimeError("bubble-no-implicit-cloud: a model call needs the explicit ask step")
+        if config().get("allowCloud") is False:
+            return {"ok": False, "error": "asking Claude is switched off on this phone", "text": text}
         try:
             model_out, model = classify(text)
         except RuntimeError as e:
             return {"ok": False, "error": str(e), "text": text}
     else:
-        model = "given"
+        model = source
     cat = model_out.get("category")
     if cat not in CATEGORIES:
         cat = "other"
@@ -460,7 +719,7 @@ def plan(text, model_out=None):
                 p.update(ok=False, refused=True, error="can't set %s to %s here" % (sid or "that",
                                                                                      model_out.get("value", "")))
                 return p
-            p.update(setting_id=sid, value=v, confirm=False,
+            p.update(setting_id=sid, value=v, confirm=sid in CONFIRM_SETTINGS,
                      summary="Set %s to %s" % (sid, {"true": "on", "false": "off"}.get(v, v)))
         elif tool == "open_app":
             app = str(model_out.get("app") or "").strip()
@@ -468,6 +727,12 @@ def plan(text, model_out=None):
                 p.update(ok=False, refused=True, error="which app?")
                 return p
             p.update(app=app[:80], confirm=False, summary="Open %s" % app[:80])
+        elif tool == "volume":
+            way = str(model_out.get("value") or "").strip().lower()
+            if way not in ("up", "down"):
+                p.update(ok=False, refused=True, error="volume up or down?")
+                return p
+            p.update(value=way, confirm=False, summary="Volume " + way)
         elif tool == "alarm":
             when = str(model_out.get("when") or "").strip()
             if not re.fullmatch(r"[\w :+\-./]{1,40}", when):
@@ -483,9 +748,11 @@ def plan(text, model_out=None):
         p["confirm"] = True
         p["summary"] = "File this as an issue on %s?" % FEEDBACK_REPO
     elif p["category"] == "work":
-        p["summary"] = "Start a Claude Code session (Opus) on %s" % (config().get("workHost") or "daresso")
+        p["summary"] = "Start a Claude Code session (Opus) on %s?" % (config().get("workHost") or "daresso")
+        p["confirm"] = True
     elif p["category"] == "other":
-        p["summary"] = "Ask the agent on this phone"
+        p["summary"] = "Ask the agent on this phone?"
+        p["confirm"] = True
     return p
 
 
@@ -655,7 +922,13 @@ def carry_out(p, confirmed=False):
             v = check_setting(p.get("setting_id"), p.get("value"))
             if v is None:
                 return 4, {"error": "setting not allowed"}
+            if p["setting_id"] in CONFIRM_SETTINGS and not confirmed:
+                return 3, {"needs": "confirm", "summary": p.get("summary")}
             argv = ["omamobile-set", "set", p["setting_id"], v, "--actor", "bubble", "--reason", "voice request"]
+        elif tool == "volume":
+            if p.get("value") not in ("up", "down"):
+                return 4, {"error": "volume up or down only"}
+            argv = ["omamobile-volume", p["value"]]
         elif tool == "open_app":
             argv = ["omamobile-bubble", "act", "open", str(p.get("app", ""))]
         elif tool == "alarm":
@@ -664,7 +937,13 @@ def carry_out(p, confirmed=False):
             return 2, {"error": "unknown tool"}
         rc, so, se = execute(argv, timeout=30)
         return (0 if rc == 0 else 1), {"did": tool, "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat == "type":
+        # "Type into app": the words go to the app that had the focus, as keystrokes. No model involved.
+        rc, so, se = execute(["omamobile-bubble", "act", "type", str(p.get("text", ""))[:MAX_TEXT]], timeout=30)
+        return (0 if rc == 0 else 1), {"did": "type", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
     if cat == "work":
+        if not confirmed:
+            return 3, {"needs": "confirm", "summary": p.get("summary")}
         rc, so, se = execute(work_argv(p.get("text", "")), timeout=20)
         return (0 if rc == 0 else 1), {"did": "work", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
     if cat == "feedback":
@@ -674,6 +953,11 @@ def carry_out(p, confirmed=False):
         url = next((l for l in so.split() if l.startswith("https://github.com/")), "")
         return (0 if rc == 0 else (rc if rc in (2, 4) else 1)), {"did": "feedback", "rc": rc, "url": url,
                                                                  "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat != "other":
+        # "unmatched" and anything unknown: nothing to run (the popup offers Ask Claude / Type into app instead).
+        return 2, {"error": "nothing to run for category %r" % cat}
+    if not confirmed:
+        return 3, {"needs": "confirm", "summary": p.get("summary")}
     rc, so, se = execute(["omamobile-bubble", "start", p.get("text", "")], timeout=20)
     return (0 if rc == 0 else 1), {"did": "agent", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
 
@@ -747,9 +1031,16 @@ def main(argv=None):
         return 0
     cmd, rest = argv[0], argv[1:]
     if cmd == "plan":
-        p = plan(arg_text(rest))
+        p = plan_local(arg_text(rest))
         out(p)
         return 0 if p.get("ok") else (4 if p.get("refused") else 1)
+    if cmd == "ask":
+        p = plan(arg_text(rest), allow_cloud=True)
+        out(p)
+        return 0 if p.get("ok") else (4 if p.get("refused") else 1)
+    if cmd == "grammar":
+        out([{"name": r["name"], "examples": r["examples"]} for r in LOCAL_GRAMMAR])
+        return 0
     if cmd == "run":
         confirmed = "--confirmed" in rest
         rest = [a for a in rest if a != "--confirmed"]

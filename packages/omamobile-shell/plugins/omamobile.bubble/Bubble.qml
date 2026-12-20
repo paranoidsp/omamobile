@@ -57,6 +57,8 @@ Item {
   function voice() { return voicePopup.phase === "idle" ? voicePopup.toggle() : "busy" }
   function review(text) { return voicePopup.review(String(text || "")) }
   function act() { return voicePopup.act() }
+  function ask() { return voicePopup.askClaude() }
+  function typeIn() { return voicePopup.typeIntoApp() }
   function done() { return voicePopup.done() }
   function cancel() { return voicePopup.close() }
   function popup() { return voicePopup.snapshot() }
