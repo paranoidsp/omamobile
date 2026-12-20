@@ -266,3 +266,17 @@ OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV
 grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
 grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
 pass "modem-stop is bounded"
+# pacman.conf: at most 3 parallel downloads and no low-speed abort (OP7 Wi-Fi stalls), edited in place, idempotent
+pc=$tmp/pacman.conf
+printf '[options]\nHoldPkg = pacman glibc\nParallelDownloads = 5\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^ParallelDownloads = 3$' "$pc") == 1 && $(grep -c '^DisableDownloadTimeout$' "$pc") == 1 ]] || fail "pacman.conf: ParallelDownloads 3 + DisableDownloadTimeout once (got: $(tr '\n' '|' <"$pc"))"
+awk '/^\[core\]/{c=1} c&&/DisableDownloadTimeout/{exit 1}' "$pc" || fail "pacman.conf: the options stay in [options]"
+printf '[options]\n#ParallelDownloads = 5\nParallelDownloads = 2\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
+grep -c '^ParallelDownloads = 2$' "$pc" >/dev/null && grep -c '^DisableDownloadTimeout$' "$pc" >/dev/null || fail "pacman.conf: a lower ParallelDownloads is kept"
+printf '[options]\nHoldPkg = pacman\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
+[[ $(sed -n 2p "$pc") == 'ParallelDownloads = 3' && $(sed -n 3p "$pc") == DisableDownloadTimeout ]] || fail "pacman.conf: added under [options] when missing (got: $(tr '\n' '|' <"$pc"))"
+grep -c '^  tune_pacman_downloads' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade tune pacman.conf"
+pass "pacman.conf download tuning"
