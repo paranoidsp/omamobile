@@ -15,7 +15,7 @@ refuse() { if "$h" "$1" 2>/dev/null; then no "accepted $1"; fi; }
 "$h" wifi_powersave:on 2>/dev/null; grep -qx 'wifi.powersave=3' "$t/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf" || no "powersave on"
 "$h" wifi_powersave:off 2>/dev/null; grep -qx 'wifi.powersave=2' "$t/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf" || no "powersave off"
 ok "wifi_powersave writes NetworkManager's conf.d file, sorting last"
-if [[ -f /usr/share/zoneinfo/Asia/Kolkata ]] && command -v timedatectl >/dev/null; then
+if [[ -f /usr/share/zoneinfo/Asia/Kolkata ]] && timedatectl list-timezones >/dev/null 2>&1; then
   "$h" timezone:Asia/Kolkata 2>/dev/null || no "a real time zone"; ok "timezone accepts a listed zone"
 fi
 refuse timezone:Mars/Olympus; refuse timezone:../../etc/shadow; refuse timezone:/etc/passwd

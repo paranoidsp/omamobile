@@ -18,9 +18,10 @@ if not ok then io.stderr:write(tostring(err), "\n") os.exit(2) end
 print(n.maximize, n.gaps)
 LUA
 fail=0
-mkdir -p "$T/off"; r=$(HOME="$T/off" lua5.4 "$T/run.lua" "$here/hypr/phone.lua" 2>&1) || { echo "not ok phone.lua (phone mode) errored: $r"; exit 1; }
+LUA=$(command -v lua5.4 || command -v lua) || { echo "ok desktop mode: no lua, skipped"; exit 0; }
+mkdir -p "$T/off"; r=$(HOME="$T/off" "$LUA" "$T/run.lua" "$here/hypr/phone.lua" 2>&1) || { echo "not ok phone.lua (phone mode) errored: $r"; exit 1; }
 set -- $r; [ "$1" -gt 0 ] && [ "$2" -gt 0 ] && echo "ok phone mode registers maximize and gaps" || { echo "not ok phone mode ($r)"; fail=1; }
 mkdir -p "$T/on/.local/state/mobile-os"; touch "$T/on/.local/state/mobile-os/desktop-mode"
-r=$(HOME="$T/on" lua5.4 "$T/run.lua" "$here/hypr/phone.lua" 2>&1) || { echo "not ok desktop mode errored: $r"; exit 1; }
+r=$(HOME="$T/on" "$LUA" "$T/run.lua" "$here/hypr/phone.lua" 2>&1) || { echo "not ok desktop mode errored: $r"; exit 1; }
 set -- $r; [ "$1" = 0 ] && [ "$2" = 0 ] && echo "ok desktop mode skips maximize and gaps" || { echo "not ok desktop mode ($r)"; fail=1; }
 exit $fail
