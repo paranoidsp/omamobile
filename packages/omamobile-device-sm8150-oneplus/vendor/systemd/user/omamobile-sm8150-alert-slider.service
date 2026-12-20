@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# The alert slider (Alert slider input device, ABS_SND_PROFILE 0/1/2) sets feedbackd's
+# profile: silent / quiet (vibrate) / full (ring). feedbackd's own fbd-alert-slider.service
+# is shipped but never enabled by anything (found 2026-12-20: not running after boot), so
+# this unit runs the same helper. It reads the slider's position when it starts.
+#   systemctl --user mask omamobile-sm8150-alert-slider   keeps it off
+[Unit]
+Description=Alert slider -> feedbackd profile
+ConditionUser=!@system
+ConditionPathExists=/usr/lib/fbd-alert-slider
+After=graphical-session.target
+PartOf=graphical-session.target
+Conflicts=fbd-alert-slider.service
+
+[Service]
+ExecStart=/usr/lib/fbd-alert-slider
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
