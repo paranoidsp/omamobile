@@ -22,17 +22,6 @@ on:
       - ci/sm8150/**
       - tools/lib/alarm*
       - .github/workflows/sm8150-packages.yml
-  pull_request:
-    paths:
-      - packages/omamobile-device-sm8150-oneplus/**
-      - packages/omamobile-device-guacamoleb/**
-      - packages/omamobile-device-hotdogb/**
-      - packages/qbootctl/**
-      - packages/tqftpserv/**
-      - packages/pd-mapper/**
-      - packages/mesa/**
-      - ci/sm8150/**
-      - .github/workflows/sm8150-packages.yml
   workflow_dispatch:
     inputs:
       packages:

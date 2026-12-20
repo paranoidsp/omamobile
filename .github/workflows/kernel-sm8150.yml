@@ -4,8 +4,9 @@
 # (free for public repositories). Unsigned: Image.gz, both DTBs, the module tree and SHA256SUMS go to the
 # prerelease "ci-kernel-<tag>" of THIS repository. No boot image is built (it needs the phone's ramdisk,
 # which stays on daresso: tools/kernel-bootimg.sh) and nothing here holds or uses a signing key.
-# Trigger: manual only (tag input). Builds run on daresso by default (KV, 2026-12-20: GitHub Actions minutes are
-# limited, daresso is always available); the daily cron and the run-on-workflow-edit push trigger were removed.
+# Triggers: manual (tag input) and release tags pushed to THIS repo (omamobile-* or v*), as a reproducibility check of
+# the release; daresso remains the builder (KV, 2026-12-20: GitHub Actions minutes are limited). A pushed
+# omamobile-<x.y.z>-<N> tag names the kernel tag to build; a v* tag builds the newest kernel tag with no release yet.
 # The config is ci/sm8150/kernel/config-omamobile-sm8150.aarch64 (pmaports r10 config); update it with the kernel.
 name: kernel-sm8150
 
@@ -15,6 +16,10 @@ on:
       tag:
         description: "tag of paranoidsp/linux-sm8150-oneplus, e.g. omamobile-7.0.0-10"
         required: true
+  push:
+    tags:
+      - "omamobile-*"
+      - "v*"
 
 permissions:
   contents: read
@@ -32,6 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           tag=$INPUT_TAG
+          if [[ -z $tag && $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ ^omamobile-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            tag=$GITHUB_REF_NAME
+          fi
           if [[ -z $tag ]]; then
             tag=$(git ls-remote --tags --refs https://github.com/paranoidsp/linux-sm8150-oneplus 'omamobile-*' \
                   | sed 's|.*refs/tags/||' | grep -E '^omamobile-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' | sort -V | tail -n1)
