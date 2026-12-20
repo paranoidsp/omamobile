@@ -27,3 +27,12 @@ sudo omamobile-sm8150-cellular on <APN>   # needs this phone's /var/lib/mobile-o
 ## Tests
 
 `test/all` (offline): scripts parse; the install script, mirrorlist and power key match cheetah's; one device package, no pins; `device.env` is plain data with the keys the shared scripts read; the feedbackd theme; UCM files resolve; the staged layout; the OnePlus 7's own values (`test/device`).
+
+## Sound card guard (OnePlus 7 only)
+
+About 1 boot in 4 to 12 the ADSP comes up half-dead and there is no sound card. `omamobile-guacamoleb-card-guard.service`
+(enabled by a vendor wants link) waits for the ADSP, allows 45 s, and if `/proc/asound/cards` is empty it reboots once
+(`systemctl reboot`; it never stops or restarts the ADSP). `/var/lib/omamobile/card-guard` counts the attempt and a boot with
+a card resets it, so there is at most one retry in a row. It waits instead of rebooting during a call, while a user
+session has been active for under 2 minutes, or while pacman/omamobile-update runs (giving up after 10 minutes). Opt out with
+`sudo touch /etc/omamobile/card-guard-off`. Logs: `journalctl -t omamobile-card-guard` and the kernel log. Tests: `test/card-guard`.

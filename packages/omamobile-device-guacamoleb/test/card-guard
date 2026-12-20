@@ -1,0 +1,89 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/card-guard: fake /proc, /sys and state paths, mock
+# systemctl/mmcli/loginctl/pgrep on PATH. No phone, no real reboot.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - card-guard: %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - card-guard: %s\n' "$1"; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+G=$PWD/libexec/card-guard
+mkdir -p "$t/bin" "$t/rp/remoteproc0" "$t/etc" "$t/var"
+echo adsp >"$t/rp/remoteproc0/name"; echo running >"$t/rp/remoteproc0/state"
+printf 'oneplus,guacamoleb\0qcom,sm8150\0' >"$t/compat"
+echo "uptime" >/dev/null
+cat >"$t/bin/systemctl" <<M
+#!/bin/bash
+echo "\$*" >>"$t/systemctl.log"
+M
+cat >"$t/bin/mmcli" <<M
+#!/bin/bash
+[[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"
+exit 0
+M
+cat >"$t/bin/loginctl" <<M
+#!/bin/bash
+case \$1 in
+  list-sessions) [[ -f "$t/session" ]] && echo "c1 1000 karvi seat0 tty1" ;;
+  show-session) [[ -f "$t/session" ]] && cat "$t/session" ;;
+esac
+exit 0
+M
+cat >"$t/bin/pgrep" <<M
+#!/bin/bash
+[[ -f "$t/pgrep" ]] && grep -qx "\${2:-}" "$t/pgrep"
+M
+chmod +x "$t/bin"/*
+run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says otherwise
+  echo "${CG_UPTIME_S:-100}.00 1" >"$t/uptime"
+  rm -f "$t/systemctl.log"
+  PATH=$t/bin:$PATH CG_CARDS=$t/cards CG_STATE=$t/var/card-guard CG_OFF=$t/etc/off CG_COMPAT=$t/compat CG_UPTIME=$t/uptime \
+    CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/db.lck CG_KMSG=/dev/null CG_POLL=0.05 CG_GRACE=45 CG_SESSION_MIN=2 CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
+    "$G" >"$t/out" 2>&1 || true
+}
+rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
+state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
+reset() { rm -f "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
+
+reset; echo ' 0 [sm8150tfa9894 ]: sm8150 - OnePlus 7' >"$t/cards"; run
+! rebooted && [[ $(state) == 0 ]] || fail "card present: no reboot, counter 0"
+pass "card present: no reboot, counter reset"
+
+reset; printf 'attempts=1\n' >"$t/var/card-guard"; echo ' 0 [x]: y' >"$t/cards"; run
+[[ $(state) == 0 ]] || fail "a boot with a card resets the counter"
+pass "a boot with the card resets attempts"
+
+reset; run
+rebooted && [[ $(state) == 1 ]] || fail "no card, first time: reboot once, counter 1"
+pass "no card: reboots once and counts it"
+
+reset; printf 'attempts=1\n' >"$t/var/card-guard"; run
+! rebooted && [[ $(state) == 1 ]] || fail "no card after a retry: no second reboot"
+grep -q 'not rebooting' "$t/out" || fail "logs why"
+pass "no card after the retry: no second reboot, at most 1 in a row"
+
+reset; : >"$t/call"; run
+! rebooted || fail "no reboot during a call"; pass "no reboot during a call"
+
+reset; : >"$t/db.lck"; run
+! rebooted || fail "no reboot while pacman holds its lock"; pass "no reboot while pacman runs (lock)"
+reset; echo pacman >"$t/pgrep"; run
+! rebooted || fail "no reboot while pacman runs"; pass "no reboot while pacman runs (process)"
+
+reset; printf 'Class=user\nState=active\nTimestampMonotonic=%s\n' 60000000 >"$t/session"; CG_UPTIME_S=100 run
+! rebooted || fail "no reboot with a 40 s old user session"; pass "no reboot while the user session is younger than 2 min"
+reset; printf 'Class=user\nState=active\nTimestampMonotonic=%s\n' 20000000 >"$t/session"; CG_UPTIME_S=300 run
+rebooted || fail "old session: reboot"; pass "an older user session does not block"
+
+reset; touch "$t/etc/off"; run
+! rebooted && [[ -z $(state) ]] || fail "opt-out file"; pass "opt-out file disables it"
+
+reset; printf 'oneplus,hotdogb\0' >"$t/compat"; run
+! rebooted || fail "7T"; printf 'oneplus,guacamoleb\0' >"$t/compat"; pass "7T (hotdogb): never reboots"
+
+reset; echo stopped >"$t/rp/remoteproc0/state"; CG_UPTIME_S=200 run
+! rebooted || fail "ADSP not running: no reboot"; echo running >"$t/rp/remoteproc0/state"; pass "ADSP not running: no reboot"
+
+grep -nE 'remoteproc.*(stop|start)|echo (stop|start)' "$G" >/dev/null && fail "guard must never stop or restart the ADSP"
+grep -qE '^exec systemctl reboot$' "$G" || fail "plain systemctl reboot"
+pass "plain systemctl reboot, no ADSP restart"
