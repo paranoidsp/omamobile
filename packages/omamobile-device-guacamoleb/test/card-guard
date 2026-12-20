@@ -44,12 +44,12 @@ run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says
   echo "${CG_UPTIME_S:-100}.00 1" >"$t/uptime"
   rm -f "$t/systemctl.log" "$t/teardown.log"
   PATH=$t/bin:$PATH CG_CARDS=$t/cards CG_STATE=$t/var/card-guard CG_OFF=$t/etc/off CG_COMPAT=$t/compat CG_UPTIME=$t/uptime \
-    CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/db.lck CG_KMSG=/dev/null CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
+    CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/db.lck CG_KMSG=/dev/null CG_FORCE=$t/force CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
     "$G" >"$t/out" 2>&1 || true
 }
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
 state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
-reset() { rm -f "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
+reset() { rm -f "$t/force" "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
 
 reset; echo ' 0 [sm8150tfa9894 ]: sm8150 - OnePlus 7' >"$t/cards"; run
 ! rebooted && [[ $(state) == 0 ]] || fail "card present: no reboot, counter 0"
@@ -84,6 +84,12 @@ reset; : >"$t/teardown-fails"; run
 ! rebooted && [[ -z $(state) ]] || fail "teardown refusal: no reboot, counter untouched"; rm -f "$t/teardown-fails"; pass "camera teardown refused: no reboot"
 reset; run
 grep -qx ran "$t/teardown.log" || fail "teardown runs before the reboot"; pass "teardown runs before the reboot"
+
+reset; echo ' 0 [x]: y' >"$t/cards"; : >"$t/force"; run
+rebooted && [[ $(state) == 1 && ! -e $t/force ]] || fail "forced no-card: reboots once and consumes the trigger"
+printf 'attempts=1\n' >"$t/var/card-guard"; run
+! rebooted && [[ $(state) == 0 ]] || fail "boot after the forced reboot: card seen, counter reset"
+pass "forced no-card trigger: reboot, trigger consumed, next boot resets the counter"
 
 reset; touch "$t/etc/off"; run
 ! rebooted && [[ -z $(state) ]] || fail "opt-out file"; pass "opt-out file disables it"
