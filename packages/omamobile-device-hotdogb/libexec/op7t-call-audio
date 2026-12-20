@@ -1017,9 +1017,15 @@ def audio_state_read(path=None):
 def cmd_call_volume(args, sysi=None):
     """omamobile-call-volume get [--json] | set STEP [--json]: the in-call volume step of the current route (the
     earpiece when no call is up). set needs root; in a call it applies at once (through the daemon's control FIFO)."""
+    # Runs as root through sudoers (omamobile-volume: `set [0-9]*`, whose glob also matches extra words), so the
+    # arguments are checked strictly: at most one --json, nothing else, and STEP plain ASCII digits.
     js = '--json' in args
+    if args.count('--json') > 1:
+        args = []
     args = [a for a in args if a != '--json']
-    if not args or args[0] not in ('get', 'set') or (args[0] == 'set') != (len(args) == 2):
+    if args[:1] == ['set'] and len(args) == 2 and not re.fullmatch(r'[0-9]{1,2}', args[1]):
+        args[1] = 'x'
+    if not args or args[0] not in ('get', 'set') or (args[0] == 'set') != (len(args) == 2) or (args[0] == 'get' and len(args) != 1):
         print('usage: omamobile-call-volume get [--json] | set STEP [--json]   (STEP 0..%d)' % CALL_STEPS, file=sys.stderr)
         return 2
     if not os.path.exists(CELLULAR_FLAG):

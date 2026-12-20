@@ -504,6 +504,11 @@ class CallVolume(unittest.TestCase):
         self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})
         self.assertEqual(self.run_cmd('set', '11')[0], 2)
         self.assertEqual(self.run_cmd('set', 'x')[0], 2)
+        for bad in [('set', '5', 'extra'), ('set', '1_0'), ('set', '+5'), ('set', ' 5'), ('set', '\u0665'), ('set', '5', '--json', '--json'),
+                    ('get', 'extra'), ('set', '-1'), ('set', '100')]:
+            self.assertEqual(self.run_cmd(*bad)[0], 2, bad)
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})   # none of them changed anything
+        self.assertEqual(self.run_cmd('set', '7', '--json')[0], 0)
 
     def test_no_call_path(self):
         import os
