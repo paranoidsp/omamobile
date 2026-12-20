@@ -673,8 +673,13 @@ Item {
                     text: qsTr("A profile changes many settings at once and can pin some of them. Leaving carry, or a profile that turns the test unlock on, asks for your password.")
                     color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
+                SettingsLabel {
+                    visible: store.profilesKnown && store.profiles.length === 0
+                    text: qsTr("No profiles on this phone yet; they arrive with the next config sync.")
+                    color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
                 Repeater {
-                    model: (store.profiles.length ? store.profiles : ["lab", "carry"]).map(n => ({ n: n, d: ({
+                    model: store.profiles.map(n => ({ n: n, d: ({
                                 lab: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs"),
                                 carry: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") })[n] || "" }))
                     delegate: SettingsItemDelegate {
