@@ -414,3 +414,26 @@ keys power-down; keys volume-down; sleep 0.7
 grep -q "screenshot" "$log" && fail "screenshot chord skips while panel is going off"
 
 echo "ok - screenshot chord: captures when lit, skips when dpms off, bl_power off, or going-off"
+
+# separate volumes: with omamobile-volume's role sinks the keys change the playing role and the OSD names it
+cat >"$t/bin/omamobile-volume" <<STUB
+#!/bin/bash
+case \$1 in
+  active) cat "$t/role" ;;
+  up|down) echo "omamobile-volume \$1" >>"$log"; printf '{"role": "call", "label": "Calls", "level": 60, "muted": false}\n' ;;
+esac
+STUB
+cat >"$t/bin/omarchy-osd" <<STUB
+#!/bin/bash
+echo "osd \$*" >>"$log"
+STUB
+chmod +x "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
+echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
+echo call >"$t/role"; echo foot >"$t/class"; echo false >"$t/locked"
+reset; keys volume-up
+grep -qx "omamobile-volume up" "$log" && grep -qx "osd -i volume-high -m Calls -p 60" "$log" && ! grep -q "^volume " "$log" ||
+  fail "with role sinks, volume up changes the active role and the OSD names it"
+echo default >"$t/role"
+reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
+rm -f "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
+echo "ok - separate volumes: keys follow the active role, OSD names it; fallback unchanged"
