@@ -11,18 +11,31 @@ a=$here/libexec/autobrightness
 [[ $("$a" --curve 0) == 8 && $("$a" --curve 100) == 54 && $("$a" --curve 100000) == 100 && $("$a" --curve 0 -30) == 5 ]] || no curve
 ok "the curve: 8 % in the dark, 54 % at 100 lux, full in sunlight, never below 5 %"
 wait_out() { for _ in $(seq 100); do [[ $(cat "$d/out" 2>/dev/null) == "$1" ]] && return 0; sleep 0.05; done; no "brightness $1 (got $(cat "$d/out" 2>/dev/null))"; }
-echo 50 >"$d/out"; echo 1000 >"$d/lux"; echo 1 >"$d/lit"
+export AUTOBRIGHTNESS_DEFAULT=$t/none
+# no sample yet (the proxy's LightLevel 0 before the first reading is not darkness): the screen is left alone
+echo 60 >"$d/out"; echo 1 >"$d/lit"; mkdir -p "$XDG_CONFIG_HOME/omamobile"
+printf 'on=1\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
 "$a" --fake "$d" & pid=$!
-sleep 1.5; v=$(cat "$d/out"); (( v >= 74 && v <= 77 )) || no "bright room: rose to about 77 (got $v)"
+sleep 0.8; [[ $(cat "$d/out") == 60 ]] || no "no sample: brightness untouched (got $(cat "$d/out"))"
+ok "no sample yet: the screen is left alone"
+echo 1000 >"$d/lux"
+sleep 3; v=$(cat "$d/out"); (( v >= 74 && v <= 77 )) || no "bright room: rose to about 77 (got $v)"
 ok "it ramps up in steps to the bright-room level"
-[[ $(cat "$d/claimed") == 1 ]] || no claimed; ok "the sensor is claimed while the screen is lit"
-echo 0 >"$d/lit"; sleep 0.4; [[ $(cat "$d/claimed") == 0 ]] || no released; ok "and released while it is off"
-echo 1 >"$d/lit"; mkdir -p "$XDG_CONFIG_HOME/omamobile"; echo bias=20 >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
-sleep 1.5; v=$(cat "$d/out"); (( v >= 94 )) || no "bias +20 (got $v)"; ok "the bias applies at once"
+[[ $(cat "$d/claimed") == 1 ]] || no claimed; ok "the sensor is claimed while on and lit"
+echo 0 >"$d/lit"; sleep 0.4; [[ $(cat "$d/claimed") == 0 ]] || no released; ok "and released while the screen is off"
+echo 1 >"$d/lit"; printf 'on=1\nbias=20\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
+sleep 2; v=$(cat "$d/out"); (( v >= 94 )) || no "bias +20 (got $v)"; ok "the bias applies at once"
+# the user drags the slider to 60 %: the daemon keeps it and learns the offset (60 - 77 = -17)
+sleep 0.3; echo 60 >"$d/out"; sleep 0.5
+v=$(cat "$d/out"); b=$(sed -n 's/^bias=//p' "$XDG_CONFIG_HOME/omamobile/autobrightness.conf")
+(( v >= 59 && v <= 63 )) || no "slider value kept (got $v)"; (( b >= -19 && b <= -15 )) || no "bias learned (got $b)"
+ok "a manual brightness change becomes the new bias (Android-style)"
+printf 'on=0\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 30 >"$d/out"; sleep 0.5
+[[ $(cat "$d/out") == 30 && $(cat "$d/claimed") == 0 ]] || no "off: idle and released"; ok "off: the daemon idles and releases the sensor"
 touch "$d/stop"; wait $pid; ok "it stops cleanly"
-printf '#!/bin/sh\ncase "$2" in is-enabled) [ -f %s/en ] ;; enable) touch %s/en ;; disable) rm -f %s/en ;; esac\n' "$t" "$t" "$t" >"$t/f/systemctl"; chmod 755 "$t/f/systemctl"
-b=$here/backends/autobrightness.sh; export AUTOBRIGHTNESS_FAKE=$t/f
-"$b" set on on; [[ $("$b" get on) == on ]] || no on; "$b" set on off; [[ $("$b" get on) == off ]] || no off
-"$b" set bias -15; [[ $("$b" get bias) == -15 ]] || no bias; "$b" set bias 40 >/dev/null && no "bias 40"
-ok "the setting backend: unit on/off, bias -30..30"
+b=$here/backends/autobrightness.sh; rm -f "$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
+[[ $("$b" get on) == off ]] || no "default off"; echo on=1 >"$AUTOBRIGHTNESS_DEFAULT"; [[ $("$b" get on) == on ]] || no "device default on"
+"$b" set on off; [[ $("$b" get on) == off ]] || no off; "$b" set on on; [[ $("$b" get on) == on ]] || no on
+"$b" set bias -15; [[ $("$b" get bias) == -15 && $("$b" get on) == on ]] || no bias; "$b" set bias 40 >/dev/null && no "bias 40"
+ok "the setting backend: on/off with a device default, bias -30..30, one file"
 echo "1..$n"

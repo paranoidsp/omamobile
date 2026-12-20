@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# Auto-brightness (display.autobrightness): the backlight follows the ambient light sensor. Enabled and started by
-# the setting (backends/autobrightness.sh), not by default. Exits 3 on a phone without a light sensor.
+# Auto-brightness (display.autobrightness): the backlight follows the ambient light sensor. Always wanted by the graphical
+# session; the setting (backends/autobrightness.sh) is a config file the daemon reads, and off means idle. Exits 3 on a phone without a light sensor.
 [Unit]
 Description=Auto-brightness from the ambient light sensor
 PartOf=graphical-session.target
