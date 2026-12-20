@@ -44,6 +44,7 @@ R=$t/rfakes; mkdir -p "$R" "$t/run"
 printf '#!/bin/bash\n[[ -e "$T/kbd" ]]\n' >"$R/pgrep"
 printf '#!/bin/bash\necho "$*" >>"$T/hypr"\n' >"$R/hyprctl"
 printf '#!/bin/bash\n:\n' >"$R/sleep"
+printf '#!/bin/bash\necho true\n' >"$R/gsettings"   # never the host's own a11y setting
 chmod +x "$R"/*
 revive() { : >"$t/hypr"; env T="$t" XDG_RUNTIME_DIR="$t/run" HYPRLAND_INSTANCE_SIGNATURE=x OMAMOBILE_OSK_POLL=0 \
   PATH="$R:/usr/bin:/bin" bash bin/omamobile-osk-guard --revive-once >/dev/null || true; }
