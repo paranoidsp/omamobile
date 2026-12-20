@@ -73,7 +73,7 @@ order = 10
 type = "bool"
 get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "wifi"]
 set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "wifi", "{value}"]
-requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-network-wifi"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/nmcli"]   # omarchy network wifi, or nmcli on older Omarchy
 apply = "live"
 risk = "lockout"
 

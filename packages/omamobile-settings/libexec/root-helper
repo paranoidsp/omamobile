@@ -45,7 +45,7 @@ case $action in
     fi ;;
   timezone)
     [[ -f /usr/share/zoneinfo/$value ]] || die "timezone: no zone $value"
-    timedatectl list-timezones | grep -qxF -- "$value" || die "timezone: $value is not in timedatectl's list"
+    timedatectl list-timezones | grep -xF -- "$value" >/dev/null || die "timezone: $value is not in timedatectl's list"
     [[ -n $root ]] || timedatectl set-timezone "$value" ;;
   location)
     # off: every geoclue source disabled in a conf.d file that is read last; on: the file is gone, so the packages'

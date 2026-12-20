@@ -26,7 +26,7 @@ case "$verb $key" in
   "set wifi_powersave") onoff "$value"; "$root_sh" wifi_powersave "$value" ;;
   "get timezone") timedatectl show -p Timezone --value ;;
   "choices timezone") timedatectl list-timezones ;;
-  "set timezone") timedatectl list-timezones | grep -qxF -- "$value" || fail "no time zone $value"; "$root_sh" timezone "$value" ;;
+  "set timezone") timedatectl list-timezones | grep -xF -- "$value" >/dev/null || fail "no time zone $value"; "$root_sh" timezone "$value" ;;
   "get update_channel") omamobile-update channel --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])' ;;
   "set update_channel") "$root_sh" update_channel "$value" ;;
   "get hotspot") v=$(tile hotspot); [[ $v == on || $v == off ]] || fail "no hotspot here"; echo "$v" ;;

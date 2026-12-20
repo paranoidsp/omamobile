@@ -8,6 +8,11 @@
 # OMARCHY_BIN and OMARCHY_THEME_DIRS (tests): fake omarchy/omarchy-shell commands and theme dirs stand in.
 set -euo pipefail
 [[ -z ${OMARCHY_BIN:-} ]] || PATH=$OMARCHY_BIN:$PATH
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}   # the session sets it; over ssh omarchy-shell needs it
+# Omarchy's toggles start helpers in the background (night light: setsid uwsm-app -- hyprsunset &), which would keep
+# omamobile-set's pipe open until its timeout: every change runs with its stdio on /dev/null.
+q() { "$@" >/dev/null 2>&1 </dev/null; }
+wifi_nm() { ! command -v omarchy-network-wifi >/dev/null && command -v nmcli >/dev/null; }  # older Omarchy (4.5)
 verb=${1:-}; key=${2:-}; value=${3:-}
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
 onoff() { [[ $1 == on || $1 == off ]] || fail "on or off"; }
@@ -22,32 +27,32 @@ case "$verb $key" in
   "set nightlight")
     onoff "$value"
     now=$(omarchy toggle nightlight --status | json_field enabled)
-    [[ $now == "$value" ]] || omarchy toggle nightlight >/dev/null ;;
+    [[ $now == "$value" ]] || q omarchy toggle nightlight ;;
   "get dnd") omarchy-shell notifications isDnd ;;
-  "set dnd") onoff "$value"; omarchy-shell notifications setDnd "$value" >/dev/null ;;
+  "set dnd") onoff "$value"; q omarchy-shell notifications setDnd "$value" ;;
   "get bluetooth") if omarchy bluetooth power is-on >/dev/null 2>&1; then echo on; else echo off; fi ;;
-  "set bluetooth") onoff "$value"; omarchy bluetooth power "$value" >/dev/null ;;
-  "get wifi") omarchy network wifi status --json | json_field radio ;;
-  "set wifi") onoff "$value"; omarchy network wifi "$value" >/dev/null ;;
+  "set bluetooth") onoff "$value"; q omarchy bluetooth power "$value" ;;
+  "get wifi") if wifi_nm; then [[ $(nmcli radio wifi) == enabled ]] && echo on || echo off; else omarchy network wifi status --json | json_field radio; fi ;;
+  "set wifi") onoff "$value"; if wifi_nm; then q nmcli radio wifi "$value"; else q omarchy network wifi "$value"; fi ;;
   "get wifi_band") omarchy network wifi band --json | json_field selected ;;
   "set wifi_band")
     [[ $value =~ ^(auto|2\.4|5|6)$ ]] || fail "auto, 2.4, 5 or 6"
-    omarchy network wifi band "$value" >/dev/null ;;
+    q omarchy network wifi band "$value" ;;
   "get theme") cat "$HOME/.local/state/omarchy/current/theme.name" ;;
   "choices theme") themes ;;
   "set theme")
-    themes | grep -qxF -- "$value" || fail "no theme $value"
-    omarchy theme set "$value" >/dev/null ;;
+    themes | grep -xF -- "$value" >/dev/null || fail "no theme $value"
+    q omarchy theme set "$value" ;;
   "get font") omarchy font current ;;
   "choices font") omarchy font list ;;
   "set font")
-    omarchy font list | grep -qxF -- "$value" || fail "no font $value"
-    omarchy font set "$value" >/dev/null ;;
+    omarchy font list | grep -xF -- "$value" >/dev/null || fail "no font $value"
+    q omarchy font set "$value" ;;
   "get power_profile") omarchy powerprofiles list --active-state | awk -F'\t' '$2 == 1 { print $1 }' ;;
   "choices power_profile") omarchy powerprofiles list ;;
   "set power_profile")
-    omarchy powerprofiles list | grep -qxF -- "$value" || fail "no power profile $value"
+    omarchy powerprofiles list | grep -xF -- "$value" >/dev/null || fail "no power profile $value"
     # the phone is the same machine on the charger and off it: one profile for both
-    omarchy powerprofiles set ac "$value" >/dev/null && omarchy powerprofiles set battery "$value" >/dev/null ;;
+    q omarchy powerprofiles set ac "$value" && q omarchy powerprofiles set battery "$value" ;;
   *) fail "usage: omarchy.sh get|set|choices KEY [VALUE]" ;;
 esac

@@ -23,6 +23,7 @@ install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-
 install -Dm755 "$source_dir/backends/omarchy.sh" "$dest/usr/lib/omamobile-settings/backends/omarchy.sh"
 install -Dm755 "$source_dir/backends/system.sh" "$dest/usr/lib/omamobile-settings/backends/system.sh"
 install -Dm755 "$source_dir/backends/haptics.py" "$dest/usr/lib/omamobile-settings/backends/haptics.py"
+install -Dm755 "$source_dir/backends/input.sh" "$dest/usr/lib/omamobile-settings/backends/input.sh"
 install -Dm755 "$source_dir/backends/root.sh" "$dest/usr/lib/omamobile-settings/backends/root.sh"
 install -Dm755 "$source_dir/libexec/root-helper" "$dest/usr/lib/omamobile-settings/root-helper"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-settings-root@.service" "$dest/usr/lib/systemd/system/omamobile-settings-root@.service"

@@ -35,6 +35,7 @@ case "$1 $2" in
   "notifications setDnd") echo "$3" >$FAKE_STATE/dnd; echo "$3" ;;
 esac
 F
+printf "#!/bin/sh\nexit 0\n" >"$t/bin/omarchy-network-wifi"   # present: the omarchy path, never the real nmcli
 chmod +x "$t/bin/"*
 export OMARCHY_BIN=$t/bin FAKE_STATE=$t/state HOME=$t/home OMARCHY_THEME_DIRS=$t/themes
 echo tokyo-night >"$HOME/.local/state/omarchy/current/theme.name"
