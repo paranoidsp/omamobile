@@ -27,6 +27,7 @@ ROLES = {"media": "Media", "call": "Calls", "ring": "Ringtone & notifications", 
 ALIASES = {"calls": "call", "ringtone": "ring", "notifications": "ring", "alarms": "alarm", "music": "media"}
 ALARM_FLOOR = int(os.environ.get("OMAMOBILE_VOLUME_ALARM_FLOOR", "10"))
 STEP = 5
+HELPER_FAIL = 4   # exit code: the telephony helper refused the in-call gain; nothing was changed
 WPCTL = os.environ.get("OMAMOBILE_VOLUME_WPCTL", "wpctl")
 PWDUMP = os.environ.get("OMAMOBILE_VOLUME_PWDUMP", "pw-dump")
 CALL_HELPER = os.environ.get("OMAMOBILE_CALL_VOLUME", "/usr/bin/omamobile-call-volume")
@@ -166,13 +167,21 @@ def set_level(role, pct, nodes):
         raise Fail(f"no {ROLES[role]} sink (is 60-omamobile-volume-roles.conf loaded?)", 3)
     if role == "alarm":
         pct = max(pct, ALARM_FLOOR)   # an alarm is never silently muted
+    prev = wp_get(nodes[role])[0] if role == "call" else None
     wp_set(nodes[role], pct)
     if role == "call":
         c = call_helper("get")
         if c and c.get("steps"):
             steps = int(c["steps"])
             if call_helper("set", str(round(pct / 100 * steps))) is None:
-                raise Fail("the in-call gain was not changed (omamobile-call-volume set needs sudo -n)")
+                # review F2: the in-call gain did not change, so the Calls sink goes back too and the key press must not
+                # be repeated on the hardware sink by a caller's fallback (exit code HELPER_FAIL tells it so).
+                try:
+                    wp_set(nodes[role], prev)
+                except Fail:
+                    pass
+                raise Fail("the in-call gain was not changed (omamobile-call-volume set needs sudo -n); Calls volume left as it was",
+                           HELPER_FAIL)
 
 
 def say(d, as_json):

@@ -12,6 +12,11 @@ vol=$here/bin/omamobile-volume
 python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$vol" || fail "omamobile-volume compiles"
 pass "omamobile-volume compiles"
 
+grep -q 'omamobile-call-volume set' "$here/sudoers.d/omamobile-volume" || fail "sudoers rule for the call-volume helper"
+! command -v visudo >/dev/null || visudo -cf "$here/sudoers.d/omamobile-volume" >/dev/null || fail "sudoers rule parses"
+grep -q 'etc/sudoers.d/omamobile-volume' "$here/install" || fail "install ships the sudoers rule (mode 0440)"
+pass "sudoers rule for omamobile-call-volume set"
+
 for c in pipewire wireplumber pw-play pw-dump wpctl; do
   command -v "$c" >/dev/null || { echo "skip - $c not installed (no live PipeWire tests)"; exit 0; }
 done
@@ -164,7 +169,12 @@ echo true >"$t/incall"; [[ $("$vol" active) == call ]] || fail "in a cellular ca
 "$vol" up >/dev/null; [[ $(cat "$t/step") == 8 ]] || fail "up in a call steps the in-call gain (got $(cat "$t/step"))"
 echo false >"$t/incall"; [[ $("$vol" active) == media ]] || fail "after the call: media again"
 printf '#!/bin/sh\ncase $1 in get) echo "{\\"step\\": 4, \\"steps\\": 10}";; *) exit 1;; esac\n' >"$t/bin/call-volume"
-rc=0; "$vol" set call 30 2>/dev/null || rc=$?; [[ $rc == 1 ]] || fail "a refused helper set is reported (exit 1)"
+before=$("$vol" get call); mbefore=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
+rc=0; "$vol" set call 30 2>/dev/null || rc=$?; [[ $rc == 4 ]] || fail "a refused helper set is reported (exit 4, got $rc)"
+[[ $("$vol" get call) == "$before" ]] || fail "review F2: a refused helper set puts the Calls sink back ($before)"
+rc=0; "$vol" up --role call 2>/dev/null || rc=$?; [[ $rc == 4 ]] || fail "a refused helper step is exit 4 too"
+[[ $("$vol" get call) == "$before" ]] || fail "review F2: a refused step leaves Calls unchanged"
+[[ $(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true) == "$mbefore" ]] || fail "review F2: the hardware sink was not touched"
 rm "$t/bin/call-volume"
 "$vol" set call 30 && [[ $("$vol" get call) == 30 ]] || fail "no helper (OP7): VoIP calls level still works"
 pass "calls drive the telephony helper's in-call step; keys follow a cellular call; helper failure reported"
