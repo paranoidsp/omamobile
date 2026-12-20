@@ -37,9 +37,10 @@ Item {
 
     // ---- shared look ---------------------------------------------------------------------------------------
     readonly property color fg: SettingsStyle.foreground
-    readonly property color muted: SettingsStyle.muted
+    // muted text is read on a phone in daylight: faded foreground at 4.5:1 or better, not a theme token that can sit near 2:1
+    readonly property color muted: Qt.rgba(SettingsStyle.foreground.r, SettingsStyle.foreground.g, SettingsStyle.foreground.b, .72)
     // secondary text: the foreground faded, which reads better than some themes' muted on dark backgrounds
-    readonly property color soft: Qt.rgba(fg.r, fg.g, fg.b, .62)
+    readonly property color soft: Qt.rgba(fg.r, fg.g, fg.b, .72)
     readonly property color accent: SettingsStyle.accent
     function layerLabel(l) { return ({ phone: qsTr("this phone"), profile: qsTr("profile"), common: qsTr("all phones") })[l] || "" }
     function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
@@ -74,7 +75,7 @@ Item {
         radius: SettingsStyle.radius(width, height)
         color: solid ? Qt.rgba(tone.r, tone.g, tone.b, .18) : "transparent"
         border.width: solid ? 0 : 1; border.color: Qt.rgba(tone.r, tone.g, tone.b, .55)
-        SettingsLabel { id: label; anchors.centerIn: parent; color: parent.tone; font.pixelSize: SettingsStyle.fontPx(11) }
+        SettingsLabel { id: label; anchors.centerIn: parent; color: parent.tone; font.pixelSize: SettingsStyle.fontPx(12) }
     }
     component Card: Rectangle {
         default property alias content: col.data
@@ -143,7 +144,7 @@ Item {
                 SettingsLabel {
                     visible: row.raw
                     text: [row.s.layer, row.s.backend, row.s.type + (row.s.risk === "lockout" ? " · lockout" : ""), row.s.locked ? "pinned" : ""].filter(x => x).join("  ·  ")
-                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(11); Layout.fillWidth: true; elide: Text.ElideRight
+                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; elide: Text.ElideRight
                 }
             }
             SettingsLabel {
@@ -285,7 +286,7 @@ Item {
                         Icon { name: "profile" }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 2
-                            SettingsLabel { text: qsTr("PROFILE"); color: root.muted; font.pixelSize: SettingsStyle.fontPx(11); font.letterSpacing: 1.2 }
+                            SettingsLabel { text: qsTr("PROFILE"); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); font.letterSpacing: 1.2 }
                             SettingsLabel { text: store.profile || qsTr("none"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
                             SettingsLabel {
                                 text: ({ lab: qsTr("Bench phone: always reachable, test tools on"), carry: qsTr("Out of the house: locked, frugal, no test unlock") })[store.profile]
@@ -374,7 +375,7 @@ Item {
                 SettingsLabel {
                     // which build this is, for bug reports
                     Layout.fillWidth: true; Layout.topMargin: 12; horizontalAlignment: Text.AlignHCenter
-                    text: store.version; color: root.muted; font.pixelSize: SettingsStyle.fontPx(11)
+                    text: store.version; color: root.muted; font.pixelSize: SettingsStyle.fontPx(12)
                 }
             }
         }
@@ -597,7 +598,7 @@ Item {
                             Chip { text: root.actorLabel(modelData.actor); tone: modelData.actor === "ui" ? root.accent : root.muted; solid: modelData.actor === "ui" }
                             Chip { visible: !!(modelData.reverts || modelData.rollback_to); text: modelData.rollback_to ? qsTr("rollback") : qsTr("undo") }
                             Item { Layout.fillWidth: true }
-                            SettingsLabel { text: modelData.commit.slice(0, 7); color: root.muted; font.family: "monospace"; font.pixelSize: SettingsStyle.fontPx(11) }
+                            SettingsLabel { text: modelData.commit.slice(0, 7); color: root.muted; font.family: "monospace"; font.pixelSize: SettingsStyle.fontPx(12) }
                         }
                         Repeater {
                             model: modelData.changes.slice(0, 4)
