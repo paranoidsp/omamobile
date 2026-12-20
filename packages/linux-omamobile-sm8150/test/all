@@ -1,0 +1,253 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Tests for linux-omamobile-sm8150, from a copy of this directory alone: no
+# root, no phone, no block device. The "boot_b partition" is a regular file
+# in a temp tree (the script's OMA_TESTING seam makes every path a fake), the
+# package comes from a made-up prebuilt/ (small fake images, a fake modules
+# tarball). Covers: shellcheck, pkgver, the package layout, the allow/deny
+# config, staging, the write + prev backup + read-back, a read-back mismatch
+# (a dd shim corrupts the first write) and the automatic restore, a wrong
+# device, wrong slot, bad config, missing depmod, a tampered image, an image
+# too big for the partition, rollback, and that nothing else was touched.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+
+for f in bin/omamobile-sm8150-boot-update install stage lib/pkgver test/all; do bash -n "$f" || fail "$f parses"; done
+pass "scripts parse"
+if command -v shellcheck >/dev/null; then
+  shellcheck -x bin/omamobile-sm8150-boot-update install stage lib/pkgver test/all || fail "shellcheck"
+  pass "shellcheck clean"
+else
+  pass "shellcheck # SKIP not installed"
+fi
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+# ---------------------------------------------------------------- pkgver
+[[ $(lib/pkgver 7.0.0-sm8150-omamobile-r10) == 7.0.0.r10 ]] || fail "pkgver 7.0.0.r10"
+for bad in 7.0.0-sm8150 7.0.0-sm8150-omamobile-r10-dirty '' 7.0.0-omamobile-r10 "7.0.0-sm8150-omamobile-r1\$(id)"; do
+  if lib/pkgver "$bad" >/dev/null 2>&1; then fail "pkgver refuses '$bad'"; fi
+done
+if command -v vercmp >/dev/null; then
+  [[ $(vercmp 7.0.0.r9 7.0.0.r10) == -1 ]] || fail "r9 sorts before r10"
+fi
+pass "pkgver follows the release (7.0.0.r10) and refuses anything else"
+
+# ---------------------------------------------------------------- a fake prebuilt
+rel=7.0.0-sm8150-omamobile-r10
+pre=$t/prebuilt
+mkdir -p "$pre/dtbs/qcom" "$t/mods/$rel/kernel/drivers"
+printf 'fake-ko' > "$t/mods/$rel/kernel/drivers/x.ko"; : > "$t/mods/$rel/modules.order"
+printf 'dep' > "$t/mods/$rel/modules.dep"
+tar -C "$t/mods" -cf "$pre/modules.tar" "$rel"
+printf 'fake image gz' > "$pre/Image.gz"
+printf 'dtb1' > "$pre/dtbs/qcom/sm8150-oneplus-guacamoleb.dtb"
+printf 'dtb2' > "$pre/dtbs/qcom/sm8150-oneplus-hotdogb.dtb"
+mkimg() { { printf 'ANDROID!'; printf '%s' "$1"; head -c 4000 /dev/zero | tr '\0' "$2"; } > "$3"; }
+mkimg op7-image a "$pre/boot-guacamoleb.img"
+mkimg op7t-image b "$pre/boot-hotdogb.img"
+printf '%s\n' "$rel" > "$pre/kernel.release"
+printf 'tag omamobile-7.0.0-10\ncommit 772fe601f\n' > "$pre/SOURCE"
+(cd "$pre" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > ../SHA256SUMS.new && mv ../SHA256SUMS.new SHA256SUMS)
+
+./install "$t/root" "$pre"
+S=$t/root/usr/share/omamobile/sm8150
+for f in usr/bin/omamobile-sm8150-boot-update usr/share/libalpm/hooks/90-omamobile-sm8150-boot.hook \
+         usr/share/omamobile/boot-update/sm8150-boot-update.conf.example \
+         usr/share/omamobile/sm8150/Image.gz usr/share/omamobile/sm8150/kernel.release usr/share/omamobile/sm8150/SOURCE \
+         usr/share/omamobile/sm8150/dtbs/qcom/sm8150-oneplus-guacamoleb.dtb usr/share/omamobile/sm8150/dtbs/qcom/sm8150-oneplus-hotdogb.dtb \
+         usr/share/omamobile/sm8150/guacamoleb/boot.img usr/share/omamobile/sm8150/guacamoleb/boot.img.sha256 \
+         usr/share/omamobile/sm8150/guacamoleb/compatible usr/share/omamobile/sm8150/hotdogb/boot.img \
+         usr/share/omamobile/sm8150/hotdogb/compatible "usr/lib/modules/$rel/kernel/drivers/x.ko" "usr/lib/modules/$rel/pkgbase"; do
+  [[ -e $t/root/$f ]] || fail "not staged: $f"
+done
+[[ ! -e $t/root/usr/lib/modules/$rel/modules.dep ]] || fail "depmod's modules.dep is made on the phone, not shipped"
+[[ ! -e $t/root/etc/omamobile/boot-update.conf ]] || fail "the package never ships /etc/omamobile/boot-update.conf"
+grep -qx 'AUTO_WRITE=no' etc/boot-update.conf || fail "the example says AUTO_WRITE=no"
+[[ $(cat "$S/guacamoleb/compatible") == oneplus,guacamoleb && $(cat "$S/hotdogb/compatible") == oneplus,hotdogb ]] || fail "compatibles"
+grep -q '^Target = usr/share/omamobile/sm8150/\*/boot.img$' libalpm/90-omamobile-sm8150-boot.hook || fail "hook triggers on the boot image"
+grep -q '^When = PostTransaction$' libalpm/90-omamobile-sm8150-boot.hook || fail "hook runs post transaction"
+printf 'x' >> "$pre/Image.gz"
+if ./install "$t/root2" "$pre" >/dev/null 2>&1; then fail "install refuses a prebuilt that fails its checksums"; fi
+printf 'fake image gz' > "$pre/Image.gz"
+pass "install lays out Image, DTBs, both boot images, modules (no depmod files), hook; refuses a tampered prebuilt"
+
+# static rules on the writer: one writable target, no other partition names
+code=$(grep -v '^[[:space:]]*#' bin/omamobile-sm8150-boot-update)
+grep -q 'BOOT_DEV=/dev/disk/by-partlabel/boot_b' <<<"$code" || fail "boot_b is written by partlabel"
+grep -q 'conv=nocreat,notrunc,fsync' <<<"$code" || fail "dd uses nocreat,notrunc,fsync"
+for bad in boot_a modemst fsg fsc persist userdata 'by-name' 'fastboot' 'systemctl' 'kexec' 'shutdown'; do
+  if grep -q -- "$bad" <<<"$code"; then fail "the writer never mentions '$bad'"; fi
+done
+grep -Eq '^[[:space:]]*(reboot|poweroff)\b' <<<"$code" && fail "the writer never reboots"
+grep -c 'of=' <<<"$code" | grep -qx 2 || fail "dd writes only through put() and the backup"
+pass "static: boot_b by partlabel only, nocreat,fsync, no slot-a/modem/persist names, no reboot"
+
+# ---------------------------------------------------------------- the fake phone
+BIN=$t/root/usr/bin/omamobile-sm8150-boot-update
+fresh() { # recreate the fake phone: boot_b (64 KiB of 'O'), decoy partitions, state
+  rm -rf "$t/phone"; mkdir -p "$t/phone/etc" "$t/phone/boot" "$t/phone/state" "$t/phone/dev"
+  head -c 65536 /dev/zero | tr '\0' O > "$t/phone/dev/boot_b"
+  head -c 65536 /dev/zero | tr '\0' A > "$t/phone/dev/boot_a"
+  head -c 65536 /dev/zero | tr '\0' M > "$t/phone/dev/modemst1"
+  printf 'oneplus,guacamoleb\0oneplus,oneplus7\0qcom,sm8150\0' > "$t/phone/compat"
+  printf 'root=x androidboot.slot_suffix=_b quiet\n' > "$t/phone/cmdline"
+  rm -rf "$t/phone/modules"; cp -r "$t/root/usr/lib/modules" "$t/phone/modules"
+  printf dep > "$t/phone/modules/$rel/modules.dep"
+  rm -f "$t/phone/etc/boot-update.conf"
+  O_BOOT_B=$(sha256sum < "$t/phone/dev/boot_b" | cut -d' ' -f1)
+  O_DECOYS=$(cat "$t/phone/dev/boot_a" "$t/phone/dev/modemst1" | sha256sum)
+}
+run() { # args...: run the tool against the fake phone; sets rc and out
+  set +e
+  out=$(OMA_TESTING=1 OMA_SHARE="$S" OMA_MODULES="$t/phone/modules" OMA_STAGE_DIR="$t/phone/boot/omamobile" \
+        OMA_STATE_DIR="$t/phone/state" OMA_CONF="$t/phone/etc/boot-update.conf" OMA_COMPAT_FILE="$t/phone/compat" \
+        OMA_CMDLINE_FILE="$t/phone/cmdline" OMA_BOOT_DEV="$t/phone/dev/boot_b" "$BIN" "$@" 2>&1)
+  rc=$?
+  set -e
+}
+img_sha=$(sha256sum < "$S/guacamoleb/boot.img" | cut -d' ' -f1)
+img_size=$(stat -c %s "$S/guacamoleb/boot.img")
+boot_b_head() { head -c "$img_size" "$t/phone/dev/boot_b" | sha256sum | cut -d' ' -f1; }
+boot_b_all() { sha256sum < "$t/phone/dev/boot_b" | cut -d' ' -f1; }
+decoys_ok() { [[ $(cat "$t/phone/dev/boot_a" "$t/phone/dev/modemst1" | sha256sum) == "$O_DECOYS" ]] || fail "$1: slot a / modem partitions were touched"; }
+
+# no config: stage only
+fresh; run hook
+[[ $rc == 0 ]] || fail "hook without a config succeeds ($out)"
+[[ $(sha256sum < "$t/phone/boot/omamobile/boot-guacamoleb.img" | cut -d' ' -f1) == "$img_sha" ]] || fail "image staged under /boot/omamobile"
+[[ $(boot_b_all) == "$O_BOOT_B" ]] || fail "no config: boot_b untouched"
+[[ ! -e $t/phone/state/boot_b.prev ]] || fail "no config: nothing saved"
+grep -q 'boot_b left alone' <<<"$out" || fail "no config: says boot_b was left alone"
+decoys_ok "no config"
+pass "default (no boot-update.conf): image staged, boot_b not written"
+
+# AUTO_WRITE=no
+fresh; printf '# c\nAUTO_WRITE=no\n' > "$t/phone/etc/boot-update.conf"; run hook
+[[ $rc == 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "AUTO_WRITE=no leaves boot_b alone"
+run write
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "write without --force and without AUTO_WRITE=yes is refused"
+pass "AUTO_WRITE=no: denied for the hook and for a plain write"
+
+# AUTO_WRITE=yes: writes, keeps prev, reads back
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; run hook
+[[ $rc == 0 ]] || fail "AUTO_WRITE=yes hook writes ($out)"
+[[ $(boot_b_head) == "$img_sha" ]] || fail "boot_b holds the image"
+[[ $(head -c "$img_size" "$t/phone/dev/boot_b" | wc -c) == "$img_size" && $(stat -c %s "$t/phone/dev/boot_b") == 65536 ]] || fail "partition size unchanged"
+[[ $(tail -c +"$((img_size + 1))" "$t/phone/dev/boot_b" | tr -d 'O' | wc -c) == 0 ]] || fail "bytes past the image are untouched"
+[[ $(sha256sum < "$t/phone/state/boot_b.prev" | cut -d' ' -f1) == "$O_BOOT_B" ]] || fail "boot_b.prev is the previous boot_b"
+grep -q "^$O_BOOT_B  boot_b.prev$" "$t/phone/state/boot_b.prev.sha256" || fail "boot_b.prev sha256 recorded"
+grep -q "^image_sha256=$img_sha$" "$t/phone/state/last-write" || fail "last-write recorded"
+decoys_ok "write"
+grep -q 'read back OK' <<<"$out" || fail "says it read back"
+grep -q 'nothing was rebooted' <<<"$out" || fail "never reboots"
+pass "AUTO_WRITE=yes: boot_b written by the package image, previous boot_b kept as boot_b.prev (sha256 recorded), slot a and modem untouched"
+
+# idempotent: a second run writes nothing and keeps the same prev
+run hook
+[[ $rc == 0 && $(sha256sum < "$t/phone/state/boot_b.prev" | cut -d' ' -f1) == "$O_BOOT_B" ]] || fail "second run keeps boot_b.prev"
+grep -q 'already holds this image' <<<"$out" || fail "second run is a no-op"
+pass "second run is a no-op and keeps boot_b.prev"
+
+# rollback
+run rollback
+[[ $rc != 0 ]] || fail "rollback without --force is refused"
+run rollback --force
+[[ $rc == 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "rollback puts the previous boot_b back ($out)"
+decoys_ok "rollback"
+pass "rollback --force restores boot_b.prev"
+
+# write --force with no config
+fresh; run write --force
+[[ $rc == 0 && $(boot_b_head) == "$img_sha" ]] || fail "write --force writes by hand ($out)"
+pass "write --force (a person) writes without the config"
+
+# read-back mismatch: dd shim corrupts the first write to boot_b
+mkdir -p "$t/shim"
+cat > "$t/shim/dd" <<'EOF'
+#!/bin/bash
+/usr/bin/dd "$@"; rc=$?
+for a in "$@"; do
+  case $a in
+    of=*/dev/boot_b)
+      if [[ -e $SHIM_FLAG ]]; then rm -f "$SHIM_FLAG"; printf 'X' | /usr/bin/dd of="${a#of=}" bs=1 seek=100 conv=notrunc,nocreat status=none; fi ;;
+  esac
+done
+exit $rc
+EOF
+chmod +x "$t/shim/dd"
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"
+export SHIM_FLAG=$t/shim/corrupt; : > "$SHIM_FLAG"
+OLDPATH=$PATH; PATH=$t/shim:$PATH
+run hook
+PATH=$OLDPATH
+[[ $rc != 0 ]] || fail "read-back mismatch fails the hook"
+grep -q 'READ-BACK MISMATCH' <<<"$out" || fail "mismatch is reported"
+grep -q 'restored the previous boot_b' <<<"$out" || fail "mismatch restores the previous boot_b ($out)"
+[[ $(boot_b_all) == "$O_BOOT_B" ]] || fail "after a mismatch boot_b is the previous image again"
+decoys_ok "mismatch"
+pass "read-back mismatch: reported, previous boot_b written back and verified, exit non-zero"
+
+# wrong device
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"
+printf 'google,flame\0qcom,sm8150\0' > "$t/phone/compat"
+run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" && ! -e $t/phone/boot/omamobile ]] || fail "unknown device: refused, nothing staged or written"
+grep -q 'not one linux-omamobile-sm8150 supports' <<<"$out" || fail "names the refusal"
+printf 'oneplus,oneplus7\0qcom,sm8150\0' > "$t/phone/compat"   # generic family string only
+run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "family-only compatible is not enough"
+printf 'oneplus,hotdogb\0oneplus,oneplus7\0qcom,sm8150\0' > "$t/phone/compat"
+run hook
+[[ $rc == 0 ]] || fail "the 7T is recognised"
+[[ $(head -c "$(stat -c %s "$S/hotdogb/boot.img")" "$t/phone/dev/boot_b" | sha256sum | cut -d' ' -f1) == "$(sha256sum < "$S/hotdogb/boot.img" | cut -d' ' -f1)" ]] \
+  || fail "the 7T gets its own image"
+pass "wrong device refused (nothing staged, nothing written); each phone gets its own image"
+
+# wrong slot
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"
+printf 'root=x androidboot.slot_suffix=_a\n' > "$t/phone/cmdline"
+run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "booted from slot a: refused"
+printf 'root=x\n' > "$t/phone/cmdline"
+run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "no slot suffix: refused"
+pass "not booted from slot b: refused"
+
+# bad config
+for line in 'AUTO_WRITE=yes; rm -rf /' 'AUTO_WRITE=maybe' 'echo hi' "AUTO_WRITE=\$(id)"; do
+  fresh; printf '%s\n' "$line" > "$t/phone/etc/boot-update.conf"; run hook
+  [[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "bad config '$line' refused"
+done
+pass "a config that is not plain KEY=value, or AUTO_WRITE other than yes/no, refuses"
+
+# missing depmod
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; rm "$t/phone/modules/$rel/modules.dep"; run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "no modules.dep: refused"
+pass "no modules.dep for the release: refused"
+
+# tampered package image
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"
+cp "$S/guacamoleb/boot.img" "$t/img.keep"; printf 'Z' | dd of="$S/guacamoleb/boot.img" bs=1 seek=200 conv=notrunc status=none
+run hook
+cp "$t/img.keep" "$S/guacamoleb/boot.img"
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "tampered image refused"
+pass "package image that fails its sha256 is refused"
+
+# image larger than the partition
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; head -c 1000 /dev/zero | tr '\0' O > "$t/phone/dev/boot_b"
+O_BOOT_B=$(sha256sum < "$t/phone/dev/boot_b" | cut -d' ' -f1); run hook
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "image bigger than boot_b refused"
+pass "image that does not fit boot_b: refused"
+
+# missing partition: nocreat/exists check, nothing created
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; rm "$t/phone/dev/boot_b"; run hook
+[[ $rc != 0 && ! -e $t/phone/dev/boot_b ]] || fail "missing boot_b is not created"
+pass "missing boot_b: refused, not created"
+
+# makepkg, where installed and where the prebuilt is the fake one
+pass "done"

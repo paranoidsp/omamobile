@@ -1,0 +1,248 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# omamobile-sm8150-boot-update: stage and (only when allowed) write this
+# OnePlus 7 / 7T's boot image from linux-omamobile-sm8150.
+#
+#   hook            pacman hook entry: stage; write boot_b only if AUTO_WRITE=yes
+#   stage           stage the image under /boot/omamobile/ only
+#   write [--force] write boot_b now (--force: when the config does not allow it)
+#   status          what this phone is, what the package holds, what boot_b holds
+#   rollback        write boot_b.prev back to boot_b (same checks as write)
+#
+# Rules, each tested by test/all:
+#  - refuses on a device whose DT compatible is not one the package carries;
+#  - writes only the partition named boot_b, by partlabel
+#    (/dev/disk/by-partlabel/boot_b, conv=nocreat,notrunc,fsync), and only when the
+#    phone booted from slot b; no other partition path appears in this file;
+#  - writes only if /etc/omamobile/boot-update.conf says AUTO_WRITE=yes
+#    (absent file = no), or `write --force` was typed by a person;
+#  - before a write, the whole old boot_b is saved as boot_b.prev (+ sha256),
+#    read back and compared; after it, the image is read back and compared and
+#    a mismatch writes boot_b.prev straight back;
+#  - never reboots.
+set -euo pipefail
+umask 022
+
+if [[ ${OMA_TESTING:-} == 1 ]]; then
+  # Test seam (test/all only): every path is a fake. Never set in production.
+  SHARE=${OMA_SHARE:?}; MODULES=${OMA_MODULES:?}; STAGE_DIR=${OMA_STAGE_DIR:?}; STATE_DIR=${OMA_STATE_DIR:?}
+  CONF=${OMA_CONF:?}; COMPAT_FILE=${OMA_COMPAT_FILE:?}; CMDLINE_FILE=${OMA_CMDLINE_FILE:?}; BOOT_DEV=${OMA_BOOT_DEV:?}
+else
+  PATH=/usr/bin:/bin
+  SHARE=/usr/share/omamobile/sm8150
+  MODULES=/usr/lib/modules
+  STAGE_DIR=/boot/omamobile
+  STATE_DIR=/var/lib/omamobile/boot
+  CONF=/etc/omamobile/boot-update.conf
+  COMPAT_FILE=/proc/device-tree/compatible
+  CMDLINE_FILE=/proc/cmdline
+  BOOT_DEV=/dev/disk/by-partlabel/boot_b
+fi
+
+say() { printf '%s: %s\n' "${0##*/}" "$*"; }
+die() { printf '%s: refused: %s\n' "${0##*/}" "$*" >&2; exit 1; }
+
+sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
+sha_head() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; } # file bytes
+size_of() { # file or block device
+  if [[ -b $1 ]]; then blockdev --getsize64 "$1"; else stat -c %s "$1"; fi
+}
+
+# ---- device ---------------------------------------------------------------
+CODENAME='' IMG='' RELEASE=''
+detect_device() {
+  [[ -r $COMPAT_FILE ]] || die "cannot read the device compatible ($COMPAT_FILE)"
+  local compat d c found=()
+  compat=$(tr '\0' '\n' < "$COMPAT_FILE")
+  for d in "$SHARE"/*/; do
+    [[ -f ${d}compatible ]] || continue
+    c=$(head -n1 "${d}compatible")
+    [[ -n $c ]] || continue
+    if grep -qxF -- "$c" <<<"$compat"; then found+=("$(basename "$d")"); fi
+  done
+  ((${#found[@]} == 1)) || die "this device is not one linux-omamobile-sm8150 supports (compatible: $(tr '\n' ' ' <<<"$compat"))"
+  CODENAME=${found[0]}
+  IMG=$SHARE/$CODENAME/boot.img
+  [[ -f $SHARE/kernel.release ]] || die "package has no kernel.release"
+  RELEASE=$(cat "$SHARE/kernel.release")
+  [[ $RELEASE =~ ^[0-9A-Za-z._-]+$ ]] || die "bad kernel.release"
+}
+
+verify_package_image() {
+  [[ -f $IMG && -f $IMG.sha256 ]] || die "package image or its sha256 is missing for $CODENAME"
+  local want have
+  want=$(cut -d' ' -f1 "$IMG.sha256")
+  have=$(sha_of "$IMG")
+  [[ $want == "$have" ]] || die "$IMG does not match its recorded sha256 ($have != $want)"
+  [[ $(head -c 8 "$IMG") == 'ANDROID!' ]] || die "$IMG is not an Android boot image"
+}
+
+# ---- config ---------------------------------------------------------------
+AUTO_WRITE=no
+read_conf() {
+  AUTO_WRITE=no
+  [[ -e $CONF ]] || return 0
+  local line n=0 v
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    [[ $line =~ ^([A-Z][A-Z0-9_]*)=([^[:space:]\'\"\$\`\;\&\|\<\>\(\)\\]*)$ ]] \
+      || die "$CONF line $n is not KEY=value or a comment"
+    if [[ ${BASH_REMATCH[1]} == AUTO_WRITE ]]; then
+      v=${BASH_REMATCH[2]}
+      [[ $v == yes || $v == no ]] || die "$CONF: AUTO_WRITE must be yes or no"
+      AUTO_WRITE=$v
+    fi
+  done < "$CONF"
+}
+
+# ---- stage ----------------------------------------------------------------
+do_stage() {
+  mkdir -p "$STAGE_DIR"
+  local base=$STAGE_DIR/boot-$CODENAME t
+  t=$(mktemp -p "$STAGE_DIR" ".stage.XXXXXX")
+  cp -- "$IMG" "$t"
+  [[ $(sha_of "$t") == "$(cut -d' ' -f1 "$IMG.sha256")" ]] || { rm -f "$t"; die "staged copy does not match"; }
+  chmod 644 "$t"
+  mv -f -- "$t" "$base.img"
+  printf '%s  boot-%s.img\n' "$(sha_of "$base.img")" "$CODENAME" > "$base.img.sha256"
+  printf '%s\n' "$RELEASE" > "$base.release"
+  say "staged $base.img (release $RELEASE, sha256 $(sha_of "$base.img" | cut -c1-12))"
+}
+
+# ---- write ----------------------------------------------------------------
+check_slot_b() {
+  grep -qw -- 'androidboot.slot_suffix=_b' "$CMDLINE_FILE" \
+    || die "not booted from slot b (no androidboot.slot_suffix=_b in $CMDLINE_FILE)"
+}
+
+check_boot_dev() {
+  [[ -e $BOOT_DEV ]] || die "$BOOT_DEV does not exist"
+  if [[ ${OMA_TESTING:-} != 1 ]]; then
+    local real
+    real=$(readlink -f -- "$BOOT_DEV")
+    [[ -b $real ]] || die "$BOOT_DEV is not a block device"
+  fi
+}
+
+# dd to the fixed partlabel path only; nocreat so a missing node is an error
+put() { # src dst
+  dd if="$1" of="$2" bs=4M conv=nocreat,notrunc,fsync status=none
+}
+
+do_write() { # image-path; $1 is IMG or the .prev file
+  local src=$1 mode=$2 size psize cur cursha newsha prevsum
+  size=$(size_of "$src")
+  psize=$(size_of "$BOOT_DEV")
+  ((size > 0 && size <= psize)) || die "image ($size bytes) does not fit boot_b ($psize bytes)"
+  [[ $mode == rollback || -f $MODULES/$RELEASE/modules.dep ]] || die "no modules.dep for $RELEASE (depmod has not run; the kernel would boot without its modules)"
+  newsha=$(sha_of "$src")
+  cur=$(sha_head "$BOOT_DEV" "$size")
+  if [[ $cur == "$newsha" ]]; then
+    say "boot_b already holds this image; nothing written"
+    return 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  local prev=$STATE_DIR/boot_b.prev tmp
+  tmp=$(mktemp -p "$STATE_DIR" ".prev.XXXXXX")
+  dd if="$BOOT_DEV" of="$tmp" bs=4M status=none
+  cursha=$(sha_of "$tmp")
+  [[ $cursha == "$(sha_of "$BOOT_DEV")" ]] || { rm -f "$tmp"; die "backup of boot_b does not match boot_b; nothing written"; }
+  if [[ $mode == rollback ]]; then
+    : # keep boot_b.prev as it is until the rollback is verified (the pre-rollback copy goes to boot_b.rolledback)
+    mv -f -- "$tmp" "$STATE_DIR/boot_b.rolledback"
+    printf '%s  boot_b.rolledback\n' "$cursha" > "$STATE_DIR/boot_b.rolledback.sha256"
+    prev=$src
+  else
+    sync -- "$tmp" 2>/dev/null || sync
+    mv -f -- "$tmp" "$prev"
+    printf '%s  boot_b.prev\n' "$cursha" > "$prev.sha256"
+    say "saved previous boot_b as $prev (sha256 ${cursha:0:12})"
+  fi
+
+  put "$src" "$BOOT_DEV"
+  sync
+  if [[ $(sha_head "$BOOT_DEV" "$size") != "$newsha" ]]; then
+    say "READ-BACK MISMATCH after writing boot_b; writing the previous boot_b back" >&2
+    local backup=$prev
+    [[ $mode == rollback ]] && backup=$STATE_DIR/boot_b.rolledback
+    put "$backup" "$BOOT_DEV"
+    sync
+    if [[ $(sha_head "$BOOT_DEV" "$(size_of "$backup")") == "$cursha" ]]; then
+      die "boot_b read back wrong after the write; restored the previous boot_b ($backup). Do not reboot until this is understood."
+    fi
+    die "boot_b read back wrong AND the restore did not verify. boot_b is in an unknown state: re-flash boot_b from a host copy before rebooting ($backup holds the old image)."
+  fi
+  prevsum=$cursha
+  {
+    printf 'time=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'mode=%s\ndevice=%s\nrelease=%s\n' "$mode" "$CODENAME" "$RELEASE"
+    printf 'image_sha256=%s\nold_boot_b_sha256=%s\n' "$newsha" "$prevsum"
+  } > "$STATE_DIR/last-write"
+  say "boot_b written and read back OK (sha256 ${newsha:0:12}); reboot to use it, nothing was rebooted"
+}
+
+with_lock() {
+  mkdir -p "$STATE_DIR"
+  exec 9>"$STATE_DIR/lock"
+  flock -n 9 || die "another omamobile-sm8150-boot-update is running"
+}
+
+cmd_status() {
+  detect_device
+  read_conf
+  say "device $CODENAME, package kernel $RELEASE, AUTO_WRITE=$AUTO_WRITE"
+  say "package image $IMG sha256 $(sha_of "$IMG" | cut -c1-12)"
+  if [[ -e $BOOT_DEV ]]; then
+    local size; size=$(size_of "$IMG")
+    say "boot_b first $size bytes sha256 $(sha_head "$BOOT_DEV" "$size" | cut -c1-12)"
+  fi
+  [[ -f $STATE_DIR/boot_b.prev ]] && say "boot_b.prev: $(cut -c1-12 "$STATE_DIR/boot_b.prev.sha256")"
+  return 0
+}
+
+main() {
+  local cmd=${1:-}; shift || true
+  case $cmd in
+    hook | stage | write | rollback)
+      detect_device
+      verify_package_image
+      ;;
+    status) cmd_status; return ;;
+    *) echo "usage: ${0##*/} hook|stage|write [--force]|rollback|status" >&2; exit 2 ;;
+  esac
+  read_conf
+  case $cmd in
+    stage) do_stage ;;
+    hook)
+      do_stage
+      if [[ $AUTO_WRITE != yes ]]; then
+        say "AUTO_WRITE is not yes in $CONF: boot_b left alone. To write it: sudo ${0##*/} write --force"
+        return 0
+      fi
+      check_slot_b; check_boot_dev; with_lock
+      do_write "$IMG" write
+      ;;
+    write)
+      local force=0
+      [[ ${1:-} == --force ]] && force=1
+      do_stage
+      if [[ $AUTO_WRITE != yes && $force != 1 ]]; then
+        die "AUTO_WRITE is not yes in $CONF (use --force to write by hand)"
+      fi
+      check_slot_b; check_boot_dev; with_lock
+      do_write "$IMG" write
+      ;;
+    rollback)
+      [[ ${1:-} == --force ]] || die "rollback writes boot_b: run it with --force"
+      local prev=$STATE_DIR/boot_b.prev
+      [[ -f $prev && -f $prev.sha256 ]] || die "no boot_b.prev saved"
+      [[ $(sha_of "$prev") == "$(cut -d' ' -f1 "$prev.sha256")" ]] || die "boot_b.prev does not match its sha256"
+      check_slot_b; check_boot_dev; with_lock
+      do_write "$prev" rollback
+      ;;
+  esac
+}
+
+main "$@"

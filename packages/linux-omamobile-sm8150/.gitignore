@@ -1,0 +1,4 @@
+prebuilt/
+src/
+pkg/
+*.pkg.tar.*
