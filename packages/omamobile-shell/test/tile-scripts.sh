@@ -266,6 +266,20 @@ for line in "omamobile-voice start" "omamobile-voice done"; do
 done
 pass "dictation follows voxtype's service and state, opens and finishes the voice bar by direction"
 
+# Sound-mode OSD: a label and the tile's icon through omarchy-osd; always exits 0
+stub omarchy-osd 'echo "osd $*" >>'"$log"
+: >"$log"
+for m in ring:Ring:󰕾 full:Ring:󰕾 vibrate:Vibrate:󰕦 quiet:Vibrate:󰕦 silent:Silent:󰖁; do
+  IFS=: read -r arg label glyph <<<"$m"
+  PATH=$fake:$basic sh bin/omamobile-sound-osd "$arg"
+  grep -qxF "osd -i $glyph -m $label" "$log" || fail "omamobile-sound-osd $arg shows $label (got: $(cat "$log"))"
+done
+rm -f "$fake/omarchy-osd"
+PATH=$fake:$basic sh bin/omamobile-sound-osd ring || fail "omamobile-sound-osd survives a missing shell"
+if PATH=$fake:$basic sh bin/omamobile-sound-osd bogus 2>/dev/null; then fail "omamobile-sound-osd rejects an unknown mode"; fi
+: >"$log"
+pass "omamobile-sound-osd: Ring/Vibrate/Silent card through omarchy-osd, never fails"
+
 # Sound mode: feedbackd's profile (full, quiet, silent) as ring, vibrate, silent.
 # Do not disturb silences the phone, and off restores the ringer it found.
 prof=$tmp/state/profile
@@ -273,7 +287,10 @@ stub gsettings 'echo "gsettings $*" >>'"$log"'; case $1 in get) echo "'"'"'$(cat
 sound_state() { run "$dir/tile-state.sh" | grep -E '^sound' | tr '\n' ' '; }
 echo full >"$prof"
 [[ $(sound_state) == "sound=off sound_mode=ring " ]] || fail "ring reads as sound=off ring (got: $(sound_state))"
+stub omamobile-sound-osd 'echo "sound-osd $*" >>'"$log"
+: >"$log"
 run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == quiet ]] || fail "cycle: ring -> vibrate"
+grep -qxF "sound-osd quiet" "$log" || fail "the Sound tile shows the sound-mode OSD (got: $(cat "$log"))"
 [[ $(sound_state) == "sound=on sound_mode=vibrate " ]] || fail "vibrate reads as sound=on vibrate"
 run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == silent ]] || fail "cycle: vibrate -> silent"
 [[ $(sound_state) == "sound=on sound_mode=silent " ]] || fail "silent reads as sound=on silent"

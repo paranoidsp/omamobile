@@ -13,13 +13,14 @@ The position is applied once at start (the slider is the truth at boot) and on e
 made from the quick-settings tiles or Settings stays until the slider next moves.
 Replaces feedbackd's fbd-alert-slider, which only set the profile and was never enabled.
 Env (tests): SLIDER_DEV (file or fifo of input_events instead of the device), SLIDER_BIN (dir of fake
-gsettings/qs/rm), SLIDER_SHELL (shell dir for qs ipc), SLIDER_STATE (state dir).
+gsettings/qs/omamobile-sound-osd), SLIDER_SHELL (shell dir for qs ipc), SLIDER_STATE (state dir).
 """
 import fcntl, glob, os, struct, subprocess, sys, time
 
 ABS_SND_PROFILE = 0x22
 EV_ABS = 3
 EVENT = struct.Struct("llHHi")
+OSD = {2: "ring", 1: "vibrate", 0: "silent"}
 MODES = {2: ("full", "off"), 1: ("quiet", "off"), 0: ("silent", "on")}
 BIN = os.environ.get("SLIDER_BIN", "")
 SHELL = os.environ.get("SLIDER_SHELL", "/usr/share/omarchy/shell")
@@ -32,14 +33,17 @@ def exe(name, default):
 
 def run(cmd, tries=1):
     for i in range(tries):
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        if r.returncode == 0:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            r = None
+        if r is not None and r.returncode == 0:
             return True
         time.sleep(2)
     return False
 
 
-def apply(value):
+def apply(value, show=True):
     if value not in MODES:
         return
     profile, dnd = MODES[value]
@@ -51,6 +55,9 @@ def apply(value):
         pass
     # the shell may still be starting at boot: retry for a while
     run([exe("qs", "/usr/bin/qs"), "ipc", "-p", SHELL, "call", "notifications", "setDnd", dnd], tries=15)
+    if show:
+        # the sound-mode OSD (like the volume one); a move only, not the boot read
+        run([exe("omamobile-sound-osd", "/usr/bin/omamobile-sound-osd"), OSD[value]])
     print(f"slider {value}: profile {profile}, dnd {dnd}", flush=True)
 
 
@@ -83,7 +90,7 @@ def main():
     fd = os.open(path, os.O_RDONLY)
     v = initial(fd)
     if v is not None:
-        apply(v)
+        apply(v, show=False)
     while True:
         data = os.read(fd, EVENT.size * 8)
         if not data:

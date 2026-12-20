@@ -66,6 +66,13 @@ mkdir -p "$t/sys"; printf 'oneplus,hotdogb\0qcom,sm8150\0' > "$t/compat"
 echo '{}' > "$t/sys/oneplus,hotdogb.json"
 [[ $("$b" refresh) == refreshed ]] || no "a parent change refreshes"
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["parent-name"] == "oneplus,hotdogb"' "$tf" || no "the device theme is the parent"
+# The device theme's tuned tap (hotdogb: 0.8 for 18 ms, the AW8697 needs ~15 ms to ring up) replaces the generic 8 ms one
+cp ../omamobile-device-hotdogb/feedbackd/oneplus,hotdogb.json "$t/sys/" 2>/dev/null || cp "$here/../omamobile-device-hotdogb/feedbackd/oneplus,hotdogb.json" "$t/sys/"
+"$b" set keypress 40; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[0.8] and fb["key-pressed"]["durations"]==[18], fb["key-pressed"]' "$tf" || no "the default tap is the device theme's"
+"$b" set keypress 30; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["button-pressed"]["magnitudes"]==[0.6] and fb["button-pressed"]["durations"]==[18], fb["button-pressed"]' "$tf" || no "a weaker setting scales the magnitude, keeps the duration"
+"$b" set keypress 100; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[1.0]' "$tf" || no "full caps at 1.0"
+"$b" set keypress 0; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[0.0] and fb["key-pressed"]["durations"]==[1]' "$tf" || no "0 is no tap"
+ok "taps follow the device theme's tuned tap, scaled by the setting"
 rm -f "$t/compat" "$t/sys/oneplus,hotdogb.json"; "$b" refresh >/dev/null
 ok "the parent is the installed device theme, else default"
 if command -v fbd-theme-validate >/dev/null; then

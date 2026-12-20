@@ -132,7 +132,9 @@ case $tile in
       off) next=full ;;
       *) case $cur in full) next=quiet ;; quiet) next=silent ;; *) next=full ;; esac ;;
     esac
-    exec gsettings set org.sigxcpu.feedbackd profile "$next"
+    gsettings set org.sigxcpu.feedbackd profile "$next" || exit $?
+    omamobile-sound-osd "$next" >/dev/null 2>&1 || true
+    exit 0
     ;;
   dnd)
     # Do not disturb also silences the phone (KV: "dnd just needs to mute the
