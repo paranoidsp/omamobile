@@ -313,6 +313,7 @@ if (typeof module !== "undefined") {
     pages: pages,
     parseProbe: parseProbe,
     powerStatus: powerStatus,
+    soundStatus: soundStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,
