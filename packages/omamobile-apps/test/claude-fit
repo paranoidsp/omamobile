@@ -1,0 +1,135 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-claude-fit against a small synthetic app.asar built here (same
+# header layout and integrity fields as Electron's), and, when
+# OMAMOBILE_CLAUDE_TEST_ASAR names a real Claude Desktop app.asar, against a
+# copy of it (in OMAMOBILE_CLAUDE_TEST_DIR, default a temporary directory;
+# the real asar is ~140 MB).
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")/.." && pwd)
+fit=$here/omamobile-claude-fit
+work=$(mktemp -d "${OMAMOBILE_CLAUDE_TEST_DIR:-${TMPDIR:-/tmp}}/claude-fit.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+n=0
+ok() { n=$((n + 1)); echo "ok $n - $1"; }
+fail() { echo "not ok - $1" >&2; exit 1; }
+
+# make_asar OUT JS: an asar with /.vite/build/index.js = JS (integrity, 4-byte
+# blocks so the edit lands in one block of several) and an unpacked file
+make_asar() {
+  python3 -I - "$1" "$2" <<'PY'
+import hashlib, json, struct, sys
+out, js = sys.argv[1], sys.argv[2].encode()
+other = b"console.log('other file')\n"
+bs = 16
+def integ(b):
+    return {"algorithm": "SHA256", "hash": hashlib.sha256(b).hexdigest(), "blockSize": bs,
+            "blocks": [hashlib.sha256(b[i:i + bs]).hexdigest() for i in range(0, len(b), bs)]}
+hdr = {"files": {".vite": {"files": {"build": {"files": {
+    "index.js": {"size": len(js), "offset": "0", "integrity": integ(js)},
+    "other.js": {"size": len(other), "offset": str(len(js)), "integrity": integ(other)},
+    "native.node": {"size": 3, "unpacked": True}}}}}}}
+j = json.dumps(hdr, separators=(",", ":")).encode()
+pad = (4 - len(j) % 4) % 4
+inner = struct.pack("<II", len(j) + 4 + pad, len(j)) + j + b"\0" * pad
+with open(out, "wb") as f:
+    f.write(struct.pack("<II", 4, len(inner)) + inner + js + other)
+PY
+}
+# verify OUT: every integrity hash in the header matches the file bytes
+verify() {
+  python3 -I - "$1" <<'PY'
+import hashlib, json, struct, sys
+d = open(sys.argv[1], "rb").read()
+_, hs = struct.unpack_from("<II", d, 0); _, jl = struct.unpack_from("<II", d, 8)
+h = json.loads(d[16:16 + jl]); base = 8 + hs
+def walk(n):
+    for k, v in n.get("files", {}).items():
+        yield from (walk(v) if "files" in v else [v])
+for v in walk(h):
+    if "integrity" not in v or v.get("unpacked"): continue
+    b = d[base + int(v["offset"]): base + int(v["offset"]) + v["size"]]
+    i = v["integrity"]; bs = i["blockSize"]
+    assert hashlib.sha256(b).hexdigest() == i["hash"], "file hash"
+    assert [hashlib.sha256(b[k:k + bs]).hexdigest() for k in range(0, len(b), bs)] == i["blocks"], "block hashes"
+PY
+}
+
+JS='var P6i={width:1200,height:800},F6i={width:600,height:400};function I6i(){return tLe(F6i)}x=1;rX=new u.BrowserWindow({...eLe({width:900,height:720}),...tLe({width:720,height:560}),title:"t"});'
+a=$work/app.asar
+make_asar "$a" "$JS"
+export OMAMOBILE_CLAUDE_ASAR=$a OMAMOBILE_CLAUDE_FIT_STATE=$work/state
+size=$(stat -c %s "$a"); orig=$(sha256sum "$a" | cut -d' ' -f1)
+
+[[ $("$fit" check || true) == unpatched ]] || fail "check says unpatched"
+ok "check: unpatched"
+"$fit" apply 2>/dev/null
+grep -aqF 'F6i={width:300,height:400};function I6i(){return tLe(F6i)}' "$a" || fail "main-window minimum is 300"
+ok "main-window minimum 600 -> 300"
+grep -aqF '...tLe({width:300,height:560})' "$a" || fail "setup-window minimum is 300"
+ok "setup-window minimum 720 -> 300"
+grep -aqF 'P6i={width:1200,height:800}' "$a" && grep -aqF 'eLe({width:900,height:720})' "$a" || fail "other sizes untouched"
+ok "other sizes untouched"
+[[ $(stat -c %s "$a") == "$size" ]] || fail "same length"
+ok "same length"
+verify "$a" || fail "integrity hashes updated"
+ok "integrity hashes match the edited file"
+grep -qx "orig_sha256=$orig" "$work/state/state" || fail "state keeps the original sha256"
+ok "state keeps the original sha256"
+[[ $("$fit" check) == patched ]] || fail "check says patched"
+ok "check: patched"
+patched=$(sha256sum "$a" | cut -d' ' -f1)
+"$fit" apply 2>/dev/null
+[[ $(sha256sum "$a" | cut -d' ' -f1) == "$patched" ]] || fail "second apply changes nothing"
+ok "idempotent"
+"$fit" revert 2>/dev/null
+[[ $(sha256sum "$a" | cut -d' ' -f1) == "$orig" ]] || fail "revert restores the original bytes"
+ok "revert restores the original bytes"
+
+# other minified names (a different release): found by shape
+make_asar "$a" 'Q={width:1},$8i={width:600,height:400};function e5i(){return EIe($8i)}...EIe({width:720,height:560})'
+"$fit" apply 2>/dev/null
+grep -aqF '$8i={width:300,height:400};function e5i(){return EIe($8i)}' "$a" || fail "renamed identifiers"
+ok "finds the code under other minified names"
+verify "$a" || fail "integrity after renamed apply"
+
+# refusals: nothing written, exit 3; with --hook exit 0
+for bad in 'no minimum here at all' \
+           'F6i={width:600,height:400};function I6i(){return tLe(F6i)};G={width:600,height:400};function H(){return tLe(G)}...tLe({width:720,height:560})' \
+           'F6i={width:600,height:400};function I6i(){return tLe(F6i)}'; do
+  make_asar "$a" "$bad"
+  before=$(sha256sum "$a" | cut -d' ' -f1)
+  rc=0; "$fit" apply 2>"$work/err" || rc=$?
+  [[ $rc == 3 ]] || fail "refusal exits 3 (got $rc) for: $bad"
+  grep -q REFUSED "$work/err" || fail "refusal is logged"
+  [[ $(sha256sum "$a" | cut -d' ' -f1) == "$before" ]] || fail "refusal writes nothing"
+  "$fit" apply --hook 2>/dev/null || fail "--hook never fails pacman"
+done
+ok "refuses (and writes nothing) when a rule matches 0 or 2 times; --hook exits 0"
+printf 'garbage' >"$a"
+rc=0; "$fit" apply 2>/dev/null || rc=$?
+[[ $rc == 3 ]] || fail "not an asar"
+ok "refuses a file that is not an asar"
+rm "$a"
+"$fit" apply 2>/dev/null && [[ $("$fit" check) == not-installed ]] || fail "no claude-desktop"
+ok "no claude-desktop: nothing to do"
+
+hook=$here/omamobile-claude-fit.hook
+grep -qx 'Target = claude-desktop' "$hook" && grep -qx 'When = PostTransaction' "$hook" &&
+  grep -qx 'Exec = /usr/bin/omamobile-claude-fit apply --hook' "$hook" || fail "hook"
+ok "pacman hook: claude-desktop, PostTransaction, apply --hook"
+
+if [[ -n ${OMAMOBILE_CLAUDE_TEST_ASAR:-} ]]; then
+  cp "$OMAMOBILE_CLAUDE_TEST_ASAR" "$work/real.asar"
+  export OMAMOBILE_CLAUDE_ASAR=$work/real.asar
+  osha=$(sha256sum "$work/real.asar" | cut -d' ' -f1)
+  [[ $("$fit" check || true) == unpatched ]] || fail "real asar: unpatched"
+  "$fit" apply
+  [[ $("$fit" check) == patched ]] || fail "real asar: patched"
+  [[ $(cmp -l "$OMAMOBILE_CLAUDE_TEST_ASAR" "$work/real.asar" | wc -l) -gt 0 ]]
+  verify "$work/real.asar" || fail "real asar: integrity"
+  echo "# real asar $osha -> $(sha256sum "$work/real.asar" | cut -d' ' -f1)"
+  "$fit" revert
+  [[ $(sha256sum "$work/real.asar" | cut -d' ' -f1) == "$osha" ]] || fail "real asar: revert"
+  ok "real app.asar ($OMAMOBILE_CLAUDE_TEST_ASAR): apply, integrity, revert"
+fi

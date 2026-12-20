@@ -56,3 +56,7 @@ done
 ok "images open in Loupe, with imv behind it"
 grep -q 'install -Dm644 mimeapps.list "$pkgdir/etc/xdg/mimeapps.list"' "$here/PKGBUILD" || fail "the defaults go to /etc/xdg"
 ok "the defaults are installed to /etc/xdg/mimeapps.list"
+grep -q 'install -Dm755 omamobile-claude-fit "$pkgdir/usr/bin/omamobile-claude-fit"' "$here/PKGBUILD" &&
+  grep -q 'omamobile-claude-fit.hook "$pkgdir/usr/share/libalpm/hooks/' "$here/PKGBUILD" || fail "claude-fit and its hook are installed"
+ok "omamobile-claude-fit and its pacman hook are installed"
+"$here/test/claude-fit"
