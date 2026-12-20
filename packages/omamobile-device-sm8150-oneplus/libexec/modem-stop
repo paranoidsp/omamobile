@@ -36,14 +36,23 @@ if [ -z "$running" ] && [ ! -e "$ATH10K/18800000.wifi" ]; then
 fi
 
 log "begin shutdown teardown"
-if command -v nmcli >/dev/null 2>&1 && [ -z "${OMAMOBILE_MODEM_STOP_NO_NM:-}" ]; then
+# A clean NetworkManager disconnect only matters on a live stop (a service restart). While the system goes down,
+# NetworkManager is stopping in parallel (no ordering between the units), and `nmcli -w 2` mostly waits on it:
+# the OP7's Wi-Fi step took 3.4 s of the shutdown (shutdown-slow, 2026-12-20). Then link down + unbind is enough.
+SYS_STATE=${OMAMOBILE_SYSTEM_STATE:-$(systemctl is-system-running 2>/dev/null || true)}
+if [ "$SYS_STATE" = stopping ]; then
+	log "system stopping: skip the NetworkManager disconnect"
+elif command -v nmcli >/dev/null 2>&1 && [ -z "${OMAMOBILE_MODEM_STOP_NO_NM:-}" ]; then
 	nmcli -w 2 dev disconnect wlan0 >/dev/null 2>&1 || true
+	log "NetworkManager disconnected wlan0"
 fi
 if ip link show wlan0 >/dev/null 2>&1; then
 	ip link set wlan0 down >/dev/null 2>&1 || true
+	log "wlan0 link down"
 fi
 if [ -e "$ATH10K/18800000.wifi" ]; then
 	echo 18800000.wifi > "$ATH10K/unbind" 2>/dev/null || true
+	log "ath10k unbound"
 fi
 log "Wi-Fi down"
 

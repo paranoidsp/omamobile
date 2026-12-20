@@ -276,6 +276,15 @@ grep -c 'still .* after 2s' <<<"$out" >/dev/null || fail "modem-stop says it sto
 echo running >"$ms/rp/remoteproc1/state"; (sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
 OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=5 sh libexec/modem-stop); wait
 grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
+# While the system goes down the NetworkManager disconnect is skipped (it waited on a stopping NM: shutdown-slow);
+# on a live stop it runs
+mkdir -p "$ms/bin"; printf '#!/bin/sh\necho "$*" >> "%s/nmcli.log"\n' "$ms" > "$ms/bin/nmcli"; chmod +x "$ms/bin/nmcli"
+echo running >"$ms/rp/remoteproc1/state"; : >"$ms/nmcli.log"
+out=$(PATH=$ms/bin:$PATH OMAMOBILE_SYSTEM_STATE=stopping OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_WAIT=1 sh libexec/modem-stop)
+[ ! -s "$ms/nmcli.log" ] && grep -c 'skip the NetworkManager disconnect' <<<"$out" >/dev/null || fail "modem-stop skips nmcli while the system stops"
+echo running >"$ms/rp/remoteproc1/state"
+out=$(PATH=$ms/bin:$PATH OMAMOBILE_SYSTEM_STATE=running OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_WAIT=1 sh libexec/modem-stop)
+grep -c 'dev disconnect wlan0' "$ms/nmcli.log" >/dev/null || fail "modem-stop disconnects wlan0 through NetworkManager on a live stop"
 grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
 pass "modem-stop is bounded"
 mkdir -p "$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power"; we="$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power/wakeup"
