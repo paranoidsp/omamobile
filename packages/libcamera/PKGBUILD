@@ -189,7 +189,7 @@
 #    rear IMX586 (64-code pedestal, Sony gain law), from the OnePlus 7T Pro
 #    port (Sr-0w/hotdog-linux-bringup 0004/0007). Without them the front AE
 #    collapsed to 4 us / gain 0 and every front photo was black.
-#  - pkgrel 4.23, so it sorts above Arch Linux ARM's 0.7.2-4.
+#  - pkgrel 4.24, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
 
@@ -202,7 +202,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.23
+pkgrel=4.24
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -352,7 +352,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             '8a80d2c8aa85f15c2fde64cbcb1fb9a55f257bb4414007672583e3602dc3897cce82e829ede22de928245b2f142e4aad09deeb06b9d2b6990a45c840e948e898'
             '4f618bd8f45eb5499dce75be70f62f7091fa61f3121a8067fcb38fcdb9eb778cc1d8f2c94daed0f5f9815bb8da1712f0515e2332544273595df18b1a422a0706'
             '9bdbac40cf508f2068e4570da62d736509f0ef0617e60723ddcfdfb7f42d04c0d9f856faae52756b74b4d5971e6ada5ac61109f7b411c45a40ccb830b4249ade'
-            'ce713ca43e1a10001d1a433af097d7720448e6bcda7f6ccce6855bf6ac0fae87df0b0507cceab34d39af62cafb2b4861c790b4f156d4e6ec05b070f80f451f4a')
+            'ce713ca43e1a10001d1a433af097d7720448e6bcda7f6ccce6855bf6ac0fae87df0b0507cceab34d39af62cafb2b4861c790b4f156d4e6ec05b070f80f451f4a'
+            'ab7684767ccf433701fe2387c812b1a484075c7f0ee189215a5bee8b4eeb18b675f357f0340258c9386cdd27734be64b14ba242e23db1b5c0b25fdf7234698ac')
 b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc58494400e69feeec99a77894252d582f0d8f183508e5d1b8220e70f3d5'
         '4a0e24feed22d32b83b0ec49c9a7616b77deb26cae82c17a38b54a81a0468e982852147bc2d5e3b611ba014ddbd7647acfe2e68591542420da73945ba1c0d6c2'
         'cba8b638543a16bf80c2ae7dc0737f3874476fd1ff694639b459184725848e193518778d0336eef3d55ba4329d9bc63981d0aa8d8d9b5507c9ade4f17f7f407d'
