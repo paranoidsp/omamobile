@@ -250,6 +250,35 @@ class TfaMute(unittest.TestCase):
         self.assertEqual(M.tfa_find_bus(0x35, root=self.d), 1)
         self.assertIsNone(M.tfa_find_bus(0x36, root=self.d))
 
+    def test_tfa9874_gain_field(self):
+        regs = {0x03: 0x0c74, 0x61: 0x013c}          # TDMSPKG 4 (bits 6..9), TDMDCG 0xf (bits 2..5)
+        self.fake(regs)
+        self.assertEqual(M.tfa_spkg(0x34, dev='/dev/i2c-x'), (4, 4))
+        self.assertEqual(M.tfa_spkg(0x34, 7, dev='/dev/i2c-x'), (4, 7))
+        self.assertEqual(regs[0x61], 0x01fc)         # only TDMSPKG changed
+        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (7, 4))
+        self.assertEqual(regs[0x61], 0x013c)
+
+    def test_gain_limits(self):
+        regs = {0x03: 0x0c74, 0x61: 0x013c}
+        w = self.fake(regs)
+        self.assertIsNone(M.tfa_spkg(0x34, 11, dev='/dev/i2c-x'))
+        self.assertIsNone(M.tfa_spkg(0x34, -1, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
+        self.assertIsNone(M.gain_value('15'))
+        self.assertIsNone(M.gain_value('x'))
+        self.assertIsNone(M.gain_value(''))
+        self.assertEqual(M.gain_value('0x2'), 2)
+
+    def test_gain_only_on_tfa9874(self):
+        regs = {0x03: 0x0a94, 0x61: 0x013c}
+        w = self.fake(regs)
+        self.assertIsNone(M.tfa_spkg(0x34, 6, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
+
+    def test_gain_defaults_off(self):
+        self.assertEqual((M.EAR_GAIN, M.SPK_GAIN), ('', ''))   # no change until the probe has measured the steps
+
     def test_echo_defaults(self):
         self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)   # NONE: uncalibrated SM_ECNS mutes the uplink
         self.assertEqual(M.MUTE_AMP, '0x35')
@@ -270,7 +299,7 @@ class CallAudioControl(unittest.TestCase):
     def audio(self):
         from unittest import mock
         a = M.VoicePcmAudio.__new__(M.VoicePcmAudio)
-        a.pcms, a.speaker, a.mic_muted = [object()], False, False   # an open voice PCM
+        a.pcms, a.speaker, a.mic_muted, a.gain_saved = [object()], False, False, {}   # an open voice PCM
         self.csets, self.amp = [], []
         for x in (mock.patch.object(M, 'cset', side_effect=lambda p: self.csets.extend(p)),
                   mock.patch.object(M, 'tfa_set_mute', side_effect=lambda a, on: self.amp.append((a, on)) or True),
@@ -300,6 +329,45 @@ class CallAudioControl(unittest.TestCase):
         self.assertTrue(M.control_line(a, 'mode 1'))
         self.assertFalse(M.control_line(a, 'reboot 1'))
         self.assertFalse(M.control_line(a, 'speaker yes'))
+
+    def gain_audio(self, ear, spk):
+        from unittest import mock
+        a = self.audio()
+        a.gain_saved = {}
+        self.amps = {0x34: 4, 0x35: 4}
+        self.gw = []
+
+        def spkg(addr, value=None):
+            old = self.amps[addr]
+            if value is not None:
+                self.amps[addr] = value; self.gw.append((addr, value))
+            return old, self.amps[addr]
+        for x in (mock.patch.object(M, 'tfa_spkg', side_effect=spkg), mock.patch.object(M, 'EAR_GAIN', ear),
+                  mock.patch.object(M, 'SPK_GAIN', spk)):
+            x.start(); self.addCleanup(x.stop)
+        return a
+
+    def test_gain_follows_the_route_and_is_restored(self):
+        a = self.gain_audio('7', '6')
+        a.apply_gain()                                    # call opens on the earpiece
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})
+        M.control_line(a, 'speaker 1')
+        self.assertEqual(self.amps, {0x34: 6, 0x35: 6})
+        M.control_line(a, 'speaker 0')
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})  # the bottom amp's own value is back
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 4, 0x35: 4})
+        self.assertEqual(a.gain_saved, {})
+
+    def test_no_gain_configured_writes_nothing(self):
+        a = self.gain_audio('', '')
+        a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
+        self.assertEqual(self.gw, [])
+
+    def test_out_of_range_gain_is_ignored(self):
+        a = self.gain_audio('14', '')
+        a.apply_gain()
+        self.assertEqual(self.gw, [])
 
     def test_mute_disconnects_the_mic_and_unroute_resets(self):
         a = self.audio()
