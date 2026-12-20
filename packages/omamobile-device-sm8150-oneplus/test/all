@@ -296,7 +296,11 @@ grep -c 'dev disconnect wlan0' "$ms/nmcli.log" >/dev/null || fail "modem-stop di
 grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
 pass "modem-stop is bounded"
 mkdir -p "$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power"; we="$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power/wakeup"
-echo enabled >"$we"; echo running >"$ms/rp/remoteproc1/state"; (sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+# offline only after modem-stop writes "stop" (a fixed 1 s timer let the modem go offline first under qemu load,
+# so modem-stop found nothing running and never reached the wakeup step: device -28 build, 2026-12-21)
+echo enabled >"$we"; echo running >"$ms/rp/remoteproc1/state"
+(for ((i = 0; i < 300; i++)); do [[ $(<"$ms/rp/remoteproc1/state") == stop ]] && break; sleep 0.1; done
+ sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
 msrun >/dev/null 2>&1; wait
 [[ $(<"$we") == disabled ]] || fail "modem-stop turns the modem GLINK edge's wakeup off before the stop (7T r8 reboot panic)"
 pass "modem-stop clears the modem edge wakeup first"
