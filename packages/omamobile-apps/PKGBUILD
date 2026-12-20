@@ -9,7 +9,7 @@
 # and bridge) never go in `depends`: they belong to the device's image.
 pkgname=omamobile-apps
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2.1
 pkgdesc="Omamobile's default mobile apps (camera, phone, messages, contacts, images, maps and location, NFC tags), and fixes that fit other apps to a phone screen"
 arch=(any)
 url="https://github.com/derekross/omamobile"
