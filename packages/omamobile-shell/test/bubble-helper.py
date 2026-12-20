@@ -32,7 +32,7 @@ case "$1 $2" in
   "-j clients") cat "%(st)s/clients" ;;
   "-j activewindow") cat "%(st)s/active" ;;
   "-j monitors") echo '[{"focused":true,"width":1080,"height":2400,"scale":2.4,"transform":0}]' ;;
-  dispatch*) echo ok ;;
+  dispatch*|eval*) echo ok ;;
 esac
 ''' % {"log": log, "st": state})
 fake("wtype", 'echo "wtype $*" >> "%s"\n' % log)
@@ -71,7 +71,7 @@ def check(name, cond, detail=""):
 # A tap with no agent: one silent exec on a new workspace, no focus change, the app remembered.
 world([APP], APP)
 rc, so, se, lg = bubble("toggle")
-check("toggle starts the agent silently", rc == 0 and 'workspace = "empty silent"' in lg and "foot" in lg
+check("toggle starts the agent silently (hyprctl eval, exec_cmd is no dispatcher)", rc == 0 and "hyprctl eval hl.exec_cmd(" in lg and 'workspace = "empty silent"' in lg and "foot" in lg
       and "--app-id=org.omamobile.bubble-agent" in lg, lg + se)
 check("toggle never focuses anything when it starts the agent", "hl.dsp.focus" not in lg, lg)
 check("toggle captures nothing", "grim" not in lg, lg)

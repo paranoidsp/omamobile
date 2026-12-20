@@ -154,6 +154,12 @@ def dispatch(lua):
     return rc == 0 and "error" not in (so + se).lower()
 
 
+def hypr_eval(lua):
+    """Lua that is not a dispatcher (hl.exec_cmd runs as it is evaluated): `hyprctl eval`."""
+    rc, so, se = run(["hyprctl", "eval", lua])
+    return rc == 0 and "error" not in (so + se).lower()
+
+
 def lua_string(text):
     text = str(text)
     level = 0
@@ -203,7 +209,9 @@ def target_in_front():
 def agent_argv(cfg):
     if cfg.get("command"):
         return shlex.split(str(cfg["command"]))
-    claude = shutil.which("claude") or os.path.join(HOME, ".local/bin/claude")
+    claude = shutil.which("claude") or next(
+        (p for p in (os.path.join(HOME, ".local/bin/claude"), os.path.join(HOME, ".local/share/mise/shims/claude"),
+                     "/usr/bin/claude") if os.access(p, os.X_OK)), "claude")
     argv = [claude, "--permission-mode", "default", "--append-system-prompt", AGENT_PROMPT,
             "--allowedTools", "Read", "Bash(omamobile-bubble screenshot*)", "Bash(omamobile-bubble apps*)",
             "Bash(omamobile-bubble act *)"]
@@ -212,8 +220,14 @@ def agent_argv(cfg):
     return argv
 
 
+# The agent's own folder: Claude Code asks once to trust it (a "Yes" for the home folder lasts one
+# session only, so the question came back at every start), and its sessions are kept apart.
+AGENT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "omamobile", "bubble-agent")
+
+
 def launch_command(cfg):
-    term = ["foot", "--app-id=" + APP_ID, "--title=Screen agent", "--working-directory=" + HOME, "--"]
+    os.makedirs(AGENT_DIR, exist_ok=True)
+    term = ["foot", "--app-id=" + APP_ID, "--title=Screen agent", "--working-directory=" + AGENT_DIR, "--"]
     return " ".join(shlex.quote(a) for a in term + agent_argv(cfg))
 
 
@@ -225,7 +239,7 @@ def cmd_toggle(args):
         if act and act.get("class") != APP_ID:
             save_target(act)
         # A new workspace, silently: the app in front keeps the focus and the keyboard.
-        ok = dispatch('hl.exec_cmd(%s, { workspace = "empty silent" })' % lua_string(launch_command(cfg)))
+        ok = hypr_eval('hl.exec_cmd(%s, { workspace = "empty silent" })' % lua_string(launch_command(cfg)))
         out({"did": "started" if ok else "failed", "focus": (act or {}).get("class", "")})
         return 0 if ok else 1
     agent = agents[0]
