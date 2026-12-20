@@ -205,7 +205,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.24
+pkgrel=4.25
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
