@@ -66,6 +66,7 @@ check() {
   # only the autocorrect module runs here. Same manifest and target dir as
   # meson's build, so the dependencies are not compiled again (qemu).
   cd build
+  SQUEEKBOARD_WORDS_DIR="$srcdir/$_pkgname-v$pkgver/data/words" \
   CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD" \
     cargo test --release --manifest-path Cargo.toml --lib autocorrect
 }
