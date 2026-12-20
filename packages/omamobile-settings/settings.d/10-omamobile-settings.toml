@@ -12,6 +12,7 @@
 
 # ---- Display: the Settings app's display.sh backend ----
 ["display.brightness"]
+enforce = false   # the quick settings slider and auto-brightness move it too
 title = "Brightness"
 short = "brightness"
 glance = true

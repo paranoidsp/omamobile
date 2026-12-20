@@ -1,0 +1,183 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Auto-brightness (S6): the screen's backlight follows the ambient light sensor.
+
+A client of net.hadess.SensorProxy on the system bus (iio-sensor-proxy, or omamobile-sensor-proxy on the Pixels):
+it claims the light sensor only while the screen is lit, smooths the reading, and moves the backlight through
+brightnessctl in small steps, never below 5 %. The curve is logarithmic, as eyes are:
+
+    percent = 8 + 23 * log10(1 + lux) + bias        (0 lux: 8, 10: 32, 100: 54, 1000: 77, 10000: 100)
+
+bias (-30..30, display.autobrightness_bias) is read from $XDG_CONFIG_HOME/omamobile/autobrightness.conf
+("bias=N") on every change, so the Settings app's slider takes effect at once. A sensor that reports a vendor unit
+instead of lux is used as if it were lux.
+
+  autobrightness              run (omamobile-autobrightness.service, a user unit the setting enables)
+  autobrightness --probe      exit 0 when the sensor proxy has an ambient light sensor, 3 when not
+  autobrightness --curve LUX [BIAS]   print the percent for LUX (tests)
+  autobrightness --fake DIR   tests: lux from DIR/lux, the screen's state from DIR/lit, brightness to DIR/out;
+                              runs until DIR/stop exists, ticking every 0.05 s
+"""
+import math
+import os
+import subprocess
+import sys
+import time
+
+BUS_NAME = "net.hadess.SensorProxy"
+PATH = "/net/hadess/SensorProxy"
+IFACE = "net.hadess.SensorProxy"
+FLOOR = 5
+STEP = 3              # percent per tick when moving
+DEADBAND = 4          # ignore smaller differences, so it does not hunt
+ALPHA = 0.25          # smoothing of the reading
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "omamobile",
+                    "autobrightness.conf")
+
+
+def curve(lux, bias=0):
+    p = 8 + 23 * math.log10(1 + max(0.0, lux)) + bias
+    return int(round(min(100, max(FLOOR, p))))
+
+
+def read_bias():
+    try:
+        with open(CONF) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == "bias":
+                    return max(-30, min(30, int(v)))
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+class Hardware:
+    """The real screen and sensor."""
+
+    def __init__(self):
+        from gi.repository import Gio, GLib
+        self.Gio, self.GLib = Gio, GLib
+        self.proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None,
+                                                    BUS_NAME, PATH, IFACE, None)
+        self.claimed = False
+        r = subprocess.run(["omarchy-hw-display"], capture_output=True, text=True)
+        self.dev = r.stdout.strip() if r.returncode == 0 else ""
+
+    def _get(self, name):
+        # an explicit Get each time: cached properties only update with a main loop, which this has no need for
+        r = self.proxy.call_sync("org.freedesktop.DBus.Properties.Get", self.GLib.Variant("(ss)", (IFACE, name)),
+                                 self.Gio.DBusCallFlags.NONE, 2000, None)
+        return r.unpack()[0]
+
+    def has_light(self):
+        return bool(self._get("HasAmbientLight"))
+
+    def lux(self):
+        try:
+            return float(self._get("LightLevel"))
+        except Exception:
+            return None
+
+    def claim(self, on):
+        if on != self.claimed:
+            self.proxy.call_sync("ClaimLight" if on else "ReleaseLight", None, self.Gio.DBusCallFlags.NONE, 2000, None)
+            self.claimed = on
+
+    def _ctl(self, *args):
+        cmd = ["brightnessctl"] + (["-d", self.dev] if self.dev else ["--class=backlight"]) + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+
+    def brightness(self):
+        out = self._ctl("-m").stdout.splitlines()
+        return int(out[0].split(",")[3].rstrip("%")) if out else None
+
+    def set_brightness(self, p):
+        self._ctl("--quiet", "set", "%d%%" % p)
+
+    def lit(self):
+        if not self.brightness():
+            return False
+        try:   # 0 is FB_BLANK_UNBLANK: the panel is on
+            with open(os.path.join("/sys/class/backlight", self.dev, "bl_power")) as f:
+                return f.read().strip() == "0"
+        except OSError:
+            return True
+
+
+class Fake:
+    def __init__(self, d):
+        self.d = d
+
+    def _r(self, n, default):
+        try:
+            with open(os.path.join(self.d, n)) as f:
+                return f.read().strip()
+        except OSError:
+            return default
+
+    def has_light(self):
+        return True
+
+    def lux(self):
+        return float(self._r("lux", "0"))
+
+    def claim(self, on):
+        with open(os.path.join(self.d, "claimed"), "w") as f:
+            f.write("1" if on else "0")
+
+    def brightness(self):
+        return int(self._r("out", "50"))
+
+    def set_brightness(self, p):
+        with open(os.path.join(self.d, "out"), "w") as f:
+            f.write(str(p))
+
+    def lit(self):
+        return self._r("lit", "1") == "1"
+
+
+def run(hw, tick, stop):
+    level = None
+    while not stop():
+        if not hw.lit():
+            hw.claim(False)
+            level = None
+            time.sleep(tick * 3)
+            continue
+        hw.claim(True)
+        lux = hw.lux()
+        if lux is not None and lux >= 0:
+            level = lux if level is None else level + ALPHA * (lux - level)
+            want, now = curve(level, read_bias()), hw.brightness()
+            if now is not None and abs(want - now) >= DEADBAND:
+                hw.set_brightness(now + max(-STEP, min(STEP, want - now)))
+        time.sleep(tick)
+    hw.claim(False)
+
+
+def main(argv):
+    if argv[:1] == ["--curve"]:
+        print(curve(float(argv[1]), int(argv[2]) if len(argv) > 2 else 0))
+        return 0
+    if argv[:1] == ["--fake"]:
+        d = argv[1]
+        run(Fake(d), 0.05, lambda: os.path.exists(os.path.join(d, "stop")))
+        return 0
+    try:
+        hw = Hardware()
+        has = hw.has_light()
+    except Exception as e:  # no proxy, no bus, no gi
+        print("autobrightness: no sensor proxy: %s" % e, file=sys.stderr)
+        return 3
+    if argv[:1] == ["--probe"]:
+        return 0 if has else 3
+    if not has:
+        print("autobrightness: the sensor proxy has no ambient light sensor", file=sys.stderr)
+        return 3
+    run(hw, 1.0, lambda: False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
