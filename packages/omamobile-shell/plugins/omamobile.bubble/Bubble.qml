@@ -25,6 +25,13 @@ import "BubbleModel.js" as Model
 // (`omamobile-bubble screenshot`) and acts through the helper's small set
 // (open, tap, type, key), where a step that sends, posts, buys or deletes
 // needs the user's approval in the agent window.
+//
+// Bubble v2 (KV, 2026-12-20 ~17:55): a tap opens the voice popup
+// (VoicePopup.qml) instead: live words while you speak, then edit, then
+// "Do it", routed by omamobile-bubble-route (phone control, work on
+// daresso, feedback issue, or this agent with the words). With the agent
+// window open, the popup's "Agent" link swaps to it as the alpha's tap did.
+// {"tap": "agent"} in bubble.json brings the alpha's tap back.
 Item {
   id: root
 
@@ -45,6 +52,14 @@ Item {
 
   // `shell call omamobile.bubble tap|show|hide|state ''`
   function tap() { tapBubble(); return "ok" }
+  // The popup, for scripts and tests: voice (open listening), review TEXT
+  // (open with typed words, no mic), act (Do it / confirm), cancel, popup.
+  function voice() { return voicePopup.phase === "idle" ? voicePopup.toggle() : "busy" }
+  function review(text) { return voicePopup.review(String(text || "")) }
+  function act() { return voicePopup.act() }
+  function done() { return voicePopup.done() }
+  function cancel() { return voicePopup.close() }
+  function popup() { return voicePopup.snapshot() }
   function show() { sessionHidden = false; return "ok" }
   function hide() { sessionHidden = true; return "ok" }
   // The helper hides the bubble for the length of a screenshot.
@@ -57,6 +72,7 @@ Item {
   }
 
   property bool enabled: true
+  property string tapMode: "voice"
   property bool sessionHidden: false
   property bool shooting: false
   property var place: ({ edge: "right", y: 0.62 })
@@ -92,6 +108,7 @@ Item {
     // Turning it on in Settings also undoes a long press's hide.
     if (c.enabled) sessionHidden = false
     enabled = c.enabled
+    tapMode = c.tap
   }
 
   FileView {
@@ -141,9 +158,26 @@ Item {
   }
 
   function tapBubble() {
-    if (!enabled || toggleProc.running) return
+    if (!enabled) return
+    if (tapMode === "voice") {
+      voicePopup.toggle()
+      return
+    }
+    swapAgent()
+  }
+
+  // The alpha's tap: start the agent, or swap to it and back.
+  function swapAgent() {
+    if (toggleProc.running) return
     haptic()
     toggleProc.running = true
+  }
+
+  VoicePopup {
+    id: voicePopup
+    agentOpen: root.agentOpen
+    onHaptic: root.haptic()
+    onOpenAgent: { voicePopup.close(); root.swapAgent() }
   }
 
   Process {

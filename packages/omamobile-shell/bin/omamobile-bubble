@@ -6,6 +6,11 @@ The bubble (tap):
   omamobile-bubble toggle            no agent window: start one in the background (focus stays where it is);
                                      agent window behind: bring it forward; agent window in front: back to the app
   omamobile-bubble status            JSON: is the agent window open, which app is the target
+  omamobile-bubble start [PROMPT]    start the agent in the background with PROMPT as its first request
+                                     (bubble v2's voice popup, category "other"); an open agent window is reused
+  omamobile-bubble window --app-id ID --title T -- ARGV...
+                                     run ARGV in a new foot window on its own workspace, silently
+                                     (bubble v2: the daresso work session)
 
 The agent's tools (Claude Code runs these through Bash; see AGENT_PROMPT):
   omamobile-bubble screenshot        screenshot of the target app's screen, prints its path and size
@@ -206,7 +211,7 @@ def target_in_front():
     return act
 
 
-def agent_argv(cfg):
+def agent_argv(cfg, prompt=""):
     if cfg.get("command"):
         return shlex.split(str(cfg["command"]))
     claude = shutil.which("claude") or next(
@@ -217,6 +222,8 @@ def agent_argv(cfg):
             "Bash(omamobile-bubble act *)"]
     if cfg.get("model"):
         argv += ["--model", str(cfg["model"])]
+    if prompt:
+        argv += ["--", str(prompt)[:MAX_TEXT]]
     return argv
 
 
@@ -225,10 +232,52 @@ def agent_argv(cfg):
 AGENT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "omamobile", "bubble-agent")
 
 
-def launch_command(cfg):
+def launch_command(cfg, prompt=""):
     os.makedirs(AGENT_DIR, exist_ok=True)
     term = ["foot", "--app-id=" + APP_ID, "--title=Screen agent", "--working-directory=" + AGENT_DIR, "--"]
-    return " ".join(shlex.quote(a) for a in term + agent_argv(cfg))
+    return " ".join(shlex.quote(a) for a in term + agent_argv(cfg, prompt))
+
+
+def start_silent(command):
+    """A new workspace, silently: the app in front keeps the focus and the keyboard."""
+    return hypr_eval('hl.exec_cmd(%s, { workspace = "empty silent" })' % lua_string(command))
+
+
+def cmd_start(args):
+    prompt = " ".join(args).strip()
+    cfg = read_json(CONFIG, {})
+    act = active_window()
+    agents = agent_windows()
+    if agents and prompt:
+        # The agent is already open: type the request into it (it is in the background; focus it briefly).
+        if act and act.get("class") != APP_ID:
+            save_target(act)
+        focus(agents[0]["address"])
+        time.sleep(0.3)
+        rc1, _, _ = run(["wtype", "--", prompt[:MAX_TEXT]], timeout=30)
+        rc2, _, _ = run(["wtype", "-k", "Return"], timeout=5)
+        out({"did": "typed" if rc1 == 0 and rc2 == 0 else "failed"})
+        return 0 if rc1 == 0 and rc2 == 0 else 1
+    if act and act.get("class") != APP_ID:
+        save_target(act)
+    ok = start_silent(launch_command(cfg, prompt))
+    out({"did": "started" if ok else "failed"})
+    return 0 if ok else 1
+
+
+def cmd_window(args):
+    if "--" not in args:
+        print("usage: window --app-id ID --title T -- ARGV...", file=sys.stderr); return 2
+    i = args.index("--")
+    opts, argv = args[:i], args[i + 1:]
+    app_id = opts[opts.index("--app-id") + 1] if "--app-id" in opts else "org.omamobile.bubble-window"
+    title = opts[opts.index("--title") + 1] if "--title" in opts else "Agent"
+    if not argv or not re.fullmatch(r"[\w.\-]+", app_id):
+        print("nothing to run, or a bad app id", file=sys.stderr); return 2
+    term = ["foot", "--app-id=" + app_id, "--title=" + title, "--"]
+    ok = start_silent(" ".join(shlex.quote(a) for a in term + argv))
+    out({"did": "started" if ok else "failed", "app_id": app_id})
+    return 0 if ok else 1
 
 
 def cmd_toggle(args):
@@ -238,8 +287,7 @@ def cmd_toggle(args):
     if not agents:
         if act and act.get("class") != APP_ID:
             save_target(act)
-        # A new workspace, silently: the app in front keeps the focus and the keyboard.
-        ok = hypr_eval('hl.exec_cmd(%s, { workspace = "empty silent" })' % lua_string(launch_command(cfg)))
+        ok = start_silent(launch_command(cfg))
         out({"did": "started" if ok else "failed", "focus": (act or {}).get("class", "")})
         return 0 if ok else 1
     agent = agents[0]
@@ -475,7 +523,7 @@ def main(argv=None):
         return cmd_act(rest)
     if cmd == "confirm":
         return cmd_act(rest, confirmed=True)
-    fns = {"toggle": cmd_toggle, "status": cmd_status, "screenshot": cmd_screenshot, "apps": cmd_apps,
+    fns = {"toggle": cmd_toggle, "status": cmd_status, "start": cmd_start, "window": cmd_window, "screenshot": cmd_screenshot, "apps": cmd_apps,
            "setting": cmd_setting}
     if cmd not in fns:
         print("unknown command %r\n\n%s" % (cmd, __doc__.strip()), file=sys.stderr); return 2

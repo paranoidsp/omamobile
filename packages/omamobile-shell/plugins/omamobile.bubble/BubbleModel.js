@@ -51,11 +51,14 @@ function readPlace(text) {
 
 // ~/.config/omamobile/bubble.json: {"enabled": false} turns it off
 // (Settings > Screen agent).
+// {"tap": "agent"}: the alpha's tap (start or swap to the agent) instead of
+// the voice popup (bubble v2, the default).
 function readConfig(text) {
-  var c = { enabled: true }
+  var c = { enabled: true, tap: "voice" }
   try {
     var o = JSON.parse(String(text || ""))
     if (o && o.enabled === false) c.enabled = false
+    if (o && o.tap === "agent") c.tap = "agent"
   } catch (e) { }
   return c
 }
