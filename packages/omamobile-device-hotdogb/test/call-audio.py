@@ -335,7 +335,13 @@ class CallAudioControl(unittest.TestCase):
         import os
         fifo = os.path.join(self.d, 'control')
         self.assertFalse(self.shim.send('speaker 1', fifo))       # no daemon: the UI is told it failed
-        fd = M.open_control(fifo)
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'OP7T_CALL_CONTROL_UID': str(os.getuid())}):
+            fd = M.open_control(fifo)
+        self.assertEqual(oct(os.stat(fifo).st_mode & 0o777), '0o620')   # review F10: group-only, not world-writable
+        os.close(fd); os.unlink(fifo)
+        with mock.patch.dict(os.environ, {'OP7T_CALL_CONTROL_UID': '4000000'}):   # no such user: old 0622 fallback
+            fd = M.open_control(fifo)
         self.assertEqual(oct(os.stat(fifo).st_mode & 0o777), '0o622')
         ok, changed = self.shim.handle('EnableSpeaker', True, fifo)
         self.assertTrue(ok)
@@ -343,6 +349,54 @@ class CallAudioControl(unittest.TestCase):
         self.assertTrue(self.shim.handle('MuteMic', True, fifo)[0])
         self.assertEqual(os.read(fd, 100), b'speaker 1\nmute 1\n')
         os.close(fd)
+
+    def test_mute_and_speaker_ignored_without_a_call(self):   # review F5
+        a = self.audio()
+        a.pcms = []
+        self.assertFalse(M.control_line(a, 'mute 1'))
+        self.assertFalse(M.control_line(a, 'speaker 1'))
+        self.assertEqual(self.csets, [])
+        self.assertFalse(a.speaker or a.mic_muted)
+        self.assertEqual(self.amp, [])
+        a.routed = True      # routed but the PCM not open yet: a call is up
+        self.assertTrue(M.control_line(a, 'mute 1'))
+        self.assertTrue(a.mic_muted)
+
+    def test_call_may_be_up_fails_closed(self):   # review F3
+        from unittest import mock
+        class S:
+            def __init__(s, rc, out): s.r = (rc, out)
+            def run(s, argv, timeout=30, input=None): return s.r
+        with mock.patch.object(M, 'audio_state_read', return_value=(False, 'earpiece')):
+            self.assertIsNone(M.call_may_be_up(S(0, '{}')))
+            self.assertIn('cannot tell', M.call_may_be_up(S(1, '')))
+            self.assertIn('call', M.call_may_be_up(S(0, '/org/freedesktop/ModemManager1/Call/3')))
+        with mock.patch.object(M, 'audio_state_read', return_value=(True, 'earpiece')):
+            self.assertIn('daemon', M.call_may_be_up(S(0, '')))
+
+    def test_mic_volume_kept_across_a_call(self):   # review F11
+        from unittest import mock
+        a = self.audio()
+        with mock.patch.object(M, 'cget_value', return_value='73'):
+            a.route()
+        a.unroute()
+        self.assertEqual(self.csets[-1], ('DEC0 Volume', '73'))
+        a.unroute()
+        self.assertEqual(self.csets[-1], ('DEC0 Volume', '90'))   # nothing saved: the HiFi default
+
+    def test_shim_state_resets_when_the_call_ends(self):   # review F4
+        import os, json
+        sh = self.shim
+        f = os.path.join(self.d, 'audio.json')
+        open(f, 'w').write(json.dumps({'in_call': True}))
+        sh.state.update(SpeakerState=1, MicState=0)
+        self.assertEqual(sh.reset_if_call_ended(f), {})          # still in the call
+        open(f, 'w').write(json.dumps({'in_call': False}))
+        self.assertEqual(sh.reset_if_call_ended(f), {'SpeakerState': 0, 'MicState': 1})
+        self.assertEqual((sh.state['SpeakerState'], sh.state['MicState']), (0, 1))
+        sh.state.update(SpeakerState=1, MicState=0)
+        sh.handle('SelectMode', False, os.path.join(self.d, 'nofifo'))   # UI ends the call
+        self.assertEqual((sh.state['SpeakerState'], sh.state['MicState']), (0, 1))
 
     def test_speaker_brings_the_bottom_amp_back(self):
         a = self.audio()

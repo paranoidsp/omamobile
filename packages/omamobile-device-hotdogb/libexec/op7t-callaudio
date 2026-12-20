@@ -7,7 +7,7 @@ op7t-call-audio (a system service driving q6voice directly), so this small servi
 interface and forwards each request to it as one line on its control FIFO. Methods return False when the
 call daemon isn't there, so the UI can tell.
 """
-import os, sys
+import json, os, sys
 
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', '/run/op7t-call/control')
 NAME, PATH = 'org.mobian_project.CallAudio', '/org/mobian_project/CallAudio'
@@ -22,6 +22,26 @@ XML = '''<node><interface name="org.mobian_project.CallAudio">
 
 # callaudiod's enums: mode 0 default / 1 call; speaker and mic 0 off / 1 on / 2 unknown
 state = {'AudioMode': 0, 'SpeakerState': 0, 'MicState': 1}
+DEFAULTS = dict(state)
+AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', '/run/op7t-call/audio.json')
+_was_in_call = [False]
+
+
+def reset_if_call_ended(path=None):
+    """The daemon resets speaker and mic at every call end (review F4); mirror that so the properties never show a stale
+    'muted'/'speaker' on the next call. Returns the changed properties ({} if none)."""
+    try:
+        with open(path or AUDIO_STATE) as f:
+            in_call = bool(json.load(f).get('in_call'))
+    except (OSError, ValueError, AttributeError):
+        in_call = False
+    ended = _was_in_call[0] and not in_call
+    _was_in_call[0] = in_call
+    if not (ended or (not in_call and any(state[k] != v for k, v in DEFAULTS.items() if k != 'AudioMode'))):
+        return {}
+    changed = {k: v for k, v in DEFAULTS.items() if state[k] != v}
+    state.update(DEFAULTS)
+    return changed
 
 
 def send(cmd, path=None):
@@ -42,6 +62,8 @@ def send(cmd, path=None):
 def handle(method, arg, path=None):
     """(success, changed-properties) for one method call"""
     if method == 'SelectMode':
+        if not arg:
+            state['SpeakerState'], state['MicState'] = DEFAULTS['SpeakerState'], DEFAULTS['MicState']   # call over
         ok = send('mode %d' % (1 if arg else 0), path)
         prop = ('AudioMode', 1 if arg else 0)
     elif method == 'EnableSpeaker':
@@ -72,10 +94,21 @@ def main():
     def on_get(conn, sender, path, iface, prop):
         return GLib.Variant('u', state[prop])
 
+    bus = [None]
+
     def on_bus(conn, name):
+        bus[0] = conn
         conn.register_object(PATH, node.interfaces[0], on_call, on_get, None)
 
+    def poll():
+        changed = reset_if_call_ended()
+        if changed and bus[0]:
+            bus[0].emit_signal(None, PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                               GLib.Variant('(sa{sv}as)', (NAME, {k: GLib.Variant('u', v) for k, v in changed.items()}, [])))
+        return True
+
     loop = GLib.MainLoop()
+    GLib.timeout_add_seconds(2, poll)
     Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE, on_bus, None,
                      lambda c, n: (print('lost %s (callaudiod running?)' % n, file=sys.stderr), loop.quit()))
     loop.run()

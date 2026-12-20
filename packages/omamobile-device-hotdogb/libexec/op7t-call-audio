@@ -121,6 +121,19 @@ def cset(pairs):
             log('amixer %s=%s failed: %s' % (n, v, r.stderr.strip()))
 
 
+def cget_value(name):
+    """Current value of one mixer control (first value), or None."""
+    try:
+        r = subprocess.run(['amixer', '-c', CARD, 'cget', 'name=%s' % name], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'^\s*: values=(-?\d+)', r.stdout or '', re.M)
+    return m.group(1) if (r.returncode == 0 and m) else None
+
+
+MIC_VOLUME_HIFI_DEFAULT = '90'   # used only when the level before the call could not be read
+
+
 # --- voice PCM ---
 class VoicePcm:
     def __init__(self):
@@ -216,7 +229,7 @@ ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIM
 # capture after a call failing to start SLIMBUS_0_TX (q6afe 0x100e5 -> ADSP error 9) until reboot: KV's "mic
 # sometimes gets no input stream" (2026-12-20, mobile-os docs/problems/2026-12-20-7t-mic-dead-after-call.md).
 HIFI_MIC = [('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
-            ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', 90)]
+            ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14)]
 UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0)] + HIFI_MIC
 
 DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
@@ -728,6 +741,19 @@ def setting_set(key, value, path=None):
     return None
 
 
+def call_may_be_up(sysi=None):
+    """None when no call is up for sure; else why we cannot tell or that one is up. Fails CLOSED (review F3): an mmcli
+    error or timeout, or the daemon's own audio.json saying in_call, both count as "maybe a call"."""
+    rc, out = (sysi or Sys()).run(['mmcli', '-m', 'any', '--voice-list-calls'], timeout=15)
+    if rc != 0:
+        return 'cannot tell whether a call is up (mmcli rc=%s)' % rc
+    if '/Call/' in out:
+        return 'a call is in progress'
+    if audio_state_read()[0]:
+        return 'the call daemon says a call is up'
+    return None
+
+
 def cmd_setting(args):
     """op7t-call-audio setting <mute_amp|tx_topology> get | set VALUE. set needs root; it refuses during a call
     (restarting the daemon would drop the call audio) and restarts the daemon so the value applies to the next call."""
@@ -738,13 +764,17 @@ def cmd_setting(args):
     if args[1] == 'get':
         print(setting_get(key))
         return 0
-    rc, out = Sys().run(['mmcli', '-m', 'any', '--voice-list-calls'], timeout=15)
-    if rc == 0 and '/Call/' in out:
-        print(json.dumps({'error': 'a call is in progress; change call audio after it'}))
+    why = call_may_be_up()
+    if why:
+        print(json.dumps({'error': 'not changing call audio: %s' % why}))
         return 2
     err = setting_set(key, args[2])
     if err:
         print(json.dumps({'error': err}))
+        return 2
+    why = call_may_be_up()   # recheck right before the restart: a call may have started while the file was written
+    if why:
+        print(json.dumps({'error': 'saved, but not restarting the call daemon: %s; it applies at the next daemon start' % why}))
         return 2
     subprocess.run(['systemctl', 'try-restart', 'omamobile-hotdogb-call-audio.service'], capture_output=True)
     return 0
@@ -1036,6 +1066,10 @@ class VoicePcmAudio(VoicePcm):
         self.speaker = False
         self.mic_muted = False
         self.gain_saved = {}   # amp address -> TDMSPKG before the call changed it
+        self.routed = False
+
+    def call_up(self):
+        return self.is_open or getattr(self, 'routed', False)
 
     def apply_gain(self):
         """earpiece: EAR_GAIN on the top amp; speakerphone: SPK_GAIN on both; every other amp back to its own value"""
@@ -1066,13 +1100,21 @@ class VoicePcmAudio(VoicePcm):
             tfa_spkg(addr, g)
         self.gain_saved = {}
 
+    mic_vol_saved = None
+
     def route(self):
+        self.routed = True
+        if self.mic_vol_saved is None:   # review F11: keep the user's HiFi mic level across a call
+            self.mic_vol_saved = cget_value('DEC0 Volume')
         cset(ROUTE)
         if self.mic_muted:
             cset(MIC_OFF)
 
     def unroute(self):
         cset(UNROUTE)
+        cset([('DEC0 Volume', self.mic_vol_saved or MIC_VOLUME_HIFI_DEFAULT)])
+        self.mic_vol_saved = None
+        self.routed = False
         self.speaker = self.mic_muted = False   # every call starts on the earpiece, unmuted
 
     def open(self):
@@ -1097,6 +1139,9 @@ class VoicePcmAudio(VoicePcm):
         return super().close()
 
     def set_speaker(self, on):
+        if not self.call_up():   # review F5: between calls this would leak into the next one
+            log('speaker %s ignored: no call' % ('on' if on else 'off'))
+            return False
         if on != self.speaker and MUTE_AMP and self.is_open:
             tfa_set_mute(int(MUTE_AMP, 0), not on)
         self.speaker = on
@@ -1107,6 +1152,9 @@ class VoicePcmAudio(VoicePcm):
         return True
 
     def set_mute(self, on):
+        if not self.call_up():   # review F5: AMIC MUX0 ZERO between calls kills the shared HiFi mic
+            log('mic %s ignored: no call' % ('muted' if on else 'unmuted'))
+            return False
         self.mic_muted = on
         cset(MIC_OFF if on else MIC_ON)
         log('mic %s' % ('muted' if on else 'unmuted'))
@@ -1132,6 +1180,20 @@ def control_line(audio, line):
     return False
 
 
+def control_perms(path):
+    """0620 owned by root:<session user's group> (review F10): only that group can write, not every local user. The
+    session user is uid OP7T_CALL_CONTROL_UID (default 1000, the first user). If the group cannot be resolved or set,
+    fall back to the old 0622 so mute/speaker keep working."""
+    try:
+        import pwd
+        gid = pwd.getpwuid(int(os.environ.get('OP7T_CALL_CONTROL_UID', '1000'))).pw_gid
+        os.chown(path, 0, gid) if os.geteuid() == 0 else os.chown(path, -1, gid)
+        os.chmod(path, 0o620)
+    except (KeyError, ValueError, OSError) as e:
+        log('control FIFO %s: group-only mode unavailable (%s); using 0622' % (path, e))
+        os.chmod(path, 0o622)
+
+
 def open_control(path=None):
     """The command FIFO, writable by the session user (one phone, one user: the commands only touch call audio)."""
     path = path or CONTROL
@@ -1139,7 +1201,7 @@ def open_control(path=None):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if not os.path.exists(path):
             os.mkfifo(path)
-        os.chmod(path, 0o622)
+        control_perms(path)
         return os.open(path, os.O_RDWR | os.O_NONBLOCK)   # RDWR: never sees EOF when the writer leaves
     except OSError as e:
         log('no control FIFO %s: %s' % (path, e))
