@@ -11,6 +11,10 @@ ScrollView {
     contentWidth: availableWidth
     clip: true
     function value(key) { return controller.info[key] || qsTr("Unavailable") }
+    property bool showPackages: false
+    property bool copied: false
+    // Clipboard without QtGui in the controller: a hidden TextEdit owns the report text and copies it.
+    TextEdit { id: clip; visible: false; text: page.controller.info.report || "" }
     ScrollBar.vertical: SettingsScrollBar {
         width: 3; padding: 0; interactive: false
         active: page.contentItem.moving; opacity: active ? 0.65 : 0
@@ -61,6 +65,73 @@ ScrollView {
                 }
             }
         }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: software.implicitHeight + 32
+            radius: Math.min(page.colors.radius, width / 2, height / 2)
+            color: SettingsStyle.surface
+            ColumnLayout {
+                id: software
+                anchors.fill: parent; anchors.margins: 16
+                spacing: 10
+                SettingsLabel { text: qsTr("Software"); color: page.colors.foreground; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
+                SettingsLabel {
+                    Layout.fillWidth: true
+                    text: page.value("headline")
+                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    color: page.colors.foreground; font.pixelSize: SettingsStyle.fontPx(14)
+                }
+                Repeater {
+                    model: [
+                        {label: qsTr("Update channel"), text: page.controller.info.channelDetail || page.controller.info.channel},
+                        {label: qsTr("Last updated"), text: page.controller.info.lastUpdate},
+                        {label: qsTr("Updates"), text: page.controller.info.pendingText}
+                    ]
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 3
+                        SettingsLabel { text: modelData.label; color: page.colors.muted; font.pixelSize: SettingsStyle.fontPx(13) }
+                        SettingsLabel {
+                            Layout.fillWidth: true
+                            text: modelData.text || qsTr("Unavailable")
+                            textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            color: page.colors.foreground; font.pixelSize: SettingsStyle.fontPx(15)
+                        }
+                    }
+                }
+                SettingsButton {
+                    Layout.fillWidth: true; flat: true
+                    visible: (page.controller.info.packages || []).length > 0
+                    text: (page.showPackages ? qsTr("Hide packages") : qsTr("Packages (%1)").arg((page.controller.info.packages || []).length))
+                    onClicked: page.showPackages = !page.showPackages
+                }
+                Repeater {
+                    model: page.showPackages ? page.controller.info.packages : []
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        SettingsLabel {
+                            Layout.fillWidth: true; text: modelData.name
+                            textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere
+                            color: page.colors.muted; font.pixelSize: SettingsStyle.fontPx(13)
+                        }
+                        SettingsLabel {
+                            text: modelData.version; textFormat: Text.PlainText
+                            color: page.colors.foreground; font.pixelSize: SettingsStyle.fontPx(13)
+                        }
+                    }
+                }
+                SettingsButton {
+                    Layout.fillWidth: true
+                    enabled: !!page.controller.info.report
+                    text: page.copied ? qsTr("Copied") : qsTr("Copy for bug report")
+                    onClicked: { clip.selectAll(); clip.copy(); clip.deselect(); page.copied = true; resetCopied.restart() }
+                }
+                Timer { id: resetCopied; interval: 2500; onTriggered: page.copied = false }
+            }
+        }
         Repeater {
             model: [
                 {label: qsTr("Manufacturer"), key: "manufacturer"},
@@ -68,6 +139,7 @@ ScrollView {
                 {label: qsTr("Architecture"), key: "architecture"},
                 {label: qsTr("Kernel"), key: "kernel"},
                 {label: qsTr("Omarchy"), key: "omarchyVersion"},
+                {label: qsTr("Device package"), key: "deviceVersion"},
                 {label: qsTr("Mobile shell"), key: "shellVersion"},
                 {label: qsTr("Settings"), key: "settingsVersion"}
             ]

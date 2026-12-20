@@ -16,6 +16,7 @@ python3 "$source_dir/test/pattern-model-sync.py"
 "$source_dir/test/gsettings-backend.sh"
 "$source_dir/test/autobrightness.sh"
 "$source_dir/test/accessibility-backend.sh"
+"$source_dir/test/version.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure
 # (regression settings-scale-stale-window)
 if grep -nE '^    (width|height|minimumWidth|minimumHeight): .*Screen\.' "$source_dir/app/Main.qml"; then
