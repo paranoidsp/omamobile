@@ -15,6 +15,12 @@ python3 "$source_dir/test/pattern-model-sync.py"
 "$source_dir/test/input-backend.sh"
 "$source_dir/test/autobrightness.sh"
 "$source_dir/test/accessibility-backend.sh"
+# The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure
+# (regression settings-scale-stale-window)
+if grep -nE '^    (width|height|minimumWidth|minimumHeight): .*Screen\.' "$source_dir/app/Main.qml"; then
+  echo "not ok - Main.qml window size binds to Screen (settings-scale-stale-window)"; exit 1
+fi
+echo "ok - Main.qml window size does not bind to Screen"
 mkdir -p "$build_dir"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT HUP INT TERM

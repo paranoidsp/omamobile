@@ -7,8 +7,11 @@ import QtQuick.Layouts
 import QtQuick.Window
 ApplicationWindow {
     id: window
-    width: Math.min(420, Screen.width)
-    height: Math.min(880, Screen.height)
+    // Initial size only, as constants. A binding to Screen re-runs when the display scale changes (Screen's logical
+    // size changes) and resizes the window back to it right after the compositor's configure, so the content stayed
+    // at the old size until the next configure (regression settings-scale-stale-window). The compositor tiles it.
+    width: 420
+    height: 880
     visible: true
     title: backend.title
     font.family: SettingsStyle.fontFamily
