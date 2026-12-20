@@ -264,8 +264,8 @@ for rel in ("us.yaml", "us_wide.yaml"):
     widest = max(row_width(data, r) for rows in views.values() for r in rows)
     for v in ("base", "upper"):
         last = views[v][-1].split()
-        if "comma" not in last or "." not in last or "preferences" in last or "show_numpad" not in last:
-            fail(path, "view %s: comma and full stop, the 0-9 key, no globe" % v)
+        if "comma" not in last or "." not in last or "preferences" in last or "show_numpad" in last:
+            fail(path, "view %s: comma and full stop, no globe, no 0-9 key (it moved to the 123/symbols views)" % v)
         if abs(row_width(data, views[v][-1]) - widest) > 0.1:
             fail(path, "view %s: the bottom row is as wide as the widest" % v)
     if buttons.get("comma", {}).get("text") != ",":
@@ -284,6 +284,11 @@ for rel in ("us.yaml", "us_wide.yaml"):
         fail(path, "the pad: action row and 4 rows, each as wide as the widest")
     if buttons.get("show_letters-pad", {}).get("action", {}).get("set_view") != "base":
         fail(path, "the pad's ABC goes back to the letters")
+    for v in ("numbers", "symbols"):
+        if "show_numpad" not in views[v][-1].split():
+            fail(path, "the %s view's bottom row has the 0-9 key" % v)
+        if abs(row_width(data, views[v][-1]) - widest) > 0.1:
+            fail(path, "the %s view's bottom row is as wide as the widest" % v)
     if not any("preferences" in r for r in views["numbers"]) or not any("preferences" in r for r in views["symbols"]):
         fail(path, "the globe is still on the 123 and symbols views")
 print("ok - English: comma for the globe, the 0-9 number pad")

@@ -3,7 +3,7 @@
 # tag v1.43.1, GPL-3.0-or-later), as squeekboard/generate makes it (the
 # action row; the globe sending XF86MediaLanguageMenu), then changed by hand
 # for KV (2026-12-20): the letters views have a comma where the globe was and
-# a 0-9 key that opens a phone-style number pad (view numpad: 1-9, 0, comma,
+# a 0-9 key (on the 123 and symbols views, KV 2026-12-20 18:15) that opens a phone-style number pad (view numpad: 1-9, 0, comma,
 # full stop, space, Backspace, Return, ABC back to the letters). The space bar
 # gave up the width. The globe stays on the 123 and symbols views.
 # Hand-made: squeekboard/generate leaves this file alone.
@@ -23,7 +23,8 @@ outlines:
     paste:         { width: 161.28, height: 32 }
     emoji:         { width: 107.52, height: 32 }
     hide:          { width: 107.52, height: 32 }
-    spaceline-letters: { width: 215.04, height: 42 }
+    spaceline-letters: { width: 268.8, height: 42 }
+    spaceline-symbols: { width: 188.16, height: 42 }
     pad:           { width: 134.4,  height: 42 }
 
 views:
@@ -32,25 +33,25 @@ views:
         - "q w e r t y u i o p"
         - "a s d f g h j k l"
         - "show_upper z x c v b n m BackSpace"
-        - "show_numbers comma space-letters . show_numpad Return-letters"
+        - "show_numbers comma space-letters . Return-letters"
     upper:
         - "Mic Paste Emoji Hide"
         - "Q W E R T Y U I O P"
         - "A S D F G H J K L"
         - "show_upper Z X C V B N M BackSpace"
-        - "show_numbers comma space-letters . show_numpad Return-letters"
+        - "show_numbers comma space-letters . Return-letters"
     numbers:
         - "Mic Paste Emoji Hide"
         - "1 2 3 4 5 6 7 8 9 0"
         - "@ # $ % & - _ + ( )"
         - "show_symbols , \" ' : ; ! ? BackSpace"
-        - "show_letters preferences space . Return"
+        - "show_letters preferences space-symbols . show_numpad Return"
     symbols:
         - "Mic Paste Emoji Hide"
         - "~ ` | · √ π τ ÷ × ¶"
         - "© ® £ € ¥ ^ ° * { }"
         - "show_numbers_from_symbols \\ / < > = [ ] BackSpace"
-        - "show_letters preferences space . Return"
+        - "show_letters preferences space-symbols . show_numpad Return"
 
     numpad:
         - "Mic Paste Emoji Hide"
@@ -124,6 +125,9 @@ buttons:
     comma:
         outline: "large"
         text: ","
+    space-symbols:
+        outline: "spaceline-symbols"
+        text: " "
     space-letters:
         outline: "spaceline-letters"
         text: " "
