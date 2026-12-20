@@ -1,25 +1,39 @@
-# v0.5.1
+# v0.5.2
 
-Status: released. Created 2026-12-21T02:33:29+05:30.
+Status: released. Created 2026-12-21T05:15:24+05:30.
 Reference: op7t: pacman -Q over ssh.
 
 ## What changed
 
-- Alert slider: a Ring / Vibrate / Silent card shows on each move and from the Sound tile; key taps follow the phone's tuned tap (shell, device).
-- Vibration: the ring/notification theme is rewritten when it is stale, so the slider's vibrate mode buzzes again (settings).
-- Auto-brightness: on by default, and its service restarts if it dies; no bias learning at the floor/ceiling (settings).
-- Settings' user services (restore, tick, auto-brightness) are enabled for every user at install (settings).
-- Sleep: sleepd logs once when the Sleep switch is the only thing keeping a dark, locked phone awake. Auto-sleep itself stays off on the 7T (shell, device).
-- Voice bubble v3: requests are matched to phone actions locally; Claude runs only from the Ask Claude button (shell).
-- OP7 light sensor: the SLPI sensor registry is re-seeded when an earlier boot left it empty (device).
-- Shutdown: modem-stop skips the NetworkManager step while the system is stopping and logs each Wi-Fi step (device).
+- Keyboard: autocorrect in Qt6 apps deletes before it inserts (CER 42.3% -> 37.0% on the OP7 bench, 7 fixed / 0 broken) (squeekboard).
+- Keyboard: `omamobile-osk use` works over ssh and checks that a keyboard came up (shell).
+- OP7: a boot that comes up without a sound card reboots once by itself (card guard, proven 3/3 from the package); opt out with /etc/omamobile/card-guard-off. Auto-sleep on by default on the OP7 only (guacamoleb).
+- Kernel: the first kernel package (r11). It stages each phone's boot image under /boot/omamobile/ and never writes boot_b unless /etc/omamobile/boot-update.conf says AUTO_WRITE=yes.
+- Fleet health: an offline update check no longer shows as a failed service (fleet agent).
 
-## Changes since v0.5.0
+Selftests at cut: 7T 78 PASS / 0 FAIL, OP7 84 PASS / 0 FAIL.
 
-- omamobile-device-sm8150-oneplus 0.1.0-25 -> 0.1.0-28
-- omamobile-settings 0.2.0-13 -> 0.2.0-14
-- omamobile-settings-app 0.2.0-13 -> 0.2.0-14
-- omamobile-shell 0.2.182-1.17 -> 0.2.182-1.19
+## Changes since v0.5.1
+
+- added linux-omamobile-sm8150 7.0.0.r11-1
+- omamobile-device-guacamoleb 0.1.0-5 -> 0.1.0-7  (tools/build-omamobile-pkgs.sh -b pkgs3 -r c7d4b88e omamobile-device-guacamoleb)
+- omamobile-fleet-agent 0.4.3-1 -> 0.4.4-1  (makepkg --nodeps on daresso of paranoidsp/omamobile-fleet-agent e80f112 (git archive; arch)
+- omamobile-shell 0.2.182-1.19 -> 0.2.182-1.20  (tools/build-omamobile-pkgs.sh -b pkgs3 -r c7d4b88e omamobile-shell)
+- squeekboard-omamobile 1.43.1-3 -> 1.43.1-4  (tools/build-omamobile-pkgs.sh -b pkgs -r 3ca58015 squeekboard-omamobile (osk3; 0009 Qt6 co)
+
+## Fork commits
+
+### squeekboard-omamobile 1.43.1-3 -> 1.43.1-4
+
+- 3ca58015 squeekboard-omamobile 1.43.1-4: 0009 hold the BackSpace-fallback commit until the key's release (Qt6 autocorrect order; squeekboard 9bfbe2e, claude-kbdharness)
+
+### omamobile-device-guacamoleb 0.1.0-5 -> 0.1.0-7
+
+- c7d4b88e omamobile-device-guacamoleb -7: card-guard (reboot once on a card-less boot) + auto-sleep-default (-6 was built, never published)
+- f2dc336b card-guard: test-only one-shot force-nocard trigger to exercise the reboot path
+- 6b868219 card-guard: input-idle check instead of session age, camera/audio teardown before the reboot
+- 3996d69a guacamoleb: card-guard, reboot once when a boot has no sound card (half-dead ADSP), host tests
+- dae1c0f9 auto-sleep-default moves to omamobile-device-guacamoleb -6 (OP7 only); device-sm8150-oneplus -28 no longer ships it, so the 7T's omamobile-sleep toggle stays off (KV 2026-12-20: not yet on the 7T); test both ways
 
 ## Kernels
 
