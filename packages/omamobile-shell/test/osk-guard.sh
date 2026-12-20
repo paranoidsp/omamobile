@@ -36,3 +36,21 @@ state true 0
 guard && fail "the guard exits non-zero when its monitor ends"
 [[ $(cat "$t/osk") == true && $(grep -c set "$t/log") == 1 ]] || fail "a change the monitor reports is checked"
 pass "the watch loop restores the keyboard and exits for a restart when the monitor ends"
+
+# Reviving: no squeekboard or tactus process for two looks in a row starts
+# omamobile-osk (through hyprctl, as the autostart does); a running keyboard
+# or a change under way (omamobile-osk use) is left alone
+R=$t/rfakes; mkdir -p "$R" "$t/run"
+printf '#!/bin/bash\n[[ -e "$T/kbd" ]]\n' >"$R/pgrep"
+printf '#!/bin/bash\necho "$*" >>"$T/hypr"\n' >"$R/hyprctl"
+printf '#!/bin/bash\n:\n' >"$R/sleep"
+chmod +x "$R"/*
+revive() { : >"$t/hypr"; env T="$t" XDG_RUNTIME_DIR="$t/run" HYPRLAND_INSTANCE_SIGNATURE=x OMAMOBILE_OSK_POLL=0 \
+  PATH="$R:/usr/bin:/bin" bash bin/omamobile-osk-guard --revive-once >/dev/null || true; }
+rm -f "$t/kbd" "$t/run/omamobile-osk-switching"; revive
+grep -q 'omamobile-osk' "$t/hypr" || fail "a dead keyboard is started again"
+touch "$t/kbd"; revive
+[[ ! -s $t/hypr ]] || fail "a running keyboard is left alone"
+rm -f "$t/kbd"; touch "$t/run/omamobile-osk-switching"; revive
+[[ ! -s $t/hypr ]] || fail "a keyboard change under way is left alone"
+pass "a keyboard that died is started again, a running or switching one is not"

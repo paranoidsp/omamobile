@@ -10,8 +10,17 @@
 # still off. On a phone nothing else turns the keyboard off: squeekboard's
 # hide button only hides it.
 #
+# It also keeps a keyboard running: Hyprland's autostart starts omamobile-osk
+# once and nothing restarted it, so a keyboard that was killed (a package
+# upgrade's pkill, a crash) left the phone without one until the next login
+# (osk-restart, 2026-12-20). When neither squeekboard nor tactus has run for
+# two checks in a row (OMAMOBILE_OSK_POLL seconds apart, 1) and no
+# keyboard change is under way, it starts omamobile-osk the way the autostart
+# does.
+#
 #   omamobile-osk-guard          watch (omamobile-osk-guard.service)
 #   omamobile-osk-guard --once   check once and exit
+#   omamobile-osk-guard --revive-once   start a keyboard if none runs, and exit
 set -u
 
 key=(org.gnome.desktop.a11y.applications screen-keyboard-enabled)
@@ -33,8 +42,60 @@ check() {
   fi
 }
 
+# omamobile-osk use stops one keyboard and starts the other; it touches this
+# file first, so the gap between them is not taken for a dead keyboard.
+switching=${XDG_RUNTIME_DIR:-/tmp}/omamobile-osk-switching
+poll=${OMAMOBILE_OSK_POLL:-1}
+
+kbd_running() {
+  pgrep -u "$(id -u)" -x squeekboard >/dev/null || pgrep -u "$(id -u)" -x tactus >/dev/null
+}
+
+switching_now() {
+  [[ -e $switching ]] && (($(date +%s) - $(stat -c %Y "$switching" 2>/dev/null || echo 0) < 15))
+}
+
+start_kbd() {
+  # Systemd's user manager is the one place the Hyprland signature stays
+  # current when this service outlives a compositor restart.
+  local sig=${HYPRLAND_INSTANCE_SIGNATURE:-}
+  [[ -n $sig ]] || sig=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p')
+  local cmd=omamobile-osk
+  command -v uwsm-app >/dev/null && cmd="uwsm-app -- omamobile-osk"
+  if [[ -n $sig ]] && command -v hyprctl >/dev/null; then
+    HYPRLAND_INSTANCE_SIGNATURE=$sig hyprctl dispatch "hl.dsp.exec_cmd(\"$cmd\")" >/dev/null
+  else
+    # shellcheck disable=SC2086
+    setsid -f $cmd </dev/null >/dev/null 2>&1
+  fi
+  echo "omamobile-osk-guard: no keyboard was running; started omamobile-osk"
+}
+
+revive_once() {
+  kbd_running && return 1
+  switching_now && return 1
+  # A second look, so a keyboard between two exec calls is not doubled
+  sleep "$poll"
+  kbd_running && return 1
+  switching_now && return 1
+  start_kbd
+}
+
+revive_loop() {
+  while sleep "$poll"; do
+    revive_once || true
+    # Give the new keyboard time to appear before judging it
+    kbd_running || sleep 2
+  done
+}
+
 check
 [[ ${1:-} == --once ]] && exit 0
+if [[ ${1:-} == --revive-once ]]; then revive_once; exit 0; fi
+
+revive_loop &
+reviver=$!
+trap 'kill "$reviver" 2>/dev/null' EXIT
 
 while IFS= read -r line; do
   [[ $line == *false ]] && check

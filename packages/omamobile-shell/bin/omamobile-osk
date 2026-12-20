@@ -90,6 +90,9 @@ case ${1:-} in
     installed "$name" || { echo "omamobile-osk: $name is not installed" >&2; exit 1; }
     mkdir -p "${file%/*}" && printf '%s\n' "$name" >"$file.new" && mv -f "$file.new" "$file" || exit 1
 
+    # Tell omamobile-osk-guard a change is under way, so the moment with no
+    # keyboard is not taken for a dead one.
+    touch "${XDG_RUNTIME_DIR:-/tmp}/omamobile-osk-switching"
     # Change now. Where the session runs the keyboard as squeekboard's user
     # unit (this package's drop-in makes that unit run omamobile-osk), through
     # the unit.
