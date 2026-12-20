@@ -5,7 +5,7 @@
 version = "0.5.0"
 status = "released"
 created = "2026-12-20T23:15:08+05:30"
-reference = "op7t: ssh karvi@100.66.145.44 pacman -Q"
+reference = "op7t: pacman -Q over ssh"
 channel_db = "testing sha256 4a52e0431d2b7cf1a05d8c783d75eb6971ea7848872b9e176c076f2fdf73026c"
 upstream_db = "omamobile stable sha256 dcf139c446bfd81f39dcd9a97421b4b7c4ce3a89e64c2a748fc7f3dc32dc32c0"
 milestone = "pre-M2.5 (KV named the current system v0.5, 2026-12-20)"

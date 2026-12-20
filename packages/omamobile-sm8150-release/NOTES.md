@@ -1,7 +1,7 @@
 # v0.5.0
 
 Status: released. Created 2026-12-20T23:15:08+05:30.
-Reference: op7t: ssh karvi@100.66.145.44 pacman -Q.
+Reference: op7t: pacman -Q over ssh.
 
 Baseline: the system as the 7T ran it on 2026-12-20. Known issues: 7T selftest 5 FAIL (bt-addr unit, SMMU context fault, pacman.conf drift, reg_bt_addr, stale kernel_build expectation); OP7 3 FAIL and not yet on this set.
 
