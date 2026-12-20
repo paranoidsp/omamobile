@@ -94,7 +94,7 @@ pp=$t/stage/etc/pam.d/omarchy-lock-pattern
 [[ $(grep -c '^auth' "$pp") == 2 ]] && grep -q '^auth .*pam_exec.so quiet expose_authtok /usr/lib/omamobile-omarchy/lock-pattern-pam check$' "$pp" \
   && [[ $(grep '^auth' "$pp" | tail -1) == *pam_deny.so ]] \
   || fail "lock pattern: the PAM service is the pattern helper alone"
-grep -v '^#' "$pp" | grep -q 'pam_faillock\|pam_unix' && fail "lock pattern: no faillock or password in the pattern's service"
+grep -v '^#' "$pp" | grep -c 'pam_faillock\|pam_unix' >/dev/null && fail "lock pattern: no faillock or password in the pattern's service"
 grep -qxF "backup=('etc/pam.d/omarchy-lock-pattern')" PKGBUILD || fail "lock pattern: the PAM file is a backup file"
 grep -q 'lock-pattern-setup || true' omamobile-omarchy.install || fail "lock pattern: install runs the setup"
 pass "install stages the lock pattern's verifier, helper, CLI, PAM service and socket"
