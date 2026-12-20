@@ -1,29 +1,57 @@
 {
-  "name" : "oneplus,guacamoleb",
-  "parent-name" : "default",
-  "profiles" : [
+  "name": "oneplus,guacamoleb",
+  "parent-name": "default",
+  "profiles": [
     {
-      "name" : "quiet",
-      "feedbacks" : [
+      "name": "quiet",
+      "feedbacks": [
         {
-          "event-name" : "key-pressed",
-          "type"       : "VibraPattern",
-          "magnitudes" : [ 0.8 ],
-          "durations"  : [ 18 ]
+          "event-name": "key-pressed",
+          "type": "VibraPattern",
+          "magnitudes": [
+            0.8
+          ],
+          "durations": [
+            18
+          ]
         },
         {
-          "event-name" : "key-released",
-          "type"       : "Dummy"
+          "event-name": "key-released",
+          "type": "Dummy"
         },
         {
-          "event-name" : "button-pressed",
-          "type"       : "VibraPattern",
-          "magnitudes" : [ 0.8 ],
-          "durations"  : [ 18 ]
+          "event-name": "button-pressed",
+          "type": "VibraPattern",
+          "magnitudes": [
+            0.8
+          ],
+          "durations": [
+            18
+          ]
         },
         {
-          "event-name" : "button-released",
-          "type"       : "Dummy"
+          "event-name": "button-released",
+          "type": "Dummy"
+        }
+      ]
+    },
+    {
+      "name": "full",
+      "feedbacks": [
+        {
+          "event-name": "notification-new-generic",
+          "type": "Sound",
+          "effect": "message"
+        },
+        {
+          "event-name": "message-new-sms",
+          "type": "Sound",
+          "effect": "message-new-instant"
+        },
+        {
+          "event-name": "message-new-email",
+          "type": "Sound",
+          "effect": "message"
         }
       ]
     }

@@ -26,6 +26,9 @@ THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 KEY_EVENTS = ("key-pressed", "button-pressed")
+# The default theme's full (ring) profile only has sounds for incoming calls and message-new-instant, so a plain
+# notification, an SMS or an email made none (found 2026-12-20): ring them with the freedesktop sound theme.
+RING_EVENTS = {"notification-new-generic": "message", "message-new-sms": "message-new-instant", "message-new-email": "message"}
 # event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength
 NOTE_EVENTS = {
     "notification-new-generic": {"type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [50, 250, 50]},
@@ -80,7 +83,9 @@ def theme(s):
             if not n:
                 fb["duration"] = 1
         feedbacks.append(fb)
-    return {"name": THEME, "parent-name": "default", "profiles": [{"name": "quiet", "feedbacks": feedbacks}]}
+    ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
+    return {"name": THEME, "parent-name": "default",
+            "profiles": [{"name": "quiet", "feedbacks": feedbacks}, {"name": "full", "feedbacks": ring}]}
 
 
 def write_atomic(path, text):

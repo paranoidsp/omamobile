@@ -71,13 +71,21 @@ def dnd_on():
     return False
 
 
+TRIGGER = None  # set by main(): a callable(event) calling feedbackd over D-Bus on a long-lived connection
+
+
 def fire(event):
+    print(f"fired {event}", flush=True)  # the journal line the conformance test (tools/phone-sound-modes.sh) counts
     if LOG:
         with open(LOG, "a") as f:
             f.write(event + "\n")
-    # -t 0: feedbackd ends the event when its pattern is over; Popen so the monitor never waits on a sound
-    subprocess.Popen([exe("fbcli", "/usr/bin/fbcli"), "-E", event, "-t", "0"],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if TRIGGER and not BIN:
+        TRIGGER(event)
+        return
+    # fallback: fbcli ends the feedback when it exits (without -t it returns at once on a closed stdin), so hold it
+    # for -t 3 s, longer than any notification pattern; Popen so the monitor never waits on a sound
+    subprocess.Popen([exe("fbcli", "/usr/bin/fbcli"), "-E", event, "-t", "3"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Bridge:
@@ -106,6 +114,20 @@ def main():
     conn = Gio.DBusConnection.new_for_address_sync(
         addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
     bridge = Bridge()
+    global TRIGGER
+    try:
+        # feedbackd ends a feedback when the client that asked for it goes away: keep this connection for good
+        fb = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+        def trigger(event):
+            # timeout -1: run to the event's natural end (notification patterns and sounds are finite)
+            fb.call("org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", "TriggerFeedback",
+                    GLib.Variant("(ssa{sv}i)", ("org.omamobile.notify-feedback", event, {}, -1)), None,
+                    Gio.DBusCallFlags.NONE, 5000, None, None, None)
+
+        TRIGGER = trigger
+    except Exception as e:
+        print("notify-feedback: no feedbackd D-Bus client, using fbcli:", e, file=sys.stderr, flush=True)
 
     def unpack(v):
         return v.unpack() if hasattr(v, "unpack") else v

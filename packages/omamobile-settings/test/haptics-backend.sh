@@ -31,6 +31,13 @@ assert fb["key-pressed"]["magnitudes"] == [0.6] and fb["button-pressed"]["durati
 assert fb["message-new-sms"]["magnitude"] == 0 and fb["notification-new-generic"]["magnitudes"] == [0, 0, 0]
 P
 ok "the theme carries both strengths, parented on the default theme"
+python3 - "$t/conf/feedbackd/themes/omamobile-settings.json" <<'P'
+import json, sys
+t = json.load(open(sys.argv[1]))
+full = {f["event-name"]: f for p in t["profiles"] if p["name"] == "full" for f in p["feedbacks"]}
+assert all(full[e]["type"] == "Sound" and full[e]["effect"] for e in ("notification-new-generic", "message-new-sms", "message-new-email")), full
+P
+ok "the ring (full) profile sounds notifications, SMS and email, which the default theme leaves silent"
 "$b" set max 35; [[ $("$b" get max) == 35 ]] || no max; ok "vibration limit"
 for m in vibrate silent ring; do "$b" set profile $m; [[ $("$b" get profile) == $m ]] || no "profile $m"; done
 [[ $(cat "$t/g/profile") == full ]] || no "ring is full"; ok "sound mode maps to feedbackd's profiles"
