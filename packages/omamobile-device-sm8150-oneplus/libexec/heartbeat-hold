@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Hold a block sleep inhibitor for OMAMOBILE_HEARTBEAT_HOLD seconds (30).
+# Right after a resume logind still counts the suspend as in progress and
+# refuses new inhibitors ("OperationInProgress: The operation inhibition has
+# been requested for is already running"; OnePlus 7, 2026-12-20 07:30: the
+# heartbeat failed within 30 ms and omamobile-sleepd slept again 6 s later),
+# so keep asking every 0.1 s for up to 10 s; sleepd's dark-resume grace is 5 s.
+hold=${OMAMOBILE_HEARTBEAT_HOLD:-30}
+inhibit=${SYSTEMD_INHIBIT:-systemd-inhibit}
+i=0
+while [ "$i" -lt "${OMAMOBILE_HEARTBEAT_TRIES:-100}" ]; do
+  "$inhibit" --what=sleep --mode=block --who=omamobile-heartbeat \
+    --why="Heartbeat: remote reachability window" sleep "$hold" && exit 0
+  i=$((i + 1))
+  sleep 0.1
+done
+echo "heartbeat-hold: no inhibitor after $i tries" >&2
+exit 1

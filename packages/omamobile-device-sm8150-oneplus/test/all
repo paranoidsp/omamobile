@@ -46,7 +46,7 @@ grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/oma
 grep -c '^wifi.powersave=3$' "$r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf" >/dev/null || fail "Wi-Fi power save is on"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
-grep -c -- '--mode=block' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.service" >/dev/null || fail "the heartbeat holds a block inhibitor"
+grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
 # heartbeat profiles write a drop-in and the hold
 hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"
 grep -c '^OnCalendar=\*:0/15$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat lab is every 15 min"
@@ -66,7 +66,13 @@ OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set off >/dev/null 
 python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","power.charge_limit"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
 pass "heartbeat get, charge-limit setting backend, settings fragment"
 command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
-grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.service" >/dev/null || fail "heartbeat hold defaults to 30 s"
+grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "heartbeat hold defaults to 30 s"
+# heartbeat-hold retries while logind refuses inhibitors right after a resume (OperationInProgress)
+hh=$tmp/hh; mkdir -p "$hh"; printf '#!/bin/sh\nn=$(cat %s/n 2>/dev/null || echo 0); echo $((n + 1)) > %s/n\n[ "$n" -ge 3 ] || exit 1\necho held >> %s/held\n' "$hh" "$hh" "$hh" > "$hh/inhibit"; chmod +x "$hh/inhibit"
+SYSTEMD_INHIBIT=$hh/inhibit OMAMOBILE_HEARTBEAT_HOLD=0 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" || fail "heartbeat-hold retries until logind takes the inhibitor"
+[[ $(cat "$hh/n") == 4 && -s $hh/held ]] || fail "heartbeat-hold took the inhibitor on the 4th try"
+printf '#!/bin/sh\nexit 1\n' > "$hh/never"; chmod +x "$hh/never"
+SYSTEMD_INHIBIT=$hh/never OMAMOBILE_HEARTBEAT_TRIES=3 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" 2>/dev/null && fail "heartbeat-hold gives up"
 # charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
 cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
 CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!

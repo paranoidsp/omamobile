@@ -10,5 +10,5 @@ ConditionPathExists=!/etc/omamobile/heartbeat-off
 [Service]
 Type=oneshot
 EnvironmentFile=-/etc/omamobile/heartbeat.conf
-ExecStart=/bin/sh -c 'exec /usr/bin/systemd-inhibit --what=sleep --mode=block --who=omamobile-heartbeat --why="Heartbeat: remote reachability window" /usr/bin/sleep "$${OMAMOBILE_HEARTBEAT_HOLD:-30}"'
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold
 TimeoutStartSec=15min
