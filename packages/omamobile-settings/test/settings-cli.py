@@ -96,6 +96,15 @@ get = ["fake-backend", "get", "scale"]
 get_path = "v"
 risk = "lockout"
 
+["display.zoom"]
+type = "float"
+min = 1.0
+max = 4.0
+set = ["fake-backend", "set", "zoom", "{value}"]
+get = ["fake-backend", "get", "zoom"]
+get_path = "v"
+risk = "lockout"
+
 ["power.awake"]
 type = "bool"
 default = false
@@ -302,6 +311,15 @@ ok(stored("scale") == "2.5" and "Confirmed: yes" in git("log", "-1", "--format=%
 time.sleep(1.5)
 ok(stored("scale") == "2.5", "a confirmed change is not reverted later")
 
+# a risky setting the journal has never held (no default): an unconfirmed change goes back to the live value
+# from before it, not to "nothing" (OP7 #46: the scale stayed at 2.5 and the banner said "back to 0")
+open(os.path.join(fake, "zoom"), "w").write("2.25\n")
+r = cli("set", "display.zoom", "2.5", check=0)
+ok("goes back to 2.25" in r.stderr and "display.zoom 2.25 -> 2.5" in cli("pending").stdout,
+   "a never-set risky change names the live value it goes back to", r.stderr)
+time.sleep(2.5)
+ok(stored("zoom") == "2.25", "an unconfirmed never-set change restores the live value", stored("zoom"))
+
 # --- last known good and the boot guard
 H = {"OMAMOBILE_SETTINGS_HEALTHY_S": "0"}
 cli("restore", env=H, check=0)
@@ -325,6 +343,16 @@ cli("set", "audio.volume", "7", check=0)
 cli("restore", check=0)
 ok(val("audio.volume") == 90 and not os.path.exists(os.path.join(state, "safe-mode")),
    "safe-mode flag rolls back to last known good once")
+# deliberate reboots are not failed starts: a session ended by a system shutdown leaves a clean-stop mark
+cli("set", "audio.volume", "11", check=0)
+for _ in range(4):
+    cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "stopping"}, check=0)
+    cli("restore", check=0)
+ok(val("audio.volume") == 11, "four clean reboots in a row: nothing rolled back")
+for _ in range(3):
+    cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "running"}, check=0)
+    cli("restore", check=0)
+ok(val("audio.volume") == 90, "three starts after sessions that died (system still running) still roll back")
 
 # --- repo schema fragments, trust rule, and the build cache
 os.makedirs(os.path.join(repo, "settings/schema"), exist_ok=True)

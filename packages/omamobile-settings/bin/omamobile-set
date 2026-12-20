@@ -783,12 +783,20 @@ def cmd_set(ctx, a, reset=False):
 def start_pending(ctx, s, w, n, sc, actor, reason):
     sid = s["id"]
     old, new = w.effective(sid), n.effective(sid)
+    # what an unconfirmed change goes back to: the journal's value, or, when the journal has none (never set, no
+    # default), the live value read from the backend before the change; else the phone would stay on the new value
+    restore = old
+    if restore is None:
+        try:
+            restore = live_get(s)
+        except Fail:
+            restore = None
     apply_changes(ctx.schema, {sid: old}, {sid: new})
     token = os.urandom(6).hex()
     timeout = float(s.get("confirm_seconds", CONFIRM_S))
     os.makedirs(os.path.dirname(pending_path(sid)), exist_ok=True)
     with open(pending_path(sid), "w") as f:
-        json.dump({"id": sid, "old": old, "new": new, "scope": sc, "actor": actor, "reason": reason, "token": token,
+        json.dump({"id": sid, "old": old, "restore": restore, "new": new, "scope": sc, "actor": actor, "reason": reason, "token": token,
                    "deadline": time.time() + timeout, "base": ctx.repo.tip(), "profile": ctx.profile}, f)
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "_expire", sid, token, str(timeout),
                       *(["--repo", ctx.args["repo"]] if ctx.args.get("repo") else []),
@@ -797,7 +805,7 @@ def start_pending(ctx, s, w, n, sc, actor, reason):
                      stderr=subprocess.DEVNULL, close_fds=True)
     print(json.dumps({"id": sid, "value": new, "pending": True, "revert_in": timeout,
                       "confirm": f"omamobile-set confirm {sid}"}))
-    print(f"Keep this? Run `omamobile-set confirm {sid}` within {timeout:g} s or it goes back to {fmt(old)}.",
+    print(f"Keep this? Run `omamobile-set confirm {sid}` within {timeout:g} s or it goes back to {fmt(restore)}.",
           file=sys.stderr)
     return 0
 
@@ -839,7 +847,7 @@ def cmd_pending(ctx, a):
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if f.endswith(".json"):
             p = json.load(open(os.path.join(d, f)))
-            print(f"{p['id']} {fmt(p['old'])} -> {fmt(p['new'])}, reverts in {max(0, p['deadline'] - time.time()):.0f} s")
+            print(f"{p['id']} {fmt(p.get('restore', p['old']))} -> {fmt(p['new'])}, reverts in {max(0, p['deadline'] - time.time()):.0f} s")
     return 0
 
 
@@ -856,12 +864,13 @@ def cmd_expire(ctx, a):
         s = ctx.schema.get(sid)
         if s:
             try:
-                if p["old"] is not None:
-                    apply_one(s, coerce(s, p["old"]))
+                back = p.get("restore", p["old"])
+                if back is not None:
+                    apply_one(s, coerce(s, back))
             except Fail as e:
                 log(f"revert of {sid} failed: {e}")
         os.unlink(pending_path(sid))
-        log(f"reverted unconfirmed {sid} {fmt(p['new'])} -> {fmt(p['old'])}")
+        log(f"reverted unconfirmed {sid} {fmt(p['new'])} -> {fmt(p.get('restore', p['old']))}")
     return 0
 
 
@@ -1088,6 +1097,11 @@ def cmd_restore(ctx, a):
         starts = int(open(cpath).read().strip() or 0)
     except (OSError, ValueError):
         starts = 0
+    clean = os.path.join(STATE, "clean-stop")
+    if os.path.exists(clean):
+        # the last session ended in a clean shutdown or reboot: that is not a failed start
+        os.unlink(clean)
+        starts = 0
     starts += 1
     with open(cpath, "w") as f:
         f.write(f"{starts}\n")
@@ -1109,6 +1123,24 @@ def cmd_restore(ctx, a):
         if safe and os.path.exists(os.path.join(STATE, "safe-mode")):
             os.unlink(os.path.join(STATE, "safe-mode"))
     return cmd_reapply(ctx, a, actor="boot")
+
+
+def cmd_session_end(ctx, a):
+    """ExecStop of the restore unit: if the whole system is stopping (shutdown/reboot), mark the session as ended
+    cleanly so the next start is not counted as unhealthy. A compositor crash or logout leaves no mark."""
+    state = os.environ.get("OMAMOBILE_SETTINGS_SYSTEM_STATE") if TEST else None
+    if state is None:
+        try:
+            state = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True,
+                                   timeout=5).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            state = ""
+    if state == "stopping":
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "clean-stop"), "w") as f:
+            f.write(f"{time.time()}\n")
+        log("session ended by a clean shutdown/reboot")
+    return 0
 
 
 def cmd_tick(ctx, a):
@@ -1301,7 +1333,7 @@ def main(argv):
         a = parse(argv)
         cmds = {"list": cmd_list, "describe": cmd_describe, "get": cmd_get, "set": cmd_set,
                 "reset": lambda c, x: cmd_set(c, x, reset=True), "history": cmd_history, "undo": cmd_undo,
-                "revert": cmd_revert, "rollback": cmd_rollback, "diff": cmd_diff, "confirm": cmd_confirm,
+                "revert": cmd_revert, "rollback": cmd_rollback, "_session-end": cmd_session_end, "diff": cmd_diff, "confirm": cmd_confirm,
                 "pending": cmd_pending,
                 "reapply": cmd_reapply, "restore": cmd_restore, "tick": cmd_tick, "good": cmd_good, "build": cmd_build,
                 "_expire": cmd_expire}

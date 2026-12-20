@@ -21,6 +21,9 @@ ApplicationWindow {
     // The schema-driven, journaled Settings (JournalView) replaces the classic catalogue wherever omamobile-set
     // answers; About stays the classic page.
     readonly property bool journal: typeof store !== "undefined" && store.ready
+    // the first seconds after a cold start: neither the journal nor the classic page (OP7 #46 showed the classic
+    // three-category page for a few seconds before the real one)
+    readonly property bool loadingJournal: typeof store !== "undefined" && !store.ready && store.loading
     property bool journalAbout: false
     function goBack() {
         if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
@@ -57,10 +60,17 @@ ApplicationWindow {
         ignoreUnknownSignals: true
         function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
     }
+    Column {
+        anchors.centerIn: parent
+        spacing: 16
+        visible: window.loadingJournal
+        BusyIndicator { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
+        SettingsLabel { text: qsTr("Settings"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(20); anchors.horizontalCenter: parent.horizontalCenter }
+    }
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20
         spacing: 18
-        visible: !window.journal || window.journalAbout
+        visible: (!window.journal && !window.loadingJournal) || window.journalAbout
         SettingsButton {
             visible: backend.page !== "root" || backend.searching || window.journalAbout
             Layout.preferredHeight: 52

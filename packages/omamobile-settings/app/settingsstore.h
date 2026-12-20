@@ -15,6 +15,8 @@
 class SettingsStore : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
+    // true until the first build has answered (or 15 s passed): the app shows a loading state, not the classic page
+    Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QVariantList settings READ settings NOTIFY changed)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY changed)
@@ -37,6 +39,7 @@ class SettingsStore : public QObject {
 public:
     explicit SettingsStore(QObject *parent = nullptr);
     bool ready() const { return m_ready; }
+    bool loading() const { return m_loading; }
     bool busy() const { return m_busy > 0; }
     QVariantList settings() const { return m_settings; }
     QVariantList categories() const { return m_categories; }
@@ -91,6 +94,7 @@ private:
     QStringList m_profiles;
     QString m_justSet;
     bool m_ready = false;
+    bool m_loading = true;
     int m_busy = 0, m_changedCount = 0;
     QVariantList m_settings, m_categories, m_history, m_pending;
     QString m_phone, m_profile, m_head, m_message, m_shotFile, m_shotRoute;

@@ -68,6 +68,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
             if (m_wasInactive) { m_wasInactive = false; m_outside.start(); }
         });
     QTimer::singleShot(0, this, &SettingsStore::reload);
+    QTimer::singleShot(15000, this, [this] { if (m_loading) { m_loading = false; emit changed(); } });
 }
 
 void SettingsStore::rewatch() {
@@ -111,6 +112,7 @@ void SettingsStore::refresh(bool probe) {
     const QStringList args = probe ? QStringList{"build", "--probe", "--out", "-"} : QStringList{"build", "--out", "-"};
     run(args, [this, probe](int code, const QByteArray &out, const QByteArray &) {
         if (code == 0 || code == 1) loadBuild(out, !probe);  // 1: problems listed in the cache, which is still usable
+        if (m_loading && (m_ready || probe)) { m_loading = false; emit changed(); }
         if (!probe) { refresh(true); return; }
         if (!m_profileTool.isEmpty())
             run({m_profileTool, "list"}, [this](int c, const QByteArray &o, const QByteArray &) {
