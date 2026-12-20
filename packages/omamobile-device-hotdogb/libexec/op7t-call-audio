@@ -21,6 +21,7 @@ usage: op7t-call-audio daemon            follow ModemManager (op7t-call-audio.se
        op7t-call-audio dial - [--hold SEC]   dial the number read from stdin (also: op7t-dial -); never logs the number
        op7t-call-audio verify            print audio/mode evidence of the running call (also: op7t-call-verify)
        op7t-call-audio amp-gain ADDR [N]  read / set one TFA9874's TDMSPKG gain (measurements; root)
+       op7t-call-audio cycle [SEC]       route, open, hold, close, unroute the call audio without a call (tests)
 Settings (/etc/default/op7t-call, read by omamobile-hotdogb-call-audio.service, or env): see CONFIG below.
 """
 import ctypes, json, os, re, selectors, subprocess, sys, time
@@ -64,6 +65,8 @@ SPK_GAIN = os.environ.get('OP7T_CALL_SPK_GAIN', '')              # TDMSPKG for b
 SPK_AMPS = ('0x34', '0x35')
 TFA_SPKG = (0x61, 6, 4)                                          # register, shift, width
 TFA_SPKG_RANGE = range(0, 11)
+# voice PCM close order at the end of a call: 'playback-first' (as opened) or 'capture-first' (see VoicePcm.close)
+CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -166,7 +169,10 @@ class VoicePcm:
         return True
 
     def close(self):
-        for p in self.pcms:
+        # self.pcms is [playback, capture]. OP7T_CALL_CLOSE_ORDER=capture-first closes the capture (SLIMBUS_0_TX) side
+        # first: A/B knob for the mic that stays dead after a call (2026-12-20, ADSP_EALREADY on SLIMBUS_0_TX start).
+        order = list(reversed(self.pcms)) if CLOSE_ORDER == 'capture-first' else self.pcms
+        for p in order:
             self.a.snd_pcm_close(p)
         if self.pcms:
             log('voice path off')
@@ -748,6 +754,16 @@ def main():
     if mode == 'off':
         cset(UNROUTE)
         return 0
+    if mode == 'cycle':
+        # one call's audio without a call, in the daemon's order: route, open the voice PCMs, hold, close, unroute
+        # (tests: does the HiFi mic still start afterwards?). op7t-call-audio cycle [SECONDS]
+        hold = float(args[1]) if len(args) > 1 else 5.0
+        audio = VoicePcmAudio()
+        audio.route(); time.sleep(2.5)
+        ok = audio.open()
+        time.sleep(hold)
+        audio.close(); audio.unroute()
+        return 0 if ok else 1
     return run_daemon()
 
 

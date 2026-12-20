@@ -279,6 +279,18 @@ class TfaMute(unittest.TestCase):
     def test_gain_defaults_off(self):
         self.assertEqual((M.EAR_GAIN, M.SPK_GAIN), ('', ''))   # no change until the probe has measured the steps
 
+    def test_close_order(self):
+        from unittest import mock
+        closed = []
+        pcm = M.VoicePcm.__new__(M.VoicePcm)
+        pcm.a = mock.Mock(); pcm.a.snd_pcm_close.side_effect = closed.append
+        for order, want in (('playback-first', ['pb', 'cap']), ('capture-first', ['cap', 'pb'])):
+            closed.clear(); pcm.pcms = ['pb', 'cap']
+            with mock.patch.object(M, 'CLOSE_ORDER', order):
+                pcm.close()
+            self.assertEqual(closed, want)
+            self.assertEqual(pcm.pcms, [])
+
     def test_echo_defaults(self):
         self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)   # NONE: uncalibrated SM_ECNS mutes the uplink
         self.assertEqual(M.MUTE_AMP, '0x35')
