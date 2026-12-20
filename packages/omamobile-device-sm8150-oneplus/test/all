@@ -277,8 +277,12 @@ out=$(msrun) || fail "modem-stop exits 0 when the modem does not stop"
 # 12 s, not 4: the bound (WAIT=2) is what matters; under qemu at load 20 the forks around it took longer (device -28 build, 2026-12-21; flaked at load 47 on -25 too)
 ((SECONDS - s <= 12)) || fail "modem-stop waits at most OMAMOBILE_MODEM_STOP_WAIT for a stuck modem"
 grep -c 'still .* after 2s' <<<"$out" >/dev/null || fail "modem-stop says it stopped waiting (got: $out)"
-echo running >"$ms/rp/remoteproc1/state"; (sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
-OMAMOBILE_MODEM_STOP_WAIT=5 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=5 sh libexec/modem-stop); wait
+# the fake modem goes offline 1 s after modem-stop writes "stop" (a fixed 1 s from the start raced the Wi-Fi step
+# under qemu load: modem-stop then wrote "stop" over "offline", device -28 build 2026-12-21)
+echo running >"$ms/rp/remoteproc1/state"
+(for ((i = 0; i < 300; i++)); do [[ $(<"$ms/rp/remoteproc1/state") == stop ]] && break; sleep 0.1; done
+ sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+OMAMOBILE_MODEM_STOP_WAIT=10 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=10 sh libexec/modem-stop); wait
 grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
 # While the system goes down the NetworkManager disconnect is skipped (it waited on a stopping NM: shutdown-slow);
 # on a live stop it runs
