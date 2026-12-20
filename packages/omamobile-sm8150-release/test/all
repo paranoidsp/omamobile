@@ -14,6 +14,7 @@ v=$(sed -n 's/^version = "\(.*\)"/\1/p' release.toml | head -1)
 grep -qx "OMAMOBILE_SM8150_RELEASE=$v" "$tmp/root/etc/omamobile-release" || fail "/etc/omamobile-release names v$v"
 pass "staged, /etc/omamobile-release = $v"
 export OMAMOBILE_RELEASE_DIR=$tmp/root/usr/share/omamobile-sm8150/release OMAMOBILE_MIRRORLIST=$tmp/ml
+# shellcheck disable=SC2016  # $repo is literal, as in a pacman mirrorlist
 echo 'Server = https://github.com/paranoidsp/omamobile-sm8150-repo/releases/download/testing/$repo' > "$tmp/ml"
 # the release's own packages (device packages: only the 7T's)
 python3 - release.toml > "$tmp/q" <<'PY'
