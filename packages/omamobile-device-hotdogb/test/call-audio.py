@@ -392,6 +392,57 @@ class CallAudioControl(unittest.TestCase):
         self.assertFalse(a.speaker or a.mic_muted)
 
 
+class CallVolume(unittest.TestCase):
+    """omamobile-call-volume: steps per route, persisted, mapped to TDMSPKG within the cap"""
+
+    def setUp(self):
+        import tempfile, os
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        self.flag = os.path.join(d, 'cellular'); open(self.flag, 'w').close()
+        for x in (mock.patch.object(M, 'CALL_VOLUME_FILE', os.path.join(d, 'vol.json')),
+                  mock.patch.object(M, 'AUDIO_STATE', os.path.join(d, 'audio.json')),
+                  mock.patch.object(M, 'CONTROL', os.path.join(d, 'control')),
+                  mock.patch.object(M, 'CELLULAR_FLAG', self.flag)):
+            x.start(); self.addCleanup(x.stop)
+
+    def run_cmd(self, *a):
+        import io, contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.cmd_call_volume(list(a))
+        return rc, out.getvalue()
+
+    def test_get_set_json(self):
+        rc, out = self.run_cmd('get', '--json')
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {'step': 4, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': False})
+        self.assertEqual(self.run_cmd('set', '9')[0], 0)
+        M.audio_state_write(True, 'speaker')
+        rc, out = self.run_cmd('get', '--json')
+        self.assertEqual((json.loads(out)['route'], json.loads(out)['step'], json.loads(out)['in_call']), ('speaker', 6, True))
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})
+        self.assertEqual(self.run_cmd('set', '11')[0], 2)
+        self.assertEqual(self.run_cmd('set', 'x')[0], 2)
+
+    def test_no_call_path(self):
+        import os
+        os.unlink(self.flag)
+        self.assertEqual(self.run_cmd('get', '--json')[0], 3)
+
+    def test_step_mapping_is_capped(self):
+        self.assertIsNone(M.step_spkg('earpiece', 10, ''))          # direction not measured: leave the amp alone
+        self.assertEqual(M.step_spkg('earpiece', 4, '1'), 4)        # zero step = container value
+        self.assertEqual(M.step_spkg('earpiece', 10, '1'), 10)      # +6 max
+        self.assertEqual(M.step_spkg('earpiece', 10, '-1'), 0)      # louder = lower: the register floor caps it (+4)
+        self.assertEqual(M.step_spkg('earpiece', 0, '-1'), 8)
+        self.assertEqual(M.step_spkg('speaker', 10, '1'), 8)        # +4 max on both amps
+        self.assertEqual(M.step_spkg('speaker', 0, '1'), 0)         # quietest step clamps at the register floor
+        for r in ('earpiece', 'speaker'):
+            for d in ('1', '-1'):
+                for st in range(11):
+                    self.assertIn(M.step_spkg(r, st, d), M.TFA_SPKG_RANGE)
+
 class SettingsBackend(unittest.TestCase):
     """omamobile-set backend: op7t-call-audio setting KEY get | set VALUE on /etc/default/op7t-call"""
 
