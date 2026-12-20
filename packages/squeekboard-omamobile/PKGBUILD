@@ -63,10 +63,11 @@ build() {
 check() {
   # The correction corpus (tests/autocorrect/corpus.txt) and tracker tests.
   # squeekboard's own cargo suite needs installed schemas and layouts, so
-  # only the autocorrect module runs here.
-  cd "$_pkgname-v$pkgver"
-  CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$srcdir/build/target-check" \
-    cargo test --release --lib autocorrect
+  # only the autocorrect module runs here. Same manifest and target dir as
+  # meson's build, so the dependencies are not compiled again (qemu).
+  cd build
+  CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD" \
+    cargo test --release --manifest-path Cargo.toml --lib autocorrect
 }
 
 package() {
