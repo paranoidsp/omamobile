@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-volume into DESTDIR. WirePlumber picks the roles conf up at its next start
+# (`systemctl --user restart wireplumber`, or the next login).
+#   ./install DESTDIR
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+d=${1:?Usage: ./install DESTDIR}
+[[ $d == /* && $d != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+install -Dm755 bin/omamobile-volume "$d/usr/bin/omamobile-volume"
+install -Dm644 wireplumber/60-omamobile-volume-roles.conf "$d/usr/share/wireplumber/wireplumber.conf.d/60-omamobile-volume-roles.conf"
+install -Dm644 settings.d/45-omamobile-volume.toml "$d/usr/share/omamobile/settings.d/45-omamobile-volume.toml"
+install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-volume/LICENSE"
