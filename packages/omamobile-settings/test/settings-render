@@ -45,7 +45,7 @@ elif sys.argv[1] == "switch": time.sleep(6); print('{"ok": true, "problems": []}
 EOF
 chmod +x "$demo/bin/pattern" "$demo/bin/pkexec"
 
-python3 - "$here/settings.d" "$here/../omamobile-device-sm8150-oneplus/settings.d" "$here/../omamobile-omarchy/settings.d" "$demo/schema" "$demo/bin/fake" <<'PY'
+python3 - "$here/settings.d" "$here/../omamobile-device-sm8150-oneplus/settings.d" "$here/../omamobile-omarchy/settings.d" "$here/../omamobile-shell/settings.d" "$demo/schema" "$demo/bin/fake" <<'PY'
 import os, sys, tomllib, json
 *srcs, dst, fake = sys.argv[1:]
 def val(v):
