@@ -23,8 +23,6 @@ install -Dm644 hooks/omamobile-sm8150-reboot-required.hook \
   "$destination/usr/share/libalpm/hooks/omamobile-sm8150-reboot-required.hook"
 install -Dm644 hooks/omamobile-sm8150-mesa-adreno.hook \
   "$destination/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook"
-install -Dm644 NetworkManager/zz-omamobile-sm8150-wifi-powersave.conf \
-  "$destination/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf"
 install -Dm644 geoclue/92-omamobile-sm8150-oneplus.conf \
   "$destination/etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf"
 # The modem's partitions are never served: any udev rule an rmtfs build may
