@@ -58,6 +58,6 @@ P
 ok "--json carries the same facts, plus the text for Copy"
 # a phone with no device tree, no mirrorlists, no log still prints something useful and exits 0
 OMV_MODEL_FILE=$t/none OMV_MIRRORLISTS=$t/none OMV_PACMAN_LOG=$t/none OMV_ENV_GLOB="$t/none/*" OMV_UNAME=6.1.0 "$v" >"$t/bare" || no "bare exit"
-head -1 "$t/bare" | grep -q '^omamobile on Unknown device: .*kernel 6.1.0$' || no "bare headline: $(head -1 "$t/bare")"
+head -1 "$t/bare" | grep -c '^omamobile on Unknown device: .*kernel 6.1.0$' >/dev/null || no "bare headline: $(head -1 "$t/bare")"
 ok "missing device tree, mirrorlists and log degrade without failing"
 echo "1..$n"

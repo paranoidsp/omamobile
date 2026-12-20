@@ -323,7 +323,7 @@ grep -q '^enable omamobile-sm8150-notify-feedback.service' vendor/systemd/user-p
 printf '#!/bin/sh\necho "$*" >>%s\n' "$tmp/sctl.log" >"$tmp/sctl"; chmod +x "$tmp/sctl"
 OMAMOBILE_SYSTEMCTL=$tmp/sctl bash -c 'source ./omamobile-device-sm8150-oneplus.install; preset_user_units'
 grep -q -- '--global preset omamobile-sm8150-alert-slider.service omamobile-sm8150-notify-feedback.service' "$tmp/sctl.log" || fail "install presets the user units globally"
-grep -c 'preset_user_units' omamobile-device-sm8150-oneplus.install | grep -qx 3 || fail "post_install and post_upgrade preset the user units"
+[ "$(grep -c 'preset_user_units' omamobile-device-sm8150-oneplus.install)" = 3 ] || fail "post_install and post_upgrade preset the user units"
 pass "user units enabled at login (preset + systemctl --global preset)"
 
 # Notification bridge: notifications -> feedbackd events (mapping, DND, burst, end to end on a private bus)
