@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+# squeekboard-omamobile's own settings page entries (System > Keyboard), through
+# omamobile-settings' generic gsettings backend: the package maps its own
+# GSettings keys, the Settings app needs no change
+# (docs/decisions/2026-12-20-third-party-settings.md in mobile-os).
+
+["keyboard.autocorrect"]
+title = "Autocorrect"
+summary = "Fix a mistyped word when you press space. Backspace right after puts it back."
+page = "System"
+section = "Keyboard"
+order = 20
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "autocorrect"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "autocorrect", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "autocorrect"]
+apply = "live"
+
+["keyboard.suggestions"]
+title = "Word suggestions"
+summary = "A row of words above the keys as you type."
+page = "System"
+section = "Keyboard"
+order = 30
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "suggestions"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "suggestions", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "suggestions"]
+apply = "live"
+
+["keyboard.capitalize-first"]
+title = "Capitalise first word"
+summary = "The first letter in an empty text field is a capital. Backspace right after takes it back."
+page = "System"
+section = "Keyboard"
+order = 22
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "capitalize-first"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "capitalize-first", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "capitalize-first"]
+apply = "live"
+
+["keyboard.capitalize-after-stop"]
+title = "Capitalise after a full stop"
+summary = "The first letter after . ! ? or a new line is a capital."
+page = "System"
+section = "Keyboard"
+order = 24
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "capitalize-after-stop"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "capitalize-after-stop", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "capitalize-after-stop"]
+apply = "live"
