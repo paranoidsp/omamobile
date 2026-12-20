@@ -58,17 +58,19 @@ TFA_MANMUTE = {0x74: (0x00, 1 << 3, False), 0x94: (0x12, 1 << 5, True)}
 # sets 4 in the 'speaker' profile both amps run now (music and calls), and 0xd with INPLEV=1 (-6 dB input) and the DC-DC
 # boost off in the top amp's 'receiver' profile. Which direction is louder and the dB per step are measured by
 # `op7t-call-audio amp-gain` + mobile-os tools/op7t-amp-gain-probe.sh before a default is set; empty = the container's
-# value (no change). No speaker protection runs here (stock runs it in the ADSP), so values are held to TFA_SPKG_RANGE,
-# the container's 4 +- 6 steps, and the original value is put back when the call ends or the route changes.
+# value (no change). No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
+# range around the amp's own value, and the original value is put back when the call ends or the route changes.
 EAR_AMP = os.environ.get('OP7T_CALL_EAR_AMP', '0x34')            # top amp = earpiece
 EAR_GAIN = os.environ.get('OP7T_CALL_EAR_GAIN', '')              # TDMSPKG for the top amp in earpiece calls
 SPK_GAIN = os.environ.get('OP7T_CALL_SPK_GAIN', '')              # TDMSPKG for both amps on speakerphone
 SPK_AMPS = ('0x34', '0x35')
 TFA_SPKG = (0x61, 6, 4)                                          # register, shift, width
-TFA_SPKG_RANGE = range(0, 11)
+TFA_SPKG_RANGE = range(0, 16)                                    # the 4-bit field
 # Call volume (omamobile-call-volume get|set STEP [--json]; settings and the volume keys call it, docs/decisions/
 # 2026-12-20-separate-volumes.md). Steps 0..CALL_STEPS per route, persisted in CALL_VOLUME_FILE. A step is an offset
-# in TDMSPKG steps from the container's value (TFA_SPKG_BASE): offset = step - CALL_STEP_ZERO, held to the route's
+# in TDMSPKG steps from the amp's own value when the call starts (measured 2026-12-20: top amp 13 = the container's
+# 'receiver' profile, bottom amp 4 = 'speaker'; the driver does not rewrite it per stream, so the value read is the
+# base, not a constant): offset = step - CALL_STEP_ZERO, held to the route's
 # [min, max] (earpiece -4..+6, speaker -6..+4: no speaker protection runs, so at most +6 above music on the small top
 # unit and +4 on both). Which TDMSPKG direction is louder is set by OP7T_CALL_GAIN_DIRECTION (+1 or -1) once
 # tools/op7t-amp-gain-probe.sh has measured it; until then (empty) steps are stored but the amps are left alone.
@@ -77,7 +79,6 @@ CALL_STEPS = 10
 CELLULAR_FLAG = os.environ.get('OP7T_CALL_CELLULAR_FLAG', '/etc/omamobile/sm8150-cellular')   # the service's condition
 CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the container's level (offset 0)
 CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
-TFA_SPKG_BASE = 4                                    # tfa98xx.cnt 'speaker' profile (both amps)
 GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
 AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
@@ -208,8 +209,15 @@ ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIM
          ('%s TX Topology' % VOICE_PCM, TX_TOPOLOGY),
          ('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
          ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', MIC_VOLUME)]
-UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0),
-           ('AIF1_CAP Mixer SLIM TX0', 0), ('AMIC MUX0', 'ZERO'), ('CDC_IF TX0 MUX', 'ZERO')]
+# The handset mic path (AMIC4 -> ADC4 -> DEC0 -> SLIM TX0 -> SLIMBUS_0_TX) is shared with the HiFi mic, and the UCM
+# HiFi verb sets it only when the verb is enabled (at PipeWire start), not before each capture. Unroute therefore
+# disconnects only the voice front end and leaves the codec capture path as HiFi expects it (mic unmuted too).
+# Turning it off here (AIF1_CAP Mixer SLIM TX0 off, CDC_IF TX0 MUX / AMIC MUX0 ZERO, until 0.1.0-9) left every HiFi
+# capture after a call failing to start SLIMBUS_0_TX (q6afe 0x100e5 -> ADSP error 9) until reboot: KV's "mic
+# sometimes gets no input stream" (2026-12-20, mobile-os docs/problems/2026-12-20-7t-mic-dead-after-call.md).
+HIFI_MIC = [('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
+            ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', 90)]
+UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0)] + HIFI_MIC
 
 DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
 LIVE = (UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, 'held', 'waiting')
@@ -944,14 +952,15 @@ def volume_save(v, path=None):
     os.replace(tmp, path)
 
 
-def step_spkg(route, step, direction=None):
-    """TDMSPKG for a route's volume step, or None (direction not measured yet = leave the amp alone)"""
+def step_spkg(route, step, base, direction=None):
+    """TDMSPKG for a route's volume step relative to the amp's own value (base), or None (direction not measured yet =
+    leave the amp alone)"""
     d = GAIN_DIRECTION if direction is None else direction
     if d not in ('1', '+1', '-1'):
         return None
     lo, hi = CALL_OFFSET_RANGE[route]
     off = max(lo, min(hi, step - CALL_STEP_ZERO[route]))
-    v = TFA_SPKG_BASE + (off if d in ('1', '+1') else -off)
+    v = base + (off if d in ('1', '+1') else -off)
     return max(TFA_SPKG_RANGE[0], min(TFA_SPKG_RANGE[-1], v))   # the register range also caps (e.g. louder = lower: 0)
 
 
@@ -1010,7 +1019,7 @@ def cmd_call_volume(args, sysi=None):
             except OSError as e:
                 log('call volume: daemon not told (%s)' % e)
     out = {'step': v[route], 'steps': CALL_STEPS, 'route': route, 'in_call': in_call,
-           'applies': step_spkg(route, v[route]) is not None}
+           'applies': step_spkg(route, v[route], 0) is not None}
     print(json.dumps(out) if js else '%s %d/%d%s' % (route, out['step'], CALL_STEPS, ' (in call)' if in_call else ''))
     return 0
 
@@ -1032,14 +1041,19 @@ class VoicePcmAudio(VoicePcm):
         """earpiece: EAR_GAIN on the top amp; speakerphone: SPK_GAIN on both; every other amp back to its own value"""
         want = {}
         vol = volume_load()
-        if self.speaker:
-            g = gain_value(SPK_GAIN) if SPK_GAIN else step_spkg('speaker', vol['speaker'])
+        route = 'speaker' if self.speaker else 'earpiece'
+        fixed = SPK_GAIN if self.speaker else EAR_GAIN
+        for addr in [int(a, 0) for a in (SPK_AMPS if self.speaker else (EAR_AMP,))]:
+            if fixed:
+                g = gain_value(fixed)
+            else:
+                base = self.gain_saved.get(addr)
+                if base is None:
+                    r = tfa_spkg(addr)
+                    base = r[0] if r else None
+                g = None if base is None else step_spkg(route, vol[route], base)
             if g is not None:
-                want = {int(a, 0): g for a in SPK_AMPS}
-        else:
-            g = gain_value(EAR_GAIN) if EAR_GAIN else step_spkg('earpiece', vol['earpiece'])
-            if g is not None:
-                want = {int(EAR_AMP, 0): g}
+                want[addr] = g
         for addr in [a for a in self.gain_saved if a not in want]:
             tfa_spkg(addr, self.gain_saved.pop(addr))
         for addr, g in want.items():

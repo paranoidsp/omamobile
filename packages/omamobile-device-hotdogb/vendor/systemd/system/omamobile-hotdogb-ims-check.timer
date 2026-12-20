@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=OnePlus 7T: IMS registration check after boot
+
+[Timer]
+OnBootSec=5min
+
+[Install]
+WantedBy=timers.target
