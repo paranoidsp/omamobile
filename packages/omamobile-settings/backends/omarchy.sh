@@ -4,7 +4,7 @@
 # directly from the fragment). Prints the plain value on get; set exits 0 when done, or prints {"error":...} with
 # exit 2. Booleans are on/off, as omamobile-set passes them.
 #   omarchy.sh get KEY          omarchy.sh set KEY VALUE         omarchy.sh choices KEY
-# Keys: nightlight dnd bluetooth wifi wifi_band theme font power_profile
+# Keys: nightlight dnd bluetooth wifi wifi_band theme font power_profile; choices scale
 # OMARCHY_BIN and OMARCHY_THEME_DIRS (tests): fake omarchy/omarchy-shell commands and theme dirs stand in.
 set -euo pipefail
 [[ -z ${OMARCHY_BIN:-} ]] || PATH=$OMARCHY_BIN:$PATH
@@ -54,5 +54,18 @@ case "$verb $key" in
     omarchy powerprofiles list | grep -xF -- "$value" >/dev/null || fail "no power profile $value"
     # the phone is the same machine on the charger and off it: one profile for both
     q omarchy powerprofiles set ac "$value" && q omarchy powerprofiles set battery "$value" ;;
+  "choices scale")
+    # the scales Hyprland can show exactly on the built-in panel (as omarchy-hyprland-monitor-scaling cleans them:
+    # 120*scale must divide gcd(width, height)*120), from 1.25 to 4, with at most two decimals: a few clean steps
+    # instead of a slider whose in-between values would be snapped to something else
+    hyprctl monitors -j | python3 -c '
+import json, math, sys
+ms = json.load(sys.stdin)
+m = next((x for x in ms if x["name"].startswith(("DSI", "eDP"))), None) or next((x for x in ms if x.get("focused")), ms[0])
+g = math.gcd(m["width"], m["height"]) * 120
+for k in range(150, 481):
+    s = k / 120
+    if g % k == 0 and round(s, 2) == s:
+        print("%g" % s)' ;;
   *) fail "usage: omarchy.sh get|set|choices KEY [VALUE]" ;;
 esac

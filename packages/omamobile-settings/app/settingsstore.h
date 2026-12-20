@@ -27,6 +27,9 @@ class SettingsStore : public QObject {
     // the lock's pattern (omamobile-omarchy 0053): `omamobile-pattern state` = ready | unset | wait N | password REASON,
     // "" when the helper is not installed. Enrolment pipes the digits to `pkexec omamobile-pattern set --user` on stdin.
     Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
+    Q_PROPERTY(QStringList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QString shotFile READ shotFile CONSTANT)
     Q_PROPERTY(QString shotRoute READ shotRoute CONSTANT)
 public:
@@ -45,6 +48,9 @@ public:
     bool messageIsError() const { return m_messageIsError; }
     QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
+    QString version() const;
+    QString switchingTo() const { return m_switchingTo; }
+    QStringList profiles() const { return m_profiles; }
     QString shotRoute() const { return m_shotRoute; }
 
     Q_INVOKABLE void reload();
@@ -63,6 +69,7 @@ public:
     Q_INVOKABLE void confirm(const QString &id);
     Q_INVOKABLE void clearMessage() { say({}, false); }
     Q_INVOKABLE void setPattern(const QString &digits);
+    Q_INVOKABLE void switchProfile(const QString &name);
     void setProgram(const QString &program) { m_program = program; }
 signals:
     void changed();
@@ -72,12 +79,15 @@ signals:
     void patternSaved(bool ok, const QString &why);
 private:
     void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
-             const QString &program = {}, const QByteArray &input = {});
+             const QString &program = {}, const QByteArray &input = {}, int timeoutMs = 60000);
+    void refresh(bool probe);
     void change(const QStringList &args, const QString &okText);
-    void loadBuild(const QByteArray &json);
+    void loadBuild(const QByteArray &json, bool quick = false);
     void rebuildCategories();
     void say(const QString &text, bool error);
-    QString m_program, m_patternCli, m_pkexec, m_patternState;
+    QString m_program, m_patternCli, m_pkexec, m_patternState, m_profileTool, m_switchingTo;
+    QStringList m_profiles;
+    QString m_justSet;
     bool m_ready = false;
     int m_busy = 0, m_changedCount = 0;
     QVariantList m_settings, m_categories, m_history, m_pending;

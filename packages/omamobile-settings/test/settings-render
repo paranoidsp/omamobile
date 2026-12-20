@@ -23,7 +23,7 @@ mkdir -p "$demo"/{home,schema,fake,state,bin}
 cat >"$demo/bin/fake" <<'EOF'
 #!/bin/sh
 f="$FAKE_DIR/$2"
-case $1 in get) [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) echo "$3" >"$f" ;; esac
+case $1 in get) [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) [ -f "$FAKE_DIR/slow" ] && sleep 4; echo "$3" >"$f" ;; esac
 EOF
 chmod +x "$demo/bin/fake"
 # the lock's pattern helper and pkexec, faked: state comes from a file; "set" stores only that a pattern exists
@@ -37,6 +37,11 @@ EOF
 cat >"$demo/bin/pkexec" <<'EOF'
 #!/bin/sh
 exec "$@"
+EOF
+cat >"$demo/bin/profile" <<'EOF'
+import sys, time
+if sys.argv[1] == "list": print("* lab\n  carry")
+elif sys.argv[1] == "switch": time.sleep(6); print('{"ok": true, "problems": []}')
 EOF
 chmod +x "$demo/bin/pattern" "$demo/bin/pkexec"
 
@@ -83,7 +88,8 @@ with open(os.path.join(dst, "10-demo.toml"), "w") as f:
                             "look.font": ["JetBrainsMono Nerd Font", "CaskaydiaMono Nerd Font", "Iosevka Nerd Font"],
                             "power.profile": ["power-saver", "balanced", "performance"],
                             "system.timezone": ["Asia/Kolkata", "Europe/Berlin", "UTC"],
-                            "keyboard.layout": ["us", "de", "in+eng"]}.get(sid, ["a", "b"])
+                            "keyboard.layout": ["us", "de", "in+eng"],
+                            "display.scale": [1.5, 2, 2.25, 2.5, 3]}.get(sid, ["a", "b"])
             e.setdefault("default", e["choices"][0])
         e["set"] = [fake, "set", sid, "{value}"]
         e["get"] = [fake, "get", sid, str(e.get("default", "")).lower() if isinstance(e.get("default"), bool) else str(e.get("default", ""))]
@@ -135,7 +141,8 @@ printf '{"screens":[{"name":"phone","x":0,"y":0,"width":%d,"height":%d,"logicalD
   $(( ${w%x*} * dpr )) $(( ${w#*x} * dpr )) >"$demo/screen.json"
 export HOME=$demo/home QT_QPA_PLATFORM=offscreen:configfile=$demo/screen.json QT_SCALE_FACTOR=$dpr QT_FORCE_STDERR_LOGGING=1 QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 NO_AT_BRIDGE=1 \
   QT_QPA_PLATFORMTHEME= GSETTINGS_BACKEND=memory OMAMOBILE_SETTINGS_CLI=$demo/bin/omamobile-set \
-  OMAMOBILE_PATTERN_CLI=$demo/bin/pattern OMAMOBILE_PKEXEC=$demo/bin/pkexec FAKE_DIR=$demo/fake
+  OMAMOBILE_PATTERN_CLI=$demo/bin/pattern OMAMOBILE_PKEXEC=$demo/bin/pkexec FAKE_DIR=$demo/fake \
+  OMAMOBILE_PROFILE_TOOL=$demo/bin/profile
 export XDG_RUNTIME_DIR=$demo/run; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 routes=${SETTINGS_RENDER_ROUTES:-"home,home+end,category:Power & Battery,category:Display,category:Desktop mode,detail:haptics.keypress.strength,detail:lock.fingerprint_sudo,recent,advanced,search:sleep,profile"}
 rc=0
@@ -164,6 +171,9 @@ for theme in $themes; do
       pkill -f -- "_expire display.scale $token" || true
       "$demo/bin/omamobile-set" _expire display.scale "$token" 0
     fi
+    # a slider change being saved (the fake backend takes 4 s), and a profile switch in progress
+    touch "$demo/fake/slow"; shot saving "set:haptics.keypress.strength=75"; rm -f "$demo/fake/slow"
+    shot switching "switch:carry"
     # the Lock page without and with a pattern, and the enrolment sheet on its second step
     rm -f "$demo/fake/pattern-state"
     shot lock-unset "category:Lock & Security"

@@ -60,4 +60,7 @@ for bad in "nightlight maybe" "wifi_band 7" "theme no-such" "font Comic" "power_
   out=$("$b" set $bad 2>&1) && no "accepted $bad"; [[ $out == *error* ]] || no "no error JSON for $bad"
 done
 ok "bad values are refused with an error"
+printf '#!/bin/sh\necho '"'"'[{"name":"HDMI-A-1","width":1920,"height":1080,"focused":true},{"name":"DSI-1","width":1080,"height":2340,"focused":false}]'"'"'\n' >"$t/bin/hyprctl"; chmod +x "$t/bin/hyprctl"
+[[ $("$b" choices scale | tr '\n' ' ') == "1.25 1.5 1.8 2 2.25 2.4 2.5 3 3.6 3.75 4 " ]] || no "scale choices: $("$b" choices scale | tr '\n' ' ')"
+ok "display scale choices: the exact scales of the built-in panel (OP7 1080x2340)"
 echo "1..$n"

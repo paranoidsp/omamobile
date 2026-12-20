@@ -37,13 +37,18 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     m_pkexec = env.value("OMAMOBILE_PKEXEC", "/usr/bin/pkexec");
     m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
     m_shotRoute = env.value("OMAMOBILE_SETTINGS_SHOT_ROUTE", "home");
+    // the profile switch (omamobile-fleet-agent): on PATH once packaged, else the copy the fleet installs
+    m_profileTool = env.value("OMAMOBILE_PROFILE_TOOL");
+    if (m_profileTool.isEmpty())
+        for (const auto &c : {QStringLiteral("/usr/bin/omamobile-profile"), QStringLiteral("/var/lib/omamobile/profile/bin/omamobile-profile")})
+            if (QFileInfo(c).isFile()) { m_profileTool = c; break; }
     QTimer::singleShot(0, this, &SettingsStore::reload);
 }
 
 void SettingsStore::run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
-                        const QString &program, const QByteArray &input) {
+                        const QString &program, const QByteArray &input, int timeoutMs) {
     const auto prog = program.isEmpty() ? m_program : program;
-    if (!QFileInfo(prog).isExecutable()) { done(127, {}, QFileInfo(prog).fileName().toUtf8() + " is not installed"); return; }
+    if (!QFileInfo(prog).isExecutable() && !(prog == "/usr/bin/python3" && QFileInfo(prog).exists())) { done(127, {}, QFileInfo(prog).fileName().toUtf8() + " is not installed"); return; }
     auto *p = new QProcess(this);
     p->setProgram(prog);
     p->setArguments(args);
@@ -56,7 +61,7 @@ void SettingsStore::run(const QStringList &args, std::function<void(int, const Q
         --m_busy; emit busyChanged();
         done(code, out, err);
     };
-    QTimer::singleShot(60000, p, [p] { p->kill(); });
+    QTimer::singleShot(timeoutMs, p, [p] { p->kill(); });
     connect(p, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus st) { finish(st == QProcess::NormalExit ? code : 128); });
     connect(p, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) finish(127); });
     if (!input.isEmpty())   // secrets go on stdin, never as an argument
@@ -64,9 +69,22 @@ void SettingsStore::run(const QStringList &args, std::function<void(int, const Q
     p->start();
 }
 
-void SettingsStore::reload() {
-    run({"build", "--probe", "--out", "-"}, [this](int code, const QByteArray &out, const QByteArray &) {
-        if (code == 0 || code == 1) loadBuild(out);  // 1: problems listed in the cache, which is still usable
+void SettingsStore::reload() { refresh(true); }
+
+// probe: every backend's live state (slow on a phone: one get per setting). Without it (right after a change) the
+// journal's values come back in a moment and the live state of the rest is kept from the last probe.
+void SettingsStore::refresh(bool probe) {
+    const QStringList args = probe ? QStringList{"build", "--probe", "--out", "-"} : QStringList{"build", "--out", "-"};
+    run(args, [this, probe](int code, const QByteArray &out, const QByteArray &) {
+        if (code == 0 || code == 1) loadBuild(out, !probe);  // 1: problems listed in the cache, which is still usable
+        if (!probe) { refresh(true); return; }
+        if (!m_profileTool.isEmpty())
+            run({m_profileTool, "list"}, [this](int c, const QByteArray &o, const QByteArray &) {
+                if (c != 0) return;
+                QStringList names;
+                for (auto line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) names << line.remove(0, 2).trimmed();
+                if (names != m_profiles) { m_profiles = names; emit changed(); }
+            }, QStringLiteral("/usr/bin/python3"));
         run({"history", "--json", "-n", "200"}, [this](int c, const QByteArray &o, const QByteArray &) {
             if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
         });
@@ -96,7 +114,11 @@ void SettingsStore::reload() {
                     s["pending"] = true;
                     v = s;
                 }
-                m_pending.append(QVariantMap{{"id", id}, {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
+                // the banner counts down to the deadline itself, every second
+                m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"now", display(typed(m.captured(3)), id)},
+                    {"was", display(typed(m.captured(2)), id)},
+                    {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
+                    {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
                     .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
             }
             if (!m_pending.isEmpty()) rebuildCategories();
@@ -127,13 +149,24 @@ void SettingsStore::setPattern(const QString &digits) {
     }, m_pkexec, digits.toUtf8() + "\n");
 }
 
-void SettingsStore::loadBuild(const QByteArray &json) {
+void SettingsStore::loadBuild(const QByteArray &json, bool quick) {
     const auto doc = QJsonDocument::fromJson(json).object();
+    QHash<QString, QVariantMap> before;
+    if (quick) for (const auto &v : std::as_const(m_settings)) before.insert(v.toMap().value("id").toString(), v.toMap());
     m_settings.clear();
     QSet<QString> known;
     for (const auto &c : kCategories) known.insert(c.name);
     for (const auto &r : doc.value("settings").toArray()) {
         auto s = r.toObject().toVariantMap();
+        const auto id = s.value("id").toString();
+        if (quick) {
+            // no probe: keep what the last one knew (available, choices, live), except the live state of the
+            // setting just changed, which the journal now has
+            if (!before.contains(id)) continue;
+            const auto &b = before[id];
+            if (b.contains("choices") && !s.contains("choices")) s["choices"] = b.value("choices");
+            if (b.contains("live") && id != m_justSet) s["live"] = b.value("live");
+        }
         if (s.value("available", true).toBool() == false) continue;   // its hardware or command is not on this phone
         // the phone's real state where the journal has no say (nothing chosen, or a state the quick settings change)
         if (s.contains("live") && (s.value("layer").toString() == "default" || !s.value("value").isValid() || s.value("value").isNull()
@@ -257,15 +290,15 @@ void SettingsStore::change(const QStringList &args, const QString &okText) {
         if (code == 0) {
             const auto lines = out.trimmed().split('\n');
             const auto o = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
-            say(o.value("pending").toBool() ? tr("Keep this? It goes back by itself in %1 s.").arg(o.value("revert_in").toDouble())
-                                            : okText, false);
+            // a pending change has its own banner with a live countdown
+            say(o.value("pending").toBool() ? QString() : okText, false);
         } else {
             QString why = QString::fromUtf8(err).trimmed().section('\n', -1);
             why.remove(QRegularExpression("^omamobile-set: "));
             if (code == 4) why = tr("Set by the %1 profile. Switch profile to change it.").arg(m_profile);
             say(why.isEmpty() ? tr("That did not work (exit %1).").arg(code) : why, true);
         }
-        reload();
+        refresh(false);   // the journal's values at once (a failed change snaps back), the live probe after it
     });
 }
 
@@ -275,6 +308,18 @@ void SettingsStore::set(const QString &id, const QVariant &value) {
     if (value.typeId() == QMetaType::Bool) v = value.toBool() ? "on" : "off";
     else if (value.typeId() == QMetaType::Double && setting(id).value("type") == "int") v = QString::number(qRound(value.toDouble()));
     else v = value.toString();
+    // show the new value now, marked saving, until the backend has applied (or refused) it
+    for (auto &x : m_settings) {
+        auto s = x.toMap();
+        if (s.value("id").toString() != id) continue;
+        const auto type = s.value("type").toString();
+        s["value"] = type == "bool" ? QVariant(v == "on") : (type == "int" || type == "float") ? QVariant(v.toDouble()) : QVariant(v);
+        s["saving"] = true;
+        x = s;
+    }
+    m_justSet = id;
+    rebuildCategories();
+    emit changed();
     change({"set", id, v}, tr("Saved. Undo it from its history or Recent changes."));
 }
 void SettingsStore::reset(const QString &id) { if (kId.match(id).hasMatch()) change({"reset", id}, tr("Back to the default.")); }
@@ -285,3 +330,38 @@ void SettingsStore::undo(const QString &id) {
 void SettingsStore::revert(const QString &c) { if (kCommit.match(c).hasMatch()) change({"revert", c}, tr("That change is undone.")); }
 void SettingsStore::rollbackTo(const QString &c) { if (kCommit.match(c).hasMatch()) change({"rollback", "--to", c}, tr("Everything is back as it was then.")); }
 void SettingsStore::confirm(const QString &id) { if (kId.match(id).hasMatch()) change({"confirm", id}, tr("Kept.")); }
+
+QString SettingsStore::version() const {
+    const QString id = QStringLiteral(OMAMOBILE_SETTINGS_BUILD_ID);   // "0.2.0-6+abc1234" from the PKGBUILD
+    if (id.isEmpty()) return QStringLiteral("omamobile-settings %1").arg(QStringLiteral(OMAMOBILE_SETTINGS_VERSION));
+    const auto ver = id.section('+', 0, 0), rev = id.section('+', 1);
+    return rev.isEmpty() ? QStringLiteral("omamobile-settings %1").arg(ver) : QStringLiteral("omamobile-settings %1 (%2)").arg(ver, rev);
+}
+
+// The profile switch: omamobile-profile switch NAME (it asks for the password itself, through pkexec, when the
+// switch leaves carry or turns the test unlock on; otherwise sudo -n). Up to 5 minutes for a password prompt.
+void SettingsStore::switchProfile(const QString &name) {
+    static const QRegularExpression ok("\\A[a-z][a-z0-9_-]{0,31}\\z");
+    if (!ok.match(name).hasMatch() || !m_switchingTo.isEmpty() || name == m_profile) return;
+    if (m_profileTool.isEmpty()) { say(tr("The profile switch (omamobile-profile) is not installed on this phone."), true); return; }
+    m_switchingTo = name;
+    say(tr("Switching to %1…").arg(name), false);
+    emit changed();
+    run({m_profileTool, "switch", name}, [this, name](int code, const QByteArray &out, const QByteArray &err) {
+        m_switchingTo.clear();
+        if (code == 0) say(tr("Now %1.").arg(name), false);
+        else if (code == 1 && out.trimmed().startsWith('{')) {
+            QStringList problems;
+            for (const auto &p : QJsonDocument::fromJson(out).object().value("problems").toArray())
+                problems << (p.isString() ? p.toString() : QString::fromUtf8(QJsonDocument(p.toObject()).toJson(QJsonDocument::Compact)));
+            say(tr("Switched to %1, but the check found: %2").arg(name, problems.isEmpty() ? tr("a problem") : problems.join("; ")), true);
+        } else if (code == 126 || code == 127 || err.contains("(rc 126)") || err.contains("(rc 127)"))
+            say(tr("The password was not confirmed; nothing changed."), true);
+        else {
+            const auto why = QString::fromUtf8(err).trimmed().section('\n', -1);
+            say(tr("Nothing changed%1").arg(why.isEmpty() ? "." : ": " + why), true);
+        }
+        emit changed();
+        reload();
+    }, QStringLiteral("/usr/bin/python3"), {}, 300000);
+}

@@ -6,6 +6,7 @@
 #   osk        the on-screen keyboard itself (org.gnome.desktop.a11y.applications screen-keyboard-enabled)
 #   location   location for apps: omamobile-gnss on|off where it is installed (the Location tile's command), else
 #              every geoclue source off through root.sh (the S4 helper)
+#   autocorrect, suggestions   squeekboard's own keys (sm.puri.Squeekboard), where its schema has them
 #   rotation   auto-rotate: the rotation-lock file omamobile-autorotate and the Rotation lock tile use
 # INPUT_FAKE (tests): a directory of stand-ins put first on PATH.
 set -euo pipefail
@@ -40,5 +41,7 @@ case "$verb $key" in
     # as the quick settings' Rotation lock tile does it
     if [[ $value == on ]]; then rm -f "$f"; [[ -n ${INPUT_FAKE:-} ]] || systemctl --user enable --now omamobile-autorotate.service >/dev/null 2>&1 || true
     else mkdir -p "${f%/*}" && : >"$f"; fi ;;
+  "get autocorrect"|"get suggestions") bool "$(gsettings get sm.puri.Squeekboard "$key")" ;;
+  "set autocorrect"|"set suggestions") onoff "$value"; gsettings set sm.puri.Squeekboard "$key" "$(tf "$value")" ;;
   *) fail "usage: input.sh get|set|choices KEY [VALUE]" ;;
 esac

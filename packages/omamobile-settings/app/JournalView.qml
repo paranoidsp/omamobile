@@ -12,6 +12,16 @@ Item {
     id: root
     property string query: ""
     signal aboutRequested()
+    // a clock for the keep banners' countdown; it runs only while one is shown
+    property double nowMs: Date.now()
+    Timer {
+        interval: 1000; repeat: true; running: store.pending.length > 0
+        onTriggered: {
+            root.nowMs = Date.now()
+            if (store.pending.some(p => p.deadline && p.deadline <= root.nowMs - 1500)) store.reload()   // it went back
+        }
+        onRunningChanged: if (running) root.nowMs = Date.now()
+    }
 
     function back() {
         if (enrol.opened) { enrol.close(); return true }
@@ -122,8 +132,9 @@ Item {
                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; maximumLineCount: 1; Layout.fillWidth: true
                 }
                 Flow {
-                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout" || row.s.pending === true)
+                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout" || row.s.pending === true || row.s.saving === true)
                     Layout.fillWidth: true; spacing: 6
+                    Chip { visible: row.s.saving === true; text: qsTr("saving…"); tone: root.accent }
                     Chip { visible: row.s.pending === true; text: qsTr("pending: keep?"); tone: SettingsStyle.warning; solid: true }
                     Chip { visible: row.changed; text: root.layerLabel(row.s.layer); tone: root.accent; solid: true }
                     Chip { visible: row.s.locked; text: qsTr("pinned by profile") }
@@ -145,7 +156,7 @@ Item {
             SettingsSwitch {
                 visible: row.toggle
                 checked: row.s.value === true
-                enabled: !row.s.locked && !store.busy
+                enabled: !row.s.locked && row.s.saving !== true
                 onToggled: store.set(row.s.id, checked)
             }
             SettingsLabel { visible: !row.toggle; text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
@@ -182,7 +193,13 @@ Item {
                 RowLayout {
                     id: pend
                     anchors.fill: parent; anchors.margins: 10
-                    SettingsLabel { text: modelData.text; color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    SettingsLabel {
+                        readonly property int secsLeft: modelData.deadline ? Math.max(0, Math.ceil((modelData.deadline - root.nowMs) / 1000)) : -1
+                        text: secsLeft < 0 ? modelData.text
+                              : secsLeft > 0 ? qsTr("Keep %1 at %2? Going back to %3 in %4 s").arg(modelData.title).arg(modelData.now).arg(modelData.was).arg(secsLeft)
+                              : qsTr("Going back to %1…").arg(modelData.was)
+                        color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
                     SettingsButton { text: qsTr("Keep"); highlighted: true; onClicked: store.confirm(modelData.id) }
                 }
             }
@@ -354,6 +371,11 @@ Item {
                         SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
                     }
                 }
+                SettingsLabel {
+                    // which build this is, for bug reports
+                    Layout.fillWidth: true; Layout.topMargin: 12; horizontalAlignment: Text.AlignHCenter
+                    text: store.version; color: root.muted; font.pixelSize: SettingsStyle.fontPx(11)
+                }
             }
         }
     }
@@ -427,12 +449,18 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     SettingsLabel { text: qsTr("Now"); color: root.muted; Layout.fillWidth: true }
-                    SettingsLabel { text: store.display(dp.s.value, dp.settingId); color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold }
+                    BusyIndicator { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
+                    SettingsLabel {
+                        // follows the bar while it moves; the value being saved after that
+                        text: store.display(slider.visible && slider.pressed ? slider.value : dp.s.value, dp.settingId)
+                        color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold
+                        opacity: dp.s.saving === true ? .6 : 1
+                    }
                 }
                 SettingsSwitch {
                     visible: dp.s.widget === "toggle"; Layout.fillWidth: true
                     text: dp.s.value === true ? qsTr("On") : qsTr("Off")
-                    checked: dp.s.value === true; enabled: !dp.locked && !store.busy
+                    checked: dp.s.value === true; enabled: !dp.locked && dp.s.saving !== true
                     onToggled: store.set(dp.settingId, checked)
                 }
                 ColumnLayout {
@@ -443,7 +471,7 @@ Item {
                         from: dp.s.min !== undefined ? dp.s.min : 0; to: dp.s.max !== undefined ? dp.s.max : 100
                         stepSize: dp.s.step || (dp.s.type === "int" ? 1 : 0.05); snapMode: Slider.SnapAlways
                         value: typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
-                        enabled: !dp.locked && !store.busy
+                        enabled: !dp.locked && dp.s.saving !== true
                         onPressedChanged: if (!pressed && value !== dp.s.value) store.set(dp.settingId, value)
                     }
                     RowLayout {
@@ -463,7 +491,7 @@ Item {
                             required property var modelData
                             text: store.display(modelData, dp.settingId)
                             highlighted: String(dp.s.value) === String(modelData)
-                            enabled: !dp.locked && !store.busy
+                            enabled: !dp.locked && dp.s.saving !== true
                             onClicked: if (!highlighted) store.set(dp.settingId, String(modelData))
                         }
                     }
@@ -641,16 +669,18 @@ Item {
                 Rectangle { Layout.alignment: Qt.AlignHCenter; width: 44; height: 4; radius: 2; color: SettingsStyle.separator }
                 SettingsLabel { text: qsTr("Switch profile"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
                 SettingsLabel {
-                    text: qsTr("A profile changes many settings at once and can pin some of them. Switching asks for your password and is one entry in Recent changes.")
+                    text: qsTr("A profile changes many settings at once and can pin some of them. Leaving carry, or a profile that turns the test unlock on, asks for your password.")
                     color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
                 Repeater {
-                    model: [{ n: "lab", d: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs") },
-                            { n: "carry", d: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") }]
+                    model: (store.profiles.length ? store.profiles : ["lab", "carry"]).map(n => ({ n: n, d: ({
+                                lab: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs"),
+                                carry: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") })[n] || "" }))
                     delegate: SettingsItemDelegate {
                         required property var modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(72, pc.implicitHeight + 24)
-                        highlighted: store.profile === modelData.n
+                        highlighted: store.profile === modelData.n || store.switchingTo === modelData.n
+                        enabled: store.switchingTo === ""
                         contentItem: RowLayout {
                             id: pc
                             spacing: 12
@@ -659,13 +689,22 @@ Item {
                                 SettingsLabel { text: modelData.n; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
                                 SettingsLabel { text: modelData.d; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true }
                             }
-                            SettingsLabel { text: store.profile === modelData.n ? qsTr("active") : qsTr("switch ›"); color: store.profile === modelData.n ? root.accent : root.muted }
+                            BusyIndicator { running: store.switchingTo === modelData.n; visible: running; implicitWidth: 24; implicitHeight: 24 }
+                            SettingsLabel {
+                                text: store.switchingTo === modelData.n ? qsTr("switching…") : store.profile === modelData.n ? qsTr("active") : qsTr("switch ›")
+                                color: store.profile === modelData.n || store.switchingTo === modelData.n ? root.accent : root.muted
+                            }
                         }
-                        onClicked: sheet.close()
+                        onClicked: if (store.profile !== modelData.n) store.switchProfile(modelData.n)
                     }
                 }
                 SettingsLabel {
-                    text: qsTr("From a terminal:  omamobile-user profile <name>")
+                    visible: store.message !== "" && (store.switchingTo !== "" || store.message.indexOf("profile") >= 0 || store.messageIsError)
+                    text: store.message; color: store.messageIsError ? SettingsStyle.warning : root.soft
+                    wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    text: qsTr("From a terminal:  omamobile-profile switch <name>")
                     color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
             }
@@ -777,6 +816,11 @@ Item {
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r === "profile") sheet.open()
+            else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching
+            else if (r.startsWith("set:")) {   // review render: a change being saved (ID=VALUE)
+                const id = arg.split("=")[0]
+                root.openSetting(id); store.set(id, Number(arg.split("=")[1]))
+            }
             else if (r.startsWith("enrol")) {
                 // review render: the sheet on its second step with a stroke on the grid
                 root.openCategory("Lock & Security"); enrol.open()

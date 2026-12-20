@@ -77,3 +77,29 @@ get = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "get", "bias"]
 set = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "set", "bias", "{value}"]
 requires = ["/usr/lib/omamobile-settings/autobrightness", "--probe"]
 apply = "live"
+
+["keyboard.autocorrect"]
+title = "Autocorrect"
+summary = "Fix a mistyped word when you press space. Backspace right after puts it back."
+page = "System"
+section = "Keyboard"
+order = 20
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "autocorrect"]
+set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "autocorrect", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "autocorrect"]   # only a squeekboard that has it
+apply = "live"
+
+["keyboard.suggestions"]
+title = "Word suggestions"
+summary = "A row of words above the keys as you type."
+page = "System"
+section = "Keyboard"
+order = 30
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "suggestions"]
+set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "suggestions", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "suggestions"]
+apply = "live"

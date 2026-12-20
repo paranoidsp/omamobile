@@ -28,6 +28,8 @@ n=0; ok() { n=$((n + 1)); echo "ok $n - $1"; }; no() { echo "not ok - $1" >&2; e
 [[ $("$b" choices layout | sort -u | tr '\n' ' ') == "de us " ]] || no choices; ok "layout choices"
 "$b" set location off; [[ $("$b" get location) == off ]] || no loc; "$b" set location on; [[ $("$b" get location) == on ]] || no loc2
 ok "location"
+for k in autocorrect suggestions; do "$b" set $k off; [[ $("$b" get $k) == off ]] || no $k; "$b" set $k on; [[ $("$b" get $k) == on ]] || no $k; done
+ok "squeekboard autocorrect and suggestions"
 export XDG_STATE_HOME=$t/state
 "$b" set rotation off; [[ -e $t/state/omamobile/rotation-lock && $("$b" get rotation) == off ]] || no rot
 "$b" set rotation on; [[ ! -e $t/state/omamobile/rotation-lock && $("$b" get rotation) == on ]] || no rot2
