@@ -31,6 +31,7 @@ while IFS= read -r -d '' layout; do
 done < <(find squeekboard/keyboards -type f -name '*.yaml' -print0)
 # Omarchy hook scripts that omamobile-setup-user links into the user's
 # ~/.config/omarchy/hooks/ (the keyboard's theme-set hook)
+for f in settings.d/*.toml; do install -Dm644 "$f" "$destination/usr/share/omamobile/settings.d/${f##*/}"; done
 install -Dm755 hooks/theme-set-keyboard "$destination/usr/share/omamobile/shell/hooks/theme-set-keyboard"
 install -Dm644 systemd/omamobile-nfc-open.service "$destination/usr/lib/systemd/system/omamobile-nfc-open.service"
 install -Dm644 systemd/user/omarchy-fcitx5-omamobile.conf "$destination/usr/lib/systemd/user/omarchy-fcitx5.service.d/omamobile.conf"
