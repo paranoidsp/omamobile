@@ -70,6 +70,7 @@ jobs:
           tag=${{ needs.resolve.outputs.tag }}
           rel=${tag#omamobile-7.0.0-}
           cp ../ci/sm8150/kernel/config-omamobile-sm8150.aarch64 .config
+          : > .scmversion   # no -gSHA suffix: modules land in 7.0.0-sm8150-omamobile-rN like on the phones
           export KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=github-actions
           make ARCH=arm64 LLVM=1 LOCALVERSION="-omamobile-r$rel" KBUILD_BUILD_VERSION="$((rel + 1))-postmarketos-qcom-sm8150-omamobile" olddefconfig
           make ARCH=arm64 LLVM=1 LOCALVERSION="-omamobile-r$rel" KBUILD_BUILD_VERSION="$((rel + 1))-postmarketos-qcom-sm8150-omamobile" -j"$(nproc)"
@@ -81,7 +82,10 @@ jobs:
           out=$GITHUB_WORKSPACE/out; mkdir -p "$out/dtbs/qcom" "$out/mods"
           krel=$(make -s ARCH=arm64 LLVM=1 kernelrelease)
           make ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$out/mods" INSTALL_MOD_STRIP=1 modules_install
-          cp arch/arm64/boot/Image.gz "$out/Image.gz"
+          # CONFIG_EFI_ZBOOT=y: the default build has no Image.gz; arch/arm64/boot/vmlinuz is the gzip image the apk ships as boot/vmlinuz
+          if [[ -f arch/arm64/boot/vmlinuz ]]; then cp arch/arm64/boot/vmlinuz "$out/Image.gz"; else cp arch/arm64/boot/Image.gz "$out/Image.gz"; fi
+          gzip -t "$out/Image.gz"
+          case $krel in 7.0.0-sm8150-omamobile-r*) ;; *) echo "unexpected kernelrelease $krel" >&2; exit 1 ;; esac
           for d in guacamoleb hotdogb; do cp arch/arm64/boot/dts/qcom/sm8150-oneplus-$d.dtb "$out/dtbs/qcom/"; done
           cp .config "$out/config"
           rm -f "$out/mods/lib/modules/$krel"/{build,source}
