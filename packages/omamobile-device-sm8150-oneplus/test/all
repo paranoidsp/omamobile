@@ -309,3 +309,21 @@ printf '[options]\nXferCommand = /usr/bin/wget -c -O %%o %%u\n' >"$pc"
 OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
 [[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -c 'wget' "$pc" >/dev/null || fail "pacman.conf: a user's own XferCommand stays"
 pass "pacman.conf download tuning"
+
+# Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
+t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log
+for c in gsettings qs; do printf '#!/bin/sh\necho "%s $*" >>%s\n' "$c" "$log" >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
+python3 - "$t/ev" <<'PY'
+import struct, sys
+with open(sys.argv[1], "wb") as f:
+    for v in (1, 0, 2, 0, 1):
+        f.write(struct.pack("llHHi", 0, 0, 3, 0x22, v)); f.write(struct.pack("llHHi", 0, 0, 0, 0, 0))
+    f.write(struct.pack("llHHi", 0, 0, 3, 0x01, 9))
+PY
+: >"$t/state/dnd-prev-profile"
+SLIDER_DEV=$t/ev SLIDER_BIN=$t/bin SLIDER_STATE=$t/state python3 "$r/usr/lib/omamobile/sm8150-oneplus/alert-slider" >/dev/null || fail "alert-slider runs"
+exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\ngsettings set org.sigxcpu.feedbackd profile full\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\ngsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off'
+[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,0,2,0,1 to quiet/silent+dnd/full/silent+dnd/quiet (got: $(<"$log"))"
+[[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
+rm -rf "$t"
+pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"

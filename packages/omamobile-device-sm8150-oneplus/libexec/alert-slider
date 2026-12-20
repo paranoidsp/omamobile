@@ -1,0 +1,100 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Alert slider -> the phone's three modes (user service).
+
+The OnePlus slider is an input device "Alert slider" with ABS_SND_PROFILE (0x22) 0, 1, 2
+(kernel/OxygenOS order: 0 silent = bottom, 1 vibrate = middle, 2 ring = top):
+
+  2 top     normal   feedbackd profile full,   Do not disturb off
+  1 middle  vibrate  feedbackd profile quiet,  Do not disturb off
+  0 bottom  DND      feedbackd profile silent, Do not disturb on (banners suppressed)
+
+The position is applied once at start (the slider is the truth at boot) and on every move; a change
+made from the quick-settings tiles or Settings stays until the slider next moves.
+Replaces feedbackd's fbd-alert-slider, which only set the profile and was never enabled.
+Env (tests): SLIDER_DEV (file or fifo of input_events instead of the device), SLIDER_BIN (dir of fake
+gsettings/qs/rm), SLIDER_SHELL (shell dir for qs ipc), SLIDER_STATE (state dir).
+"""
+import fcntl, glob, os, struct, subprocess, sys, time
+
+ABS_SND_PROFILE = 0x22
+EV_ABS = 3
+EVENT = struct.Struct("llHHi")
+MODES = {2: ("full", "off"), 1: ("quiet", "off"), 0: ("silent", "on")}
+BIN = os.environ.get("SLIDER_BIN", "")
+SHELL = os.environ.get("SLIDER_SHELL", "/usr/share/omarchy/shell")
+STATE = os.environ.get("SLIDER_STATE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "omamobile")
+
+
+def exe(name, default):
+    return os.path.join(BIN, name) if BIN else default
+
+
+def run(cmd, tries=1):
+    for i in range(tries):
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        if r.returncode == 0:
+            return True
+        time.sleep(2)
+    return False
+
+
+def apply(value):
+    if value not in MODES:
+        return
+    profile, dnd = MODES[value]
+    run([exe("gsettings", "/usr/bin/gsettings"), "set", "org.sigxcpu.feedbackd", "profile", profile])
+    # the tiles' DND memory is stale once the slider decides
+    try:
+        os.unlink(os.path.join(STATE, "dnd-prev-profile"))
+    except OSError:
+        pass
+    # the shell may still be starting at boot: retry for a while
+    run([exe("qs", "/usr/bin/qs"), "ipc", "-p", SHELL, "call", "notifications", "setDnd", dnd], tries=15)
+    print(f"slider {value}: profile {profile}, dnd {dnd}", flush=True)
+
+
+def find_device():
+    for d in glob.glob("/sys/class/input/event*"):
+        try:
+            if open(d + "/device/name").read().strip() == "Alert slider":
+                return "/dev/input/" + os.path.basename(d)
+        except OSError:
+            pass
+    return None
+
+
+def initial(fd):
+    # EVIOCGABS(ABS_SND_PROFILE): struct input_absinfo {value, min, max, fuzz, flat, res}
+    req = (2 << 30) | (24 << 16) | (ord("E") << 8) | (0x40 + ABS_SND_PROFILE)
+    buf = bytearray(24)
+    try:
+        fcntl.ioctl(fd, req, buf)
+    except OSError:
+        return None
+    return struct.unpack("iiiiii", bytes(buf))[0]
+
+
+def main():
+    path = os.environ.get("SLIDER_DEV") or find_device()
+    if not path:
+        print("no Alert slider device", file=sys.stderr)
+        return 1
+    fd = os.open(path, os.O_RDONLY)
+    v = initial(fd)
+    if v is not None:
+        apply(v)
+    while True:
+        data = os.read(fd, EVENT.size * 8)
+        if not data:
+            if os.environ.get("SLIDER_DEV"):
+                return 0
+            time.sleep(1)
+            continue
+        for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
+            _, _, t, c, val = EVENT.unpack_from(data, off)
+            if t == EV_ABS and c == ABS_SND_PROFILE:
+                apply(val)
+
+
+sys.exit(main())
