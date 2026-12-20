@@ -154,7 +154,16 @@ volume_step() { # raise|lower
      j=$(omamobile-volume "$dir" --json 2>/dev/null); then
     label=$(sed -n 's/.*"label": "\([^"]*\)".*/\1/p' <<<"$j")
     level=$(sed -n 's/.*"level": \([0-9]*\).*/\1/p' <<<"$j")
-    omarchy-osd -i "$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)" -m "${label:-Volume}" -p "${level:-0}" >/dev/null 2>&1 || true
+    local icon role
+    icon=$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)
+    role=$(sed -n 's/.*"role": "\([^"]*\)".*/\1/p' <<<"$j")
+    # omarchy-osd shows either a message or the level bar, not both: media (the usual case) gets Omarchy's own bar;
+    # the other roles name themselves with the level, so it is clear which volume moved.
+    if [[ $role == media ]]; then
+      omarchy-osd -i "$icon" -p "${level:-0}" >/dev/null 2>&1 || true
+    else
+      omarchy-osd -i "$icon" -m "${label:-Volume} · ${level:-0}%" >/dev/null 2>&1 || true
+    fi
   else
     omarchy-audio-output-volume "$1"
   fi
