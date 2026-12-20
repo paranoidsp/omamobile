@@ -19,6 +19,9 @@
 #    text it last sent) or missing (foot).
 #  - 0006: a swap of two letters costs 0.3 (under a near-key substitution),
 #    so "wnat" becomes "want" and not the more frequent "what".
+#  - 0007: in a field with no surrounding text (foot) a pause over 2.5 s
+#    between keys drops the tracked word: a tap may have moved the cursor,
+#    and the BackSpace fallback would delete the wrong characters.
 # Source tree with history: ~/src/squeekboard on daresso, branch
 # omamobile-autocorrect (patches = git format-patch v1.43.1..).
 
@@ -43,14 +46,16 @@ source=("$_pkgname-v$pkgver.tar.gz::https://gitlab.gnome.org/World/Phosh/squeekb
         0003-autocorrect-engine-lexicon-QWERTY-weighted-distance-.patch
         0004-autocorrect-input-method-integration-surrounding-tex.patch
         0005-autocorrect-BackSpace-fallback-when-the-app-s-surrou.patch
-        0006-autocorrect-transposition-cost-0.3-below-a-near-key-.patch)
+        0006-autocorrect-transposition-cost-0.3-below-a-near-key-.patch
+        0007-autocorrect-forget-the-word-after-a-pause-in-fields-w.patch)
 sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             '58c6bfce82b94669dfef20e0747b18e3c82cdb0a4105fc04b424255504188da6'
             'abe21e674f3d0e03385dece0ca3ed190be69a1db162a9bb063859909a7e86ced'
             'fb00c493ff8e1d605f683a2e65f0d88a114dbb4962e085cb5f2d39315f0be5e5'
             '2628c5d775ea83c4382b473c060d1579aa6701449f99eec51045a4a44f6083fd'
             'ec4d5858a0cbcd8149eebce42744bb67f8ad5ca5fb1a0c83b40defeaf76cdbc5'
-            'f4bcd6c7934b756bf1ddcbcffce8bdd3b7bcea53028166b6f5f8c02a21cccb43')
+            'f4bcd6c7934b756bf1ddcbcffce8bdd3b7bcea53028166b6f5f8c02a21cccb43'
+            '669e2b73260f41b11eb61c7838e0960b5a858120898bfdca996dd194922b2a1e')
 
 prepare() {
   cd "$_pkgname-v$pkgver"
