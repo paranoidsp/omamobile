@@ -39,6 +39,31 @@ chosen() {
 
 running() { pgrep -u "$(id -u)" -x "$1" >/dev/null 2>&1; }
 
+# The graphical session's environment, for a caller outside it (ssh, a script):
+# a keyboard started without WAYLAND_DISPLAY or Hyprland's signature never comes
+# up, and `use` stopped the old one first (the OP7 had no keyboard, 2026-12-20).
+session_env() {
+  : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+  export XDG_RUNTIME_DIR
+  local d
+  if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
+    for d in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+      [[ -S $d ]] && { WAYLAND_DISPLAY=${d##*/}; export WAYLAND_DISPLAY; break; }
+    done
+  fi
+  if [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} && -d $XDG_RUNTIME_DIR/hypr ]]; then
+    local newest=
+    for d in "$XDG_RUNTIME_DIR"/hypr/*/; do                      # the newest instance
+      [[ -d $d ]] || continue
+      [[ -z $newest || $d -nt $newest ]] && newest=$d
+    done
+    if [[ -n $newest ]]; then
+      newest=${newest%/}; HYPRLAND_INSTANCE_SIGNATURE=${newest##*/}; export HYPRLAND_INSTANCE_SIGNATURE
+    fi
+  fi
+  return 0
+}
+
 # Tactus as a child, so a failed start can be followed by squeekboard. A
 # signal to this script is passed on to it.
 run_tactus() {
@@ -111,6 +136,7 @@ case ${1:-} in
       running squeekboard || running tactus || break
       sleep 0.1
     done
+    session_env
     cmd=omamobile-osk
     command -v uwsm-app >/dev/null && cmd="uwsm-app -- omamobile-osk"
     if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
@@ -119,6 +145,21 @@ case ${1:-} in
       # shellcheck disable=SC2086
       setsid -f $cmd </dev/null >/dev/null 2>&1
     fi
+    # Never leave the owner without a keyboard: if neither came up, start one
+    # directly in this session's environment and say so.
+    for _ in $(seq "${OMAMOBILE_OSK_WAIT:-50}"); do
+      running squeekboard || running tactus && exit 0
+      sleep 0.1
+    done
+    echo "omamobile-osk: the keyboard did not come up through the session, starting it directly" >&2
+    # shellcheck disable=SC2086
+    setsid -f omamobile-osk </dev/null >/dev/null 2>&1
+    for _ in $(seq "${OMAMOBILE_OSK_WAIT:-50}"); do
+      running squeekboard || running tactus && exit 0
+      sleep 0.1
+    done
+    echo "omamobile-osk: no keyboard is running" >&2
+    exit 1
     ;;
   *)
     sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//' >&2
