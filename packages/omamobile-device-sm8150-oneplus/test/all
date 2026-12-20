@@ -81,9 +81,11 @@ SYSTEMD_INHIBIT=$hh/never OMAMOBILE_HEARTBEAT_TRIES=3 "$r/usr/lib/omamobile/sm81
 # charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
 cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
 CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
-sleep 0.6; [[ $(cat "$cl/pm8150b-charger/status") == Unknown ]] || fail "charge-limit suspends the input at the limit"
-echo 74 > "$cl/qcom-battery/capacity"; sleep 0.6; [[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit charges below limit-5"
-echo 90 > "$cl/qcom-battery/capacity"; sleep 0.6; kill $clp; wait $clp 2>/dev/null
+# poll (up to 15 s) instead of a fixed 0.6 s: under qemu at load 20 the first tick came later (device -28 build, 2026-12-21)
+cl_status() { local i; for ((i = 0; i < 150; i++)); do [[ $(cat "$cl/pm8150b-charger/status" 2>/dev/null) == "$1" ]] && return 0; sleep 0.1; done; return 1; }
+cl_status Unknown || fail "charge-limit suspends the input at the limit"
+echo 74 > "$cl/qcom-battery/capacity"; cl_status Charging || fail "charge-limit charges below limit-5"
+echo 90 > "$cl/qcom-battery/capacity"; cl_status Unknown || fail "charge-limit suspends again above the limit"; kill $clp; wait $clp 2>/dev/null
 [[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit restores charging when stopped"
 grep -c '^ConditionPathExists=/etc/omamobile/charge-limit$' "$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service" >/dev/null || fail "charge-limit is opt-in"
 grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
