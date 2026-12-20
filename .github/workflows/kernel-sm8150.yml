@@ -70,7 +70,7 @@ jobs:
           tag=${{ needs.resolve.outputs.tag }}
           rel=${tag#omamobile-7.0.0-}
           cp ../ci/sm8150/kernel/config-omamobile-sm8150.aarch64 .config
-          : > .scmversion   # no -gSHA suffix: modules land in 7.0.0-sm8150-omamobile-rN like on the phones
+          sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' .config   # no -gSHA suffix (pmaports builds from a tarball, no git): modules land in 7.0.0-sm8150-omamobile-rN like on the phones
           export KBUILD_BUILD_USER=ci KBUILD_BUILD_HOST=github-actions
           make ARCH=arm64 LLVM=1 LOCALVERSION="-omamobile-r$rel" KBUILD_BUILD_VERSION="$((rel + 1))-postmarketos-qcom-sm8150-omamobile" olddefconfig
           make ARCH=arm64 LLVM=1 LOCALVERSION="-omamobile-r$rel" KBUILD_BUILD_VERSION="$((rel + 1))-postmarketos-qcom-sm8150-omamobile" -j"$(nproc)"
@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           tag=${{ needs.resolve.outputs.tag }}
           out=$GITHUB_WORKSPACE/out; mkdir -p "$out/dtbs/qcom" "$out/mods"
-          krel=$(make -s ARCH=arm64 LLVM=1 kernelrelease)
+          krel=$(make -s ARCH=arm64 LLVM=1 LOCALVERSION="-omamobile-r${tag#omamobile-7.0.0-}" kernelrelease)
           make ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$out/mods" INSTALL_MOD_STRIP=1 modules_install
           # CONFIG_EFI_ZBOOT=y: the default build has no Image.gz; arch/arm64/boot/vmlinuz is the gzip image the apk ships as boot/vmlinuz
           if [[ -f arch/arm64/boot/vmlinuz ]]; then cp arch/arm64/boot/vmlinuz "$out/Image.gz"; else cp arch/arm64/boot/Image.gz "$out/Image.gz"; fi
