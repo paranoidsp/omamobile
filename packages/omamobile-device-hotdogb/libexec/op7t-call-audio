@@ -208,8 +208,15 @@ ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIM
          ('%s TX Topology' % VOICE_PCM, TX_TOPOLOGY),
          ('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
          ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', MIC_VOLUME)]
-UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0),
-           ('AIF1_CAP Mixer SLIM TX0', 0), ('AMIC MUX0', 'ZERO'), ('CDC_IF TX0 MUX', 'ZERO')]
+# The handset mic path (AMIC4 -> ADC4 -> DEC0 -> SLIM TX0 -> SLIMBUS_0_TX) is shared with the HiFi mic, and the UCM
+# HiFi verb sets it only when the verb is enabled (at PipeWire start), not before each capture. Unroute therefore
+# disconnects only the voice front end and leaves the codec capture path as HiFi expects it (mic unmuted too).
+# Turning it off here (AIF1_CAP Mixer SLIM TX0 off, CDC_IF TX0 MUX / AMIC MUX0 ZERO, until 0.1.0-9) left every HiFi
+# capture after a call failing to start SLIMBUS_0_TX (q6afe 0x100e5 -> ADSP error 9) until reboot: KV's "mic
+# sometimes gets no input stream" (2026-12-20, mobile-os docs/problems/2026-12-20-7t-mic-dead-after-call.md).
+HIFI_MIC = [('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
+            ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14), ('DEC0 Volume', 90)]
+UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0)] + HIFI_MIC
 
 DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
 LIVE = (UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, 'held', 'waiting')

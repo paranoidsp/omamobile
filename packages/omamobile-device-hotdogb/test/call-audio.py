@@ -291,6 +291,18 @@ class TfaMute(unittest.TestCase):
             self.assertEqual(closed, want)
             self.assertEqual(pcm.pcms, [])
 
+    def test_unroute_keeps_the_hifi_mic_path(self):
+        # regression mic-no-stream: after a call the HiFi mic must still find its codec path
+        names = dict(M.UNROUTE)
+        self.assertEqual(names['AIF1_CAP Mixer SLIM TX0'], 1)
+        self.assertEqual(names['CDC_IF TX0 MUX'], 'DEC0')
+        self.assertEqual(names['AMIC MUX0'], 'ADC4')
+        self.assertEqual(names['VoiceMMode1 Capture Mixer SLIMBUS_0_TX'], 0)
+        ucm = (P.parents[1] / 'ucm2/OnePlus/hotdogb/VoiceCall.conf').read_text()
+        dis = ucm.split('DisableSequence', 1)[1].split(']', 1)[0]
+        self.assertNotIn('SLIM TX0', dis)
+        self.assertNotIn('AMIC MUX0', dis)
+
     def test_echo_defaults(self):
         self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)   # NONE: uncalibrated SM_ECNS mutes the uplink
         self.assertEqual(M.MUTE_AMP, '0x35')
