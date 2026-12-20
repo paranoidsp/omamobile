@@ -50,7 +50,8 @@ def keysym_ok(sym):
     return xkb is None or xkb.xkb_keysym_from_name(sym.encode(), 0) != 0
 
 
-HAND_MADE = {"squeekboard/keyboards/terminal/us.yaml", "squeekboard/keyboards/terminal/us_wide.yaml",
+HAND_MADE = {"squeekboard/keyboards/us.yaml", "squeekboard/keyboards/us_wide.yaml",
+             "squeekboard/keyboards/terminal/us.yaml", "squeekboard/keyboards/terminal/us_wide.yaml",
              "squeekboard/keyboards/terminal/gr.yaml", "squeekboard/keyboards/terminal/gr_wide.yaml",
              "squeekboard/keyboards/terminal/ru.yaml", "squeekboard/keyboards/terminal/ru_wide.yaml"}
 GENERATED = "# squeekboard/generate (change the generator, not this file)."
@@ -250,6 +251,42 @@ for rel in ("terminal/ru.yaml", "terminal/ru_wide.yaml"):
     if any(b.get("label") == "ABC" for b in buttons.values()):
         fail(path, "no key is labelled ABC")
 print("ok - the Russian terminal layouts have the Russian letters, the terminal row and a Latin view")
+
+
+# English (KV 2026-12-20): a comma where the globe was in the letters views, a
+# 0-9 key one tap away that opens a phone-style number pad, and the globe kept
+# on the 123 and symbols views; the changed rows as wide as the widest row.
+for rel in ("us.yaml", "us_wide.yaml"):
+    path = "squeekboard/keyboards/" + rel
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    views, buttons = data["views"], data["buttons"]
+    widest = max(row_width(data, r) for rows in views.values() for r in rows)
+    for v in ("base", "upper"):
+        last = views[v][-1].split()
+        if "comma" not in last or "." not in last or "preferences" in last or "show_numpad" not in last:
+            fail(path, "view %s: comma and full stop, the 0-9 key, no globe" % v)
+        if abs(row_width(data, views[v][-1]) - widest) > 0.1:
+            fail(path, "view %s: the bottom row is as wide as the widest" % v)
+    if buttons.get("comma", {}).get("text") != ",":
+        fail(path, "the comma key types ,")
+    if buttons.get("show_numpad", {}).get("action", {}).get("set_view") != "numpad":
+        fail(path, "the 0-9 key opens the number pad")
+    pad = views.get("numpad", [])
+    keys = [k for r in pad[1:] for k in r.split()]
+    for d in "0123456789":
+        if buttons.get(d + "-pad", {}).get("text") != d:
+            fail(path, "the pad types %s" % d)
+    for k in [d + "-pad" for d in "0123456789"] + ["comma-pad", ".-pad", "BackSpace-pad", "Return-pad", "show_letters-pad"]:
+        if k not in keys:
+            fail(path, "the pad has %s" % k)
+    if len(pad) != 5 or pad[0] != ACTION_ROW or any(abs(row_width(data, r) - widest) > 0.1 for r in pad):
+        fail(path, "the pad: action row and 4 rows, each as wide as the widest")
+    if buttons.get("show_letters-pad", {}).get("action", {}).get("set_view") != "base":
+        fail(path, "the pad's ABC goes back to the letters")
+    if not any("preferences" in r for r in views["numbers"]) or not any("preferences" in r for r in views["symbols"]):
+        fail(path, "the globe is still on the 123 and symbols views")
+print("ok - English: comma for the globe, the 0-9 number pad")
 
 for line in failures:
     print("not ok - " + line)
