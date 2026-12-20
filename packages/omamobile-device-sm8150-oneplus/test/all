@@ -66,6 +66,7 @@ grep -c '^ConditionPathExists=/etc/omamobile/charge-limit$' "$r/usr/lib/systemd/
 grep -qx 'blacklist slim_qcom_ngd_ctrl' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" || fail "slim-ngd is kept from udev (loaded by adsp-ready)"
 [[ $(readlink "$r/usr/lib/systemd/system/multi-user.target.wants/omamobile-sm8150-adsp-ready.service") == ../omamobile-sm8150-adsp-ready.service ]] || fail "adsp-ready is enabled"
 grep -c 'modprobe "\$MOD"' "$r/usr/lib/omamobile/sm8150-oneplus/adsp-ready" >/dev/null || fail "adsp-ready loads slim-ngd"
+grep -q "qmi-ping" "$r/usr/lib/omamobile/sm8150-oneplus/adsp-ready" && [ -x "$r/usr/lib/omamobile/sm8150-oneplus/qmi-ping" ] || fail "adsp-ready health-checks the ADSP with qmi-ping"
 # adsp-ready against a fake sysfs is not possible (absolute /sys paths); its parse is checked above.
 grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
 grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"

@@ -11,7 +11,11 @@
 # brings IPCRTR back, but slim-ngd does not survive an ADSP restart (and
 # rebinding it resets the phone), so slim_qcom_ngd_ctrl is kept from udev
 # (modprobe.d blacklist) and loaded here, after IPCRTR is bound, restarting the
-# ADSP first when it is not. docs: mobile-os docs/problems/2026-12-19-7t-adsp-glink-sound-card.md
+# ADSP first when it is not. A bound IPCRTR is not enough: after a restart the ADSP can
+# again stop answering a few seconds later (PDR "register listener txn wait failed: -110",
+# no card; 4 of 7 restarts in a 20-boot loop), so the link must also answer QMI requests
+# (qmi-ping to the ADSP's subsystem-control service) twice, 5 s apart. slim-ngd is loaded
+# only after that, since an ADSP restart after slim-ngd is up removes the card for good. docs: mobile-os docs/problems/2026-12-19-7t-adsp-glink-sound-card.md
 set -u
 MOD=slim_qcom_ngd_ctrl
 TRIES=${ADSP_READY_TRIES:-3}
@@ -40,6 +44,14 @@ ipcrtr_bound() {
 ipcrtr_failed() { # the endpoint create of the current ADSP boot gave up
 	dmesg 2>/dev/null | tail -n 400 | grep -q "$PDEV:glink-edge.IPCRTR.*failed to create endpoint"
 }
+QMI_PING=${ADSP_READY_PING:-/usr/lib/omamobile/sm8150-oneplus/qmi-ping}
+adsp_answers() { # the ADSP's ssctl service (43:20) answers QMI now and again after a settle
+	wait_for 10 sh -c "qrtr-lookup 2>/dev/null | awk '\$1==43 && \$3==20' | grep -q ." || { log "ADSP ssctl not published on QRTR"; return 1; }
+	r=$(timeout 10 "$QMI_PING" 43 20 3 2>&1) || { log "ADSP QMI ping 1 failed: $r"; return 1; }
+	sleep "${ADSP_READY_SETTLE:-5}"
+	r=$(timeout 10 "$QMI_PING" 43 20 3 2>&1) || { log "ADSP QMI ping 2 failed: $r"; return 1; }
+	return 0
+}
 load_slimbus() {
 	modprobe "$MOD" && log "loaded $MOD" || { log "modprobe $MOD failed"; exit 1; }
 }
@@ -64,15 +76,20 @@ while :; do
 		sleep 0.2; t=$((t + 1))
 	done
 	if ipcrtr_bound; then
-		[ $try -gt 0 ] && log "IPCRTR up after $try ADSP restart(s)"
-		break
+		if [ ! -x "$QMI_PING" ] || adsp_answers; then
+			[ $try -gt 0 ] && log "IPCRTR up and ADSP answering after $try ADSP restart(s)"
+			break
+		fi
+		why="ADSP not answering QMI"
+	else
+		why="ADSP GLINK link down (IPCRTR not bound)"
 	fi
 	try=$((try + 1))
 	if [ $try -gt "$TRIES" ]; then
-		log "IPCRTR still down after $TRIES ADSP restarts; loading $MOD anyway (no sound card expected)"
+		log "ADSP still not healthy after $TRIES restarts ($why); loading $MOD anyway (no sound card expected)"
 		break
 	fi
-	log "ADSP GLINK link down (IPCRTR not bound); restarting the ADSP (try $try/$TRIES)"
+	log "$why; restarting the ADSP (try $try/$TRIES)"
 	echo stop > "$R/state" 2>/dev/null || log "stop failed (state $(cat "$R/state"))"
 	wait_for 20 state_is offline || log "adsp did not go offline (state $(cat "$R/state"))"
 	sleep 1
