@@ -244,6 +244,7 @@ unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-alert-slider.service ]] || fail "the alert slider handler is enabled in the graphical session"
 [[ ! -e vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-touchpad.service ]] || fail "touchpad is started only by the dock"
 python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert all(k.startswith("desktop.") and v["get"][0]=="/usr/bin/omamobile-sm8150-dock" for k,v in d.items())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
 # every fragment here passes the settings core's own validation (omamobile-settings beside this package)
