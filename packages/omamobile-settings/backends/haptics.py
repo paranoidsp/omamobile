@@ -4,6 +4,7 @@
 
   haptics.py get KEY            prints the value
   haptics.py set KEY VALUE      exit 0, or {"error": ...} and exit 2
+  haptics.py refresh            rewrite our theme if it differs from what this version writes (run at session start)
 
   keypress      0-100  key and button taps (key-pressed, button-pressed); 0 = no tap
   notification  0-100  the buzz for notifications and messages; 0 = none
@@ -11,7 +12,8 @@
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
 
 keypress and notification are a custom feedbackd theme, "omamobile-settings", in
-$XDG_CONFIG_HOME/feedbackd/themes, with the default theme as its parent: only the events named here are changed, and
+$XDG_CONFIG_HOME/feedbackd/themes, with the device's own theme (the DT's first compatible, e.g. oneplus,hotdogb) as its
+parent when one is installed, else the default theme: only the events named here are changed, and
 the two strengths are kept in $XDG_STATE_HOME/omamobile/haptics.json to write it from. The theme is selected through
 the gsettings key org.sigxcpu.feedbackd theme, and feedbackd is told to reload (SIGHUP) after a change.
 HAPTICS_FAKE (tests): a directory whose gsettings stand-in is used and in which nothing is signalled.
@@ -42,6 +44,8 @@ HOME = os.path.expanduser("~")
 CONF = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 STATE = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
 THEME_FILE = os.path.join(CONF, "feedbackd", "themes", THEME + ".json")
+COMPAT_FILE = os.environ.get("HAPTICS_DT_COMPAT", "/proc/device-tree/compatible")
+SYSTEM_THEMES = os.environ.get("HAPTICS_SYSTEM_THEMES", "/usr/share/feedbackd/themes")
 STATE_FILE = os.path.join(STATE, "omamobile", "haptics.json")
 
 
@@ -66,6 +70,22 @@ def strengths():
         return dict(DEFAULTS)
 
 
+def parent_theme():
+    """The device theme feedbackd itself would pick (the DT's first compatible), when installed; else "default"."""
+    try:
+        with open(COMPAT_FILE, "rb") as f:
+            first = f.read().split(b"\0")[0].decode().strip()
+    except (OSError, UnicodeDecodeError):
+        return "default"
+    if first and "/" not in first and os.path.isfile(os.path.join(SYSTEM_THEMES, first + ".json")):
+        return first
+    return "default"
+
+
+def theme_text(s):
+    return json.dumps(theme(s), indent=2) + "\n"
+
+
 def theme(s):
     feedbacks = []
     k = s["keypress"] / 100
@@ -84,7 +104,7 @@ def theme(s):
                 fb["duration"] = 1
         feedbacks.append(fb)
     ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
-    return {"name": THEME, "parent-name": "default",
+    return {"name": THEME, "parent-name": parent_theme(),
             "profiles": [{"name": "quiet", "feedbacks": feedbacks}, {"name": "full", "feedbacks": ring}]}
 
 
@@ -130,7 +150,7 @@ def set_(key, value):
     if key in DEFAULTS:
         s = strengths()
         s[key] = pct(value)
-        write_atomic(THEME_FILE, json.dumps(theme(s), indent=2) + "\n")
+        write_atomic(THEME_FILE, theme_text(s))
         write_atomic(STATE_FILE, json.dumps(s) + "\n")
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
             gsettings("set", SCHEMA, "theme", THEME)
@@ -145,14 +165,33 @@ def set_(key, value):
         raise Fail("no setting " + key)
 
 
+def refresh():
+    """A theme written by an older version (no ring sounds, other parent) overrides the new one for good, since it is
+    only rewritten when a strength changes: KV's 7T was silent in ring mode after settings -12 (2026-12-20,
+    regression stale-feedback-theme). Rewrite it when it differs; leave feedbackd's own theme alone if ours is unused."""
+    try:
+        with open(THEME_FILE) as f:
+            current = f.read()
+    except OSError:
+        return False
+    want = theme_text(strengths())
+    if current == want:
+        return False
+    write_atomic(THEME_FILE, want)
+    reload_feedbackd()
+    return True
+
+
 def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "get":
             print(get(argv[1]))
+        elif argv == ["refresh"]:
+            print("refreshed" if refresh() else "current")
         elif len(argv) == 3 and argv[0] == "set":
             set_(argv[1], argv[2])
         else:
-            raise Fail("usage: haptics.py get KEY | set KEY VALUE")
+            raise Fail("usage: haptics.py get KEY | set KEY VALUE | refresh")
     except (Fail, OSError, subprocess.TimeoutExpired) as e:
         print(json.dumps({"error": str(e)}))
         return 2

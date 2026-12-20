@@ -13,7 +13,7 @@ case \$1 in get) if [ -f "\$f" ]; then cat "\$f"; else case \$3 in theme) echo "
 set) echo "\$4" > "\$f" ;; esac
 F
 chmod 755 "$t/fake/gsettings"
-export HAPTICS_FAKE=$t/fake XDG_CONFIG_HOME=$t/conf XDG_STATE_HOME=$t/state
+export HAPTICS_FAKE=$t/fake XDG_CONFIG_HOME=$t/conf XDG_STATE_HOME=$t/state HAPTICS_DT_COMPAT=$t/compat HAPTICS_SYSTEM_THEMES=$t/sys
 b=$here/backends/haptics.py
 n=0
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
@@ -45,6 +45,29 @@ for bad in "keypress 101" "keypress x" "max -1" "profile loud" "nope 1"; do
   out=$("$b" set $bad) && no "accepted $bad"; [[ $out == *error* ]] || no "no error for $bad"
 done
 ok "bad values are refused"
+# A theme from an older version (no full-profile sounds) is rewritten at session start, a current one is left alone
+# (KV's 7T, 2026-12-20: silent in ring mode after settings -12; regression stale-feedback-theme)
+tf=$t/conf/feedbackd/themes/omamobile-settings.json
+python3 - "$tf" <<'P'
+import json, sys
+t = json.load(open(sys.argv[1])); t["profiles"] = [p for p in t["profiles"] if p["name"] != "full"]
+json.dump(t, open(sys.argv[1], "w"))
+P
+[[ $("$b" refresh) == refreshed ]] || no "a stale theme is rewritten"
+grep -c '"Sound"' "$tf" >/dev/null || no "the rewritten theme has the ring sounds"
+[[ $("$b" refresh) == current ]] || no "a current theme is left alone"
+rm "$tf"; [[ $("$b" refresh) == current && ! -e $tf ]] || no "no theme of ours: nothing written"
+"$b" set notification 0
+grep -cx "ExecStartPre=-/usr/lib/omamobile-settings/backends/haptics.py refresh" "$here/vendor/systemd/user/omamobile-settings-restore.service" >/dev/null || no "the restore unit refreshes the theme at session start"
+ok "refresh rewrites a stale theme only, at every session start"
+# Parent: the device theme feedbackd would pick (DT first compatible), when installed
+mkdir -p "$t/sys"; printf 'oneplus,hotdogb\0qcom,sm8150\0' > "$t/compat"
+"$b" refresh >/dev/null; python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["parent-name"] == "default"' "$tf" || no "no device theme: default parent"
+echo '{}' > "$t/sys/oneplus,hotdogb.json"
+[[ $("$b" refresh) == refreshed ]] || no "a parent change refreshes"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["parent-name"] == "oneplus,hotdogb"' "$tf" || no "the device theme is the parent"
+rm -f "$t/compat" "$t/sys/oneplus,hotdogb.json"; "$b" refresh >/dev/null
+ok "the parent is the installed device theme, else default"
 if command -v fbd-theme-validate >/dev/null; then
   fbd-theme-validate "$t/conf/feedbackd/themes/omamobile-settings.json" >/dev/null || no "fbd-theme-validate"
   ok "fbd-theme-validate accepts the theme"
