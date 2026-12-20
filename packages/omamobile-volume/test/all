@@ -83,7 +83,7 @@ wireplumber >"$t/wp.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do wpctl get-volume @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1 && break; sleep 0.1; done
 [[ $("$vol" active) == default ]] || fail "no role sinks: active is the default sink"
 "$vol" set media 40 && [[ $("$vol" get) == 40 ]] || fail "no role sinks: set/get act on the default sink"
-"$vol" get --json | grep -q '"label": "Volume"' || fail "no role sinks: labelled Volume"
+"$vol" get --json | grep -c '"label": "Volume"' >/dev/null || fail "no role sinks: labelled Volume"
 pass "no role sinks: falls back to the default sink"
 kill "${pids[1]}"; wait "${pids[1]}" 2>/dev/null || true; pids=("${pids[0]}")
 
@@ -140,7 +140,7 @@ play Notification; sleep 1; [[ $("$vol" active) == ring ]] || fail "ringing: key
 play Alarm; sleep 1; [[ $("$vol" active) == alarm ]] || fail "alarm playing: keys change alarm"; stop_players
 play Phone; sleep 1; [[ $("$vol" active) == call ]] || fail "VoIP call: keys change call"; stop_players
 "$vol" set media 50; a=$("$vol" active); "$vol" up >/dev/null; [[ $("$vol" get media) == 55 ]] || fail "up steps media by 5 (active $a, media $("$vol" get media), ring $("$vol" get ring))"
-"$vol" down --json | grep -q '"label": "Media", "level": 50' || fail "down --json names the role for the OSD"
+"$vol" down --json | grep -c '"label": "Media", "level": 50' >/dev/null || fail "down --json names the role for the OSD"
 "$vol" up --role ring >/dev/null; [[ $("$vol" get ring) == 35 ]] || fail "--role picks the role"
 pass "volume keys follow the active role; OSD JSON names it"
 
@@ -158,8 +158,8 @@ pass "media ducks under an alarm; the user's Media level is untouched"
 
 # cellular calls: the helper gets the Calls level as a step, and in_call makes the keys change calls
 "$vol" set call 70; [[ $(cat "$t/step") == 7 ]] || fail "Calls 70 % -> helper step 7"
-"$vol" get call --json | grep -q '"steps": 10' || fail "get call shows the helper's steps"
-"$vol" get call --json | grep -q '"applies": false' || fail "get call passes 'applies' through"
+"$vol" get call --json | grep -c '"steps": 10' >/dev/null || fail "get call shows the helper's steps"
+"$vol" get call --json | grep -c '"applies": false' >/dev/null || fail "get call passes 'applies' through"
 echo true >"$t/incall"; [[ $("$vol" active) == call ]] || fail "in a cellular call: keys change call"
 "$vol" up >/dev/null; [[ $(cat "$t/step") == 8 ]] || fail "up in a call steps the in-call gain (got $(cat "$t/step"))"
 echo false >"$t/incall"; [[ $("$vol" active) == media ]] || fail "after the call: media again"
