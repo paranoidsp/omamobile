@@ -242,7 +242,7 @@ listen() {
 want_now=0
 evt=0
 watch() {
-  local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at=
+  local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at= off_said=
   local last_pmic_keys pmic_keys pmic_key_woke
   last_ok=$(count success)
   last_fail=$(count fail)
@@ -311,6 +311,15 @@ watch() {
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
     if ! enabled || ! screen_off || ! secure; then
       off_since= said= requested=-1
+      # The one silent refusal that costs a battery: the toggle is off while
+      # the phone sits dark and locked (the 7T spent 4.4 h that way on
+      # 2026-12-20 with no line in the journal). Say so once per dark spell.
+      if [[ -z $off_said ]] && ! enabled && screen_off && secure; then
+        log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; omarchy-toggle omamobile-sleep on)"
+        off_said=1
+      elif [[ -n $off_said ]] && ! screen_off; then
+        off_said=
+      fi
       if [[ -n $last_pmic_keys ]] && no_resume; then read_pmic_keys; last_pmic_keys=${pmic_keys:-$last_pmic_keys}; fi
       if [[ -n $now_at ]]; then pause "$poll"; else pause "$idle_poll"; fi
       continue

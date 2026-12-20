@@ -36,7 +36,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer usr/lib/systemd/system/omamobile-sm8150-heartbeat.service \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
-         usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
+         usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE usr/share/omamobile/auto-sleep-default; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do

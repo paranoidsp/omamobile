@@ -99,6 +99,7 @@ refused() { # NAME SETUP...
   [[ $(suspends) == 0 ]] || fail "$1: no sleep"
 }
 refused "the toggle is off" 'rm -f "$t/toggle"'
+[[ $(grep -c 'not sleeping: the omamobile-sleep toggle is off' "$t/out") == 1 ]] || fail "toggle off behind a dark secure lock: logged once (7t-sleeps-when-locked)"
 refused "the screen is on" 'echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"'
 refused "the lock isn't secure" 'echo false >"$t/secure"'
 refused "an SSH session is open" 'echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"'
