@@ -5,10 +5,16 @@
 //
 // Phases: idle -> starting -> listening -> transcribing -> review
 //   -> routing -> (confirm ->) running -> done | error
+//   or routing -> unmatched -> (Ask Claude -> routing ...) | (Type into app -> running) | Cancel
 // A tap on the bubble opens it listening; Done stops Voxtype and the words
 // come back editable (review); "Do it" asks omamobile-bubble-route for a
 // plan; a call, an SMS and a feedback issue wait on a confirm step showing
 // exactly what will happen; everything else runs at once.
+//
+// Bubble v3 (2026-12-20): "Do it" classifies with local rules only (omamobile-bubble-route plan: offline, free).
+// A phrase no rule matches comes back "unmatched" and the popup shows the words with Ask Claude, Type into app
+// and Cancel. Only the Ask Claude button runs `omamobile-bubble-route ask`, the one call that reaches a cloud
+// model. Nothing sends words to a model by itself.
 
 var ROUTE = "omamobile-bubble-route"
 var VOXTYPE = "voxtype"
@@ -32,7 +38,12 @@ var CANCEL_ARGV = [VOXTYPE, "record", "cancel"]
 var PREVIEW_ARGV = ["omamobile-voice-preview"]
 
 function transcriptArgv(path) { return [ROUTE, "transcript", path, "--wait", "60"] }
+// Local rules only: never a model.
 function planArgv(text) { return [ROUTE, "plan", String(text)] }
+// The explicit cloud step, behind the Ask Claude button.
+function askArgv(text) { return [ROUTE, "ask", String(text)] }
+// Type into app: the words become keystrokes in the app that had the focus.
+function typePlan(text) { return { ok: true, category: "type", text: String(text) } }
 function runArgv(plan, confirmed) {
   var a = [ROUTE, "run", JSON.stringify(plan)]
   if (confirmed) a.push("--confirmed")
@@ -86,6 +97,8 @@ function reviewText(transcriptJson, partial) {
 
 var CATEGORY_LABELS = {
   phone: "Phone",
+  unmatched: "No local match",
+  type: "Type into app",
   work: "Agent on daresso",
   feedback: "Feedback issue",
   other: "Agent on this phone"
@@ -97,6 +110,8 @@ function confirmVerb(plan) {
   if (plan.category === "feedback") return "File issue"
   if (plan.tool === "call") return "Call"
   if (plan.tool === "sms") return "Send text"
+  if (plan.category === "work") return "Start session"
+  if (plan.category === "other") return "Ask agent"
   return "Do it"
 }
 
@@ -109,6 +124,10 @@ function afterPlan(text) {
     return { phase: "error", plan: p,
              message: (p.error || "Couldn't do that.") + (c.length ? ": " + c.join(", ") : ""),
              candidates: c, refused: !!p.refused }
+  }
+  if (p.category === "unmatched") {
+    return { phase: "unmatched", plan: p,
+             message: "\u201c" + String(p.text || "") + "\u201d\nNo phone command matches. Ask Claude sends the words to Claude (your plan). Nothing was sent." }
   }
   if (p.confirm) return { phase: "confirm", plan: p, message: p.summary || "" }
   return { phase: "running", plan: p, message: p.summary || "" }
@@ -123,6 +142,7 @@ function afterRun(text, code) {
   var msg = did === "feedback" ? "Issue filed" + (r.url ? ": " + r.url : ".")
           : did === "work" ? "Started on daresso. It's in its own window."
           : did === "agent" ? "Asked the agent. Tap the bubble's dot to see it."
+          : did === "type" ? "Typed."
           : did === "call" ? "Calling."
           : did === "sms" ? "Text sent."
           : did === "setting" ? "Done."
@@ -150,6 +170,7 @@ function statusText(phase) {
   case "transcribing": return "Transcribing…"
   case "review": return "Check the words, then Do it"
   case "routing": return "Working out what to do…"
+  case "unmatched": return "No command matched"
   case "confirm": return "Confirm"
   case "running": return "On it…"
   case "done": return "Done"
@@ -160,7 +181,7 @@ function statusText(phase) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    ROUTE: ROUTE, TRANSCRIPT_NAME: TRANSCRIPT_NAME, MAX_LISTEN_MS: MAX_LISTEN_MS, DONE_CLOSE_MS: DONE_CLOSE_MS,
+    ROUTE: ROUTE, TRANSCRIPT_NAME: TRANSCRIPT_NAME, MAX_LISTEN_MS: MAX_LISTEN_MS, askArgv: askArgv, typePlan: typePlan, DONE_CLOSE_MS: DONE_CLOSE_MS,
     STOP_ARGV: STOP_ARGV, CANCEL_ARGV: CANCEL_ARGV, PREVIEW_ARGV: PREVIEW_ARGV, CATEGORY_LABELS: CATEGORY_LABELS,
     transcriptPath: transcriptPath, startArgv: startArgv, transcriptArgv: transcriptArgv, planArgv: planArgv,
     runArgv: runArgv, recordingPhase: recordingPhase, busyPhase: busyPhase, previewRuns: previewRuns,

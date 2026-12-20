@@ -90,8 +90,9 @@ def reset_log():
             os.unlink(p)
 
 
-def plan_of(text, env=None):
-    rc, so, se = tool("plan", text, env=env)
+def plan_of(text, env=None, cmd="ask"):
+    """Default: the explicit cloud step (`ask`, here on the mock backend). cmd="plan" is the local-only path."""
+    rc, so, se = tool(cmd, text, env=env)
     try:
         return rc, json.loads(so)
     except ValueError:
@@ -199,6 +200,8 @@ with open(cfg, "w") as f:
 reset_log()
 rc, p = plan_of("Debug why the Wi-Fi drops after suspend")
 rc, so, _ = tool("run", json.dumps(p))
+check("work waits for a confirm step (it spends Claude usage)", rc == 3 and "window" not in logged(), so)
+rc, so, _ = tool("run", json.dumps(p), "--confirmed")
 l = logged()
 check("work opens a silent window running ssh to daresso", "omamobile-bubble window --app-id "
       "org.omamobile.bubble-work" in l and " ssh -t " in l and " daresso " in l, l)
@@ -207,7 +210,9 @@ check("work runs Opus 5.5 there", "claude-opus-5-5" in l, l)
 # ---------------------------------------------------------------- other: the on-phone agent
 reset_log()
 rc, p = plan_of("What's the capital of Australia")
-tool("run", json.dumps(p))
+rc, so, _ = tool("run", json.dumps(p))
+check("other waits for a confirm step", rc == 3 and "bubble start" not in logged(), so)
+tool("run", json.dumps(p), "--confirmed")
 check("other goes to the on-phone agent with the words", "omamobile-bubble start What" in logged(), logged())
 
 # ---------------------------------------------------------------- feedback: scrubbed, pinned repo, confirm
@@ -297,5 +302,8 @@ with open(TOOL) as f:
 check("FEEDBACK_REPO is paranoidsp/mobile-os", 'FEEDBACK_REPO = "paranoidsp/mobile-os"' in src)
 check("no gh issue argv without -R", "\"issue\", \"create\", \"-R\", FEEDBACK_REPO" in src
       and src.count('"gh", "issue"') == 1)
+
+# ---------------------------------------------------------------- bubble v3: local grammar, no implicit cloud
+exec(open(os.path.join(HERE, "bubble-route-local.py")).read())
 
 sys.exit(1 if failed else 0)

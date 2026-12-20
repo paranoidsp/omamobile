@@ -70,6 +70,28 @@ test("a plan: confirm for call/sms/feedback, straight on otherwise, refusals sho
   assert.strictEqual(M.confirmVerb({ category: "phone", tool: "sms" }), "Send text")
 })
 
+test("bubble v3: an unmatched phrase offers Ask Claude / Type / Cancel; only askArgv reaches the model", () => {
+  const evil = 'x"; rm -rf ~; echo "'
+  assert.strictEqual(M.planArgv(evil)[1], "plan")   // "Do it" is local rules only
+  assert.deepStrictEqual(M.askArgv(evil), ["omamobile-bubble-route", "ask", evil])
+  let r = M.afterPlan('{"ok":true,"category":"unmatched","text":"what is the capital of Australia","confirm":false}')
+  assert.strictEqual(r.phase, "unmatched")
+  assert.ok(/capital of Australia/.test(r.message) && /Nothing was sent/.test(r.message))
+  assert.strictEqual(M.statusText("unmatched"), "No command matched")
+  const t = M.typePlan("hello")
+  assert.deepStrictEqual(M.runArgv(t, false).slice(0, 2), ["omamobile-bubble-route", "run"])
+  assert.strictEqual(M.parseJson(M.runArgv(t, false)[2]).category, "type")
+  assert.strictEqual(M.afterRun('{"did":"type","rc":0}', 0).message, "Typed.")
+  assert.strictEqual(M.confirmVerb({ category: "work" }), "Start session")
+  // The QML never calls askArgv except from askClaude(), and nothing calls it from a timer.
+  const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
+  assert.strictEqual((qml.match(/askArgv/g) || []).length, 1)
+  const fn = qml.slice(qml.indexOf("function askClaude()"), qml.indexOf("function typeIntoApp()"))
+  assert.ok(/askArgv/.test(fn))
+  assert.ok(/label: "Ask Claude"[\s\S]{0,120}onTapped: popup\.askClaude\(\)/.test(qml))
+  assert.ok(!/Timer \{[^}]*askClaude/.test(qml))
+})
+
 test("after the run: messages, dry run marked, the issue URL kept", () => {
   assert.strictEqual(M.afterRun('{"did":"setting","rc":0,"out":""}', 0).message, "Done.")
   assert.ok(/^Dry run/.test(M.afterRun('{"did":"call","rc":0,"out":"{\\"dry_run\\": [\\"busctl\\"]}"}', 0).message))
