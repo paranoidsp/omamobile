@@ -82,6 +82,23 @@ def parent_theme():
     return "default"
 
 
+def device_tap(parent):
+    """(magnitude, duration ms) of the device theme's own key-pressed tap, or None. The AW8697 (7T) is driven in its
+    continuous mode, which needs ~15 ms to ring up the actuator: the 8 ms / 0.3 taps the generic formula gave were
+    rough ticks (KV 2026-12-20), where the hotdogb theme's 0.8 / 18 ms is the tuned one."""
+    if parent == "default":
+        return None
+    try:
+        with open(os.path.join(SYSTEM_THEMES, parent + ".json")) as f:
+            for prof in json.load(f).get("profiles", []):
+                for fb in prof.get("feedbacks", []):
+                    if fb.get("event-name") == "key-pressed" and fb.get("type") == "VibraPattern":
+                        return float(fb["magnitudes"][0]), int(fb["durations"][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    return None
+
+
 def theme_text(s):
     return json.dumps(theme(s), indent=2) + "\n"
 
@@ -89,10 +106,18 @@ def theme_text(s):
 def theme(s):
     feedbacks = []
     k = s["keypress"] / 100
+    parent = parent_theme()
+    tap = device_tap(parent)
     for e in KEY_EVENTS:
-        # a short tap; stronger is also a little longer, since small motors barely move in 7 ms
-        feedbacks.append({"event-name": e, "type": "VibraPattern", "magnitudes": [round(k, 2)],
-                          "durations": [max(1, round(5 + 10 * k)) if k else 1]})
+        if tap and k:
+            # the device's tuned tap, scaled by the setting (the default 40 reproduces it; 100 caps at full)
+            mag = [round(min(1.0, tap[0] * k / (DEFAULTS["keypress"] / 100)), 2)]
+            dur = [tap[1]]
+        else:
+            # a short tap; stronger is also a little longer, since small motors barely move in 7 ms
+            mag = [round(k, 2)]
+            dur = [max(1, round(5 + 10 * k)) if k else 1]
+        feedbacks.append({"event-name": e, "type": "VibraPattern", "magnitudes": mag, "durations": dur})
     n = s["notification"] / 100
     for e, fb in NOTE_EVENTS.items():
         fb = dict(fb, **{"event-name": e})
@@ -104,7 +129,7 @@ def theme(s):
                 fb["duration"] = 1
         feedbacks.append(fb)
     ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
-    return {"name": THEME, "parent-name": parent_theme(),
+    return {"name": THEME, "parent-name": parent,
             "profiles": [{"name": "quiet", "feedbacks": feedbacks}, {"name": "full", "feedbacks": ring}]}
 
 
