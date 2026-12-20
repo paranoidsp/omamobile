@@ -26,6 +26,9 @@ make -j1
 HOME="$fixture" XDG_STATE_HOME="$fixture/state" XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config" XDG_CACHE_HOME="$fixture/cache" \
   XDG_RUNTIME_DIR="$fixture/runtime" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
   QT_QPA_PLATFORMTHEME= NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory ./settings-core-tests
+# the open app follows profile switches and sets made elsewhere (regression settings-profile-stale)
+mkdir -p "$build_dir/store-watch" && (cd "$build_dir/store-watch" && qmake6 "$source_dir/tests/store_watch_tests.pro" && make -j1)
+HOME="$fixture" XDG_RUNTIME_DIR="$fixture/runtime" QT_QPA_PLATFORM=offscreen "$build_dir/store-watch/settings-store-watch-tests"
 
 # The guard bites: a HOME outside TMPDIR must stop the tests with exit 2. Every
 # path is inside the fixture and the run keeps the main run's protections, so a

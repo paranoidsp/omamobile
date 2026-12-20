@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "settingsstore.h"
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,7 +44,39 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     if (m_profileTool.isEmpty())
         for (const auto &c : {QStringLiteral("/usr/bin/omamobile-profile"), QStringLiteral("/var/lib/omamobile/profile/bin/omamobile-profile")})
             if (QFileInfo(c).isFile()) { m_profileTool = c; break; }
+    // reload when the world changes under us: the active profile (fleet-agent writes current.json by rename, so watch
+    // its directory too) and the user repo's branch heads (every set/revert/push moves one)
+    const auto home = QDir::homePath();
+    const auto profileFile = env.value("OMAMOBILE_PROFILE_FILE", "/var/lib/omamobile/profile/current.json");
+    const auto repo = env.value("OMAMOBILE_SETTINGS_REPO", env.value("XDG_DATA_HOME", home + "/.local/share") + "/omamobile-user/repo");
+    m_watchFiles = {profileFile, repo + "/.git/HEAD"};
+    m_watchDirs = {QFileInfo(profileFile).absolutePath(), repo + "/.git/refs/heads"};
+    m_outside.setSingleShot(true);
+    m_outside.setInterval(500);
+    connect(&m_outside, &QTimer::timeout, this, [this] {
+        if (m_busy || !m_switchingTo.isEmpty()) { m_outside.start(); return; }   // our own change is still running; it refreshes itself
+        rewatch();
+        refresh(false);
+    });
+    connect(&m_watch, &QFileSystemWatcher::fileChanged, this, [this] { m_outside.start(); });
+    connect(&m_watch, &QFileSystemWatcher::directoryChanged, this, [this] { m_outside.start(); });
+    rewatch();
+    // and when the window comes back after being away (a change made while we were in the background)
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
+            if (st != Qt::ApplicationActive) { m_wasInactive = true; return; }
+            if (m_wasInactive) { m_wasInactive = false; m_outside.start(); }
+        });
     QTimer::singleShot(0, this, &SettingsStore::reload);
+}
+
+void SettingsStore::rewatch() {
+    // a path replaced by rename drops out of the watcher: add back whatever exists now
+    const auto have = m_watch.files() + m_watch.directories();
+    QStringList add;
+    for (const auto &p : m_watchFiles + m_watchDirs)
+        if (!have.contains(p) && QFileInfo::exists(p)) add << p;
+    if (!add.isEmpty()) m_watch.addPaths(add);
 }
 
 void SettingsStore::run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,

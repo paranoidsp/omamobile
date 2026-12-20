@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// The open app follows changes made elsewhere: a profile switch from the fleet (current.json replaced by rename)
+// and a set from a shell (the repo's branch head moves). Regression settings-profile-stale (claude-persona, #41).
+#include "settingsstore.h"
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class StoreWatchTests : public QObject {
+    Q_OBJECT
+    QTemporaryDir m_dir;
+    QString m_profileFile;
+    void writeProfile(const QString &name) {   // the way fleet-agent does it: write a temp file, rename over
+        const auto tmp = m_profileFile + ".new";
+        QFile f(tmp);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral("{\"profile\": \"%1\"}\n").arg(name).toUtf8());
+        f.close();
+        QFile::remove(m_profileFile);
+        QVERIFY(QFile::rename(tmp, m_profileFile));
+    }
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        const auto d = m_dir.path();
+        for (auto s : {"schema", "state", "repo", "profile"}) QDir().mkpath(d + "/" + s);
+        QFile frag(d + "/schema/10-test.toml");
+        QVERIFY(frag.open(QIODevice::WriteOnly));
+        frag.write("[\"test.knob\"]\ntitle = \"Knob\"\npage = \"System\"\ntype = \"bool\"\ndefault = false\n");
+        frag.close();
+        m_profileFile = d + "/profile/current.json";
+        writeProfile("lab");
+        qputenv("OMAMOBILE_SETTINGS_TEST", "1");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_STATE", (d + "/state").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_REPO", (d + "/repo").toUtf8());
+        qputenv("OMAMOBILE_PROFILE_FILE", m_profileFile.toUtf8());
+        qputenv("OMAMOBILE_USER_PHONE", "op7");
+        qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
+        qputenv("OMAMOBILE_SETTINGS_CLI", QByteArray(SOURCE_DIR "/bin/omamobile-set"));
+    }
+    void followsProfileAndRepo() {
+        SettingsStore store;
+        QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+        QCOMPARE(store.profile(), QStringLiteral("lab"));
+        writeProfile("carry");
+        QTRY_COMPARE_WITH_TIMEOUT(store.profile(), QStringLiteral("carry"), 15000);
+        writeProfile("lab");   // and back: the watch survives the rename
+        QTRY_COMPARE_WITH_TIMEOUT(store.profile(), QStringLiteral("lab"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        // a set from somewhere else (a shell, an agent) moves the branch head; the open app picks it up
+        const auto before = store.head();
+        QProcess p;
+        p.start(QString::fromUtf8(qgetenv("OMAMOBILE_SETTINGS_CLI")), {"set", "test.knob", "on", "--actor", "test"});
+        QVERIFY(p.waitForFinished(20000));
+        QCOMPARE(p.exitCode(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(store.head() != before, 15000);
+        bool on = false;
+        for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
+        QVERIFY(on);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);   // let the chained probe finish before the store goes
+    }
+};
+
+int main(int argc, char **argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    StoreWatchTests t;
+    return QTest::qExec(&t, argc, argv);
+}
+#include "store_watch_tests.moc"

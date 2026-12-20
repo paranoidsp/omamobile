@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <QFileSystemWatcher>
 #include <QObject>
+#include <QTimer>
 #include <QProcess>
 #include <QVariantList>
 #include <QVariantMap>
@@ -93,4 +95,11 @@ private:
     QVariantList m_settings, m_categories, m_history, m_pending;
     QString m_phone, m_profile, m_head, m_message, m_shotFile, m_shotRoute;
     bool m_messageIsError = false;
+    // someone else changed the profile or the settings repo (fleet push, omamobile-set from a shell, an agent):
+    // reload instead of showing the old world until the app is relaunched
+    QFileSystemWatcher m_watch;
+    QTimer m_outside;
+    QStringList m_watchFiles, m_watchDirs;
+    bool m_wasInactive = false;
+    void rewatch();
 };
