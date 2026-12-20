@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# User units that run at login: the vendor wants links start them, but is-enabled said "disabled" for a unit with
+# only vendor links, so apply the package's user preset globally (/etc/systemd/user links; a user's own
+# `systemctl --user mask` still wins). OMAMOBILE_SYSTEMCTL overrides the binary for the test.
+preset_user_units() {
+  ${OMAMOBILE_SYSTEMCTL:-systemctl} --global preset omamobile-settings-restore.service \
+    omamobile-settings-tick.timer omamobile-autobrightness.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+  preset_user_units
+}
+
+post_upgrade() {
+  preset_user_units
+}

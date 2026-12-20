@@ -43,6 +43,7 @@ for u in omamobile-settings-restore.service omamobile-settings-tick.service omam
   install -Dm644 "$source_dir/vendor/systemd/user/$u" "$dest/usr/lib/systemd/user/$u"
 done
 install -d "$dest/usr/lib/systemd/user/graphical-session.target.wants"
+install -Dm644 "$source_dir/vendor/systemd/user-preset/50-omamobile-settings.preset" "$dest/usr/lib/systemd/user-preset/50-omamobile-settings.preset"
 ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-restore.service"
 ln -sfn ../omamobile-autobrightness.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
 ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
