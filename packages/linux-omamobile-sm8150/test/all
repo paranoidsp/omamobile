@@ -96,7 +96,7 @@ fresh() { # recreate the fake phone: boot_b (64 KiB of 'O'), decoy partitions, s
   head -c 65536 /dev/zero | tr '\0' M > "$t/phone/dev/modemst1"
   printf 'oneplus,guacamoleb\0oneplus,oneplus7\0qcom,sm8150\0' > "$t/phone/compat"
   printf 'root=x androidboot.slot_suffix=_b quiet\n' > "$t/phone/cmdline"
-  rm -rf "$t/phone/modules"; cp -r "$t/root/usr/lib/modules" "$t/phone/modules"
+  rm -rf "$t/phone/modules"; cp -R "$t/root/usr/lib/modules" "$t/phone/modules"
   printf dep > "$t/phone/modules/$rel/modules.dep"
   rm -f "$t/phone/etc/boot-update.conf"
   O_BOOT_B=$(sha256sum < "$t/phone/dev/boot_b" | cut -d' ' -f1)
