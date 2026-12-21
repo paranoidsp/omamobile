@@ -22,8 +22,15 @@ while [ "$i" -lt 120 ]; do
 	case "$state" in registered|connected|connecting) break ;; esac
 	if [ "$state" = failed ]; then
 		reason=$(printf '%s\n' "$S" | sed -n 's/^modem\.generic\.state-failed-reason *: *//p' | head -n1)
-		log "modem failed (${reason:-unknown}): skipping"
-		exit 0
+		# Only a missing SIM is final. 'unknown-capabilities' is transient on the 7T (2 of 8 boots on 2026-12-21,
+		# right after a QRTR modem start): keep waiting instead of leaving the phone without data for the boot.
+		case "$reason" in
+			sim-missing|esim-without-profiles) log "modem failed (${reason}): skipping"; exit 0 ;;
+			*) [ "${logged_failed:-}" = "$reason" ] || log "modem failed (${reason:-unknown}) for now: waiting"
+			   logged_failed=$reason; failed_s=$((${failed_s:-0} + 1)) ;;
+		esac
+		# do not hold the boot on it: after 20 s NetworkManager takes over (keep, below) and connects once it registers
+		[ "${failed_s:-0}" -lt 20 ] || { i=120; break; }
 	fi
 	i=$((i + 1))
 	sleep 1
@@ -40,7 +47,7 @@ keep() {
 	fi
 }
 if [ "$i" -ge 120 ]; then
-	log "modem not registered after 120 s: NetworkManager connects once it registers"
+	log "modem not registered yet (${logged_failed:+failed: $logged_failed, }waited ${i}+ s): NetworkManager connects once it registers"
 	keep
 	exit 0
 fi
