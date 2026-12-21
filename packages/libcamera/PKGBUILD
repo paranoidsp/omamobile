@@ -192,6 +192,9 @@
 #  - 0059-ipa-simple-Add-stand-in-tuning-files-for-the-IMX471-.patch: tuning
 #    files for those two sensors (imx386.yaml's stand-in IMX519 white-balance
 #    curve and colour matrices, contrast, noise reduction; no Look, no Af).
+#  - 0060-ipa-simple-awb-Clamp-the-red-and-blue-gains-from-belo.patch: the
+#    grey world's gains clamped to [0.25, 4] (a near-black OnePlus 7 rear frame
+#    drove the red gain to 1.5e-5).
 #  - pkgrel 4.24, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
@@ -297,6 +300,7 @@ source=(
   0057-ipa-simple-Autofocus-on-the-Pixel-9a-s-main-camera.patch
   0058-libcamera-Add-the-Sony-IMX471-and-IMX586-sensors.patch
   0059-ipa-simple-Add-stand-in-tuning-files-for-the-IMX471-.patch
+  0060-ipa-simple-awb-Clamp-the-red-and-blue-gains-from-belo.patch
 )
 sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd8847f7bec755c753c72f6b065df76de53c15f9af2e5901e83e7a144a2ddcd'
             '8b54cbdf6ed767ae8d52a14480a4653f4f3a1c2187c4ccf7ceb65eaa60c819cce514122591d6e0c2dfc39d7482739f8fdd4090dbaf63701445510eefc88fb19f'
@@ -358,7 +362,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             '9bdbac40cf508f2068e4570da62d736509f0ef0617e60723ddcfdfb7f42d04c0d9f856faae52756b74b4d5971e6ada5ac61109f7b411c45a40ccb830b4249ade'
             'ce713ca43e1a10001d1a433af097d7720448e6bcda7f6ccce6855bf6ac0fae87df0b0507cceab34d39af62cafb2b4861c790b4f156d4e6ec05b070f80f451f4a'
             'ab7684767ccf433701fe2387c812b1a484075c7f0ee189215a5bee8b4eeb18b675f357f0340258c9386cdd27734be64b14ba242e23db1b5c0b25fdf7234698ac'
-            '2ac4c30db3c4b9377b27dd0288182f510c0332597cb21aaf405a68369c44dccaadb7028f49eff9754797813a55324b27b7050b6b607e7589bf8e47bfa76ee2b3')
+            '2ac4c30db3c4b9377b27dd0288182f510c0332597cb21aaf405a68369c44dccaadb7028f49eff9754797813a55324b27b7050b6b607e7589bf8e47bfa76ee2b3'
+            '1440723239bf3d346e5448374f97b0f786222a74c944b0d1c7111284e4a79ff853c85188a399ebeff485c4e96a584e822c71a9a78f89e757918cda960552aed4')
 b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc58494400e69feeec99a77894252d582f0d8f183508e5d1b8220e70f3d5'
         '4a0e24feed22d32b83b0ec49c9a7616b77deb26cae82c17a38b54a81a0468e982852147bc2d5e3b611ba014ddbd7647acfe2e68591542420da73945ba1c0d6c2'
         'cba8b638543a16bf80c2ae7dc0737f3874476fd1ff694639b459184725848e193518778d0336eef3d55ba4329d9bc63981d0aa8d8d9b5507c9ade4f17f7f407d'
@@ -419,7 +424,8 @@ b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc5
         '82d09fef3abf67f5c3c6905d056faba7ba6b20edc3d9f6aa887d50c4372a2af770517e8974a53c3fd460fd0eec045804a3cf64191cfe966ec7fc11d23a61426a'
         '1269473d5f4c8b327560312d1793f9f559bf82e178ecb35bb811d40ecdc5768ee803b27387951cfe62b070f6e60920f84ad669d246dcd0ad1732e3ba6b7f7e7b'
         '723453d5208072eb953d97bc6197861b33b5ccf0b9c1e36174093fb49b786aa86df7c6197efafbad6bfeba36b7f84f87e1b88038def383003a01efc1a5971975'
-        '710b34e297633694f3b4eaf4e0c2cc399adf076c454ee8209d2d8c0a468f82e18e07ff8652335448182a683f557bffc108222068f80d9e0cc141ea8009acb430')
+        '710b34e297633694f3b4eaf4e0c2cc399adf076c454ee8209d2d8c0a468f82e18e07ff8652335448182a683f557bffc108222068f80d9e0cc141ea8009acb430'
+        'c198b2f4f696eb9251cf9c477568b70670840e74f48833984009f66b21a65da1e25f6e009db1c8ce0b0e8ced3fd9896b52407d5e5765df733ff426c647e5c555')
 
 _pick() {
   local p="$1" f d; shift
@@ -493,6 +499,7 @@ prepare() {
   patch -Np1 < ../0057-ipa-simple-Autofocus-on-the-Pixel-9a-s-main-camera.patch
   patch -Np1 < ../0058-libcamera-Add-the-Sony-IMX471-and-IMX586-sensors.patch
   patch -Np1 < ../0059-ipa-simple-Add-stand-in-tuning-files-for-the-IMX471-.patch
+  patch -Np1 < ../0060-ipa-simple-awb-Clamp-the-red-and-blue-gains-from-belo.patch
 
   # add version, so that utils/gen-version.sh may rely on it
   printf "%s\n" "$pkgver" > .tarball-version
