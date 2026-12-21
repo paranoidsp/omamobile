@@ -28,6 +28,12 @@ pass "OnePlus 7T values, call handling layout"
 
 python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
 pass "voldown self-test"
+
+[[ $(readlink "$r/usr/bin/omamobile-tel-log") == /usr/lib/omamobile/hotdogb/tel-log ]] || fail "omamobile-tel-log links to tel-log"
+[[ -L $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-tel-log.service ]] || fail "the outcome log is enabled"
+grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/system/omamobile-hotdogb-tel-log.service >/dev/null || fail "the outcome log needs cellular on"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/tel-log.py >"$tmp/tl" 2>&1 || { cat "$tmp/tl" >&2; fail "call/SMS outcome log (tel-log)"; }
+pass "call/SMS outcome log (tel-log)"
 PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-audio.py >"$tmp/ca" 2>&1 || { cat "$tmp/ca" >&2; fail "call state machine (mocked ModemManager)"; }
 pass "call state machine (mocked ModemManager)"
 

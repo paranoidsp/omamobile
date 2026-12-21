@@ -35,3 +35,5 @@ for name in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
   install -d "$destination/usr/bin"
   ln -sfn /usr/lib/omamobile/hotdogb/op7t-call-audio "$destination/usr/bin/$name"
 done
+# The call/SMS outcome log (M2.8 #4)
+ln -sfn /usr/lib/omamobile/hotdogb/tel-log "$destination/usr/bin/omamobile-tel-log"
