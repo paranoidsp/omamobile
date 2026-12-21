@@ -250,6 +250,10 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/bt-guard || fail "bt-guard host tests"
+[[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
+pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, never twice in a row"
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
