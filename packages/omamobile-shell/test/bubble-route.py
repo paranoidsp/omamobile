@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(os.path.dirname(HERE), "bin/omamobile-bubble-route")
@@ -294,7 +295,64 @@ rc, p = plan_of("airplane mode on", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
 check("a model's setting outside the allowed set is refused", rc == 4, json.dumps(p))
 fake("claude", "echo 'Not logged in' >&2; exit 1\n")
 rc, p = plan_of("turn on wifi", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
-check("no Claude login: a clear error, nothing run", rc == 1 and "failed" in p.get("error", ""), json.dumps(p))
+check("no Claude login: a clear error, nothing run", rc == 1 and "signed in" in p.get("error", ""), json.dumps(p))
+
+# Ask Claude must never hang (KV 2026-12-21 19:20): a hard limit, the whole claude process group killed,
+# and the popup's Stop (SIGTERM) ends claude too instead of orphaning it. Regression bubble-ask-hang.
+import signal as _signal
+pidf = os.path.join(t, "claude.pids")
+fake("claude", 'echo $$ >> "%s"\n(sleep 120; echo late) &\necho $! >> "%s"\nsleep 120\n' % (pidf, pidf))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().split()[2] != "Z"
+    except OSError:
+        return False
+
+
+def pids():
+    try:
+        return [int(x) for x in open(pidf).read().split()]
+    except OSError:
+        return []
+
+
+t0 = time.time()
+rc, so, _ = tool("ask", "what is the weather", env={"OMAMOBILE_BUBBLE_LLM": "claude",
+                                                    "OMAMOBILE_BUBBLE_ASK_TIMEOUT": "2"})
+p = json.loads(so)
+took = time.time() - t0
+time.sleep(0.3)
+check("ask: a claude that never answers ends at the limit with a clear error",
+      rc == 1 and "didn't answer in 2 s" in p.get("error", "") and took < 10, "%s %.1fs" % (so, took))
+check("ask: the timeout kills claude and what it started (no orphan still spending the plan)",
+      pids() and not any(alive(x) for x in pids()), str([(x, alive(x)) for x in pids()]))
+os.remove(pidf)
+e = dict(ENV, OMAMOBILE_BUBBLE_LLM="claude", OMAMOBILE_BUBBLE_ASK_TIMEOUT="60")
+pr = subprocess.Popen([TOOL, "ask", "what is the weather"], env=e, stdout=subprocess.PIPE, text=True)
+for _ in range(50):
+    if len(pids()) >= 2:
+        break
+    time.sleep(0.1)
+pr.send_signal(_signal.SIGTERM)
+pr.wait(timeout=10)
+time.sleep(0.3)
+check("ask: Stop (SIGTERM to the router) ends claude too",
+      pids() and not any(alive(x) for x in pids()), str([(x, alive(x)) for x in pids()]))
+for msg, want in (("Invalid API key · Please run /login", "signed in"), ("Claude AI usage limit reached", "usage limit"),
+                  ("getaddrinfo EAI_AGAIN api.anthropic.com", "reached")):
+    fake("claude", "echo '%s' >&2; exit 1\n" % msg)
+    rc, so, _ = tool("ask", "what is the weather", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
+    check("ask: %r says %r" % (msg, want), rc == 1 and want in json.loads(so).get("error", ""), so)
+fake("claude", 'printf \'{"is_error":false,"structured_output":{"category":"other","tool":"none","reply":"ok"}}\'\n')
+rc, so, _ = tool("ask", "what is the weather", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
+check("ask: the answer says how long Claude took", rc == 0 and isinstance(json.loads(so).get("secs"), float), so)
 
 # The package never relies on gh's default repo.
 with open(TOOL) as f:

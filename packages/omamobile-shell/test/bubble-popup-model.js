@@ -70,26 +70,67 @@ test("a plan: confirm for call/sms/feedback, straight on otherwise, refusals sho
   assert.strictEqual(M.confirmVerb({ category: "phone", tool: "sms" }), "Send text")
 })
 
-test("bubble v3: an unmatched phrase offers Ask Claude / Type / Cancel; only askArgv reaches the model", () => {
+test("bubble v3: an unmatched phrase offers Ask Claude / Type / Copy; only askArgv reaches the model", () => {
   const evil = 'x"; rm -rf ~; echo "'
   assert.strictEqual(M.planArgv(evil)[1], "plan")   // "Do it" is local rules only
   assert.deepStrictEqual(M.askArgv(evil), ["omamobile-bubble-route", "ask", evil])
   let r = M.afterPlan('{"ok":true,"category":"unmatched","text":"what is the capital of Australia","confirm":false}')
   assert.strictEqual(r.phase, "unmatched")
-  assert.ok(/capital of Australia/.test(r.message) && /Nothing was sent/.test(r.message))
-  assert.strictEqual(M.statusText("unmatched"), "No command matched")
+  assert.ok(/capital of Australia/.test(r.message) && /nothing was sent/.test(r.message))
+  assert.strictEqual(M.statusText("unmatched"), "No phone command matched")
+  assert.deepStrictEqual(M.destChoices("unmatched"), ["ask", "type", "copy"])
   const t = M.typePlan("hello")
   assert.deepStrictEqual(M.runArgv(t, false).slice(0, 2), ["omamobile-bubble-route", "run"])
   assert.strictEqual(M.parseJson(M.runArgv(t, false)[2]).category, "type")
   assert.strictEqual(M.afterRun('{"did":"type","rc":0}', 0).message, "Typed.")
   assert.strictEqual(M.confirmVerb({ category: "work" }), "Start session")
-  // The QML never calls askArgv except from askClaude(), and nothing calls it from a timer.
+  // The QML calls askArgv only in askClaude(); askClaude() is reached only from primary() when the user chose
+  // Ask Claude, and primary() only from a button tap (or, after Done, for Type here / Copy only); no timer.
   const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
   assert.strictEqual((qml.match(/askArgv/g) || []).length, 1)
-  const fn = qml.slice(qml.indexOf("function askClaude()"), qml.indexOf("function typeIntoApp()"))
+  const fn = qml.slice(qml.indexOf("function askClaude()"), qml.indexOf("function stopAsk()"))
   assert.ok(/askArgv/.test(fn))
-  assert.ok(/label: "Ask Claude"[\s\S]{0,120}onTapped: popup\.askClaude\(\)/.test(qml))
-  assert.ok(!/Timer \{[^}]*askClaude/.test(qml))
+  const calls = qml.replace("function askClaude()", "").match(/[\w.]*askClaude\(\)/g)
+  assert.deepStrictEqual(calls, ["askClaude()"], "only primary() calls askClaude: " + calls)
+  assert.ok(/if \(dest === "ask"\) return askClaude\(\)/.test(qml))
+  const prim = qml.replace("function primary()", "").match(/[\w.]*primary\(\)/g)
+  assert.strictEqual(prim.filter(c => c === "popup.primary()").length, 3, "two buttons + the type/copy delivery")
+  assert.ok(/popup\.dest === "type" \|\| popup\.dest === "copy"\)\) popup\.primary\(\)/.test(qml))
+  // dest becomes "ask" only through choose() (a tap on the list) or askClaude() itself.
+  assert.deepStrictEqual(qml.match(/dest = "ask"/g), ['dest = "ask"'])
+  assert.ok(!/Timer \{[^}]*(askClaude|primary)/.test(qml))
+  assert.ok(/listen\(\) \{[\s\S]{0,300}if \(dest === ""\) dest = "command"/.test(qml))
+  assert.ok(/property string dest: "command"/.test(qml), "the default is never the cloud")
+})
+
+test("squeekboard-like chooser: the voice bar's chip and list, verbs follow the choice", () => {
+  assert.deepStrictEqual(M.DESTS, ["command", "ask", "type", "copy"])
+  assert.deepStrictEqual(M.DESTS.map(M.destLabel), ["Phone command", "Ask Claude", "Type here", "Copy to clipboard"])
+  assert.deepStrictEqual(M.DESTS.map(M.destVerb), ["Do it", "Ask Claude", "Type it", "Copy"])
+  assert.strictEqual(M.destNote("ask"), "uses your Claude plan")
+  assert.strictEqual(M.destVerb(""), "Choose above")
+  for (const d of M.DESTS) assert.ok(M.destGlyph(d).codePointAt(0) >= 0xF0000, d)
+  const evil = 'x"; rm -rf ~; echo "'
+  assert.deepStrictEqual(M.copyArgv(evil), ["sh", "-c", 'printf %s "$1" | exec wl-copy', "sh", evil])
+  const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
+  assert.ok(/component DestChip/.test(qml) && /component OptionRow/.test(qml))
+  assert.ok(/objectName: "destChooser"/.test(qml))
+})
+
+test("Ask Claude never looks hung: a counter, Stop, a guard past the router's limit", () => {
+  assert.strictEqual(M.askStatus(0), "Asking Claude… 0 s")
+  assert.strictEqual(M.askStatus(41.7), "Asking Claude… 41 s")
+  assert.ok(/half a minute/.test(M.askNote(3)))
+  assert.ok(/Stop ends it/.test(M.askNote(30)))
+  assert.ok(/limit is 90 s/.test(M.askNote(75)))
+  assert.ok(M.ASK_GUARD_MS > M.ASK_LIMIT_S * 1000)
+  assert.ok(M.TRANSCRIBE_GUARD_MS > 60000)
+  assert.ok(/mic may not be recording/.test(M.NOTHING_HEARD))
+  const route = require("fs").readFileSync(path.join(__dirname, "../bin/omamobile-bubble-route"), "utf8")
+  assert.ok(new RegExp("ASK_TIMEOUT = " + M.ASK_LIMIT_S + "\\b").test(route), "popup and router agree on the limit")
+  const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
+  assert.ok(/objectName: "stopAsk"/.test(qml))
+  assert.ok(/function stopAsk\(\)[\s\S]{0,200}planProc\.running = false/.test(qml))
 })
 
 test("after the run: messages, dry run marked, the issue URL kept", () => {

@@ -21,6 +21,15 @@ import "PopupModel.js" as Model
 // rule matches shows the words with Ask Claude (the one button that sends
 // them to a cloud model), Type into app, and Cancel.
 //
+// What to do with the words (KV 2026-12-21 ~19:20, "more like squeekboard"):
+// the keyboard's dictation bar has a destination chip whose chevron drops
+// down the choices; the bubble has the same chip and list (Phone command,
+// Ask Claude, Type here, Copy to clipboard), from the moment it listens.
+// Choosing only selects; the primary button (its verb follows the choice)
+// acts. Ask Claude shows a seconds counter and a Stop button, and has a
+// hard limit, because `claude -p` takes tens of seconds to start on a
+// phone and a static "Asking…" line looked like a hang.
+//
 // The microphone: the preview's capture runs only while listening (its
 // Process stops with SIGTERM the moment the phase leaves "listening"), and
 // every way out of a recording phase (Cancel, closing, the time cap, the
@@ -36,6 +45,11 @@ Item {
   property var candidates: []
   property string url: ""
   property bool previewUnavailable: false
+  // Where the words go (PopupModel.DESTS); the chip's list is open.
+  property string dest: "command"
+  property bool chooserOpen: false
+  property double askStart: 0
+  property real askElapsed: 0
   // The agent window is open: the status row links to it.
   property bool agentOpen: false
   signal openAgent()
@@ -65,6 +79,8 @@ Item {
     url = ""
     candidates = []
     previewUnavailable = false
+    chooserOpen = false
+    if (dest === "") dest = "command"
     editor.text = ""
     phase = "starting"
     haptic()
@@ -79,6 +95,7 @@ Item {
     if (!Model.recordingPhase(phase)) return "idle"
     startTimeout.stop()
     phase = "transcribing"
+    transcribeGuard.restart()
     Quickshell.execDetached(Model.STOP_ARGV)
     transcriptProc.running = false
     transcriptProc.command = Model.transcriptArgv(transcriptPath)
@@ -92,6 +109,32 @@ Item {
     phase = "review"
     editor.text = Model.clean(text)
     return "ok"
+  }
+
+  // The chip's list: pick where the words go (selects only; the primary button acts).
+  function choose(d) {
+    if (Model.DESTS.indexOf(d) < 0) return "unknown"
+    if (phase === "unmatched" && d === "command") return "nothing"
+    dest = d
+    chooserOpen = false
+    return "ok"
+  }
+
+  // The words to act on: the editor on the review page, the plan's after "no match".
+  function words() {
+    return phase === "unmatched" && plan && plan.text ? Model.clean(plan.text) : Model.clean(editor.text)
+  }
+
+  // The primary button: what the chip says.
+  function primary() {
+    if (phase === "confirm") return confirmPlan()
+    if (phase !== "review" && phase !== "unmatched") return "nothing"
+    chooserOpen = false
+    if (dest === "ask") return askClaude()
+    if (dest === "type") return typeIntoApp()
+    if (dest === "copy") return copyText()
+    if (phase === "unmatched") { chooserOpen = true; return "choose" }
+    return act()
   }
 
   function act() {
@@ -109,23 +152,53 @@ Item {
 
   // The explicit cloud step: only the Ask Claude button calls this.
   function askClaude() {
-    var text = plan && plan.text ? plan.text : Model.clean(editor.text)
-    if (phase !== "unmatched" || text === "") return "nothing"
-    phase = "routing"
-    message = "Asking Claude (uses your Claude plan)…"
+    var text = words()
+    if ((phase !== "unmatched" && phase !== "review") || text === "") return "nothing"
+    editor.focus = false
+    dest = "ask"
+    askStart = Date.now()
+    askElapsed = 0
+    phase = "asking"
+    message = Model.askNote(0)
     planProc.running = false
     planProc.command = Model.askArgv(text)
     planProc.running = true
+    askGuard.restart()
+    return "ok"
+  }
+
+  // Stop: ends the router, which ends claude (its own process group); the words come back.
+  function stopAsk() {
+    if (phase !== "asking") return "nothing"
+    askGuard.stop()
+    planProc.running = false
+    phase = "review"
+    message = "Stopped. Nothing was done."
     return "ok"
   }
 
   function typeIntoApp() {
-    if (phase !== "unmatched" || !plan || !plan.text) return "nothing"
-    plan = Model.typePlan(plan.text)
+    var text = words()
+    if ((phase !== "unmatched" && phase !== "review") || text === "") return "nothing"
+    editor.focus = false
+    plan = Model.typePlan(text)
     phase = "running"
     message = ""
     runProc.running = false
     runProc.command = Model.runArgv(plan, false)
+    runProc.running = true
+    return "ok"
+  }
+
+  function copyText() {
+    var text = words()
+    if ((phase !== "unmatched" && phase !== "review") || text === "") return "nothing"
+    editor.focus = false
+    plan = { ok: true, category: "copy", text: text }
+    phase = "running"
+    message = ""
+    runProc.running = false
+    runProc.command = Model.copyArgv(text)
     runProc.running = true
     return "ok"
   }
@@ -144,6 +217,7 @@ Item {
   }
 
   function edit() {
+    if (plan && plan.text && Model.clean(editor.text) === "") editor.text = plan.text
     phase = "review"
     message = ""
     return "ok"
@@ -153,20 +227,24 @@ Item {
     if (Model.recordingPhase(phase) || phase === "transcribing")
       Quickshell.execDetached(Model.CANCEL_ARGV)
     startTimeout.stop()
+    transcribeGuard.stop()
     transcriptProc.running = false
   }
 
   function close() {
     releaseMic()
+    askGuard.stop()
     planProc.running = false
     editor.focus = false
+    chooserOpen = false
     phase = "idle"
     return "ok"
   }
 
   function snapshot() {
     return JSON.stringify({ phase: phase, partial: partial, text: editor.text, message: message, plan: plan,
-                            url: url, elapsed: elapsed })
+                            url: url, elapsed: elapsed, dest: dest, chooser: chooserOpen,
+                            choices: Model.destChoices(phase), askElapsed: askElapsed })
   }
 
   Component.onDestruction: releaseMic()
@@ -230,10 +308,45 @@ Item {
     stdout: StdioCollector { id: transcriptOut; waitForEnd: true }
     onExited: {
       if (popup.phase !== "transcribing") return
+      transcribeGuard.stop()
       var text = Model.reviewText(transcriptOut.text, popup.partial)
       popup.phase = "review"
       editor.text = text
-      if (text === "") popup.message = "Didn't catch that. Say it again, or type it."
+      popup.message = text === "" ? Model.NOTHING_HEARD : ""
+      // As the voice bar: Type here and Copy chosen before Done deliver the moment it is text.
+      if (text !== "" && (popup.dest === "type" || popup.dest === "copy")) popup.primary()
+    }
+  }
+
+  // Transcribing never sits forever (a recording whose capture died can leave Voxtype's state stuck).
+  Timer {
+    id: transcribeGuard
+    interval: Model.TRANSCRIBE_GUARD_MS
+    onTriggered: if (popup.phase === "transcribing") {
+      popup.releaseMic()
+      popup.phase = "review"
+      editor.text = Model.clean(popup.partial)
+      popup.message = editor.text === "" ? Model.NOTHING_HEARD : "Transcribing took too long; these are the live words."
+    }
+  }
+
+  // Ask Claude: the counter, and a guard past the router's own limit.
+  Timer {
+    interval: 500
+    repeat: true
+    running: popup.phase === "asking"
+    onTriggered: {
+      popup.askElapsed = (Date.now() - popup.askStart) / 1000
+      popup.message = Model.askNote(popup.askElapsed)
+    }
+  }
+  Timer {
+    id: askGuard
+    interval: Model.ASK_GUARD_MS
+    onTriggered: if (popup.phase === "asking") {
+      planProc.running = false
+      popup.phase = "error"
+      popup.message = "Claude didn't answer in " + Model.ASK_LIMIT_S + " s. Nothing was done."
     }
   }
 
@@ -241,13 +354,15 @@ Item {
     id: planProc
     stdout: StdioCollector { id: planOut; waitForEnd: true }
     onExited: {
-      if (popup.phase !== "routing") return
+      if (popup.phase !== "routing" && popup.phase !== "asking") return
+      askGuard.stop()
       var r = Model.afterPlan(planOut.text)
       popup.plan = r.plan || null
       popup.message = r.message || ""
       popup.candidates = r.candidates || []
       if (r.phase === "running") popup.runPlan(false)
       else popup.phase = r.phase
+      if (r.phase === "unmatched") { popup.dest = ""; popup.chooserOpen = true }
     }
   }
 
@@ -257,6 +372,7 @@ Item {
     onExited: function(code) {
       if (popup.phase !== "running") return
       var r = Model.afterRun(runOut.text, code)
+      if (code === 0 && popup.plan && popup.plan.category === "copy") r.message = "Copied. Paste it anywhere."
       popup.message = r.message
       popup.url = r.url || ""
       popup.phase = r.phase
@@ -324,8 +440,9 @@ Item {
             objectName: "status"
             width: parent.width - Style.space(10) - Style.spacing.lg * 3 - timeText.width - (agentLink.visible ? agentLink.width : 0)
             textFormat: Text.PlainText
-            text: Model.statusText(popup.phase)
-                  + (popup.plan && popup.plan.category && popup.phase !== "review"
+            text: popup.phase === "asking" ? Model.askStatus(popup.askElapsed)
+                  : Model.statusText(popup.phase)
+                  + (popup.plan && popup.plan.category && popup.phase !== "review" && popup.phase !== "unmatched"
                      ? " · " + Model.CATEGORY_LABELS[popup.plan.category] : "")
             color: popup.foreground
             font.family: Style.font.family
@@ -353,6 +470,42 @@ Item {
             color: popup.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.body
+          }
+        }
+
+        // Where the words go: the voice bar's chip and drop-down list.
+        readonly property bool choosing: popup.phase === "starting" || popup.phase === "listening"
+                                         || popup.phase === "transcribing" || popup.phase === "review"
+                                         || popup.phase === "unmatched"
+        DestChip {
+          id: destChip
+          objectName: "destChip"
+          visible: column.choosing
+          maxWidth: column.width
+          label: Model.destLabel(popup.dest)
+          glyph: Model.destGlyph(popup.dest)
+          tone: popup.dest === "" ? Commons.Color.accent : popup.foreground
+          open: popup.chooserOpen
+          Accessible.name: "What to do with the words: " + label + ". Change"
+          onTapped: popup.chooserOpen = !popup.chooserOpen
+        }
+        Column {
+          id: chooser
+          objectName: "destChooser"
+          width: parent.width
+          visible: column.choosing && popup.chooserOpen
+          spacing: 0
+          Repeater {
+            model: Model.destChoices(popup.phase)
+            delegate: OptionRow {
+              required property var modelData
+              width: chooser.width
+              objectName: "dest-" + modelData
+              title: Model.destLabel(modelData)
+              note: Model.destNote(modelData)
+              chosen: modelData === popup.dest
+              onTapped: popup.choose(modelData)
+            }
           }
         }
 
@@ -443,7 +596,7 @@ Item {
           PopupAction {
             objectName: "done"
             width: (parent.width - parent.spacing) * 2 / 3
-            label: popup.phase === "transcribing" ? "Transcribing…" : "Done"
+            label: popup.phase === "transcribing" ? "Transcribing…" : "Done · " + Model.destVerb(popup.dest)
             primary: true
             enabled: popup.phase === "listening"
             onTapped: popup.done()
@@ -458,10 +611,10 @@ Item {
           PopupAction {
             objectName: "act"
             width: (parent.width - parent.spacing * 2) / 3
-            label: "Do it"
+            label: Model.destVerb(popup.dest)
             primary: true
             enabled: Model.clean(editor.text) !== ""
-            onTapped: popup.act()
+            onTapped: popup.primary()
           }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Again"; onTapped: popup.listen() }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Cancel"; onTapped: popup.close() }
@@ -472,18 +625,14 @@ Item {
           layoutDirection: Qt.RightToLeft
           visible: popup.phase === "unmatched"
           PopupAction {
-            objectName: "askClaude"
+            objectName: "unmatchedGo"
             width: (parent.width - parent.spacing * 2) / 3
-            label: "Ask Claude"
+            label: Model.destVerb(popup.dest)
             primary: true
-            onTapped: popup.askClaude()
+            enabled: popup.dest !== "" && popup.dest !== "command"
+            onTapped: popup.primary()
           }
-          PopupAction {
-            objectName: "typeIntoApp"
-            width: (parent.width - parent.spacing * 2) / 3
-            label: "Type into app"
-            onTapped: popup.typeIntoApp()
-          }
+          PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Edit"; onTapped: popup.edit() }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Cancel"; onTapped: popup.close() }
         }
 
@@ -505,7 +654,15 @@ Item {
         Row {
           width: parent.width; height: popup.touchSize; spacing: Style.spacing.lg
           layoutDirection: Qt.RightToLeft
-          visible: popup.phase === "error" || popup.phase === "done" || popup.phase === "routing" || popup.phase === "running"
+          visible: popup.phase === "error" || popup.phase === "done" || popup.phase === "routing"
+                   || popup.phase === "running" || popup.phase === "asking"
+          PopupAction {
+            objectName: "stopAsk"
+            width: parent.width
+            label: "Stop"
+            visible: popup.phase === "asking"
+            onTapped: popup.stopAsk()
+          }
           PopupAction {
             width: (parent.width - parent.spacing) / 2
             label: "Edit"
@@ -514,11 +671,127 @@ Item {
           }
           PopupAction {
             width: (parent.width - parent.spacing) / 2
+            visible: popup.phase !== "asking"
             label: popup.phase === "routing" || popup.phase === "running" ? "Hide" : "Close"
             onTapped: popup.close()
           }
         }
       }
+    }
+  }
+
+  // The voice bar's chip and option row (plugins/omamobile.voice/Voice.qml), so the two read the same.
+  component DestChip: BorderSurface {
+    id: chip
+    property string label: ""
+    property string glyph: ""
+    property color tone: Commons.Color.popups.text
+    property bool open: false
+    // The widest it may be (the caller's room); the label elides past it.
+    property real maxWidth: 1000
+    signal tapped()
+    readonly property int touchSize: Math.max(56, Style.space(56))
+    height: chip.touchSize
+    width: chipRow.implicitWidth + Style.spacing.controlPaddingX * 2
+    radius: Style.cornerRadius
+    color: chipTouch.pressed ? Style.pressedFillFor(chip.tone, Commons.Color.accent)
+      : Style.normalFillFor(chip.tone, Commons.Color.accent)
+    borderSpec: Border.flat(Util.alpha(chip.tone, 0.5), Math.max(1, Style.normalBorderWidth))
+    Accessible.role: Accessible.Button
+
+    Row {
+      id: chipRow
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: Style.spacing.controlPaddingX
+      spacing: Style.spacing.md
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: chip.glyph
+        color: chip.tone
+        font.family: Style.font.family
+        font.pixelSize: Style.font.iconLarge
+      }
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(0, Math.min(implicitWidth, chip.maxWidth - Style.spacing.controlPaddingX * 2 - Style.font.iconLarge * 2 - Style.spacing.md * 3))
+        textFormat: Text.PlainText
+        text: chip.label
+        color: chip.tone
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        elide: Text.ElideRight
+      }
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: chip.enabled
+        textFormat: Text.PlainText
+        // nf-md-chevron_down / up
+        text: chip.open ? "󰅃" : "󰅀"
+        color: chip.tone
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+      }
+    }
+
+    MouseArea {
+      id: chipTouch
+      anchors.fill: parent
+      enabled: chip.enabled
+      onClicked: chip.tapped()
+    }
+  }
+
+  // One destination in the chip's list: its name, and what it does.
+  component OptionRow: Rectangle {
+    id: optionItem
+    property string title: ""
+    property string note: ""
+    property bool chosen: false
+    signal tapped()
+    height: Math.max(44, Style.space(44))
+    radius: Style.cornerRadius
+    color: optionTouch.pressed ? Style.pressedFillFor(Commons.Color.popups.text, Commons.Color.accent)
+      : optionItem.chosen ? Commons.Color.menu.selectedBackground : "transparent"
+    Accessible.role: Accessible.RadioButton
+    Accessible.name: optionItem.title
+    Accessible.checked: optionItem.chosen
+
+    Text {
+      anchors.left: parent.left
+      anchors.leftMargin: Style.spacing.controlPaddingX
+      anchors.right: optionNote.left
+      anchors.rightMargin: Style.spacing.md
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: optionItem.title
+      color: optionItem.chosen ? Commons.Color.menu.selectedText : Commons.Color.popups.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+      elide: Text.ElideRight
+    }
+
+    Text {
+      id: optionNote
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.controlPaddingX
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: optionItem.note
+      color: Commons.Color.popups.text
+      opacity: 0.7
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+    }
+
+    MouseArea {
+      id: optionTouch
+      anchors.fill: parent
+      onClicked: optionItem.tapped()
     }
   }
 

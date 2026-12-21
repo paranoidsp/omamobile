@@ -50,6 +50,76 @@ function runArgv(plan, confirmed) {
   return a
 }
 
+// ---------------------------------------------------------------- what to do with the words
+//
+// KV 2026-12-21 ~19:20: "should work more like squeekboard - it has a drop down that asks what to do with the
+// text". The keyboard's dictation (the voice bar, plugins/omamobile.voice) has a destination chip with a
+// chevron; a tap drops down the choices (name + what it does) and the primary button says "Done · <verb>".
+// The bubble uses the same chip and list, with its own destinations. Choosing only selects; the primary button
+// acts, so Ask Claude still runs only from an explicit tap on a button that says "Ask Claude".
+var DESTS = ["command", "ask", "type", "copy"]
+var ASK_LIMIT_S = 90          // omamobile-bubble-route ASK_TIMEOUT
+var ASK_GUARD_MS = (ASK_LIMIT_S + 20) * 1000   // the popup's own guard, in case the router itself never returns
+var TRANSCRIBE_GUARD_MS = 75000                 // transcriptArgv waits 60 s at most
+
+function destLabel(d) {
+  switch (d) {
+  case "command": return "Phone command"
+  case "ask": return "Ask Claude"
+  case "type": return "Type here"
+  case "copy": return "Copy to clipboard"
+  }
+  return "Choose what to do"
+}
+function destNote(d) {
+  switch (d) {
+  case "command": return "offline, on this phone"
+  case "ask": return "uses your Claude plan"
+  case "type": return "into the focused field"
+  case "copy": return "paste anywhere"
+  }
+  return ""
+}
+// nf-md glyphs, as the voice bar's chip: console, robot, keyboard, copy.
+function destGlyph(d) {
+  switch (d) {
+  case "command": return String.fromCodePoint(0xF018D)
+  case "ask": return String.fromCodePoint(0xF06A9)
+  case "type": return String.fromCodePoint(0xF030C)
+  case "copy": return String.fromCodePoint(0xF018F)
+  }
+  return String.fromCodePoint(0xF0625)   // help-circle-outline: nothing chosen yet
+}
+// The primary button: "Do it", "Ask Claude", "Type it", "Copy".
+function destVerb(d) {
+  switch (d) {
+  case "command": return "Do it"
+  case "ask": return "Ask Claude"
+  case "type": return "Type it"
+  case "copy": return "Copy"
+  }
+  return "Choose above"
+}
+// What the list offers: everything, except that after "no phone command matches" the command row goes.
+function destChoices(phase) {
+  return phase === "unmatched" ? ["ask", "type", "copy"] : DESTS.slice()
+}
+// Copy to clipboard: the words on stdin of wl-copy, never in a shell string.
+function copyArgv(text) {
+  return ["sh", "-c", 'printf %s "$1" | exec wl-copy', "sh", String(text || "")]
+}
+// The counter while Claude thinks, so a slow cold start never looks like a hang.
+function askStatus(seconds) {
+  var s = Math.max(0, Math.floor(seconds || 0))
+  return "Asking Claude… " + s + " s"
+}
+function askNote(seconds) {
+  var s = Math.max(0, Math.floor(seconds || 0))
+  if (s < 15) return "Sent to Claude (your plan). The first answer on the phone can take half a minute."
+  if (s < 60) return "Still waiting for Claude. Stop ends it; nothing has been done yet."
+  return "Claude is slow to answer (the limit is " + ASK_LIMIT_S + " s). Stop ends it; nothing has been done yet."
+}
+
 // Does Voxtype hold the mic (so a Cancel must cancel it)?
 function recordingPhase(phase) {
   return phase === "starting" || phase === "listening"
@@ -95,6 +165,9 @@ function reviewText(transcriptJson, partial) {
   return t !== "" ? t : clean(partial)
 }
 
+// After Done, with no words: say so, and hint at the mic when the recording really had nothing.
+var NOTHING_HEARD = "Didn't catch anything. Say it again, or type it. If this keeps happening, the mic may not be recording (check the notifications)."
+
 var CATEGORY_LABELS = {
   phone: "Phone",
   unmatched: "No local match",
@@ -127,7 +200,7 @@ function afterPlan(text) {
   }
   if (p.category === "unmatched") {
     return { phase: "unmatched", plan: p,
-             message: "\u201c" + String(p.text || "") + "\u201d\nNo phone command matches. Ask Claude sends the words to Claude (your plan). Nothing was sent." }
+             message: "\u201c" + String(p.text || "") + "\u201d\nNo phone command matches. Choose what to do with the words; nothing was sent yet." }
   }
   if (p.confirm) return { phase: "confirm", plan: p, message: p.summary || "" }
   return { phase: "running", plan: p, message: p.summary || "" }
@@ -143,6 +216,7 @@ function afterRun(text, code) {
           : did === "work" ? "Started on daresso. It's in its own window."
           : did === "agent" ? "Asked the agent. Tap the bubble's dot to see it."
           : did === "type" ? "Typed."
+          : did === "copy" ? "Copied. Paste it anywhere."
           : did === "call" ? "Calling."
           : did === "sms" ? "Text sent."
           : did === "setting" ? "Done."
@@ -168,9 +242,10 @@ function statusText(phase) {
   case "starting": return "Starting the mic…"
   case "listening": return "Listening"
   case "transcribing": return "Transcribing…"
-  case "review": return "Check the words, then Do it"
+  case "review": return "What should I do with this?"
   case "routing": return "Working out what to do…"
-  case "unmatched": return "No command matched"
+  case "asking": return "Asking Claude…"
+  case "unmatched": return "No phone command matched"
   case "confirm": return "Confirm"
   case "running": return "On it…"
   case "done": return "Done"
@@ -187,6 +262,9 @@ if (typeof module !== "undefined") {
     runArgv: runArgv, recordingPhase: recordingPhase, busyPhase: busyPhase, previewRuns: previewRuns,
     wantsKeyboard: wantsKeyboard, parseJson: parseJson, clean: clean, parsePartial: parsePartial,
     reviewText: reviewText, confirmVerb: confirmVerb, afterPlan: afterPlan, afterRun: afterRun,
-    draftPreview: draftPreview, statusText: statusText
+    draftPreview: draftPreview, statusText: statusText,
+    DESTS: DESTS, ASK_LIMIT_S: ASK_LIMIT_S, ASK_GUARD_MS: ASK_GUARD_MS, TRANSCRIBE_GUARD_MS: TRANSCRIBE_GUARD_MS,
+    NOTHING_HEARD: NOTHING_HEARD, destLabel: destLabel, destNote: destNote, destGlyph: destGlyph, destVerb: destVerb,
+    destChoices: destChoices, copyArgv: copyArgv, askStatus: askStatus, askNote: askNote
   }
 }

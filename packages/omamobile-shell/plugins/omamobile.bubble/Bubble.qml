@@ -59,6 +59,10 @@ Item {
   function review(text) { return voicePopup.review(String(text || "")) }
   function act() { return voicePopup.act() }
   function ask() { return voicePopup.askClaude() }
+  // The chooser (KV 2026-12-21): choose command|ask|type|copy, then go (the primary button); stopAsk.
+  function choose(d) { return voicePopup.choose(String(d || "")) }
+  function go() { return voicePopup.primary() }
+  function stopAsk() { return voicePopup.stopAsk() }
   function typeIn() { return voicePopup.typeIntoApp() }
   function done() { return voicePopup.done() }
   function cancel() { return voicePopup.close() }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Offscreen review shots of the bubble v2 voice popup (plugins/omamobile.bubble/VoicePopup.qml) in each
-# phase (listening with live words, review, confirm a call, the feedback draft, a refusal, done), in a dark
+# phase (listening with live words, review, the what-to-do drop-down, no match, asking Claude, confirm a call, the feedback draft, a refusal, done), in a dark
 # and a light theme, with checks: no QML errors, the card on screen above the bottom, every button 44 px or
 # more and inside the card, the right buttons per phase. Phases are set by hand: nothing records or routes.
 # Runs on a desktop with Omarchy (/usr/share/omarchy) or in the OWL container (/omarchy-shell, /themes).
@@ -53,7 +53,8 @@ text = open(log).read()
 bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:|Cannot assign|Unable to assign|is not defined)", l)
        and "hyprctl" not in l and "delayed function evaluation" not in l]
 geo = {n: dict(json.loads(g), screen={"w": int(w), "h": int(hh)}) for n, w, hh, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text)}
-want = {"listening": ["Done", "Cancel"], "review": ["Do it", "Again", "Cancel"], "confirm-call": ["Call", "Edit", "Cancel"],
+want = {"listening": ["Done · Do it", "Cancel"], "review": ["Do it", "Again", "Cancel"],
+        "review-chooser": ["Ask Claude", "Again", "Cancel"], "unmatched": ["Choose above", "Edit", "Cancel"], "asking": ["Stop"], "confirm-call": ["Call", "Edit", "Cancel"],
         "confirm-feedback": ["File issue", "Edit", "Cancel"], "error": ["Edit", "Close"], "done": ["Close"]}
 ok = not bad and len(geo) == len(want)
 if len(geo) != len(want): print("not ok - %s: %d of %d shots" % (theme, len(geo), len(want)))
@@ -68,6 +69,13 @@ for name, g in geo.items():
         ok = ok and good
     check("the buttons " + ", ".join(want[name]), all(l in labels for l in want[name]), json.dumps(labels))
     check("the card is on screen, at the bottom", bool(card) and card["y"] >= 0 and card["y"] + card["h"] <= g["screen"]["h"] and card["h"] < g["screen"]["h"] * 0.8, json.dumps(card))
+    if name in ("review-chooser", "unmatched"):
+        rows = [k for k in g["parts"] if k.startswith("dest-")]
+        exp = ["dest-ask", "dest-type", "dest-copy"] + (["dest-command"] if name == "review-chooser" else [])
+        check("the drop-down lists " + ", ".join(sorted(exp)), sorted(rows) == sorted(exp), json.dumps(rows))
+        check("the drop-down is inside the card", all(inside(g["parts"][r], card) for r in rows), "")
+    if name in ("listening", "review", "review-chooser", "unmatched"):
+        check("the destination chip is shown", "destChip" in g["parts"], json.dumps(list(g["parts"])))
     check("every button is inside the card and 44 px or more", bool(card) and all(inside(b, card) and b["h"] >= 44 for b in buttons), json.dumps(buttons))
 sys.exit(0 if ok else 1)
 PY

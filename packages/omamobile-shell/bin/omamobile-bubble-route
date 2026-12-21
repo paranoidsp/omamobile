@@ -36,6 +36,7 @@ Environment:
   OMAMOBILE_BUBBLE_LLM=mock|claude   the model backend (mock: keyword rules, no credentials; for tests)
   OMAMOBILE_BUBBLE_DRYRUN=1          print what would run instead of running it (tests never call or text);
                                      "dryRun": true in the config does the same for the popup (phone tests)
+  OMAMOBILE_BUBBLE_ASK_TIMEOUT=S     `ask`'s limit for claude -p (default 90 s, "askTimeout" in the config)
   OMAMOBILE_BUBBLE_CONFIG            config file (default ~/.config/omamobile/bubble.json: "llm", "workHost",
                                      "workDir", "classifyModel", "workModel")
 Exit codes: 0 done, 2 bad input, 3 needs confirmation, 4 refused (ambiguous/unsafe), 1 failed.
@@ -46,6 +47,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -371,6 +373,76 @@ def claude_bin():
     return ""
 
 
+# Ask Claude (2026-12-21, KV "our ask claude option actually seems to just hang"): `claude -p` cold-starts in
+# tens of seconds on a phone, so the popup shows a counter and a Stop button, and the call has a hard limit.
+# The call runs in its own process group: a timeout or the popup's Stop (SIGTERM to this process) ends claude
+# and anything it started, instead of leaving it orphaned and still spending the plan (seen on the 7T 18:55).
+ASK_TIMEOUT = 90
+TIMED_OUT = 124
+_child = None
+
+
+def ask_timeout():
+    env = os.environ.get("OMAMOBILE_BUBBLE_ASK_TIMEOUT", "")   # tests
+    try:
+        if env:
+            return max(1, int(env))
+        return max(10, min(300, int(config().get("askTimeout") or ASK_TIMEOUT)))
+    except (TypeError, ValueError):
+        return ASK_TIMEOUT
+
+
+def _kill_group(p):
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _on_term(signum, frame):
+    if _child is not None and _child.poll() is None:
+        _kill_group(_child)
+    sys.exit(128 + signum)
+
+
+def run_group(argv, timeout):
+    """run(), but the child is its own process group and is killed whole on a timeout or a SIGTERM to us."""
+    global _child
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+    except OSError as e:
+        return 127, "", str(e)
+    _child = p
+    try:
+        so, se = p.communicate(timeout=timeout)
+        return p.returncode, so, se
+    except subprocess.TimeoutExpired:
+        _kill_group(p)
+        return TIMED_OUT, "", "timed out after %d s" % timeout
+    finally:
+        _child = None
+
+
+def claude_error(text, fallback):
+    """One line the popup can show for a failed `claude -p`."""
+    t = str(text or "").strip()
+    if re.search(r"not logged in|log ?in|/login|authenticat|oauth|401|credential", t, re.I):
+        return "Claude isn't signed in on this phone (open a terminal and run claude to sign in)"
+    if re.search(r"usage limit|rate.?limit|429|quota", t, re.I):
+        return "Claude's usage limit is reached for now"
+    if re.search(r"ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network|offline|getaddrinfo", t, re.I):
+        return "Claude can't be reached (no network?)"
+    return "the classifier failed: " + ((t.splitlines() or [fallback])[-1][:200])
+
+
 def claude_classify(text, model):
     """Haiku through the phone's own Claude Code login (no API key, no credentials copied in)."""
     exe = claude_bin()
@@ -379,15 +451,18 @@ def claude_classify(text, model):
     argv = [exe, "-p", "--model", model, "--tools", "", "--no-session-persistence", "--output-format", "json",
             "--setting-sources", "", "--disable-slash-commands", "--system-prompt", CLASSIFY_PROMPT,
             "--json-schema", json.dumps(SCHEMA), text]
-    rc, so, se = run(argv, timeout=60)
+    limit = ask_timeout()
+    rc, so, se = run_group(argv, timeout=limit)
+    if rc == TIMED_OUT:
+        raise RuntimeError("Claude didn't answer in %d s (nothing was done; try again, or check the network)" % limit)
     if rc != 0:
-        raise RuntimeError("the classifier failed: " + (se.strip().splitlines() or ["exit %d" % rc])[-1][:200])
+        raise RuntimeError(claude_error(se or so, "exit %d" % rc))
     try:
         d = json.loads(so)
     except ValueError:
         raise RuntimeError("the classifier's answer was not JSON")
     if d.get("is_error"):
-        raise RuntimeError("the classifier failed: " + str(d.get("result", ""))[:200])
+        raise RuntimeError(claude_error(str(d.get("result", "")), "error"))
     so = d.get("structured_output")
     if not isinstance(so, dict):
         raise RuntimeError("the classifier gave no structured answer")
@@ -1035,7 +1110,11 @@ def main(argv=None):
         out(p)
         return 0 if p.get("ok") else (4 if p.get("refused") else 1)
     if cmd == "ask":
+        signal.signal(signal.SIGTERM, _on_term)
+        signal.signal(signal.SIGHUP, _on_term)
+        t0 = time.time()
         p = plan(arg_text(rest), allow_cloud=True)
+        p["secs"] = round(time.time() - t0, 1)
         out(p)
         return 0 if p.get("ok") else (4 if p.get("refused") else 1)
     if cmd == "grammar":

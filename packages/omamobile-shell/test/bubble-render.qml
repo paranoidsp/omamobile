@@ -12,7 +12,7 @@ ShellRoot {
   id: harness
   readonly property string outDir: Quickshell.env("BUBBLE_OUT")
   readonly property string theme: Quickshell.env("BUBBLE_THEME")
-  readonly property var shots: ["listening", "review", "confirm-call", "confirm-feedback", "error", "done"]
+  readonly property var shots: ["listening", "review", "review-chooser", "unmatched", "asking", "confirm-call", "confirm-feedback", "error", "done"]
   property int index: -1
 
   FloatingWindow {
@@ -54,7 +54,7 @@ ShellRoot {
     harness.index++
     if (harness.index >= harness.shots.length) { Qt.quit(); return }
     var s = harness.shots[harness.index]
-    popup.plan = null; popup.message = ""; popup.partial = ""; popup.url = ""
+    popup.plan = null; popup.message = ""; popup.partial = ""; popup.url = ""; popup.dest = "command"; popup.chooserOpen = false
     var ed = harness.findEditor(popup)
     if (s === "listening") {
       popup.listenStart = Date.now() - 7000; popup.elapsed = 7
@@ -63,6 +63,20 @@ ShellRoot {
     } else if (s === "review") {
       popup.phase = "review"
       if (ed) ed.text = "Call Ramya and tell her I'm running late"
+    } else if (s === "review-chooser") {
+      popup.phase = "review"
+      popup.dest = "ask"
+      popup.chooserOpen = true
+      if (ed) ed.text = "what's a good name for a cat"
+    } else if (s === "unmatched") {
+      popup.plan = { ok: true, category: "unmatched", text: "what's a good name for a cat" }
+      popup.message = "\u201cwhat's a good name for a cat\u201d\nNo phone command matches. Choose what to do with the words; nothing was sent yet."
+      popup.dest = ""; popup.chooserOpen = true
+      popup.phase = "unmatched"
+    } else if (s === "asking") {
+      popup.askStart = Date.now() - 23000
+      popup.phase = "asking"
+      popup.askElapsed = 23
     } else if (s === "confirm-call") {
       popup.plan = { ok: true, category: "phone", tool: "call", confirm: true, name: "Testy McTestface", number: "+15550100199" }
       popup.message = "Call Testy McTestface (+15550100199)?"
