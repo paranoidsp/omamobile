@@ -31,6 +31,17 @@ Item {
         return false
     }
     function openCategory(name) { stack.push(categoryPage, { category: name }) }
+    // --page and D-Bus Open() (Main.qml routes them here): back to the home page, then the category on top of it
+    function home() {
+        if (enrol.opened) enrol.close()
+        if (sheet.opened) sheet.close()
+        if (query !== "") { search.clear(); query = "" }
+        if (stack.depth > 1) stack.pop(null)
+    }
+    function showCategory(name) { home(); openCategory(name) }
+    // what the stack draws, for backend.shown: the category on top, "home", or another view
+    readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
+                                    : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }

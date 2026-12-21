@@ -28,7 +28,27 @@ ApplicationWindow {
     // three-category page for a few seconds before the real one)
     readonly property bool loadingJournal: typeof store !== "undefined" && !store.ready && store.loading
     property bool journalAbout: false
+    // a catalogue page the journal has no category for (accessibility): drawn by the classic page, as About is
+    property bool journalClassic: false
+    // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
+    // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
+    // only the window title (regression settings-page-arg-exits).
+    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery" })
+    function routeJournal() {
+        if (!journal || !journalLoader.item) return
+        const page = backend.page
+        journalAbout = page === "about"
+        journalClassic = page !== "root" && page !== "about" && !journalCategories[page]
+        if (journalAbout) deviceInfo.refresh()
+        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page])
+        else if (page === "root") journalLoader.item.home()
+    }
+    readonly property string drawnView: journalAbout ? "about"
+        : journal ? (journalClassic ? "classic:" + backend.page : "journal:" + (journalLoader.item ? journalLoader.item.drawn : ""))
+        : loadingJournal ? "loading" : "classic:" + backend.page
+    Binding { target: backend; property: "shown"; value: window.drawnView }
     function goBack() {
+        if (journal && journalClassic) { journalClassic = false; backend.back(); return }
         if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
         if (journal && journalAbout) { journalAbout = false; return }
         search.focus = false
@@ -42,7 +62,7 @@ ApplicationWindow {
     Connections {
         target: backend
         function onRaiseRequested() { window.show(); window.raise(); window.requestActivate() }
-        function onPageChanged() { search.text = ""; search.focus = false; Qt.inputMethod.hide(); if (backend.page === "about") deviceInfo.refresh() }
+        function onPageChanged() { search.text = ""; search.focus = false; Qt.inputMethod.hide(); if (backend.page === "about") deviceInfo.refresh(); window.routeJournal() }
     }
     Component.onCompleted: if (backend.page === "about") deviceInfo.refresh()
     Shortcut { sequence: "Escape"; onActivated: window.goBack() }
@@ -50,12 +70,13 @@ ApplicationWindow {
         id: journalCanvas
         anchors.fill: parent
         color: backend.background
-        visible: window.journal && !window.journalAbout
+        visible: window.journal && !window.journalAbout && !window.journalClassic
         Loader {
             id: journalLoader
             anchors.fill: parent; anchors.margins: 20
             active: window.journal
             source: "JournalView.qml"
+            onLoaded: window.routeJournal()
         }
     }
     Connections {
@@ -73,9 +94,9 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20
         spacing: 18
-        visible: (!window.journal && !window.loadingJournal) || window.journalAbout
+        visible: (!window.journal && !window.loadingJournal) || window.journalAbout || window.journalClassic
         SettingsButton {
-            visible: backend.page !== "root" || backend.searching || window.journalAbout
+            visible: backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
             Layout.preferredHeight: 52
             leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
             onClicked: window.goBack()
