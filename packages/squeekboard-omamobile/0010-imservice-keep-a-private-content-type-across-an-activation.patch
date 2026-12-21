@@ -1,0 +1,104 @@
+From 5ae6af7dc42fd1cfd5feb5008692b7ff6577081c Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Mon, 21 Dec 2026 13:55:23 +0530
+Subject: [PATCH] imservice: keep a private content type across an activation
+ that brings none
+
+Qt 6 states a field's content type once; Hyprland forwards it to the input
+method only in the cycle the text input committed it; activate resets it.
+A lock-screen password field re-entered after the display was off came back
+as plain text and the suggestion strip showed the password being typed.
+Hidden/sensitive hints and password/PIN purposes now survive such an
+activation; a later field that never states its type gets no suggestions
+until it does (the safe direction).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/imservice.rs | 64 +++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/src/imservice.rs b/src/imservice.rs
+index c26e0b8..c447481 100644
+--- a/src/imservice.rs
++++ b/src/imservice.rs
+@@ -67,7 +67,7 @@ pub mod c {
+         imservice.pending = IMProtocolState {
+             active: true,
+             ..IMProtocolState::default()
+-        };
++        }.keep_private_type(&imservice.current);
+     }
+     
+     #[no_mangle]
+@@ -326,6 +326,68 @@ impl Default for IMProtocolState {
+     }
+ }
+ 
++impl IMProtocolState {
++    /// The field's content type as `activate` leaves it.
++    ///
++    /// The protocol resets the content type on every activation and the
++    /// compositor sends a new one only when the text input committed one in
++    /// that cycle. Qt 6 sends it once per field, so when a password field
++    /// is re-entered (a lock screen after the display was off) the
++    /// activation arrives with no content type and the field looked like
++    /// plain text: the suggestion strip showed the password being typed
++    /// (osk-lock-password-strip, Hyprland + Qt 6.12, 2026-12-21). A private
++    /// type (hidden text, sensitive data, password or PIN) therefore
++    /// survives an activation that brings no content type of its own. The
++    /// cost is the safe direction: a later field that never states its type
++    /// gets no suggestions until it does.
++    fn keep_private_type(self, previous: &IMProtocolState) -> IMProtocolState {
++        let private = previous.content_hint
++            .intersects(ContentHint::HIDDEN_TEXT | ContentHint::SENSITIVE_DATA)
++            || matches!(previous.content_purpose, ContentPurpose::Password | ContentPurpose::Pin);
++        if private {
++            IMProtocolState {
++                content_hint: previous.content_hint,
++                content_purpose: previous.content_purpose,
++                ..self
++            }
++        } else {
++            self
++        }
++    }
++}
++
++#[cfg(test)]
++mod keep_private_type_tests {
++    use super::*;
++
++    fn state(hint: ContentHint, purpose: ContentPurpose) -> IMProtocolState {
++        IMProtocolState { content_hint: hint, content_purpose: purpose, ..IMProtocolState::default() }
++    }
++
++    #[test]
++    fn sensitive_hint_survives_activation() {
++        let s = IMProtocolState { active: true, ..IMProtocolState::default() }
++            .keep_private_type(&state(ContentHint::SENSITIVE_DATA, ContentPurpose::Normal));
++        assert!(s.content_hint.contains(ContentHint::SENSITIVE_DATA));
++        assert!(s.active);
++    }
++
++    #[test]
++    fn password_purpose_survives_activation() {
++        let s = IMProtocolState::default()
++            .keep_private_type(&state(ContentHint::NONE, ContentPurpose::Password));
++        assert_eq!(s.content_purpose, ContentPurpose::Password);
++    }
++
++    #[test]
++    fn plain_type_resets() {
++        let s = IMProtocolState::default()
++            .keep_private_type(&state(ContentHint::SPELLCHECK, ContentPurpose::Email));
++        assert_eq!(s.content_hint, ContentHint::NONE);
++        assert_eq!(s.content_purpose, ContentPurpose::Normal);
++    }
++}
++
+ pub struct IMService {
+     /// Owned reference (still created and destroyed in C)
+     pub im: c::InputMethod,
+-- 
+2.56.1
+
