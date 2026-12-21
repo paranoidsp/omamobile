@@ -14,8 +14,10 @@
 #    upstream release fixes the LOC wait on QRTR modems.
 #  - pkgrel 2.1 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
 #  - aarch64, no gtk-doc (no modemmanager-docs split), no check().
-#  - Source pinned to the 1.24.2 tag's commit (no signed-tag check in the
-#    build chroot); Arch's two cherry-picks kept.
+#  - Source: the 1.24.2 tag's archive, pinned by sha256 (the build chroot's git
+#    clone of gitlab.freedesktop.org was reset). Arch's cherry-picks are not
+#    needed: the gtk-doc fix only matters with gtk_doc=true, and the Fibocom
+#    fix is already in the 1.24.2 tag.
 
 pkgbase=modemmanager
 pkgname=(
@@ -48,7 +50,6 @@ depends=(
 )
 makedepends=(
   bash-completion
-  git
   glib2-devel
   gobject-introspection
   meson
@@ -56,16 +57,14 @@ makedepends=(
   vala
 )
 source=(
-  "git+https://gitlab.freedesktop.org/mobile-broadband/ModemManager.git#commit=f2b9ab1ad78d322f32134a444b5b54c6e8160e19"
+  "ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$pkgver/ModemManager-$pkgver.tar.gz"
   0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
 )
-b2sums=('SKIP'
-        'SKIP')
+sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
+            '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b')
 
 prepare() {
-  cd ModemManager
-  git -c user.name=build -c user.email=build@localhost cherry-pick -n 1ec2b86239c3686e22034baae0068bd5d52779ae
-  git -c user.name=build -c user.email=build@localhost cherry-pick -n 018e44084825ab294ad2b5d5b301d2b9e2577eb1
+  cd ModemManager-$pkgver
   patch -Np1 -i ../0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
 }
 
@@ -78,7 +77,7 @@ build() {
     -D vapi=true
   )
 
-  arch-meson ModemManager build "${meson_options[@]}"
+  arch-meson ModemManager-$pkgver build "${meson_options[@]}"
   meson compile -C build
 }
 
