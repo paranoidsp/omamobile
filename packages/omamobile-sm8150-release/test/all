@@ -31,3 +31,7 @@ if OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release check >/dev/null; then
 OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release show | grep -q "+drift(1)" || fail "show drift"
 { OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release check --json || true; } | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["match"] and len(d["drift"])==1' || fail "json"
 pass "drift: exit 1, show +drift(1), json"
+# the phones' mirrorlist has no trailing /$repo after the tag (seen on the OP7, 2026-12-21: channel "unknown")
+echo 'Server = https://github.com/paranoidsp/omamobile-sm8150-repo/releases/download/testing' > "$tmp/ml"
+[[ $(OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release show) == *"(testing)"* ]] || fail "channel without a trailing slash"
+pass "channel read with or without a trailing /\$repo"

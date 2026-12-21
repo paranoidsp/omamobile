@@ -43,7 +43,7 @@ def installed():
 def channel():
     try:
         for line in MIRRORLIST.read_text().splitlines():
-            m = re.match(r"\s*Server\s*=\s*\S+/releases/download/([^/\s]+)/", line)
+            m = re.match(r"\s*Server\s*=\s*\S+/releases/download/([^/\s]+)/?", line)
             if m:
                 return m.group(1)
     except OSError:
