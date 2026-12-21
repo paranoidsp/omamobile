@@ -63,6 +63,7 @@ Item {
   function choose(d) { return voicePopup.choose(String(d || "")) }
   function go() { return voicePopup.primary() }
   function stopAsk() { return voicePopup.stopAsk() }
+  function popupGeometry() { return voicePopup.geometry() }
   function typeIn() { return voicePopup.typeIntoApp() }
   function done() { return voicePopup.done() }
   function cancel() { return voicePopup.close() }

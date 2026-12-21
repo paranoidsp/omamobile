@@ -247,6 +247,23 @@ Item {
                             choices: Model.destChoices(phase), askElapsed: askElapsed })
   }
 
+  // For on-phone touch tests (tools/bubble-test.sh): the visible buttons, chip and list rows in the popup
+  // window's logical px; add the layer's position (hyprctl layers, namespace omamobile-bubble-popup).
+  function geometry() {
+    var out = { parts: {}, buttons: [] }
+    function walk(item) {
+      if (!item || !item.visible || item.opacity === 0) return
+      var p = item.mapToItem(null, 0, 0)
+      var r = { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(item.width), h: Math.round(item.height) }
+      if (item.objectName) out.parts[item.objectName] = r
+      if (item.label !== undefined && item.primary !== undefined) out.buttons.push(Object.assign({ label: String(item.label) }, r))
+      for (var i = 0; i < item.children.length; i++) walk(item.children[i])
+    }
+    walk(card)
+    out.window = { w: Math.round(card.width + Style.gapsOut * 2), h: Math.round(win.implicitHeight) }
+    return JSON.stringify(out)
+  }
+
   Component.onDestruction: releaseMic()
 
   // ------------------------------------------------------------------ processes
