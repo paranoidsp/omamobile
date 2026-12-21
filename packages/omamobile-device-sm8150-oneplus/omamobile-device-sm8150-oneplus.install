@@ -34,6 +34,19 @@ tune_pacman_downloads() {
   # resumes the .part file and retries. Only when no XferCommand is set (a user's own stays).
   grep -q '^XferCommand' "$conf" ||
     sed -i '0,/^DisableDownloadTimeout/s//&\nXferCommand = \/usr\/bin\/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u/' "$conf"
+  add_mirror_fallbacks
+}
+
+# ALARM's mirrorlist ships one server, the geo-redirector, and the OP7's database fetches through it timed out while
+# direct mirrors answered (2026-12-21, checkupdates "Cannot fetch updates"). pacman tries the next Server when one
+# fails, so add direct mirrors after it, once (marker line); a user's own list without the redirector is left alone.
+# mirrorlist belongs to pacman-mirrorlist (a backup file). OMAMOBILE_MIRRORLIST overrides for the test.
+add_mirror_fallbacks() {
+  local ml=${OMAMOBILE_MIRRORLIST:-/etc/pacman.d/mirrorlist}
+  [[ -f $ml ]] || return 0
+  grep -q '^# omamobile: fallback mirrors' "$ml" && return 0
+  grep -q '^Server = http://mirror.archlinuxarm.org/\$arch/\$repo' "$ml" || return 0
+  sed -i '0,/^Server = http:\/\/mirror.archlinuxarm.org\/\$arch\/\$repo.*/s//&\n# omamobile: fallback mirrors (tried in order when the one above fails)\nServer = http:\/\/de.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/fl.us.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/de3.mirror.archlinuxarm.org\/$arch\/$repo/' "$ml"
 }
 
 post_install() {
