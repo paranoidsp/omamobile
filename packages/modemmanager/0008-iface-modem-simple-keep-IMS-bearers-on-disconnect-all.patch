@@ -1,0 +1,149 @@
+From: claude-telephony (mobile-os) <noreply@anthropic.com>
+Subject: [PATCH] iface-modem-simple: keep IMS bearers on a disconnect-all request
+
+Simple.Disconnect("/") is what NetworkManager sends whenever mobile data
+goes off and at every system suspend (nm-modem-broadband.c disconnects with
+a NULL bearer path). It took down the IMS bearer that the IMS daemon
+(81voltd) had created with CreateBearer, so on the OnePlus 7T VoLTE
+deregistered at every suspend and whenever mobile data was switched off:
+incoming calls could not reach a sleeping phone, and the modem's IMS
+stack asked for the PDN again during suspend entry, aborting it.
+
+Keep bearers whose apn-type includes ims, or whose APN is "ims" (81voltd
+sets only the APN), when no specific bearer path is given. Disconnecting an
+IMS bearer by path, and disabling the modem, still take it down.
+---
+diff --git i/src/mm-bearer-list.c w/src/mm-bearer-list.c
+index 915dc1f..a2c3c53 100644
+--- i/src/mm-bearer-list.c
++++ w/src/mm-bearer-list.c
+@@ -193,6 +193,7 @@ typedef struct {
+     gchar        *bearer_path;
+     GList        *pending_to_disconnect;
+     MMBaseBearer *current_to_disconnect;
++    gboolean      keep_ims;
+ } DisconnectBearersContext;
+ 
+ static void
+@@ -253,20 +254,39 @@ disconnect_bearers_next (GTask *task)
+                                task);
+ }
+ 
++static gboolean
++bearer_is_ims (MMBaseBearer *bearer)
++{
++    MMBearerProperties *config;
++    const gchar        *apn;
++
++    if (mm_base_bearer_get_apn_type (bearer) & MM_BEARER_APN_TYPE_IMS)
++        return TRUE;
++    /* IMS daemons (e.g. 81voltd) create the bearer with only apn=ims */
++    config = mm_base_bearer_peek_config (bearer);
++    apn = config ? mm_bearer_properties_get_apn (config) : NULL;
++    return (apn && g_ascii_strcasecmp (apn, "ims") == 0);
++}
++
+ static void
+ build_connected_bearer_list (MMBaseBearer             *bearer,
+                              DisconnectBearersContext *ctx)
+ {
++    if (!ctx->bearer_path && ctx->keep_ims && bearer_is_ims (bearer)) {
++        mm_obj_info (bearer, "not disconnecting IMS bearer on a disconnect-all request");
++        return;
++    }
+     if (!ctx->bearer_path ||
+         g_str_equal (ctx->bearer_path, mm_base_bearer_get_path (bearer)))
+         ctx->pending_to_disconnect = g_list_prepend (ctx->pending_to_disconnect, g_object_ref (bearer));
+ }
+ 
+-void
+-mm_bearer_list_disconnect_bearers (MMBearerList        *self,
+-                                   const gchar         *bearer_path,
+-                                   GAsyncReadyCallback  callback,
+-                                   gpointer             user_data)
++static void
++disconnect_bearers (MMBearerList        *self,
++                    const gchar         *bearer_path,
++                    gboolean             keep_ims,
++                    GAsyncReadyCallback  callback,
++                    gpointer             user_data)
+ {
+     GTask                    *task;
+     DisconnectBearersContext *ctx;
+@@ -274,6 +294,7 @@ mm_bearer_list_disconnect_bearers (MMBearerList        *self,
+     task = g_task_new (self, NULL, callback, user_data);
+     ctx = g_slice_new0 (DisconnectBearersContext);
+     ctx->bearer_path = g_strdup (bearer_path);  /* may be NULL if disconnecting all */
++    ctx->keep_ims = keep_ims;
+     g_task_set_task_data (task, ctx, (GDestroyNotify)disconnect_bearers_context_free);
+ 
+     /* If a given specific bearer is being disconnected, only add that one. Otherwise,
+@@ -291,6 +312,26 @@ mm_bearer_list_disconnect_bearers (MMBearerList        *self,
+     disconnect_bearers_next (task);
+ }
+ 
++void
++mm_bearer_list_disconnect_bearers (MMBearerList        *self,
++                                   const gchar         *bearer_path,
++                                   GAsyncReadyCallback  callback,
++                                   gpointer             user_data)
++{
++    disconnect_bearers (self, bearer_path, FALSE, callback, user_data);
++}
++
++/* Like disconnecting all bearers, but IMS bearers (apn-type ims, or apn "ims")
++ * stay up: a connection manager dropping mobile data (or going to sleep) must
++ * not take down VoLTE, which another client (the IMS daemon) owns. */
++void
++mm_bearer_list_disconnect_bearers_keep_ims (MMBearerList        *self,
++                                            GAsyncReadyCallback  callback,
++                                            gpointer             user_data)
++{
++    disconnect_bearers (self, NULL, TRUE, callback, user_data);
++}
++
+ /*****************************************************************************/
+ 
+ #if defined WITH_SUSPEND_RESUME
+diff --git i/src/mm-bearer-list.h w/src/mm-bearer-list.h
+index 9656ccf..8f3c593 100644
+--- i/src/mm-bearer-list.h
++++ w/src/mm-bearer-list.h
+@@ -83,6 +83,9 @@ void     mm_bearer_list_disconnect_bearers        (MMBearerList        *self,
+                                                    const gchar         *bearer_path,
+                                                    GAsyncReadyCallback  callback,
+                                                    gpointer             user_data);
++void     mm_bearer_list_disconnect_bearers_keep_ims (MMBearerList        *self,
++                                                     GAsyncReadyCallback  callback,
++                                                     gpointer             user_data);
+ gboolean mm_bearer_list_disconnect_bearers_finish (MMBearerList        *self,
+                                                    GAsyncResult        *res,
+                                                    GError             **error);
+diff --git i/src/mm-iface-modem-simple.c w/src/mm-iface-modem-simple.c
+index 004371b..8ea6307 100644
+--- i/src/mm-iface-modem-simple.c
++++ w/src/mm-iface-modem-simple.c
+@@ -1058,10 +1058,19 @@ disconnect_auth_ready (MMBaseModem          *self,
+     else
+         mm_obj_info (self, "processing user request to disconnect modem: all bearers");
+ 
+-    mm_bearer_list_disconnect_bearers (list,
+-                                       ctx->bearer_path,
+-                                       (GAsyncReadyCallback)bearer_list_disconnect_bearers_ready,
+-                                       ctx);
++    /* Simple.Disconnect('/') is what connection managers (NetworkManager) send
++     * when mobile data goes off or the system goes to sleep: keep the IMS
++     * bearer, so VoLTE calls and SMS over IMS still reach the phone. A
++     * specific IMS bearer path is still disconnected when asked for. */
++    if (ctx->bearer_path)
++        mm_bearer_list_disconnect_bearers (list,
++                                           ctx->bearer_path,
++                                           (GAsyncReadyCallback)bearer_list_disconnect_bearers_ready,
++                                           ctx);
++    else
++        mm_bearer_list_disconnect_bearers_keep_ims (list,
++                                                    (GAsyncReadyCallback)bearer_list_disconnect_bearers_ready,
++                                                    ctx);
+ }
+ 
+ static gboolean
