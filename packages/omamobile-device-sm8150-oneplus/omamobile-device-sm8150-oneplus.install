@@ -31,9 +31,13 @@ tune_pacman_downloads() {
   grep -q '^DisableDownloadTimeout' "$conf" ||
     sed -i '0,/^ParallelDownloads = [0-9]*/s//&\nDisableDownloadTimeout/' "$conf"
   # The stalls also drop connections ("end of response with N bytes missing", OP7 update-check 10:05): curl
-  # resumes the .part file and retries. Only when no XferCommand is set (a user's own stays).
+  # resumes the .part file and retries, through pacman-fetch, which does not retry an HTTP error (the 404 .db.sig
+  # files cost ~14 s each with --retry-all-errors). Only when no XferCommand is set, or ours from -19..-31 (a
+  # user's own stays).
+  local xfer='XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u'
+  sed -i "s|^XferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u\$|$xfer|" "$conf"
   grep -q '^XferCommand' "$conf" ||
-    sed -i '0,/^DisableDownloadTimeout/s//&\nXferCommand = \/usr\/bin\/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u/' "$conf"
+    sed -i "0,/^DisableDownloadTimeout/s||&\\n$xfer|" "$conf"
   add_mirror_fallbacks
 }
 

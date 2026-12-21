@@ -337,7 +337,16 @@ printf '[options]\nHoldPkg = pacman\n' >"$pc"
 OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
 [[ $(sed -n 2p "$pc") == 'ParallelDownloads = 3' && $(sed -n 3p "$pc") == DisableDownloadTimeout ]] || fail "pacman.conf: added under [options] when missing (got: $(tr '\n' '|' <"$pc"))"
 grep -c '^  tune_pacman_downloads' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade tune pacman.conf"
-grep -cx 'XferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u' "$pc" >/dev/null || fail "pacman.conf: curl XferCommand with resume and retries (got: $(tr '\n' '|' <"$pc"))"
+grep -cx 'XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u' "$pc" >/dev/null || fail "pacman.conf: pacman-fetch XferCommand (got: $(tr '\n' '|' <"$pc"))"
+printf '[options]\nParallelDownloads = 3\nDisableDownloadTimeout\nXferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %%o %%u\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -cx 'XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u' "$pc" >/dev/null || fail "pacman.conf: the old curl XferCommand is replaced by pacman-fetch (got: $(tr '\n' '|' <"$pc"))"
+# pacman-fetch: an HTTP error (22) returns at once; a dropped transfer (18) is retried until it succeeds
+printf '#!/bin/bash\necho x >>"%s"; n=$(wc -l <"%s"); [[ $FAKE == 404 ]] && exit 22; ((n < 3)) && exit 18; exit 0\n' "$tmp/fc.log" "$tmp/fc.log" >"$tmp/fcurl"; chmod +x "$tmp/fcurl"
+rm -f "$tmp/fc.log"; rc=0; FAKE=404 OMAMOBILE_FETCH_CURL=$tmp/fcurl OMAMOBILE_FETCH_DELAY=0 bash libexec/pacman-fetch "$tmp/o" http://x/core.db.sig || rc=$?
+[[ $rc == 22 && $(wc -l <"$tmp/fc.log") == 1 ]] || fail "pacman-fetch: HTTP error returns 22 without retrying (rc=$rc, tries $(wc -l <"$tmp/fc.log"))"
+rm -f "$tmp/fc.log"; rc=0; OMAMOBILE_FETCH_CURL=$tmp/fcurl OMAMOBILE_FETCH_DELAY=0 bash libexec/pacman-fetch "$tmp/o" http://x/core.db || rc=$?
+[[ $rc == 0 && $(wc -l <"$tmp/fc.log") == 3 ]] || fail "pacman-fetch: a dropped transfer is retried (rc=$rc, tries $(wc -l <"$tmp/fc.log"))"
 printf '[options]\nXferCommand = /usr/bin/wget -c -O %%o %%u\n' >"$pc"
 OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
 [[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -c 'wget' "$pc" >/dev/null || fail "pacman.conf: a user's own XferCommand stays"
