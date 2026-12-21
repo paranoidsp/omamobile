@@ -28,10 +28,26 @@ while [ "$i" -lt 120 ]; do
 	i=$((i + 1))
 	sleep 1
 done
-[ "$i" -lt 120 ] || { log "modem not registered after 120 s: skipping"; exit 0; }
+# From here on NetworkManager keeps the link up by itself (M2.8 #7: data back after a drop, a call's RAT change or an
+# out-of-coverage spell, so Wi-Fi -> LTE needs no manual step): autoconnect on, in memory only (--temporary), so the
+# saved profile keeps autoconnect=no and the next boot again waits for registration. A user's "Mobile data off"
+# (nmcli connection down) still blocks NetworkManager's autoconnect until it is turned on again.
+keep() {
+	if timeout 20 nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes >/dev/null 2>&1; then
+		log "autoconnect on until reboot (NetworkManager reconnects mobile data)"
+	else
+		log "could not turn autoconnect on for $DATA_CONN"
+	fi
+}
+if [ "$i" -ge 120 ]; then
+	log "modem not registered after 120 s: NetworkManager connects once it registers"
+	keep
+	exit 0
+fi
 if timeout 60 nmcli c up "$DATA_CONN" >/dev/null 2>&1; then
 	log "mobile data up"
 else
 	log "nmcli c up $DATA_CONN failed"
 fi
+keep
 exit 0
