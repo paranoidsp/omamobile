@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Experiment, not enabled: keep the APR bus from binding the q6 audio services when the ADSP boots;
+# omamobile-hotdogb-adsp-ready (with ADSP_READY_HOLD_APR=1) releases them once the audio PD is up.
+[Unit]
+Description=Hold the ADSP's APR audio services until the audio PD is up (experiment)
+DefaultDependencies=no
+Before=systemd-udev-trigger.service sysinit.target
+ConditionPathExists=/sys/bus/aprbus/drivers_autoprobe
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 0 > /sys/bus/aprbus/drivers_autoprobe'
