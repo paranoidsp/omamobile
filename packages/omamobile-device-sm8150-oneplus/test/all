@@ -202,6 +202,11 @@ grep -c '^MaxLevelStore' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf
 grep -c 'rfkill_blocked && blocked_exit' libexec/bt-addr >/dev/null || fail "bt-addr respects the rfkill soft block"
 [[ $(grep -c 'btmgmt --index 0 power off' libexec/bt-addr) == 1 ]] || fail "bt-addr powers the controller off only once, before changing a wrong address"
 grep -c '^\[where-am-i\]' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null || fail "geoclue allows where-am-i"
+for u in systemd-userdbd.service systemd-logind.service user-runtime-dir@.service systemd-homed.service user@.service; do
+  f=vendor/systemd/system/$u.d/50-omamobile-no-secrets.conf
+  [[ $(grep -c '^LogFilterPatterns=~hashedPassword|\[\$\](y|gy|7|5|6|2\[abxy\])\[\$\]$' "$f") == 1 ]] || fail "$u drops password-hash lines from the journal"
+  [[ -f $r/usr/lib/systemd/system/$u.d/50-omamobile-no-secrets.conf ]] || fail "install stages the $u no-secrets drop-in"
+done
 pass "journald, bt-addr rfkill and geoclue checks"
 # USB gadget fallback: builds g1 on the UDC when no gadget is bound, leaves a bound one alone
 cg=$tmp/cfs; mkdir -p "$cg" "$tmp/udc/a600000.usb"
