@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=1
+pkgrel=1.1
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
 url="https://github.com/derekross/omacam"
@@ -42,11 +42,16 @@ makedepends=(cargo clang pkgconf)
 optdepends=('loupe: open the last photo from the gallery button'
             'geoclue: location tags')
 options=('!debug' '!lto')
-source=("omacam-$pkgver.tar.gz::https://github.com/derekross/omacam/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8')
+source=("omacam-$pkgver.tar.gz::https://github.com/derekross/omacam/archive/refs/tags/v$pkgver.tar.gz"
+        0001-controller-send-the-frame-limit-to-a-camera-s-first-stream.patch)
+sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
+            'ce82fa3c8dae224958638fad20cb38d4624cb428bbea951bd9bb90754b0d2596')
 
 prepare() {
   cd "omacam-$pkgver"
+  # The first stream of each camera had no frame limit, so a fast default
+  # mode capped the exposure (OnePlus 7 front: 8.4 ms, dark indoors).
+  patch -Np1 < ../0001-controller-send-the-frame-limit-to-a-camera-s-first-stream.patch
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
