@@ -224,10 +224,10 @@ case "$*" in
   "--user --quiet is-active omamobile-sleepd.service") [[ -f $T/active ]] ;;
 esac'
 # A radio wake (the SM8150 modem's GLINK edge, an incoming call or SMS): no wake IRQ is recorded, the edge's
-# wakeup_count rises, and the phone holds OMAMOBILE_SLEEP_RADIO_HOLD (30 s) before sleeping again, not the 5 s grace.
+# wakeup_active_count rises, and the phone holds OMAMOBILE_SLEEP_RADIO_HOLD (30 s) before sleeping again, not the 5 s grace.
 E=$t/sys/class/remoteproc/remoteproc1/4080000.remoteproc:glink-edge/power
-radio_edge() { mkdir -p "$E"; echo "$1" >"$E/wakeup"; echo 3 >"$E/wakeup_count"; }
-reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"
+radio_edge() { mkdir -p "$E"; echo "$1" >"$E/wakeup"; echo 3 >"$E/wakeup_active_count"; }
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"
 watch 700
 second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
 [[ -n $second ]] || fail "a radio wake sleeps again after its hold"
@@ -239,11 +239,11 @@ reset; radio_edge enabled; watch 700
 second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
 ((second - (first + 600) <= 8)) || fail "an RTC wake with a quiet radio edge keeps the 5 s grace (slept at $second)"
 # An edge that is not a wakeup source (the ADSP's, disabled) doesn't count, even if its count moves.
-reset; radio_edge disabled; printf 'echo $(( $(cat "%s") + 1 )) >"%s"\n' "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"; watch 700
+reset; radio_edge disabled; printf 'echo $(( $(cat "%s") + 1 )) >"%s"\n' "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"; watch 700
 second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
 ((second - (first + 600) <= 8)) || fail "a disabled edge's count is ignored (slept at $second)"
 # The hold is configurable.
-reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"
 watch 700 OMAMOBILE_SLEEP_RADIO_HOLD=60
 second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
 ((second - (first + 600) >= 60 && second - (first + 600) <= 64)) || fail "OMAMOBILE_SLEEP_RADIO_HOLD sets the hold (slept at $second)"

@@ -54,9 +54,13 @@ recheck=$(int "${OMAMOBILE_SLEEP_RECHECK:-30}" 30)
 # modem's message has to reach ModemManager and the call or message apps, and
 # a ringing call has to light the screen and take its inhibitor
 # (omamobile-call-watch). A wake like this records no wake IRQ (the kernel
-# reports it with pm_wakeup_dev_event), so the edges' wakeup_count is what
-# tells it apart. OMAMOBILE_SLEEP_RADIO_WAKE: sysfs device glob(s) under /sys
-# whose power/wakeup_count to watch; only those with power/wakeup "enabled".
+# reports it with pm_wakeup_dev_event), so the edges' wakeup_active_count is
+# what tells it apart. Not wakeup_count: the kernel only counts that while
+# events_check_enabled (userspace wrote /sys/power/wakeup_count, which
+# systemd-sleep never does), so it stays 0 (7T 2026-12-21: 4 modem wakes,
+# wakeup_count 0, wakeup_active_count 4). OMAMOBILE_SLEEP_RADIO_WAKE: sysfs
+# device glob(s) under /sys whose power/wakeup_active_count to watch; only
+# those with power/wakeup "enabled".
 radio_hold=$(int "${OMAMOBILE_SLEEP_RADIO_HOLD:-30}" 30)
 radio_glob=${OMAMOBILE_SLEEP_RADIO_WAKE:-class/remoteproc/remoteproc*/*glink-edge}
 # A request that didn't lead to a sleep (logind refused, or the suspend failed)
@@ -186,7 +190,7 @@ read_pmic_keys() {
   return 0
 }
 
-# Sum the wakeup_count of the enabled radio wakeup sources into $radio.
+# Sum the wakeup_active_count of the enabled radio wakeup sources into $radio.
 read_radio() {
   local d w v g s=0 gs
   read -ra gs <<<"$radio_glob"
@@ -195,7 +199,7 @@ read_radio() {
       [[ -r $d/power/wakeup ]] || continue
       read -r w 2>/dev/null <"$d/power/wakeup" || continue
       [[ $w == enabled ]] || continue
-      read -r v 2>/dev/null <"$d/power/wakeup_count" || continue
+      read -r v 2>/dev/null <"$d/power/wakeup_active_count" || continue
       [[ $v =~ ^[0-9]+$ ]] && ((s += v))
     done
   done
