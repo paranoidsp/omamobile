@@ -29,8 +29,10 @@ directory of stand-ins first on PATH (/usr/lib/omamobile-omarchy/update-bin):
              handler), migrations, ~/.config/omarchy/hooks/post-update, mise,
              the log check, the shell's update state, the shell restart
   replaced   omarchy-update-confirm (the sheet's Update button is the
-             confirmation), omarchy-snapshot (no Snapper on the phone's ext4
-             root), omarchy-update-aur-pkgs (no AUR builds on the phone),
+             confirmation), omarchy-snapshot (no Snapper: the device's update
+             guard, /usr/lib/omamobile/update-guard, begins its snapshot and
+             health baseline; this tool commits it after the update and the
+             next boot keeps the update or rolls back; no guard: no snapshot), omarchy-update-aur-pkgs (no AUR builds on the phone),
              omarchy-update-orphan-pkgs (listed, never removed),
              omarchy-update-restart (no gum, no false "kernel updated":
              a restart is asked for when omamobile-boot-update wrote slot B;
@@ -108,6 +110,9 @@ LIB = os.environ.get("OMAMOBILE_OMARCHY_LIB", "/usr/lib/omamobile-omarchy")
 SHIMS = os.path.join(LIB, "update-bin")
 OMARCHY_UPDATE = os.environ.get("OMAMOBILE_OMARCHY_UPDATE", "/usr/bin/omarchy-update")
 SUDO = os.environ.get("OMAMOBILE_SUDO", "/usr/bin/sudo")
+# The device's update guard (omamobile-sm8150-update on the SM8150 phones): the omarchy-snapshot stand-in
+# begins it, guard_commit() below commits it; the next boot keeps the update or rolls it back.
+GUARD = os.environ.get("OMAMOBILE_UPDATE_GUARD", "/usr/lib/omamobile/update-guard")
 SCRIPT = os.environ.get("OMAMOBILE_SCRIPT", "script")
 SYSTEMD_RUN = os.environ.get("OMAMOBILE_SYSTEMD_RUN", "systemd-run")
 SYSTEMCTL = os.environ.get("OMAMOBILE_SYSTEMCTL", "systemctl")
@@ -855,9 +860,38 @@ def inner(args):
         env.setdefault("OMARCHY_PATH", OMARCHY_PATH)
         env.update(PATH=SHIMS + ":" + env.get("PATH", "/usr/bin"), OMARCHY_UPDATE_LOGGED="1", OMAMOBILE_UPDATE="1",
                    OMAMOBILE_UPDATE_DIR=RUNTIME, OMAMOBILE_SUDO=SUDO, OMAMOBILE_UPDATE_STARTED=str(int(time.time())))
-        return subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
+        code = subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
+        guard_commit(code)
+        return code
     finally:
         stop.set()
+
+
+def guard_commit(code):
+    """After Omarchy's update: commit the snapshot the omarchy-snapshot stand-in began (nothing changed: dropped;
+    changed: checked at the next boot; failed after a change: rolled back at the next boot) and ask for the
+    restart that runs the check. No guard, or no begin: nothing to do."""
+    if not os.access(GUARD, os.X_OK):
+        return
+    r = subprocess.run([SUDO, "-n", GUARD, "commit", "--rc", str(code)], capture_output=True, text=True)
+    for line in (r.stdout + r.stderr).splitlines():
+        print(line.replace("omamobile-sm8150-update: ", ""), flush=True)
+    st = subprocess.run([GUARD, "status", "--json"], capture_output=True, text=True)
+    try:
+        pending = (json.loads(st.stdout) or {}).get("pending") or {}
+    except ValueError:
+        pending = {}
+    if pending.get("mode") != "external" or pending.get("state") not in ("pending-reboot", "failed-changed"):
+        return
+    reason = ("the update stopped after changing packages: the restart takes the phone back to before it"
+              if pending["state"] == "failed-changed" else
+              "the phone checks the update after the restart and goes back to the snapshot if it fails")
+    path = os.path.join(RUNTIME, "restart.json")
+    restart = load_json(path) or {"needs_reboot": False, "reasons": [], "warnings": []}
+    restart["needs_reboot"] = True
+    restart.setdefault("reasons", []).append(reason)
+    write_json(path, restart)
+    print("Restart the phone to finish: " + reason, flush=True)
 
 
 # ---------------------------------------------------------------- the sheet's side

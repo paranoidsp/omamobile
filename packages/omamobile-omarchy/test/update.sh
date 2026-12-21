@@ -16,7 +16,7 @@ fake=$t/fake
 mkdir -p "$fake" "$t/home" "$t/run" "$t/real" "$t/power"
 export HOME=$t/home XDG_RUNTIME_DIR=$t/run XDG_STATE_HOME=$t/home/.local/state
 export OMAMOBILE_OMARCHY_LIB=$PKG/lib OMAMOBILE_OMARCHY_LOG=$t/omarchy-update.log
-export OMAMOBILE_SUDO=$fake/sudo OMAMOBILE_SYSTEMD_RUN=$fake/systemd-run OMAMOBILE_SYSTEMCTL=$fake/systemctl
+export OMAMOBILE_UPDATE_GUARD=$t/no-guard OMAMOBILE_SUDO=$fake/sudo OMAMOBILE_SYSTEMD_RUN=$fake/systemd-run OMAMOBILE_SYSTEMCTL=$fake/systemctl
 export OMAMOBILE_CHECKUPDATES=$fake/checkupdates OMAMOBILE_PACMAN=$fake/pacman OMAMOBILE_OMARCHY_UPDATE=$fake/omarchy-update
 export OMAMOBILE_PACMAN_CONF=$t/pacman.conf OMAMOBILE_POWER_SUPPLY=$t/power OMAMOBILE_PATCH_STATUS=$t/patch-status.json
 export OMAMOBILE_REAL_BIN=$t/real OMAMOBILE_MODULES_DIR=$t/modules OMAMOBILE_NOTIFY=$fake/notify
@@ -584,5 +584,33 @@ done
 ok "as root: nothing reached omarchy-update or sudo" '[[ ! -s $calls ]]'
 rc=0; OMAMOBILE_UPDATE_TEST_EUID=0 python3 -I "$U" check --json >/dev/null || rc=$?
 ok "as root: check still answers (read-only, exit $rc)" '[[ $rc == 0 || $rc == 1 ]]'
+
+# The device's update guard (omamobile-sm8150-update): the snapshot stand-in begins it before pacman, the update
+# commits it after, and a changed system asks for the restart that runs the health check
+cat >"$fake/update-guard" <<EOF
+#!/bin/bash
+echo "guard \$*" >>"$calls"
+case \$1 in
+  begin) [[ -e "$t/guard-begin-fail" ]] && { echo "update update-x is pending"; exit 1; }; echo external >"$t/guard-mode"; echo upgrading >"$t/guard-state" ;;
+  commit) [[ -s "$t/guard-state" ]] || exit 0
+          if [[ \$3 != 0 ]]; then echo failed-changed >"$t/guard-state"; echo "omamobile-sm8150-update: the update failed after changing packages"; exit 1; fi
+          echo pending-reboot >"$t/guard-state"; echo "omamobile-sm8150-update: update-x installed; restart the phone" ;;
+  status) if [[ -s "$t/guard-state" ]]; then printf '{"pending": {"mode": "%s", "state": "%s"}, "last": "x"}\n' "\$(cat $t/guard-mode)" "\$(cat $t/guard-state)"
+          else echo '{"pending": null, "last": "x"}'; fi ;;
+esac
+EOF
+chmod +x "$fake/update-guard"
+: >"$calls"; : >"$t/guard-state"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: snapshot stand-in begins it through sudo -n (rc 0, not 127)" 'grep -c "^sudo -n $fake/update-guard begin$" "$calls" >/dev/null && grep -c "^snapshot rc 0$" "$calls" >/dev/null'
+ok "guard: begin before pacman -Syu, commit --rc 0 after the update" 'b=$(grep -n "^guard begin" "$calls" | cut -d: -f1); p=$(grep -n "^pacman -Syu" "$calls" | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $b && -n $p && -n $c ]] && (( b < p && p < c ))'
+ok "guard: a changed system asks for the restart (the health check)" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"checks the update\" in r for r in d[\"reasons\"]), d"'
+: >"$calls"; : >"$t/guard-state"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
+ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'
+: >"$calls"; : >"$t/guard-state"; touch "$t/guard-begin-fail"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: begin refused -> Omarchy warns (rc 1, not 127), the update goes on, nothing to commit" 'grep -c "^snapshot rc 1$" "$calls" >/dev/null && grep -c "^pacman -Syu" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert not any(\"checks the update\" in r for r in d[\"reasons\"]), d"'
+rm -f "$t/guard-begin-fail"
 
 exit $((failures > 0))
