@@ -358,6 +358,7 @@ OMAMOBILE_MIRRORLIST=$ml bash -c 'source ./omamobile-device-sm8150-oneplus.insta
 printf 'Server = http://my.mirror/$arch/$repo\n' >"$ml"
 OMAMOBILE_MIRRORLIST=$ml bash -c 'source ./omamobile-device-sm8150-oneplus.install; add_mirror_fallbacks'
 [[ $(grep -c '^Server' "$ml") == 1 ]] || fail "mirrorlist: a user's own list stays"
+grep -c '^  add_mirror_fallbacks' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade add the fallback mirrors"
 pass "mirrorlist fallback mirrors"
 
 # User units enabled at login: a preset ships and the install script applies it globally

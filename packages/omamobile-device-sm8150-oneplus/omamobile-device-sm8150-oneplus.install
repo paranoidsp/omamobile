@@ -38,7 +38,6 @@ tune_pacman_downloads() {
   sed -i "s|^XferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u\$|$xfer|" "$conf"
   grep -q '^XferCommand' "$conf" ||
     sed -i "0,/^DisableDownloadTimeout/s||&\\n$xfer|" "$conf"
-  add_mirror_fallbacks
 }
 
 # ALARM's mirrorlist ships one server, the geo-redirector, and the OP7's database fetches through it timed out while
@@ -58,6 +57,7 @@ post_install() {
   preset_user_units
   systemd-sysusers >/dev/null 2>&1 || true
   tune_pacman_downloads
+  add_mirror_fallbacks
   echo "==> OnePlus SM8150: cellular is off; turn it on with"
   echo "    sudo omamobile-sm8150-cellular on [APN]   (needs /var/lib/mobile-os/efs-seed)"
 }
@@ -66,4 +66,5 @@ post_upgrade() {
   mask_rmtfs
   preset_user_units
   tune_pacman_downloads
+  add_mirror_fallbacks
 }
