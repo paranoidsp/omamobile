@@ -22,6 +22,14 @@
 #    phone (mobile-os regression mm-abort-on-suspend, M2.8 #6). Needed for
 #    --test-quick-suspend-resume (device-sm8150-oneplus drop-in). Drop when an
 #    upstream release carries it.
+#  - 0003-0007: upstream use-after-free fixes, as carried together with 0002 by
+#    idrode/9SproARCH (an Arch port on another Qualcomm phone) for the same
+#    suspend/connect crashes. On the 7T, once 0002's abort was out of the way,
+#    MM segfaulted on reconnect after resume (PC 0x30, a freed function
+#    pointer; 0003, netlink completion_fn, upstream MR !1442). 0004 fixes every
+#    authorized D-Bus call (connect, send SMS, call) failing after the first
+#    suspend (upstream work item 1075). 0005-0007 are Aleksander Morgado's UAF
+#    fixes for modem removal, the timezone poll and duplicate QMI indications.
 #  - pkgrel 2.2 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
 #  - aarch64, no gtk-doc (no modemmanager-docs split), no check().
 #  - Source: the 1.24.2 tag's archive, pinned by sha256 (the build chroot's git
@@ -70,15 +78,28 @@ source=(
   "ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$pkgver/ModemManager-$pkgver.tar.gz"
   0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
   0002-base-manager-fix-cleanup-of-multiplexed-bearers.patch
+  0003-netlink-fix-use-after-free-calling-completion_fn-on-transact.patch
+  0004-base-manager-fix-use-after-free-of-polkit-authentication-can.patch
+  0005-ifaces-fix-UAFs-in-signal-handlers-when-hot-unplugging.patch
+  0006-time-fix-GSource-leak-and-UAF-in-timezone-poll.patch
+  0007-shared-qmi-fix-UAF-on-duplicate-list-configs-indications.patch
 )
 sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
             '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b'
-            '88aa3786a99c43be5a70c5c981c5b323aa8e0de52930f4dd3c89116a451d9439')
+            '88aa3786a99c43be5a70c5c981c5b323aa8e0de52930f4dd3c89116a451d9439'
+            'a729364c5bb45c5fb96d7b425ffbebd7989c219350a1db6492ce6384fd550c1c'
+            'bdcbd25b72828d7b23c7436b3fb1c447a60e699f1657420f22f72d565215c46f'
+            '32743db0d492cfdd0ef9d42c81b5e96fdd5afa33c9c6d066d23349d4ec88f3c6'
+            'c15495e33830d9de0c837bb2c24ae829b8d7f7800411effd4f7afbf7bc62ae49'
+            'd5121461eae98665b8e22b6913b5bc668a7a3cd4842014fc1118faede0673398')
 
 prepare() {
   cd ModemManager-$pkgver
   patch -Np1 -i ../0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
-  patch -Np1 -i ../0002-base-manager-fix-cleanup-of-multiplexed-bearers.patch
+  local p
+  for p in ../000[2-7]-*.patch; do
+    patch -Np1 -i "$p"
+  done
 }
 
 build() {
