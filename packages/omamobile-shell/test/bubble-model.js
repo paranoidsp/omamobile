@@ -52,6 +52,18 @@ test("the running dot follows the agent's window class", () => {
   assert.strictEqual(M.agentOpen(null), false)
 })
 
+test("dropping the bubble on the bottom X dismisses it; anywhere else it snaps", () => {
+  // 540x960 area, 56 bubble, 6 margin: zone centre (270, 960-6-50), r 62
+  const z = M.dismissZone(540, 960, 56, 6)
+  assert.deepStrictEqual(z, { cx: 270, cy: 904, r: 62 })
+  assert.strictEqual(M.overDismiss(242, 876, 56, 540, 960, 6), true)   // centred on the zone
+  assert.strictEqual(M.overDismiss(242, 898, 56, 540, 960, 6), true)   // the lowest the bubble goes
+  assert.strictEqual(M.overDismiss(484, 898, 56, 540, 960, 6), false)  // bottom right corner: snaps
+  assert.strictEqual(M.overDismiss(6, 898, 56, 540, 960, 6), false)    // bottom left corner: snaps
+  assert.strictEqual(M.overDismiss(242, 400, 56, 540, 960, 6), false)  // mid screen
+  assert.strictEqual(M.overDismiss(242, 876, 56, 0, 0, 6), false)      // no area yet
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - " + name) } catch (e) { failed++; console.log("not ok - " + name + "\n  " + e.message) }

@@ -14,6 +14,22 @@ function edgeOf(x, size, width) {
   return (x + size / 2) < width / 2 ? "left" : "right"
 }
 
+// The dismiss zone: a circle near the bottom edge, shown while the bubble is
+// dragged. Dropping the bubble with its centre inside it hides the bubble
+// for the session (KV, 2026-12-21: long press must not dismiss).
+function dismissZone(width, height, size, margin) {
+  var r = Math.round(size * 1.1)
+  return { cx: width / 2, cy: height - margin - Math.round(size * 0.9), r: r }
+}
+
+// Is the bubble (top-left x, y; square `size`) over the dismiss zone?
+function overDismiss(x, y, size, width, height, margin) {
+  if (width <= 0 || height <= 0) return false
+  var z = dismissZone(width, height, size, margin)
+  var dx = x + size / 2 - z.cx, dy = y + size / 2 - z.cy
+  return Math.sqrt(dx * dx + dy * dy) <= z.r
+}
+
 function clamp(v, lo, hi) {
   if (hi < lo) return lo
   return Math.max(lo, Math.min(hi, v))
@@ -72,7 +88,7 @@ function agentOpen(toplevels) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    TOGGLE_ARGV: TOGGLE_ARGV, AGENT_APP_ID: AGENT_APP_ID, edgeOf: edgeOf, clamp: clamp, yFrac: yFrac,
+    TOGGLE_ARGV: TOGGLE_ARGV, AGENT_APP_ID: AGENT_APP_ID, edgeOf: edgeOf, dismissZone: dismissZone, overDismiss: overDismiss, clamp: clamp, yFrac: yFrac,
     yFor: yFor, xFor: xFor, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen
   }
 }

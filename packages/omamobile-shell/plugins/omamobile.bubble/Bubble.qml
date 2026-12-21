@@ -13,7 +13,8 @@ import "BubbleModel.js" as Model
 // place (~/.local/state/omamobile/bubble.json), and stays between the status
 // bar and the on-screen keyboard (normal exclusion, as the back gesture's
 // strips). It is not drawn over the lock screen (no above_lock rule) or a
-// fullscreen window. A long press hides it until the next login; Settings >
+// fullscreen window. Dragging it onto the X near the bottom edge hides it
+// until the next login (a long press does nothing, KV 2026-12-21); Settings >
 // Screen agent turns it off (~/.config/omamobile/bubble.json).
 //
 // A tap captures nothing (KV, 2026-12-20). It runs `omamobile-bubble
@@ -77,6 +78,12 @@ Item {
   property string tapMode: "voice"
   property bool sessionHidden: false
   property bool shooting: false
+  // The dragged bubble is over the dismiss zone.
+  property bool dragOverDismiss: false
+  function updateOver(b, w) {
+    if (!b.dragging) return
+    dragOverDismiss = Model.overDismiss(b.x, b.y, b.width, w.width, w.height, margin)
+  }
   property var place: ({ edge: "right", y: 0.62 })
   readonly property bool agentOpen: Model.agentOpen(ToplevelManager.toplevels.values)
   readonly property bool shown: enabled && !sessionHidden && !fullscreenOnScreen && !shooting
@@ -107,7 +114,7 @@ Item {
 
   function applyConfig(text) {
     var c = Model.readConfig(text)
-    // Turning it on in Settings also undoes a long press's hide.
+    // Turning it on in Settings also undoes a drag-to-dismiss.
     if (c.enabled) sessionHidden = false
     enabled = c.enabled
     tapMode = c.tap
@@ -210,9 +217,38 @@ Item {
       onHeightChanged: root.areaHeight = height
       Component.onCompleted: { root.areaWidth = width; root.areaHeight = height }
 
+      // The dismiss zone: an X near the bottom edge, only while dragging.
+      Rectangle {
+        id: dismissZone
+        objectName: "dismissZone"
+        readonly property var geo: Model.dismissZone(bubbleWindow.width, bubbleWindow.height, root.size, root.margin)
+        visible: drag.active
+        width: geo.r * 2
+        height: width
+        radius: width / 2
+        x: geo.cx - geo.r
+        y: geo.cy - geo.r
+        scale: root.dragOverDismiss ? 1.15 : 1
+        Behavior on scale { NumberAnimation { duration: Style.duration(120) } }
+        color: root.dragOverDismiss ? Commons.Color.urgent : Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.8)
+        border.width: Math.max(1, Style.space(2))
+        border.color: Commons.Color.urgent
+        Text {
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: String.fromCodePoint(0xF0156) // nf-md-close
+          color: root.dragOverDismiss ? Commons.Color.background : Commons.Color.urgent
+          font.family: Style.font.family
+          font.pixelSize: Math.round(root.size * 0.6)
+        }
+      }
+
       Rectangle {
         id: bubble
         objectName: "bubble"
+        readonly property bool dragging: drag.active
+        onXChanged: root.updateOver(bubble, bubbleWindow)
+        onYChanged: root.updateOver(bubble, bubbleWindow)
         width: root.size
         height: root.size
         radius: width / 2
@@ -255,7 +291,17 @@ Item {
           yAxis.minimum: root.margin
           yAxis.maximum: bubbleWindow.height - bubble.height - root.margin
           onActiveChanged: {
-            if (active) return
+            if (active) { root.haptic(); return }
+            if (root.dragOverDismiss) {
+              root.dragOverDismiss = false
+              root.haptic()
+              root.sessionHidden = true
+              bubble.x = Qt.binding(function() { return root.bubbleX })
+              bubble.y = Qt.binding(function() { return root.bubbleY })
+              Quickshell.execDetached(["notify-send", "-a", "Screen agent", "Bubble hidden",
+                                       "It comes back at the next login, or from Settings > Screen agent."])
+              return
+            }
             var p = { edge: Model.edgeOf(bubble.x, bubble.width, bubbleWindow.width),
                       y: Model.yFrac(bubble.y, bubble.height, bubbleWindow.height, root.margin) }
             root.savePlace(p)
@@ -268,14 +314,8 @@ Item {
         TapHandler {
           id: tapper
           gesturePolicy: TapHandler.DragThreshold
-          longPressThreshold: 0.7
+          // A long press does nothing (KV 2026-12-21); a tap is a tap.
           onTapped: root.tapBubble()
-          onLongPressed: {
-            root.haptic()
-            root.sessionHidden = true
-            Quickshell.execDetached(["notify-send", "-a", "Screen agent", "Bubble hidden",
-                                     "It comes back at the next login, or from Settings > Screen agent."])
-          }
         }
       }
     }
