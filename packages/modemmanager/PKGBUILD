@@ -37,7 +37,12 @@
 #    request aborted the suspend entry. IMS bearers (apn-type ims or apn
 #    "ims") now survive a disconnect-all; by-path and modem disable still
 #    take them down. Offer upstream.
-#  - pkgrel 2.2 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
+#  - 0009-bearer-qmi-only-enable-the-WDS-data-call-status-even.patch (ours):
+#    MM enabled a dozen WDS event reports (dormancy, channel rate, bearer
+#    technology, ...) per connected bearer and only logged them; each one is a
+#    GLINK message that wakes the SM8150 from s2idle, so the 7T woke every
+#    5-11 s with data + IMS up. Only data call status stays on. Offer upstream.
+#  - pkgrel 2.3 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
 #  - aarch64, no gtk-doc (no modemmanager-docs split), no check().
 #  - Source: the 1.24.2 tag's archive, pinned by sha256 (the build chroot's git
 #    clone of gitlab.freedesktop.org was reset). Arch's cherry-picks are not
@@ -50,7 +55,7 @@ pkgname=(
   libmm-glib
 )
 pkgver=1.24.2
-pkgrel=2.2
+pkgrel=2.3
 pkgdesc="Mobile broadband modem management service"
 url="https://www.freedesktop.org/wiki/Software/ModemManager/"
 arch=(aarch64)
@@ -91,6 +96,7 @@ source=(
   0006-time-fix-GSource-leak-and-UAF-in-timezone-poll.patch
   0007-shared-qmi-fix-UAF-on-duplicate-list-configs-indications.patch
   0008-iface-modem-simple-keep-IMS-bearers-on-disconnect-all.patch
+  0009-bearer-qmi-only-enable-the-WDS-data-call-status-even.patch
 )
 sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
             '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b'
@@ -100,13 +106,14 @@ sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
             '32743db0d492cfdd0ef9d42c81b5e96fdd5afa33c9c6d066d23349d4ec88f3c6'
             'c15495e33830d9de0c837bb2c24ae829b8d7f7800411effd4f7afbf7bc62ae49'
             'd5121461eae98665b8e22b6913b5bc668a7a3cd4842014fc1118faede0673398'
-            '07cdb57c1ca08cadc03f3b9f6bf48e4c2af5ebb5945377efaf26fdb68e4ca3e4')
+            '07cdb57c1ca08cadc03f3b9f6bf48e4c2af5ebb5945377efaf26fdb68e4ca3e4'
+            'c377244fd2ee8639bbeacf4d0368cc5cf8d4d56d2b209ec03669a95cabe9fbdf')
 
 prepare() {
   cd ModemManager-$pkgver
   patch -Np1 -i ../0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
   local p
-  for p in ../000[2-8]-*.patch; do
+  for p in ../000[2-9]-*.patch; do
     patch -Np1 -i "$p"
   done
 }
