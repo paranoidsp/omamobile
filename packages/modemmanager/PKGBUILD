@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Omamobile build of ModemManager for the OnePlus 7T (SM8150, QRTR modem).
+#
+# Derived from Arch Linux's modemmanager PKGBUILD, 1.24.2-2
+# (https://gitlab.archlinux.org/archlinux/packaging/packages/modemmanager, 0BSD),
+# which Arch Linux ARM builds unchanged for aarch64. Omamobile changes:
+#  - 0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch: location init
+#    (SUPL server, supported assistance data types) waits 2 s instead of 10 s
+#    for each LOC indication. On the 7T they never arrive, so every modem start
+#    lost 20 s: mobile data came up 53-69 s after boot instead of ~35-45 s
+#    (mobile-os docs/problems/2026-12-21-7t-lte-data-boot-and-handover.md,
+#    regression lte-data-60s). Offer upstream with the evidence; drop when an
+#    upstream release fixes the LOC wait on QRTR modems.
+#  - pkgrel 2.1 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
+#  - aarch64, no gtk-doc (no modemmanager-docs split), no check().
+#  - Source: the 1.24.2 tag's archive, pinned by sha256 (the build chroot's git
+#    clone of gitlab.freedesktop.org was reset). Arch's cherry-picks are not
+#    needed: the gtk-doc fix only matters with gtk_doc=true, and the Fibocom
+#    fix is already in the 1.24.2 tag.
+
+pkgbase=modemmanager
+pkgname=(
+  modemmanager
+  libmm-glib
+)
+pkgver=1.24.2
+pkgrel=2.1
+pkgdesc="Mobile broadband modem management service"
+url="https://www.freedesktop.org/wiki/Software/ModemManager/"
+arch=(aarch64)
+license=(
+  GPL-2.0-or-later
+  LGPL-2.1-or-later
+)
+depends=(
+  bash
+  glib2
+  glibc
+  hicolor-icon-theme
+  libgcc
+  libgudev
+  libmbim
+  libqmi
+  libqrtr-glib
+  mobile-broadband-provider-info
+  polkit
+  ppp
+  systemd-libs
+)
+makedepends=(
+  bash-completion
+  glib2-devel
+  gobject-introspection
+  meson
+  systemd
+  vala
+)
+source=(
+  "ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$pkgver/ModemManager-$pkgver.tar.gz"
+  0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
+)
+sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
+            '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b')
+
+prepare() {
+  cd ModemManager-$pkgver
+  patch -Np1 -i ../0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
+}
+
+build() {
+  local meson_options=(
+    -D dbus_policy_dir=/usr/share/dbus-1/system.d
+    -D dist_version="\"$pkgver-$pkgrel\""
+    -D gtk_doc=false
+    -D polkit=permissive
+    -D vapi=true
+  )
+
+  arch-meson ModemManager-$pkgver build "${meson_options[@]}"
+  meson compile -C build
+}
+
+_pick() {
+  local p="$1" f d; shift
+  for f; do
+    d="$srcdir/$p/${f#$pkgdir/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$f")"
+  done
+}
+
+package_modemmanager() {
+  license=(GPL-2.0-or-later)
+  depends+=(
+    "libmm-glib=$pkgver-$pkgrel" libmm-glib.so
+    libgudev-1.0.so
+    libg{lib,object,io,module}-2.0.so
+    libmbim-glib.so
+    libqmi-glib.so
+    libsystemd.so
+  )
+  optdepends=(
+    'usb_modeswitch: install if your modem shows up as a storage drive'
+  )
+
+  meson install -C build --destdir "$pkgdir"
+
+  cd "$pkgdir"
+  _pick libmm usr/include
+  _pick libmm usr/lib/girepository-1.0
+  _pick libmm usr/lib/libmm-glib.so*
+  _pick libmm usr/lib/pkgconfig
+  _pick libmm usr/share/gir-1.0
+  _pick libmm usr/share/vala
+}
+
+package_libmm-glib() {
+  pkgdesc="ModemManager library"
+  license=(LGPL-2.1-or-later)
+  depends=(
+    glib2 libg{lib,object,io}-2.0.so
+    glibc
+    libgcc
+  )
+  provides=(libmm-glib.so)
+
+  mv libmm/* "$pkgdir"
+}
