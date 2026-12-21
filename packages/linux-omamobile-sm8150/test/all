@@ -62,7 +62,8 @@ for f in usr/bin/omamobile-sm8150-boot-update usr/share/libalpm/hooks/90-omamobi
          usr/share/omamobile/sm8150/dtbs/qcom/sm8150-oneplus-guacamoleb.dtb usr/share/omamobile/sm8150/dtbs/qcom/sm8150-oneplus-hotdogb.dtb \
          usr/share/omamobile/sm8150/guacamoleb/boot.img usr/share/omamobile/sm8150/guacamoleb/boot.img.sha256 \
          usr/share/omamobile/sm8150/guacamoleb/compatible usr/share/omamobile/sm8150/hotdogb/boot.img \
-         usr/share/omamobile/sm8150/hotdogb/compatible "usr/lib/modules/$rel/kernel/drivers/x.ko" "usr/lib/modules/$rel/pkgbase"; do
+         usr/share/omamobile/sm8150/hotdogb/compatible "usr/lib/modules/$rel/kernel/drivers/x.ko" "usr/lib/modules/$rel/pkgbase" \
+         usr/lib/omamobile/sm8150/fill-bd-address; do
   [[ -e $t/root/$f ]] || fail "not staged: $f"
 done
 [[ ! -e $t/root/usr/lib/modules/$rel/modules.dep ]] || fail "depmod's modules.dep is made on the phone, not shipped"
@@ -99,6 +100,7 @@ fresh() { # recreate the fake phone: boot_b (64 KiB of 'O'), decoy partitions, s
   rm -rf "$t/phone/modules"; cp -R "$t/root/usr/lib/modules" "$t/phone/modules"
   printf dep > "$t/phone/modules/$rel/modules.dep"
   rm -f "$t/phone/etc/boot-update.conf"
+  printf '0123456789abcdef0123456789abcdef\n' > "$t/phone/machine-id"
   O_BOOT_B=$(sha256sum < "$t/phone/dev/boot_b" | cut -d' ' -f1)
   O_DECOYS=$(cat "$t/phone/dev/boot_a" "$t/phone/dev/modemst1" | sha256sum)
 }
@@ -106,7 +108,8 @@ run() { # args...: run the tool against the fake phone; sets rc and out
   set +e
   out=$(OMA_TESTING=1 OMA_SHARE="$S" OMA_MODULES="$t/phone/modules" OMA_STAGE_DIR="$t/phone/boot/omamobile" \
         OMA_STATE_DIR="$t/phone/state" OMA_CONF="$t/phone/etc/boot-update.conf" OMA_COMPAT_FILE="$t/phone/compat" \
-        OMA_CMDLINE_FILE="$t/phone/cmdline" OMA_BOOT_DEV="$t/phone/dev/boot_b" "$BIN" "$@" 2>&1)
+        OMA_CMDLINE_FILE="$t/phone/cmdline" OMA_BOOT_DEV="$t/phone/dev/boot_b" \
+        OMA_FILL="$t/root/usr/lib/omamobile/sm8150/fill-bd-address" OMA_MACHINE_ID="$t/phone/machine-id" "$BIN" "$@" 2>&1)
   rc=$?
   set -e
 }
@@ -248,6 +251,103 @@ pass "image that does not fit boot_b: refused"
 fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; rm "$t/phone/dev/boot_b"; run hook
 [[ $rc != 0 && ! -e $t/phone/dev/boot_b ]] || fail "missing boot_b is not created"
 pass "missing boot_b: refused, not created"
+
+# ---------------------------------------------------------------- Bluetooth address fill
+FILLER=$t/root/usr/lib/omamobile/sm8150/fill-bd-address
+# the address must be the one bt-addr (omamobile-device-sm8150-oneplus) derives: same algorithm, inline here
+mid=0123456789abcdef0123456789abcdef
+hash=$(printf '%s' "$mid" | sha256sum | cut -d' ' -f1)
+want_addr=$(printf '%02X:%s:%s:%s:%s:%s' $(( (0x${hash:0:2} & 0xFE) | 0x02 )) "${hash:2:2}" "${hash:4:2}" "${hash:6:2}" "${hash:8:2}" "${hash:10:2}" | tr '[:lower:]' '[:upper:]')
+printf '%s\n' "$mid" > "$t/mid"
+[[ $(OMA_MACHINE_ID=$t/mid "$FILLER" --derive) == "$want_addr" ]] || fail "fill-bd-address derives bt-addr's address"
+[[ $(OMA_MACHINE_ID=$t/none OMA_SOC_SERIAL=$t/none OMA_HOSTNAME=h "$FILLER" --derive) == \
+   $(h=$(printf '%s' h-sm8150-bt | sha256sum | cut -c1-12); printf '%02X:%s:%s:%s:%s:%s' $(( (0x${h:0:2} & 0xFE) | 0x02 )) "${h:2:2}" "${h:4:2}" "${h:6:2}" "${h:8:2}" "${h:10:2}" | tr '[:lower:]' '[:upper:]') ]] \
+  || fail "fill-bd-address falls back to <hostname>-sm8150-bt like bt-addr"
+pass "fill-bd-address derives the same address as bt-addr (machine-id, then hostname fallback)"
+
+# a header-v0 boot image whose kernel ends in a DTB with a zero local-bd-address placeholder
+mk_dtb_img() { # OUT [noplaceholder]
+  python3 -I - "$1" "${2:-}" <<'PY'
+import struct, sys
+out, nop = sys.argv[1], sys.argv[2] == 'noplaceholder'
+strings = b''; off = {}
+def name(n):
+    global strings
+    if n not in off: off[n] = len(strings); strings += n.encode() + b'\0'
+    return off[n]
+def pad(b): return b + b'\0' * (-len(b) % 4)
+def prop(n, v): return struct.pack('>III', 3, len(v), name(n)) + pad(v)
+def node(n, body): return struct.pack('>I', 1) + pad(n.encode() + b'\0') + body + struct.pack('>I', 2)
+bt = prop('compatible', b'qcom,wcn3998-bt\0') + (b'' if nop else prop('local-bd-address', b'\0' * 6))
+st = node('', prop('model', b'OnePlus 7\0') + node('soc@0', node('bluetooth', bt))) + struct.pack('>I', 9)
+hdr = 40; rsv = struct.pack('>QQ', 0, 0); o_rsv = hdr; o_st = o_rsv + len(rsv); o_str = o_st + len(st)
+tot = o_str + len(strings)
+dtb = struct.pack('>10I', 0xd00dfeed, tot, o_st, o_str, o_rsv, 17, 16, 0, len(strings), len(st)) + rsv + st + strings
+kernel = b'K' * 1001 + dtb                       # odd length: the DTB is not 4-aligned in the file
+page = 2048
+h = b'ANDROID!' + struct.pack('<10I', len(kernel), 0x8000, 0, 0x1000000, 0, 0xf00000, 0x100, page, 0, 0)
+img = h.ljust(page, b'\0') + kernel.ljust((len(kernel) + page - 1) // page * page, b'\0')
+open(out, 'wb').write(img)
+PY
+}
+use_img() { # PATH: make it the OnePlus 7 package image (with its sha256)
+  cp "$1" "$S/guacamoleb/boot.img"
+  printf '%s  boot.img\n' "$(sha256sum < "$1" | cut -d' ' -f1)" > "$S/guacamoleb/boot.img.sha256"
+}
+cp "$S/guacamoleb/boot.img" "$t/fake.keep"; cp "$S/guacamoleb/boot.img.sha256" "$t/fake.keep.sha256"
+mk_dtb_img "$t/bt.img"
+cp "$t/bt.img" "$t/bt.filled"; "$FILLER" "$t/bt.filled" "$want_addr" >/dev/null || fail "filler fills a placeholder"
+[[ $(cmp -l "$t/bt.img" "$t/bt.filled" | wc -l) -le 6 && $(stat -c %s "$t/bt.img") == $(stat -c %s "$t/bt.filled") ]] || fail "the fill changes only the 6 address bytes"
+le=$(tr -d ':' <<<"$want_addr" | sed 's/../& /g' | tr ' ' '\n' | grep . | tac | tr -d '\n' | tr 'A-F' 'a-f')
+grep -q "$le" < <(od -An -tx1 -v "$t/bt.filled" | tr -d ' \n') || fail "the DTB holds the address little-endian"
+"$FILLER" "$t/bt.filled" "$want_addr" >/dev/null || fail "refilling the same address is a no-op success"
+rc=0; "$FILLER" "$t/bt.filled" 02:00:00:00:00:01 >/dev/null 2>&1 || rc=$?
+[[ $rc == 1 ]] || fail "a different address over a filled one is refused"
+mk_dtb_img "$t/bt-noph.img" noplaceholder; cp "$t/bt-noph.img" "$t/x"; rc=0; "$FILLER" "$t/x" "$want_addr" >/dev/null 2>&1 || rc=$?
+{ [[ $rc == 3 ]] && cmp -s "$t/x" "$t/bt-noph.img"; } || fail "no placeholder: exit 3, image unchanged"
+pass "fill-bd-address: fills only the 6 placeholder bytes (little-endian), idempotent, refuses another address, leaves an image without the placeholder alone"
+
+use_img "$t/bt.img"
+fresh; printf 'AUTO_WRITE=yes\n' > "$t/phone/etc/boot-update.conf"; run hook
+filled_sha=$(sha256sum < "$t/bt.filled" | cut -d' ' -f1)
+[[ $rc == 0 ]] || fail "hook with a placeholder image ($out)"
+[[ $(sha256sum < "$t/phone/boot/omamobile/boot-guacamoleb.img" | cut -d' ' -f1) == "$filled_sha" ]] || fail "the staged image is the package image with this phone's address"
+grep -q "^$filled_sha  boot-guacamoleb.img$" "$t/phone/boot/omamobile/boot-guacamoleb.img.sha256" || fail "the staged sha256 is the filled image's"
+[[ $(head -c "$(stat -c %s "$t/bt.filled")" "$t/phone/dev/boot_b" | sha256sum | cut -d' ' -f1) == "$filled_sha" ]] || fail "boot_b holds the filled image"
+grep -q "^image_sha256=$filled_sha$" "$t/phone/state/last-write" || fail "last-write records the filled image"
+grep -q 'Bluetooth address filled' <<<"$out" || fail "says the address was filled"
+run hook; grep -q 'already holds this image' <<<"$out" || fail "second run with the filled image is a no-op"
+decoys_ok "bt fill"
+pass "placeholder image: staged and written with this phone's address (sha256 of the filled image recorded and read back); rerun is a no-op"
+
+# a staged image edited after staging (sha256 file updated too) is refused by the fresh-rebuild check
+fresh; run stage
+st=$t/phone/boot/omamobile/boot-guacamoleb.img
+printf 'Q' | dd of="$st" bs=1 seek=3000 conv=notrunc status=none
+printf '%s  boot-guacamoleb.img\n' "$(sha256sum < "$st" | cut -d' ' -f1)" > "$st.sha256"
+# write --force restages first; the mktemp shim edits the staged image (and its sha256) right when the pre-write check starts
+OLDPATH=$PATH; mkdir -p "$t/shim2"
+cat > "$t/shim2/mktemp" <<'EOS'
+#!/bin/bash
+f=$(/usr/bin/mktemp "$@"); case $f in */.check.*) printf 'Q' | /usr/bin/dd of="$STAGED_EDIT" bs=1 seek=3000 conv=notrunc status=none; printf '%s  boot-guacamoleb.img\n' "$(/usr/bin/sha256sum < "$STAGED_EDIT" | cut -d' ' -f1)" > "$STAGED_EDIT.sha256";; esac; echo "$f"
+EOS
+chmod +x "$t/shim2/mktemp"; export STAGED_EDIT=$st
+PATH=$t/shim2:$PATH; run write --force; PATH=$OLDPATH
+[[ $rc != 0 && $(boot_b_all) == "$O_BOOT_B" ]] || fail "a staged image that differs from a fresh build is refused ($out)"
+grep -q 'differs from a fresh build' <<<"$out" || fail "names the stale-stage refusal"
+pass "a staged image edited before the write (sha256 file edited too) is refused; boot_b untouched"
+
+# a different phone (machine-id) gets a different address
+fresh; printf 'ffffffffffffffffffffffffffffffff\n' > "$t/phone/machine-id"; run stage
+[[ $(sha256sum < "$t/phone/boot/omamobile/boot-guacamoleb.img" | cut -d' ' -f1) != "$filled_sha" ]] || fail "another machine-id gives another image"
+pass "each phone gets its own address"
+
+# filler missing or broken: the package image is staged unchanged (bt-addr still sets the address)
+fresh; mv "$FILLER" "$FILLER.off"; run stage; mv "$FILLER.off" "$FILLER"
+[[ $rc == 0 && $(sha256sum < "$t/phone/boot/omamobile/boot-guacamoleb.img" | cut -d' ' -f1) == "$(sha256sum < "$t/bt.img" | cut -d' ' -f1)" ]] || fail "no filler: package image staged"
+grep -q 'staged as packaged' <<<"$out" || fail "says it staged as packaged"
+pass "no or failing fill-bd-address: the package image is staged unchanged"
+cp "$t/fake.keep" "$S/guacamoleb/boot.img"; cp "$t/fake.keep.sha256" "$S/guacamoleb/boot.img.sha256"
 
 # makepkg, where installed and where the prebuilt is the fake one
 pass "done"

@@ -1,0 +1,128 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Fill the all-zero `local-bd-address` placeholder (kernel omamobile-7.0.0-17-rc1+) in a boot image's
+appended DTB, in place: same size, only those 6 bytes change. No dtc needed (runs on the phone).
+
+  fill-bd-address IMG XX:XX:XX:XX:XX:XX|--from-machine-id [--out OUT]   (default: edit IMG in place)
+  fill-bd-address --derive    print the address derived for this phone
+
+--from-machine-id derives the address exactly as omamobile-device-sm8150-oneplus's bt-addr does
+(sha256 of /etc/machine-id, else the SoC serial, else "<hostname>-sm8150-bt"; first octet made a
+locally administered unicast), so the boot image and bt-addr agree and pairings stay valid.
+Env (tests): OMA_MACHINE_ID, OMA_SOC_SERIAL, OMA_HOSTNAME.
+
+The address is little-endian in the DT (reverse of the text form), as a bootloader writes it.
+Exit 0 filled (or already this address), 3 no DTB or no placeholder (older kernel: nothing changed), 1 error.
+"""
+import hashlib, os, re, socket, struct, sys
+
+FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
+
+
+def appended_dtb_offset(b):
+    m = b'\xd0\x0d\xfe\xed'
+    o = b.find(m)
+    while o != -1:
+        if o + 40 <= len(b) and struct.unpack_from('>I', b, o + 4)[0] == len(b) - o:
+            return o
+        o = b.find(m, o + 1)
+    # boot image: the kernel is followed by ramdisk etc.; find a DTB whose totalsize fits and that
+    # contains a wcn399x-bt node
+    o = b.find(m)
+    while o != -1:
+        if o + 40 <= len(b):
+            size = struct.unpack_from('>I', b, o + 4)[0]
+            if 40 < size <= len(b) - o and b.find(b'wcn399', o, o + size) != -1:
+                return o
+        o = b.find(m, o + 1)
+    return -1
+
+
+def prop_offsets(b, base):
+    """Yield (value_offset, length) of every local-bd-address property in the DTB at base."""
+    off_struct, off_strings = struct.unpack_from('>II', b, base + 8)
+    size_struct = struct.unpack_from('>I', b, base + 36)[0]
+    p, end = base + off_struct, base + off_struct + size_struct
+    strings = base + off_strings
+    while p < end:
+        tag = struct.unpack_from('>I', b, p)[0]; p += 4
+        if tag == FDT_BEGIN_NODE:
+            q = b.index(b'\0', p); p = base + ((q + 1 - base + 3) & ~3)
+        elif tag == FDT_PROP:
+            ln, nameoff = struct.unpack_from('>II', b, p); p += 8
+            s = strings + nameoff
+            if b[s:b.index(b'\0', s)] == b'local-bd-address':
+                yield p, ln
+            p = base + ((p + ln - base + 3) & ~3)
+        elif tag in (FDT_END_NODE, FDT_NOP):
+            continue
+        elif tag == FDT_END:
+            return
+        else:
+            raise ValueError(f'bad FDT tag {tag}')
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return ''.join(f.read().split())
+    except OSError:
+        return ''
+
+
+def derive():
+    seed = _read(os.environ.get('OMA_MACHINE_ID', '/etc/machine-id'))
+    if not seed or seed == 'uninitialized':
+        seed = _read(os.environ.get('OMA_SOC_SERIAL', '/sys/devices/soc0/serial_number'))
+        if not seed:
+            seed = os.environ.get('OMA_HOSTNAME') or socket.gethostname()
+            seed += '-sm8150-bt'
+    h = hashlib.sha256(seed.encode()).hexdigest()
+    b0 = (int(h[0:2], 16) & 0xFE) | 0x02
+    return ':'.join([f'{b0:02X}'] + [h[i:i + 2].upper() for i in range(2, 12, 2)])
+
+
+def main(a):
+    if a == ['--derive']:
+        print(derive()); return 0
+    if len(a) not in (2, 4) or (len(a) == 4 and a[2] != '--out'):
+        print(__doc__, file=sys.stderr); return 1
+    img, addr = a[0], a[1]
+    if addr == '--from-machine-id':
+        addr = derive()
+    if not re.fullmatch(r'([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', addr):
+        print('bad address', file=sys.stderr); return 1
+    le = bytes(reversed(bytes.fromhex(addr.replace(':', ''))))
+    b = bytearray(open(img, 'rb').read())
+    # header v0 boot image: kernel (with appended DTB) starts at page_size
+    if b[:8] == b'ANDROID!':
+        ksize, = struct.unpack_from('<I', b, 8)
+        page, = struct.unpack_from('<I', b, 36)
+        region = (page, page + ksize)
+    else:
+        region = (0, len(b))
+    k = bytes(b[region[0]:region[1]])
+    base = appended_dtb_offset(k)
+    if base < 0:
+        print('no DTB found: nothing changed', file=sys.stderr); return 3
+    try:
+        hits = list(prop_offsets(k, base))
+    except (ValueError, struct.error, IndexError) as e:
+        print(f'DTB parse failed ({e}): nothing changed', file=sys.stderr); return 1
+    if not hits:
+        print('no local-bd-address placeholder (kernel older than 7.0.0-17-rc1): nothing changed', file=sys.stderr)
+        return 3
+    for off, ln in hits:
+        if ln != 6:
+            print(f'local-bd-address has length {ln}', file=sys.stderr); return 1
+        cur = k[off:off + 6]
+        if cur not in (b'\0' * 6, le):
+            print('local-bd-address already holds another address; refusing', file=sys.stderr); return 1
+        b[region[0] + off:region[0] + off + 6] = le
+    open(a[3] if len(a) == 4 else img, 'wb').write(b)
+    print(f'filled local-bd-address in {len(hits)} node(s)')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
