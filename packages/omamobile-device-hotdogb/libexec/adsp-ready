@@ -55,6 +55,10 @@ release_apr() {
 	for d in "$APRBUS"/devices/*; do [ -e "$d/driver" ] || echo "${d##*/}" > "$APRBUS/drivers_probe" 2>/dev/null; done
 	log "APR services released ($(ls "$APRBUS/devices" | wc -l) devices)"
 }
+adsp_qrtr_up() { # any QRTR service on the ADSP's node (5); no qrtr-lookup: assume up
+	command -v qrtr-lookup >/dev/null 2>&1 || return 0
+	qrtr-lookup 2>/dev/null | awk '$4 == 5 { f = 1 } END { exit !f }'
+}
 audio_pd_up() { qrtr-lookup 769 2>/dev/null | awk '$4 == 5 { f = 1 } END { exit !f }'; }
 load_slimbus() {
 	if [ "${ADSP_READY_HOLD_APR:-0}" = 1 ]; then
@@ -85,8 +89,14 @@ while :; do
 		sleep 0.2; t=$((t + 1))
 	done
 	if ipcrtr_bound; then
-		[ $try -gt 0 ] && log "IPCRTR up after $try ADSP restart(s)"
-		break
+		# Second failure mode: the channel opened, but the ADSP's QRTR HELLO arrived while qrtr_smd was
+		# still probing and was dropped (qcom_smd_qrtr_callback -EAGAIN, ignored by glink), so neither side
+		# ever says hello and the ADSP publishes no QRTR services. Good boots publish within ~1.5 s.
+		if wait_for "${ADSP_READY_QRTR_WAIT:-8}" adsp_qrtr_up; then
+			[ $try -gt 0 ] && log "IPCRTR up after $try ADSP restart(s)"
+			break
+		fi
+		log "IPCRTR bound but the ADSP publishes no QRTR services (HELLO lost)"
 	fi
 	try=$((try + 1))
 	if [ $try -gt "$TRIES" ]; then
