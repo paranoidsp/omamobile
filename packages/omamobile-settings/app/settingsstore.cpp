@@ -113,7 +113,7 @@ void SettingsStore::refresh(bool probe) {
     run(args, [this, probe](int code, const QByteArray &out, const QByteArray &) {
         if (code == 0 || code == 1) loadBuild(out, !probe);  // 1: problems listed in the cache, which is still usable
         if (m_loading && (m_ready || probe)) { m_loading = false; emit changed(); }
-        if (!probe) { refresh(true); return; }
+        if (!probe) { fetchPending(); refresh(true); return; }
         if (!m_profileTool.isEmpty())
             run({m_profileTool, "list"}, [this](int c, const QByteArray &o, const QByteArray &) {
                 if (c != 0) return;
@@ -128,47 +128,54 @@ void SettingsStore::refresh(bool probe) {
         run({"history", "--json", "-n", "200"}, [this](int c, const QByteArray &o, const QByteArray &) {
             if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
         });
-        run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
-            if (c != 0) return;
-            m_pending.clear();
-            // "ID OLD -> NEW, reverts in N s"
-            static const QRegularExpression re(QStringLiteral("^(\\S+) (.*) -> (.*), reverts in (\\d+) s$"));
-            for (const auto &line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) {
-                const auto m = re.match(line);
-                if (!m.hasMatch()) { m_pending.append(QVariantMap{{"id", line.section(' ', 0, 0)}, {"text", line}}); continue; }
-                const auto id = m.captured(1);
-                const auto title = setting(id).value("title", id).toString();
-                // the phone runs the new value until it is kept or goes back: show that value, marked pending
-                const auto type = setting(id).value("type").toString();
-                const auto deflt = setting(id).value("default");
-                auto typed = [&type, &deflt](const QString &t) -> QVariant {
-                    if (t == "(default)") return deflt;
-                    if (type == "bool") return t == "on";
-                    if (type == "int" || type == "float") return t.toDouble();
-                    return t;
-                };
-                for (auto &v : m_settings) {
-                    auto s = v.toMap();
-                    if (s.value("id").toString() != id) continue;
-                    s["value"] = typed(m.captured(3));
-                    s["pending"] = true;
-                    v = s;
-                }
-                // the banner counts down to the deadline itself, every second
-                m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"now", display(typed(m.captured(3)), id)},
-                    {"was", display(typed(m.captured(2)), id)},
-                    {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
-                    {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
-                    .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
-            }
-            if (!m_pending.isEmpty()) rebuildCategories();
-            emit changed();
-        });
+        fetchPending();
         run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
             const auto line = QString::fromUtf8(o).trimmed().section('\n', 0, 0);
             m_patternState = c == 127 ? QString() : (line.isEmpty() ? QStringLiteral("unset") : line);
             emit changed();
         }, m_patternCli);
+    });
+}
+
+// A change that waits to be kept (display scale): the phone already runs the new value, so show it and the
+// keep banner as soon as the set returns, not after the slow live probe (that took longer than the 15 s
+// window on the OP7: settings-scale-stale-window, 2026-12-21).
+void SettingsStore::fetchPending() {
+    run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
+        if (c != 0) return;
+        m_pending.clear();
+        // "ID OLD -> NEW, reverts in N s"
+        static const QRegularExpression re(QStringLiteral("^(\\S+) (.*) -> (.*), reverts in (\\d+) s$"));
+        for (const auto &line : QString::fromUtf8(o).split('\n', Qt::SkipEmptyParts)) {
+            const auto m = re.match(line);
+            if (!m.hasMatch()) { m_pending.append(QVariantMap{{"id", line.section(' ', 0, 0)}, {"text", line}}); continue; }
+            const auto id = m.captured(1);
+            const auto title = setting(id).value("title", id).toString();
+            // the phone runs the new value until it is kept or goes back: show that value, marked pending
+            const auto type = setting(id).value("type").toString();
+            const auto deflt = setting(id).value("default");
+            auto typed = [&type, &deflt](const QString &t) -> QVariant {
+                if (t == "(default)") return deflt;
+                if (type == "bool") return t == "on";
+                if (type == "int" || type == "float") return t.toDouble();
+                return t;
+            };
+            for (auto &v : m_settings) {
+                auto s = v.toMap();
+                if (s.value("id").toString() != id) continue;
+                s["value"] = typed(m.captured(3));
+                s["pending"] = true;
+                v = s;
+            }
+            // the banner counts down to the deadline itself, every second
+            m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"value", typed(m.captured(3))}, {"now", display(typed(m.captured(3)), id)},
+                {"was", display(typed(m.captured(2)), id)},
+                {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
+                {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
+                .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
+        }
+        if (!m_pending.isEmpty()) rebuildCategories();
+        emit changed();
     });
 }
 
@@ -217,6 +224,11 @@ void SettingsStore::loadBuild(const QByteArray &json, bool quick) {
             {"Power", "Power & Battery"}, {"Battery", "Power & Battery"}, {"Sound", "Sound & Haptics"}, {"Haptics", "Sound & Haptics"}};
         if (alias.contains(s.value("page").toString())) s["page"] = alias.value(s.value("page").toString());
         if (!known.contains(s.value("page").toString())) s["page"] = "System";
+        // a change waiting to be kept: the phone runs its new value, whatever the journal says yet
+        for (const auto &p : std::as_const(m_pending)) {
+            const auto pm = p.toMap();
+            if (pm.value("id").toString() == id && pm.contains("value")) { s["value"] = pm.value("value"); s["pending"] = true; }
+        }
         m_settings.append(s);
     }
     std::stable_sort(m_settings.begin(), m_settings.end(), [](const QVariant &a, const QVariant &b) {
@@ -332,6 +344,7 @@ void SettingsStore::change(const QStringList &args, const QString &okText) {
             const auto o = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
             // a pending change has its own banner with a live countdown
             say(o.value("pending").toBool() ? QString() : okText, false);
+            if (o.value("pending").toBool()) fetchPending();   // its value and keep banner now, not after the probe
         } else {
             QString why = QString::fromUtf8(err).trimmed().section('\n', -1);
             why.remove(QRegularExpression("^omamobile-set: "));

@@ -89,6 +89,7 @@ private:
     void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
              const QString &program = {}, const QByteArray &input = {}, int timeoutMs = 60000);
     void refresh(bool probe);
+    void fetchPending();
     void change(const QStringList &args, const QString &okText);
     void loadBuild(const QByteArray &json, bool quick = false);
     void rebuildCategories();
