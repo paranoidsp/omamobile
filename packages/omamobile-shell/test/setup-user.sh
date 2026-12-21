@@ -98,7 +98,7 @@ r = json.loads(text)["system.boot-previous"]
 print(r["label"], r["action"], r["when"], sep="|")
 PY3
 ) || fail "the Boot previous snapshot row parses"
-[[ $bp == "Boot previous snapshot|omamobile-boot-previous|command -v omamobile-boot-previous >/dev/null && omamobile-boot-previous available" ]] ||
+[[ $bp == "Previous snapshot|omamobile-boot-previous|command -v omamobile-boot-previous >/dev/null && omamobile-boot-previous available" ]] ||
   fail "the Boot previous snapshot row runs omamobile-boot-previous, shown when it has a snapshot ($bp)"
 [[ $(grep -c '"system.boot-previous"' "$ext") == 1 ]] || fail "the Boot previous snapshot row is added once"
 pass "System > Boot previous snapshot (R13a)"
