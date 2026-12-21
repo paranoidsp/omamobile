@@ -37,6 +37,8 @@ public:
     QColor muted() const { return m_muted; }
     int radius() const { return m_radius; }
     Q_INVOKABLE bool navigate(const QString &page);
+    QString resolvePage(const QString &page) const;   // catalog key for a name, ignoring case; empty if none
+    QStringList pageNames() const { return m_catalog.keys(); }
     Q_INVOKABLE void search(const QString &query);
     Q_INVOKABLE void activate(const QString &id);
     // Back, as the shell's edge swipe sends it (Escape): out of a search,
