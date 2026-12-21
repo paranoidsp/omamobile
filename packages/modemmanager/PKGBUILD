@@ -12,7 +12,17 @@
 #    (mobile-os docs/problems/2026-12-21-7t-lte-data-boot-and-handover.md,
 #    regression lte-data-60s). Offer upstream with the evidence; drop when an
 #    upstream release fixes the LOC wait on QRTR modems.
-#  - pkgrel 2.1 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
+#  - 0002-base-manager-fix-cleanup-of-multiplexed-bearers.patch (Daniele Palmas,
+#    upstream MR !1401, also carried by Alpine aports as
+#    fix-mux-bearer-cleanup-assert.patch): on IPA/QRTR modems MM allows 0
+#    non-multiplexed bearers, so with any connected (multiplexed) bearer
+#    mm_base_manager_cleanup -> mm_iface_modem_count_bearers asserted
+#    (max >= ctx.count) and MM aborted at every suspend and stop. On the 7T this
+#    left the modem unmanaged across s2idle: SMS and calls could not wake the
+#    phone (mobile-os regression mm-abort-on-suspend, M2.8 #6). Needed for
+#    --test-quick-suspend-resume (device-sm8150-oneplus drop-in). Drop when an
+#    upstream release carries it.
+#  - pkgrel 2.2 (fork-ahead: Arch's next 1.24.2-3 or 1.24.3 replaces ours).
 #  - aarch64, no gtk-doc (no modemmanager-docs split), no check().
 #  - Source: the 1.24.2 tag's archive, pinned by sha256 (the build chroot's git
 #    clone of gitlab.freedesktop.org was reset). Arch's cherry-picks are not
@@ -25,7 +35,7 @@ pkgname=(
   libmm-glib
 )
 pkgver=1.24.2
-pkgrel=2.1
+pkgrel=2.2
 pkgdesc="Mobile broadband modem management service"
 url="https://www.freedesktop.org/wiki/Software/ModemManager/"
 arch=(aarch64)
@@ -59,13 +69,16 @@ makedepends=(
 source=(
   "ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$pkgver/ModemManager-$pkgver.tar.gz"
   0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
+  0002-base-manager-fix-cleanup-of-multiplexed-bearers.patch
 )
 sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
-            '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b')
+            '57d0b3487713f14ae6358d06ba07a0090e9f794df85f577e620e17aec7b8670b'
+            '88aa3786a99c43be5a70c5c981c5b323aa8e0de52930f4dd3c89116a451d9439')
 
 prepare() {
   cd ModemManager-$pkgver
   patch -Np1 -i ../0001-shared-qmi-wait-2-s-for-LOC-indications-at-init.patch
+  patch -Np1 -i ../0002-base-manager-fix-cleanup-of-multiplexed-bearers.patch
 }
 
 build() {

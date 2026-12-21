@@ -3,7 +3,7 @@
 # installed by omamobile-device-guacamoleb and omamobile-device-hotdogb.
 pkgname=omamobile-device-sm8150-oneplus
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=32
+pkgrel=33
 pkgdesc="Omamobile glue shared by the OnePlus 7 and 7T (SM8150): firmware partitions, guarded modem and Wi-Fi start, file-backed rmtfs, cellular, GNSS, SLPI sensors, Bluetooth address, RTC, watchdog, battery log"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
@@ -15,6 +15,9 @@ depends=(bash systemd util-linux e2fsprogs python python-gobject bluez-utils bri
          networkmanager modemmanager libqmi geoclue iio-sensor-proxy libssc
          rmtfs 'tqftpserv>=1.3' pd-mapper qrtr hexagonrpc qbootctl)
 optdepends=('alsa-utils: amixer for the device packages call audio')
+# the ModemManager quick suspend drop-in (60-omamobile-sm8150-suspend.conf) needs
+# the multiplexed-bearer cleanup fix (modemmanager 1.24.2-2.2, upstream MR !1401)
+conflicts=('modemmanager<1.24.2-2.2')
 backup=(etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf)
 install=omamobile-device-sm8150-oneplus.install
 
