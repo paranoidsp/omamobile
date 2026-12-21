@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Omamobile build of aquamarine (Hyprland's rendering backend).
+#
+# Arch Linux's aquamarine PKGBUILD at 0.16.0-2 (gitlab.archlinux.org/
+# archlinux/packaging/packages/aquamarine, c668e48 "libdisplay-info 0.4.0
+# rebuild"), unchanged except pkgrel. Omamobile changes:
+#  - pkgrel 2.1: a rebuild against libdisplay-info 0.4.0 (libdisplay-info.so=4).
+#    [omamobile] (0.16.0-1, Arch Linux ARM's build) and [omarchy] (0.16.0-1.4)
+#    still carry builds that need libdisplay-info.so=3, and [omamobile] comes
+#    before [extra], so once Arch Linux ARM moved libdisplay-info to 0.4.0
+#    (2026-12-20) every `pacman -Syu` failed ("installing libdisplay-info
+#    (0.4.0-1) breaks dependency 'libdisplay-info.so=3-64' required by
+#    aquamarine"; regression soname-break-blocks-update). 2.1 sorts above
+#    [omamobile]'s and [omarchy]'s releases and above Arch Linux ARM's 0.16.0-2.
+#    No source change. Drop this package once [omamobile] ships a so=4 build.
+pkgname=aquamarine
+pkgver=0.16.0
+pkgrel=2.1
+pkgdesc='a very light linux rendering backend library'
+arch=(x86_64 aarch64)
+url="https://github.com/hyprwm/$pkgname"
+license=(BSD-3-Clause)
+depends=(libgcc
+         libstdc++
+         glibc # libc.so libm.so
+         hyprutils libhyprutils.so
+         libdisplay-info libdisplay-info.so
+         libdrm # libdrm.so
+         libglvnd libEGL.so
+         libinput # libinput.so
+         mesa # libgbm.so
+         opengl-driver
+         pixman
+         seatd libseat.so
+         systemd-libs libudev.so
+         wayland libwayland-client.so
+         wayland-protocols)
+makedepends=(cmake
+             hyprwayland-scanner)
+provides=("lib$pkgname.so")
+_archive="$pkgname-$pkgver"
+source=("$url/archive/v$pkgver/$_archive.tar.gz")
+sha256sums=('42339c3096c9de6582c0d71bc86b7e63334a3faf6a2b917d385ad093caf66c3c')
+
+build() {
+	cd "$_archive"
+	cmake -B build \
+		-D CMAKE_INSTALL_PREFIX=/usr \
+		-D CMAKE_BUILD_TYPE=Release
+	cmake --build build
+}
+
+package() {
+	cd "$_archive"
+	DESTDIR="$pkgdir" cmake --install build
+	install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}
