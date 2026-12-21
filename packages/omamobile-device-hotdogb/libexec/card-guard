@@ -1,0 +1,110 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# card-guard: reboot the phone once when a boot comes up without a sound card
+# (OnePlus 7 by default; the 7T's package runs the same file with CG_DEVICES and CG_WAIT_UNIT).
+# About 1 in 4-12 boots, the ADSP comes up half-dead (slim-ngd cannot select its
+# QMI instance) and /proc/asound/cards stays empty; the ADSP cannot be restarted
+# safely, but a plain reboot almost always gives a good boot. So: after the ADSP
+# is up and a grace period has passed, no card means one `systemctl reboot`.
+#
+# One retry in a row: /var/lib/omamobile/card-guard holds attempts=N; a boot with
+# a card resets it to 0. Never reboots during a call, while the phone is
+# busy (touch or key input in the last 60 s), or while pacman/omamobile-update runs;
+# those wait (up to CG_MAX_DEFER seconds), then it gives up and logs. Opt out
+# with /etc/omamobile/card-guard-off. Never touches the ADSP.
+# Every path and limit below can be overridden by a CG_* variable (the tests do).
+set -u
+CARDS=${CG_CARDS:-/proc/asound/cards}
+STATE=${CG_STATE:-/var/lib/omamobile/card-guard}
+OFF=${CG_OFF:-/etc/omamobile/card-guard-off}
+COMPAT=${CG_COMPAT:-/proc/device-tree/compatible}
+UPTIME=${CG_UPTIME:-/proc/uptime}
+RPGLOB=${CG_REMOTEPROC:-/sys/class/remoteproc}
+PACLOCK=${CG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+GRACE=${CG_GRACE:-45}            # seconds after boot before a missing card counts
+ADSP_WAIT=${CG_ADSP_WAIT:-120}   # give up if the ADSP is not running by then
+INPUT_IDLE=${CG_INPUT_IDLE:-60}  # seconds without touch/key input before a reboot is allowed
+LAST_INPUT=${CG_LAST_INPUT:-/run/omamobile-card-guard-input}
+HELPERS=${CG_HELPERS:-/usr/lib/omamobile/guacamoleb}
+MAX_DEFER=${CG_MAX_DEFER:-600}   # longest wait for the safety conditions
+POLL=${CG_POLL:-2}
+KMSG=${CG_KMSG:-/dev/kmsg}
+FORCE=${CG_FORCE:-/etc/omamobile/card-guard-force-nocard}  # test only: a one-shot file that makes the next boot count as card-less
+DEVICES=${CG_DEVICES:-oneplus,guacamoleb}  # DT compatibles this runs on (space-separated)
+WAIT_UNIT=${CG_WAIT_UNIT:-}      # optional: a unit that loads the sound card (7T: the ADSP link gate); wait until it has exited
+UNIT_WAIT=${CG_UNIT_WAIT:-240}   # longest wait for WAIT_UNIT (uptime seconds)
+SETTLE=${CG_SETTLE:-20}          # after WAIT_UNIT exits, seconds more for the card (the codec registers ~11 s after slim-ngd)
+
+log() { echo "card-guard: $*"; [[ -w $KMSG ]] && echo "card-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
+now() { cut -d. -f1 "$UPTIME"; }
+has_card() { [[ -e $FORCE && $(attempts) == 0 ]] && return 1; real_card; }
+real_card() { grep -q '^ *[0-9][0-9]* \[' "$CARDS" 2>/dev/null; }
+attempts() { local a; a=$(sed -n 's/^attempts=//p' "$STATE" 2>/dev/null | head -n1); [[ $a =~ ^[0-9]+$ ]] && echo "$a" || echo 0; }
+save() { mkdir -p "$(dirname "$STATE")" && printf 'attempts=%s\nupdated=%s\n' "$1" "$(date +%FT%T%z)" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
+
+[[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
+# only on the phones listed in CG_DEVICES (default: the OnePlus 7)
+if [[ -z ${CG_ANY_DEVICE:-} ]]; then
+  ok=; for c in $DEVICES; do tr '\0' '\n' <"$COMPAT" 2>/dev/null | grep -qxF "$c" && ok=1; done
+  [[ -n $ok ]] || { log "not one of: $DEVICES: nothing to do"; exit 0; }
+fi
+
+# wait for the ADSP to be running
+adsp_running() { local n; for n in "$RPGLOB"/*/name; do [[ -f $n ]] || continue; [[ $(<"$n") == adsp ]] && [[ $(<"${n%name}state") == running ]] && return 0; done; return 1; }
+while ! adsp_running; do
+  has_card && break
+  (( $(now) >= ADSP_WAIT )) && { log "ADSP not running after ${ADSP_WAIT}s: not rebooting"; exit 0; }
+  sleep "$POLL"
+done
+# the unit that loads the card (if any) must have finished, then SETTLE more seconds
+if [[ -n $WAIT_UNIT ]]; then
+  while :; do
+    has_card && break
+    st=$(systemctl is-active "$WAIT_UNIT" 2>/dev/null)
+    [[ $st == active || $st == activating || $st == reloading ]] || break
+    (( $(now) >= UNIT_WAIT )) && { log "$WAIT_UNIT still $st after ${UNIT_WAIT}s: not rebooting"; exit 0; }
+    sleep "$POLL"
+  done
+  (( $(now) + SETTLE > GRACE )) && GRACE=$(( $(now) + SETTLE ))
+fi
+# grace period: the card normally shows up within ~20 s of the ADSP
+while (( $(now) < GRACE )); do has_card && break; sleep "$POLL"; done
+
+if has_card; then
+  [[ $(attempts) != 0 ]] && log "card up: retry counter reset (was $(attempts))"
+  save 0; log "card up at ${SECONDS}s, nothing to do"; exit 0
+fi
+a=$(attempts)
+if (( a >= 1 )); then log "no sound card again after a retry (attempts=$a): not rebooting, a boot with a card resets this"; exit 0; fi
+
+# safety: nothing that a reboot would hurt
+busy() { # prints the reason and returns 0 while a reboot is unsafe
+  local calls age
+  calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
+  (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
+  [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
+  pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; return 0; }
+  pgrep -x omamobile-update >/dev/null 2>&1 && { echo "omamobile-update is running"; return 0; }
+  if [[ -e $LAST_INPUT ]]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
+    (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
+  fi
+  return 1
+}
+# watch touch/key input from now on (a human using the phone defers the reboot)
+if [[ -z ${CG_NO_WATCH:-} ]] && [[ -x $HELPERS/card-guard-input ]]; then "$HELPERS/card-guard-input" "$LAST_INPUT" & watcher=$!; trap 'kill $watcher 2>/dev/null' EXIT; fi
+t0=$SECONDS
+while why=$(busy); do
+  (( SECONDS - t0 >= MAX_DEFER )) && { log "no sound card, but still unsafe to reboot after ${MAX_DEFER}s ($why): not rebooting"; exit 0; }
+  has_card && { save 0; log "card appeared while waiting, nothing to do"; exit 0; }
+  sleep "$POLL"
+done
+has_card && { save 0; log "card appeared, nothing to do"; exit 0; }
+[[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
+TEARDOWN=${CG_TEARDOWN:-$HELPERS/camera-teardown}
+log "no sound card: camera/audio teardown before the reboot"
+"$TEARDOWN" || { log "teardown refused (camera still held): not rebooting"; exit 0; }
+save $((a + 1))
+[[ -e $FORCE ]] && { rm -f "$FORCE"; log "forced no-card test trigger consumed"; }
+log "no sound card ${SECONDS}s after the service started (uptime $(now)s, attempts=$((a + 1))): rebooting once"
+exec systemctl reboot

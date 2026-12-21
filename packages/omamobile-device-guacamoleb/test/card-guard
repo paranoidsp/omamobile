@@ -14,6 +14,12 @@ printf 'oneplus,guacamoleb\0qcom,sm8150\0' >"$t/compat"
 echo "uptime" >/dev/null
 cat >"$t/bin/systemctl" <<M
 #!/bin/bash
+if [[ \$1 == is-active ]]; then # "active" while $t/unit-active-n counts down, then inactive; $t/unit-card adds a card at 0
+  n=\$(cat "$t/unit-active-n" 2>/dev/null || echo 0)
+  if (( n > 0 )); then echo \$((n - 1)) >"$t/unit-active-n"; echo active; exit 0; fi
+  [[ -f "$t/unit-card" ]] && echo ' 0 [x]: y' >"$t/cards"
+  echo inactive; exit 3
+fi
 echo "\$*" >>"$t/systemctl.log"
 M
 cat >"$t/bin/mmcli" <<M
@@ -49,7 +55,7 @@ run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says
 }
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
 state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
-reset() { rm -f "$t/force" "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
+reset() { rm -f "$t/unit-active-n" "$t/unit-card" "$t/force" "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
 
 reset; echo ' 0 [sm8150tfa9894 ]: sm8150 - OnePlus 7' >"$t/cards"; run
 ! rebooted && [[ $(state) == 0 ]] || fail "card present: no reboot, counter 0"
@@ -96,6 +102,18 @@ reset; touch "$t/etc/off"; run
 
 reset; printf 'oneplus,hotdogb\0' >"$t/compat"; run
 ! rebooted || fail "7T"; printf 'oneplus,guacamoleb\0' >"$t/compat"; pass "7T (hotdogb): never reboots"
+
+# CG_DEVICES / CG_WAIT_UNIT (the 7T's package: oneplus,hotdogb + its ADSP link gate)
+reset; printf 'oneplus,hotdogb\0qcom,sm8150\0' >"$t/compat"; CG_DEVICES=oneplus,hotdogb run
+rebooted || fail "CG_DEVICES=oneplus,hotdogb: runs on the 7T"; pass "CG_DEVICES: runs on a listed phone"
+reset; printf 'oneplus,guacamoleb\0' >"$t/compat"; CG_DEVICES=oneplus,hotdogb run
+! rebooted || fail "CG_DEVICES: not on an unlisted phone"; pass "CG_DEVICES: an unlisted phone is left alone"
+reset; echo 5 >"$t/unit-active-n"; CG_WAIT_UNIT=gate.service CG_SETTLE=0 run
+rebooted && [[ $(cat "$t/unit-active-n") == 0 ]] || fail "waits for the gate unit, then reboots"; pass "CG_WAIT_UNIT: waits until the unit has exited"
+reset; echo 5 >"$t/unit-active-n"; : >"$t/unit-card"; CG_WAIT_UNIT=gate.service CG_SETTLE=0 run
+! rebooted && [[ $(state) == 0 ]] || fail "card after the gate: no reboot"; pass "CG_WAIT_UNIT: a card after the unit exits means no reboot"
+reset; echo 1000000 >"$t/unit-active-n"; CG_WAIT_UNIT=gate.service CG_UNIT_WAIT=50 run
+! rebooted && grep -q 'still active' "$t/out" || fail "gate still running at the cap: no reboot"; pass "CG_WAIT_UNIT: unit still running at CG_UNIT_WAIT: no reboot"
 
 reset; echo stopped >"$t/rp/remoteproc0/state"; CG_UPTIME_S=200 run
 ! rebooted || fail "ADSP not running: no reboot"; echo running >"$t/rp/remoteproc0/state"; pass "ADSP not running: no reboot"

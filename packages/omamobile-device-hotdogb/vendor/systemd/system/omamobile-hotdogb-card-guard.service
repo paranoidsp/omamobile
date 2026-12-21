@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7T: reboot once when a boot still has no sound card after the ADSP link gate
+# (a half-dead ADSP that a restart did not revive). Same script as the OnePlus 7's guard.
+# Opt out: touch /etc/omamobile/card-guard-off
+[Unit]
+Description=omamobile OnePlus 7T sound card guard (reboot once if there is no card)
+After=sysinit.target omamobile-hotdogb-adsp-ready.service
+ConditionPathExists=!/etc/omamobile/card-guard-off
+ConditionPathExists=/sys/class/remoteproc
+
+[Service]
+Type=simple
+Environment=CG_DEVICES=oneplus,hotdogb CG_WAIT_UNIT=omamobile-hotdogb-adsp-ready.service CG_HELPERS=/usr/lib/omamobile/hotdogb
+ExecStart=/usr/lib/omamobile/hotdogb/card-guard
+TimeoutStartSec=infinity
+SyslogIdentifier=omamobile-card-guard

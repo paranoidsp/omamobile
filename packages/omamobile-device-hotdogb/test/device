@@ -80,3 +80,23 @@ rm -f "$tmp/calls" "$tmp/bin/sleep"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
 WAIT_MM_MODEM_TIMEOUT=0 PATH="$tmp/bin:$PATH" libexec/wait-mm-modem >/dev/null || fail "wait-mm-modem never fails its unit"
 pass "IMS after boot: 81voltd waits for the modem, the check repairs only when needed"
+
+# Sound card on every boot (mobile-os sound-card-missing): the ADSP link gate loads slim-ngd, then the
+# guard (the OnePlus 7's card-guard, same files) reboots once if there is still no card.
+for f in card-guard card-guard-input camera-teardown; do
+  cmp -s "libexec/$f" "../omamobile-device-guacamoleb/libexec/$f" || fail "libexec/$f is the OnePlus 7 package's copy"
+done
+grep -c '^blacklist slim_qcom_ngd_ctrl$' "$r/usr/lib/modprobe.d/omamobile-hotdogb-slimbus.conf" >/dev/null || fail "slim-ngd is kept from udev"
+for u in adsp-ready card-guard; do
+  [[ -L $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-$u.service ]] || fail "omamobile-hotdogb-$u is enabled"
+  x=$(sed -n 's/^ExecStart=//p' "$r/usr/lib/systemd/system/omamobile-hotdogb-$u.service")
+  [[ -x $r$x ]] || fail "omamobile-hotdogb-$u runs a staged script ($x)"
+done
+grep -c '^After=.*omamobile-hotdogb-adsp-ready.service' vendor/systemd/system/omamobile-hotdogb-card-guard.service >/dev/null || fail "the guard starts after the gate"
+grep -c 'CG_DEVICES=oneplus,hotdogb' vendor/systemd/system/omamobile-hotdogb-card-guard.service >/dev/null || fail "the guard runs on the 7T"
+grep -c 'CG_WAIT_UNIT=omamobile-hotdogb-adsp-ready.service' vendor/systemd/system/omamobile-hotdogb-card-guard.service >/dev/null || fail "the guard waits for the gate"
+grep -c 'CG_HELPERS=/usr/lib/omamobile/hotdogb' vendor/systemd/system/omamobile-hotdogb-card-guard.service >/dev/null || fail "the guard's helpers path"
+( cd ../omamobile-device-guacamoleb && bash test/card-guard >/dev/null ) || fail "card-guard host tests"
+grep -nE 'echo (stop|start) > "\$R/state"' libexec/adsp-ready >/dev/null || fail "the gate restarts the ADSP through sysfs"
+grep -n 'modprobe -r\|unbind' libexec/adsp-ready && fail "the gate never unloads or unbinds slim-ngd (oops)"
+pass "sound card gate and guard"

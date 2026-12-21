@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# card-guard: reboot the OnePlus 7 once when a boot comes up without a sound card.
+# card-guard: reboot the phone once when a boot comes up without a sound card
+# (OnePlus 7 by default; the 7T's package runs the same file with CG_DEVICES and CG_WAIT_UNIT).
 # About 1 in 4-12 boots, the ADSP comes up half-dead (slim-ngd cannot select its
 # QMI instance) and /proc/asound/cards stays empty; the ADSP cannot be restarted
 # safely, but a plain reboot almost always gives a good boot. So: after the ADSP
@@ -29,6 +30,10 @@ MAX_DEFER=${CG_MAX_DEFER:-600}   # longest wait for the safety conditions
 POLL=${CG_POLL:-2}
 KMSG=${CG_KMSG:-/dev/kmsg}
 FORCE=${CG_FORCE:-/etc/omamobile/card-guard-force-nocard}  # test only: a one-shot file that makes the next boot count as card-less
+DEVICES=${CG_DEVICES:-oneplus,guacamoleb}  # DT compatibles this runs on (space-separated)
+WAIT_UNIT=${CG_WAIT_UNIT:-}      # optional: a unit that loads the sound card (7T: the ADSP link gate); wait until it has exited
+UNIT_WAIT=${CG_UNIT_WAIT:-240}   # longest wait for WAIT_UNIT (uptime seconds)
+SETTLE=${CG_SETTLE:-20}          # after WAIT_UNIT exits, seconds more for the card (the codec registers ~11 s after slim-ngd)
 
 log() { echo "card-guard: $*"; [[ -w $KMSG ]] && echo "card-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
 now() { cut -d. -f1 "$UPTIME"; }
@@ -38,9 +43,10 @@ attempts() { local a; a=$(sed -n 's/^attempts=//p' "$STATE" 2>/dev/null | head -
 save() { mkdir -p "$(dirname "$STATE")" && printf 'attempts=%s\nupdated=%s\n' "$1" "$(date +%FT%T%z)" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
 
 [[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
-# OnePlus 7 only (the 7T, hotdogb, does not need it)
+# only on the phones listed in CG_DEVICES (default: the OnePlus 7)
 if [[ -z ${CG_ANY_DEVICE:-} ]]; then
-  tr '\0' '\n' <"$COMPAT" 2>/dev/null | grep -qx 'oneplus,guacamoleb' || { log "not a OnePlus 7: nothing to do"; exit 0; }
+  ok=; for c in $DEVICES; do tr '\0' '\n' <"$COMPAT" 2>/dev/null | grep -qxF "$c" && ok=1; done
+  [[ -n $ok ]] || { log "not one of: $DEVICES: nothing to do"; exit 0; }
 fi
 
 # wait for the ADSP to be running
@@ -50,6 +56,17 @@ while ! adsp_running; do
   (( $(now) >= ADSP_WAIT )) && { log "ADSP not running after ${ADSP_WAIT}s: not rebooting"; exit 0; }
   sleep "$POLL"
 done
+# the unit that loads the card (if any) must have finished, then SETTLE more seconds
+if [[ -n $WAIT_UNIT ]]; then
+  while :; do
+    has_card && break
+    st=$(systemctl is-active "$WAIT_UNIT" 2>/dev/null)
+    [[ $st == active || $st == activating || $st == reloading ]] || break
+    (( $(now) >= UNIT_WAIT )) && { log "$WAIT_UNIT still $st after ${UNIT_WAIT}s: not rebooting"; exit 0; }
+    sleep "$POLL"
+  done
+  (( $(now) + SETTLE > GRACE )) && GRACE=$(( $(now) + SETTLE ))
+fi
 # grace period: the card normally shows up within ~20 s of the ADSP
 while (( $(now) < GRACE )); do has_card && break; sleep "$POLL"; done
 
