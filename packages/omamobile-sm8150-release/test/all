@@ -14,6 +14,7 @@ v=$(sed -n 's/^version = "\(.*\)"/\1/p' release.toml | head -1)
 grep -qx "OMAMOBILE_SM8150_RELEASE=$v" "$tmp/root/etc/omamobile-release" || fail "/etc/omamobile-release names v$v"
 pass "staged, /etc/omamobile-release = $v"
 export OMAMOBILE_RELEASE_DIR=$tmp/root/usr/share/omamobile-sm8150/release OMAMOBILE_MIRRORLIST=$tmp/ml
+export OMAMOBILE_COMPATIBLE=$tmp/no-dt   # the host has no device tree: the model comes from the device package
 # shellcheck disable=SC2016  # $repo is literal, as in a pacman mirrorlist
 echo 'Server = https://github.com/paranoidsp/omamobile-sm8150-repo/releases/download/testing/$repo' > "$tmp/ml"
 # the release's own packages (device packages: only the 7T's)
@@ -35,3 +36,56 @@ pass "drift: exit 1, show +drift(1), json"
 echo 'Server = https://github.com/paranoidsp/omamobile-sm8150-repo/releases/download/testing' > "$tmp/ml"
 [[ $(OMAMOBILE_PACMAN_Q=$tmp/q bin/omamobile-sm8150-release show) == *"(testing)"* ]] || fail "channel without a trailing slash"
 pass "channel read with or without a trailing /\$repo"
+
+# per-phone package sets: common rows, hotdogb-only (phones = [...]) and a device package per model
+mkdir -p "$tmp/pp"
+cat > "$tmp/pp/release.toml" <<'T'
+[release]
+version = "9.9.9"
+status = "released"
+
+[[package]]
+name = "omamobile-shell"
+version = "1-1"
+group = "ours"
+
+[[package]]
+name = "omamobile-device-sm8150-oneplus"
+version = "28-1"
+group = "ours"
+
+[[package]]
+name = "omamobile-device-guacamoleb"
+version = "7-1"
+group = "ours"
+phones = ["guacamoleb"]
+
+[[package]]
+name = "omamobile-device-hotdogb"
+version = "13-1"
+group = "ours"
+phones = ["hotdogb"]
+
+[[package]]
+name = "81voltd"
+version = "1.2-1"
+group = "ours"
+phones = ["hotdogb"]
+T
+export OMAMOBILE_RELEASE_DIR=$tmp/pp
+printf 'oneplus,guacamoleb\0qcom,sm8150\0' > "$tmp/dt-op7"
+printf 'oneplus,hotdogb\0qcom,sm8150\0' > "$tmp/dt-7t"
+printf 'omamobile-shell 1-1\nomamobile-device-sm8150-oneplus 28-1\nomamobile-device-guacamoleb 7-1\n' > "$tmp/q7"
+printf 'omamobile-shell 1-1\nomamobile-device-sm8150-oneplus 28-1\nomamobile-device-hotdogb 13-1\n81voltd 1.2-1\n' > "$tmp/q7t"
+OMAMOBILE_COMPATIBLE=$tmp/dt-op7 OMAMOBILE_PACMAN_Q=$tmp/q7 bin/omamobile-sm8150-release check >/dev/null || fail "op7: common + guacamoleb set is MATCH (no 81voltd)"
+OMAMOBILE_COMPATIBLE=$tmp/dt-7t OMAMOBILE_PACMAN_Q=$tmp/q7t bin/omamobile-sm8150-release check >/dev/null || fail "7t: common + hotdogb set is MATCH"
+OMAMOBILE_COMPATIBLE=$tmp/no-dt OMAMOBILE_PACMAN_Q=$tmp/q7t bin/omamobile-sm8150-release check >/dev/null || fail "7t model from its device package"
+j=$(OMAMOBILE_COMPATIBLE=$tmp/dt-op7 OMAMOBILE_PACMAN_Q=$tmp/q7 bin/omamobile-sm8150-release check --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["match"] and d["phone"]=="guacamoleb" and d["packages"]==3, d' "$j" || fail "op7 json names its model and set size"
+pass "per-phone sets: each phone compares common + its own"
+grep -v '^81voltd' "$tmp/q7t" > "$tmp/q7t-no81"
+out=$(OMAMOBILE_COMPATIBLE=$tmp/dt-7t OMAMOBILE_PACMAN_Q=$tmp/q7t-no81 bin/omamobile-sm8150-release check || true)
+[[ $out == *"DRIFT 81voltd"* && $out == *"DRIFT v9.9.9"* ]] || fail "7t without 81voltd is drift"
+grep -v 'guacamoleb' "$tmp/q7" > "$tmp/q7-nodev"
+if OMAMOBILE_COMPATIBLE=$tmp/dt-op7 OMAMOBILE_PACMAN_Q=$tmp/q7-nodev bin/omamobile-sm8150-release check >/dev/null; then fail "op7 missing its device package is drift"; fi
+pass "per-phone sets: a missing own package is drift"

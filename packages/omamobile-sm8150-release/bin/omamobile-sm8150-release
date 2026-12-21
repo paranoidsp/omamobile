@@ -11,8 +11,11 @@
   omamobile-sm8150-release notes      the release notes
 
 Only our packages (group "ours" in the manifest) are compared; upstream packages are recorded, not part of a
-release. A device package of the other phone (omamobile-device-<codename> not installed) is skipped.
-Env (tests): OMAMOBILE_RELEASE_DIR, OMAMOBILE_PACMAN_Q (file with `pacman -Q` output), OMAMOBILE_MIRRORLIST.
+release. A release has a package set per phone model: the common packages plus each model's own (rows with
+`phones = [codename, ...]`, and omamobile-device-<codename>). This phone compares only its own set; its model is
+the "oneplus,<codename>" entry of /proc/device-tree/compatible, else its installed omamobile-device-<codename>.
+Env (tests): OMAMOBILE_RELEASE_DIR, OMAMOBILE_PACMAN_Q (file with `pacman -Q` output), OMAMOBILE_MIRRORLIST,
+OMAMOBILE_COMPATIBLE (a file in device-tree compatible format).
 """
 import json
 import os
@@ -24,6 +27,8 @@ from pathlib import Path
 
 DIR = Path(os.environ.get("OMAMOBILE_RELEASE_DIR", "/usr/share/omamobile-sm8150/release"))
 MIRRORLIST = Path(os.environ.get("OMAMOBILE_MIRRORLIST", "/etc/pacman.d/omamobile-sm8150-mirrorlist"))
+COMPATIBLE = Path(os.environ.get("OMAMOBILE_COMPATIBLE", "/proc/device-tree/compatible"))
+DEVPKG_COMMON = "omamobile-device-sm8150-oneplus"
 
 
 def release():
@@ -51,18 +56,35 @@ def channel():
     return "unknown"
 
 
-def drift(rel, inst):
-    out = []
-    for p in rel.get("package", []):
+def codename(inst):
+    try:
+        for c in COMPATIBLE.read_bytes().split(b"\0"):
+            if c.startswith(b"oneplus,"):
+                return c.split(b",", 1)[1].decode()
+    except OSError:
+        pass
+    c = [n.removeprefix("omamobile-device-") for n in inst if n.startswith("omamobile-device-") and n != DEVPKG_COMMON]
+    return c[0] if len(c) == 1 else None
+
+
+def applies(p, code, inst):
+    ph = p.get("phones")
+    if not ph:  # manifests cut before per-phone sets mark only device packages, by name
         n = p["name"]
-        if p.get("group") != "ours":
-            continue
-        if n.startswith("omamobile-device-") and n != "omamobile-device-sm8150-oneplus" and n not in inst:
-            continue
-        have = inst.get(n)
-        if have != p["version"]:
-            out.append({"name": n, "release": p["version"], "installed": have})
-    return out
+        ph = [n.removeprefix("omamobile-device-")] if n.startswith("omamobile-device-") and n != DEVPKG_COMMON else []
+    if not ph:
+        return True
+    return code in ph if code else p["name"] in inst
+
+
+def mine(rel, inst):
+    code = codename(inst)
+    return code, [p for p in rel.get("package", []) if p.get("group") == "ours" and applies(p, code, inst)]
+
+
+def drift(pkgs, inst):
+    return [{"name": p["name"], "release": p["version"], "installed": inst.get(p["name"])}
+            for p in pkgs if inst.get(p["name"]) != p["version"]]
 
 
 def main(argv):
@@ -72,13 +94,16 @@ def main(argv):
     if cmd == "notes":
         print((DIR / "NOTES.md").read_text(), end="")
         return 0
-    d = drift(rel, installed())
+    inst = installed()
+    code, pkgs = mine(rel, inst)
+    d = drift(pkgs, inst)
     if cmd == "show":
         print(f"v{v}{f'+drift({len(d)})' if d else ''} ({channel()})")
         return 0
     if cmd == "check":
         if "--json" in argv:
-            print(json.dumps({"release": v, "channel": channel(), "match": not d, "drift": d}))
+            print(json.dumps({"release": v, "channel": channel(), "phone": code, "packages": len(pkgs),
+                              "match": not d, "drift": d}))
         else:
             for x in d:
                 print(f"DRIFT {x['name']}: release {x['release']}, installed {x['installed'] or 'missing'}")
