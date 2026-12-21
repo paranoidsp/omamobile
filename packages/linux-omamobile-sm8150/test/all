@@ -84,7 +84,7 @@ for bad in boot_a modemst fsg fsc persist userdata 'by-name' 'fastboot' 'systemc
   if grep -q -- "$bad" <<<"$code"; then fail "the writer never mentions '$bad'"; fi
 done
 grep -Eq '^[[:space:]]*(reboot|poweroff)\b' <<<"$code" && fail "the writer never reboots"
-grep -c 'of=' <<<"$code" | grep -qx 2 || fail "dd writes only through put() and the backup"
+[[ $(grep -c 'of=' <<<"$code") == 2 ]] || fail "dd writes only through put() and the backup"
 pass "static: boot_b by partlabel only, nocreat,fsync, no slot-a/modem/persist names, no reboot"
 
 # ---------------------------------------------------------------- the fake phone
