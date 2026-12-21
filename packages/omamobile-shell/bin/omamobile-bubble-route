@@ -105,7 +105,10 @@ For phone, fill tool and its fields:
   setting: setting_id (one of %s) and value (on/off; ring/vibrate/silent; 0-100).
   open_app: app.                                  alarm: when ("07:30", "+10m", "tomorrow 06:45") and label.
 Otherwise tool is "none". For feedback, title is a short issue title (under 70 characters, no names or numbers)
-and kind is bug or idea. reply is one short line telling the owner what will happen.""" % ", ".join(SETTINGS)
+and kind is bug or idea. reply is one short line telling the owner what will happen.
+For other: if it is a question or request you can answer well in a few sentences, put that answer in answer
+(plain text, no markdown, under 600 characters); the phone shows it at once. Otherwise leave answer empty
+and the owner can hand the words to the on-phone agent.""" % ", ".join(SETTINGS)
 
 SCHEMA = {
     "type": "object",
@@ -117,6 +120,7 @@ SCHEMA = {
         "when": {"type": "string"}, "label": {"type": "string"},
         "title": {"type": "string"}, "kind": {"type": "string", "enum": ["bug", "idea"]},
         "reply": {"type": "string"},
+        "answer": {"type": "string"},
     },
     "required": ["category", "tool", "reply"],
     "additionalProperties": False,
@@ -768,6 +772,10 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
         cat = "other"
     p = {"ok": True, "text": text, "category": cat, "model": model,
          "reply": str(model_out.get("reply") or "")[:200]}
+    if cat == "other" and str(model_out.get("answer") or "").strip():
+        # Ask Claude's answer itself (2026-12-21: on the OP7 Haiku answered a question in `reply` and the popup
+        # showed only "Ask the agent on this phone?", so the answer never reached the owner).
+        p["answer"] = str(model_out.get("answer")).strip()[:800]
     if cat == "phone":
         tool = model_out.get("tool")
         p["tool"] = tool
@@ -826,7 +834,7 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
         p["summary"] = "Start a Claude Code session (Opus) on %s?" % (config().get("workHost") or "daresso")
         p["confirm"] = True
     elif p["category"] == "other":
-        p["summary"] = "Ask the agent on this phone?"
+        p["summary"] = p.get("answer") or "Ask the agent on this phone?"
         p["confirm"] = True
     return p
 

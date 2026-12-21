@@ -12,7 +12,7 @@ ShellRoot {
   id: harness
   readonly property string outDir: Quickshell.env("BUBBLE_OUT")
   readonly property string theme: Quickshell.env("BUBBLE_THEME")
-  readonly property var shots: ["listening", "review", "review-chooser", "unmatched", "asking", "confirm-call", "confirm-feedback", "error", "done"]
+  readonly property var shots: ["listening", "review", "review-chooser", "unmatched", "asking", "answer", "confirm-call", "confirm-feedback", "error", "done"]
   property int index: -1
 
   FloatingWindow {
@@ -77,6 +77,10 @@ ShellRoot {
       popup.askStart = Date.now() - 23000
       popup.phase = "asking"
       popup.askElapsed = 23
+    } else if (s === "answer") {
+      popup.plan = { ok: true, category: "other", answer: "Some good names for a grey cat: Smokey, Ash, Pebble, Storm, Nimbus or Ghost.", confirm: true, text: "what is a good name for a grey cat" }
+      popup.message = popup.plan.answer
+      popup.phase = "answer"
     } else if (s === "confirm-call") {
       popup.plan = { ok: true, category: "phone", tool: "call", confirm: true, name: "Testy McTestface", number: "+15550100199" }
       popup.message = "Call Testy McTestface (+15550100199)?"

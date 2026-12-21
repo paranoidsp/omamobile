@@ -353,6 +353,14 @@ for msg, want in (("Invalid API key · Please run /login", "signed in"), ("Claud
 fake("claude", 'printf \'{"is_error":false,"structured_output":{"category":"other","tool":"none","reply":"ok"}}\'\n')
 rc, so, _ = tool("ask", "what is the weather", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
 check("ask: the answer says how long Claude took", rc == 0 and isinstance(json.loads(so).get("secs"), float), so)
+fake("claude", 'printf \'{"is_error":false,"structured_output":{"category":"other","tool":"none","reply":"ok",'
+               '"answer":"Smokey, Ash or Pebble."}}\'\n')
+rc, so, _ = tool("ask", "a name for a grey cat", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
+p = json.loads(so)
+check("ask: Claude's answer reaches the popup (answer + summary), the agent stays one confirm away",
+      rc == 0 and p.get("answer") == "Smokey, Ash or Pebble." and p.get("summary") == p["answer"] and p.get("confirm"), so)
+check("the schema has an answer field and the prompt asks for it", '"answer": {"type": "string"}' in open(TOOL).read()
+      and "put that answer in answer" in open(TOOL).read())
 
 # The package never relies on gh's default repo.
 with open(TOOL) as f:

@@ -54,7 +54,7 @@ bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is 
        and "hyprctl" not in l and "delayed function evaluation" not in l]
 geo = {n: dict(json.loads(g), screen={"w": int(w), "h": int(hh)}) for n, w, hh, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text)}
 want = {"listening": ["Done · Do it", "Cancel"], "review": ["Do it", "Again", "Cancel"],
-        "review-chooser": ["Ask Claude", "Again", "Cancel"], "unmatched": ["Choose above", "Edit", "Cancel"], "asking": ["Stop"], "confirm-call": ["Call", "Edit", "Cancel"],
+        "review-chooser": ["Ask Claude", "Again", "Cancel"], "unmatched": ["Choose above", "Edit", "Cancel"], "asking": ["Stop"], "answer": ["Copy", "Ask agent", "Close"], "confirm-call": ["Call", "Edit", "Cancel"],
         "confirm-feedback": ["File issue", "Edit", "Cancel"], "error": ["Edit", "Close"], "done": ["Close"]}
 ok = not bad and len(geo) == len(want)
 if len(geo) != len(want): print("not ok - %s: %d of %d shots" % (theme, len(geo), len(want)))

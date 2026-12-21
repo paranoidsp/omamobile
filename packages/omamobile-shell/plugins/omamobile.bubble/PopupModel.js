@@ -202,6 +202,8 @@ function afterPlan(text) {
     return { phase: "unmatched", plan: p,
              message: "\u201c" + String(p.text || "") + "\u201d\nNo phone command matches. Choose what to do with the words; nothing was sent yet." }
   }
+  // Ask Claude answered (a question): show the answer; the agent stays one tap away.
+  if (p.category === "other" && p.answer) return { phase: "answer", plan: p, message: String(p.answer) }
   if (p.confirm) return { phase: "confirm", plan: p, message: p.summary || "" }
   return { phase: "running", plan: p, message: p.summary || "" }
 }
@@ -247,6 +249,7 @@ function statusText(phase) {
   case "asking": return "Asking Claude…"
   case "unmatched": return "No phone command matched"
   case "confirm": return "Confirm"
+  case "answer": return "Claude says"
   case "running": return "On it…"
   case "done": return "Done"
   case "error": return "Couldn't do that"

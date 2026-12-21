@@ -99,7 +99,7 @@ test("bubble v3: an unmatched phrase offers Ask Claude / Type / Copy; only askAr
   // dest becomes "ask" only through choose() (a tap on the list) or askClaude() itself.
   assert.deepStrictEqual(qml.match(/dest = "ask"/g), ['dest = "ask"'])
   assert.ok(!/Timer \{[^}]*(askClaude|primary)/.test(qml))
-  assert.ok(/listen\(\) \{[\s\S]{0,300}if \(dest === ""\) dest = "command"/.test(qml))
+  assert.ok(/function listen\(\) \{[\s\S]{0,400}\n    dest = "command"/.test(qml), "every recording starts on Phone command")
   assert.ok(/property string dest: "command"/.test(qml), "the default is never the cloud")
 })
 
@@ -115,6 +115,17 @@ test("squeekboard-like chooser: the voice bar's chip and list, verbs follow the 
   const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
   assert.ok(/component DestChip/.test(qml) && /component OptionRow/.test(qml))
   assert.ok(/objectName: "destChooser"/.test(qml))
+})
+
+test("Ask Claude's answer is shown (it was hidden behind 'Ask the agent on this phone?')", () => {
+  const r = M.afterPlan('{"ok":true,"category":"other","answer":"Smokey, Ash or Pebble.","summary":"Smokey, Ash or Pebble.","confirm":true,"text":"cat names"}')
+  assert.strictEqual(r.phase, "answer")
+  assert.strictEqual(r.message, "Smokey, Ash or Pebble.")
+  assert.strictEqual(M.statusText("answer"), "Claude says")
+  const n = M.afterPlan('{"ok":true,"category":"other","summary":"Ask the agent on this phone?","confirm":true,"text":"x"}')
+  assert.strictEqual(n.phase, "confirm")
+  const qml = require("fs").readFileSync(path.join(__dirname, "../plugins/omamobile.bubble/VoicePopup.qml"), "utf8")
+  assert.ok(/visible: popup\.phase === "answer"[\s\S]{0,200}label: "Copy"/.test(qml))
 })
 
 test("Ask Claude never looks hung: a counter, Stop, a guard past the router's limit", () => {

@@ -80,7 +80,8 @@ Item {
     candidates = []
     previewUnavailable = false
     chooserOpen = false
-    if (dest === "") dest = "command"
+    // Every recording starts on Phone command (local), as the voice bar starts on its context's destination.
+    dest = "command"
     editor.text = ""
     phase = "starting"
     haptic()
@@ -201,6 +202,24 @@ Item {
     runProc.command = Model.copyArgv(text)
     runProc.running = true
     return "ok"
+  }
+
+  // From Claude's answer: copy it, or hand the words to the on-phone agent (the confirm is this tap).
+  function copyAnswer() {
+    if (phase !== "answer" || !plan || !plan.answer) return "nothing"
+    var text = String(plan.answer)
+    plan = { ok: true, category: "copy", text: text }
+    phase = "running"
+    message = ""
+    runProc.running = false
+    runProc.command = Model.copyArgv(text)
+    runProc.running = true
+    return "ok"
+  }
+  function askAgent() {
+    if (phase !== "answer" || !plan) return "nothing"
+    phase = "confirm"
+    return confirmPlan()
   }
 
   function confirmPlan() {
@@ -651,6 +670,21 @@ Item {
           }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Edit"; onTapped: popup.edit() }
           PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Cancel"; onTapped: popup.close() }
+        }
+
+        Row {
+          width: parent.width; height: popup.touchSize; spacing: Style.spacing.lg
+          layoutDirection: Qt.RightToLeft
+          visible: popup.phase === "answer"
+          PopupAction {
+            objectName: "copyAnswer"
+            width: (parent.width - parent.spacing * 2) / 3
+            label: "Copy"
+            primary: true
+            onTapped: popup.copyAnswer()
+          }
+          PopupAction { objectName: "askAgent"; width: (parent.width - parent.spacing * 2) / 3; label: "Ask agent"; onTapped: popup.askAgent() }
+          PopupAction { width: (parent.width - parent.spacing * 2) / 3; label: "Close"; onTapped: popup.close() }
         }
 
         Row {
