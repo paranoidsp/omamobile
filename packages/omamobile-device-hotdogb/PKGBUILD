@@ -9,7 +9,7 @@ url="https://github.com/derekross/omamobile"
 # GPL-2.0-or-later (its PCM code comes from Linux-duo's duo-call-audio).
 license=(MIT GPL-2.0-or-later)
 depends=(bash systemd python omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.1.0' alsa-lib alsa-utils alsa-ucm-conf
-         feedbackd pipewire wireplumber modemmanager libqmi networkmanager 81voltd python-gobject)
+         feedbackd pipewire wireplumber modemmanager libqmi networkmanager 81voltd python-gobject qrtr)
 provides=(omamobile-device)
 conflicts=(omamobile-device omamobile-device-guacamoleb)
 backup=(etc/pacman.d/omamobile-mirrorlist)
