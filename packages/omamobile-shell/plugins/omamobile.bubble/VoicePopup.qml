@@ -8,6 +8,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "PopupModel.js" as Model
+import "Readable.js" as Readable
 
 // The bubble's voice popup (bubble v2, KV 2026-12-20 ~17:55). A tap on the
 // bubble opens it listening: Voxtype records (the same daemon and model as
@@ -836,7 +837,7 @@ Item {
       color: Commons.Color.popups.text
       opacity: 0.7
       font.family: Style.font.family
-      font.pixelSize: Style.font.caption
+      font.pixelSize: Readable.px(Style.font.caption)
     }
 
     MouseArea {
