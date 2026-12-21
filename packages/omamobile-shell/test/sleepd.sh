@@ -212,6 +212,44 @@ mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
 ((${#ats[@]} >= 2 && ats[1] - ats[0] >= 30)) || fail "a failed request is retried after 30 s, not at every poll (${ats[*]})"
 echo "ok - sleepd: dark resumes sleep again after the grace, power-key wakes stay awake, failures are retried slowly"
 
+# (the failure test above left a failing systemctl: put the real stand-in back)
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+case "$*" in
+  suspend)
+    echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"
+    cat "$T/wake_irq" 2>/dev/null >"$T/sys/power/pm_wakeup_irq" || echo 145 >"$T/sys/power/pm_wakeup_irq"
+    echo $(( $(cat "$T/clock") + 600 )) >"$T/clock"
+    [[ -f $T/on_resume ]] && bash "$T/on_resume"
+    exit 0 ;;
+  "--user --quiet is-active omamobile-sleepd.service") [[ -f $T/active ]] ;;
+esac'
+# A radio wake (the SM8150 modem's GLINK edge, an incoming call or SMS): no wake IRQ is recorded, the edge's
+# wakeup_count rises, and the phone holds OMAMOBILE_SLEEP_RADIO_HOLD (30 s) before sleeping again, not the 5 s grace.
+E=$t/sys/class/remoteproc/remoteproc1/4080000.remoteproc:glink-edge/power
+radio_edge() { mkdir -p "$E"; echo "$1" >"$E/wakeup"; echo 3 >"$E/wakeup_count"; }
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"
+watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+[[ -n $second ]] || fail "a radio wake sleeps again after its hold"
+((second - (first + 600) >= 30 && second - (first + 600) <= 34)) || fail "a radio wake holds 30 s (resumed at $((first + 600)), slept at $second)"
+grep -c 'a radio wake (modem): holding 30 s' "$t/out" >/dev/null || fail "the radio wake is logged"
+grep -c 'sleeping (radio wake, 30 s hold)' "$t/out" >/dev/null || fail "the sleep after it names the radio hold"
+# Same edge, count unchanged (an RTC wake): the 5 s grace as before.
+reset; radio_edge enabled; watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) <= 8)) || fail "an RTC wake with a quiet radio edge keeps the 5 s grace (slept at $second)"
+# An edge that is not a wakeup source (the ADSP's, disabled) doesn't count, even if its count moves.
+reset; radio_edge disabled; printf 'echo $(( $(cat "%s") + 1 )) >"%s"\n' "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"; watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) <= 8)) || fail "a disabled edge's count is ignored (slept at $second)"
+# The hold is configurable.
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_count" "$E/wakeup_count" >"$t/on_resume"
+watch 700 OMAMOBILE_SLEEP_RADIO_HOLD=60
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) >= 60 && second - (first + 600) <= 64)) || fail "OMAMOBILE_SLEEP_RADIO_HOLD sets the hold (slept at $second)"
+rm -rf "$t/sys/class/remoteproc"
+echo "ok - sleepd: a radio (modem) wake holds 30 s for a call or SMS; RTC wakes and disabled edges keep the grace"
+
 # The power key: "now" ends the 30 s wait 2 s after the request.
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
 case "$*" in
