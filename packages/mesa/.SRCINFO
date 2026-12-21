@@ -1,7 +1,7 @@
 pkgbase = mesa
 	pkgdesc = Open-source OpenGL drivers (Omamobile: Mali-G710, Mali-G78, Mali-G715, Adreno)
 	pkgver = 26.3.2
-	pkgrel = 1.1
+	pkgrel = 1.2
 	epoch = 1
 	url = https://www.mesa3d.org/
 	arch = aarch64
@@ -90,7 +90,7 @@ pkgname = mesa
 	depends = zlib
 	depends = zstd
 	optdepends = opengl-man-pages: for the OpenGL API man pages
-	provides = mesa-libgl=1:26.3.2-1.1
+	provides = mesa-libgl=1:26.3.2-1.2
 	provides = opengl-driver
 	conflicts = libva-mesa-driver<1:24.2.7-1
 	conflicts = mesa-libgl<17.0.1-2
@@ -102,6 +102,7 @@ pkgname = vulkan-panfrost
 	depends = expat
 	depends = glibc
 	depends = libdisplay-info
+	depends = libdisplay-info.so
 	depends = libdrm
 	depends = libgcc
 	depends = libstdc++
@@ -124,6 +125,7 @@ pkgname = vulkan-freedreno
 	depends = expat
 	depends = glibc
 	depends = libdisplay-info
+	depends = libdisplay-info.so
 	depends = libdrm
 	depends = libgcc
 	depends = libstdc++
