@@ -47,6 +47,11 @@ try:
     )
     assert second.returncode == 0
     assert application.poll() is None
+    # an unknown page name says so on stderr (was a silent exit 2); a name differing only in case opens that page
+    bad = subprocess.run([binary, '--page', 'nonexistent'], capture_output=True, text=True, timeout=5)
+    assert bad.returncode == 2 and 'unknown page' in bad.stderr and 'display' in bad.stderr, (bad.returncode, bad.stderr)
+    cased = subprocess.run([binary, '--page', 'About'], capture_output=True, text=True, timeout=5)
+    assert cased.returncode == 0, (cased.returncode, cased.stderr)
     print('PASS private-bus entrypoint Open, route rejection and repeat launch')
 finally:
     if application.poll() is None:

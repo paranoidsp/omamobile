@@ -74,8 +74,14 @@ Backend::~Backend() {
 QString Backend::title() const {
     return searching() ? tr("Search settings") : m_catalog[m_page].toObject()["title"].toString();
 }
-bool Backend::navigate(const QString &page) {
-    if (!m_catalog.contains(page)) return false;
+QString Backend::resolvePage(const QString &name) const {
+    if (m_catalog.contains(name)) return name;
+    for (const auto &key : m_catalog.keys()) if (key.compare(name, Qt::CaseInsensitive) == 0) return key;
+    return {};
+}
+bool Backend::navigate(const QString &requested) {
+    const auto page = resolvePage(requested);
+    if (page.isEmpty()) return false;
     // The root is the top level however it was reached (a launch from the
     // home screen while another page is open): nothing is behind it.
     if (page == "root") m_history.clear();

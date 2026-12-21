@@ -54,7 +54,15 @@ int main(int argc, char **argv) {
         std::puts(QJsonDocument(QJsonObject{{"ok", errors.isEmpty()}, {"errors", QJsonArray::fromStringList(errors)}}).toJson(QJsonDocument::Compact).constData());
         return errors.isEmpty() ? 0 : 1;
     }
-    if (!backend.catalogProblems().isEmpty() || !backend.navigate(page)) return 2;
+    if (!backend.catalogProblems().isEmpty()) { std::fprintf(stderr, "omamobile-settings: the page catalog has problems (omamobile-settings --check)\n"); return 2; }
+    const auto resolved = backend.resolvePage(page);
+    if (resolved.isEmpty()) {   // was a silent exit 2 (regression settings-page-arg-exits)
+        std::fprintf(stderr, "omamobile-settings: unknown page '%s' (pages: %s)\n", page.toLocal8Bit().constData(),
+                     backend.pageNames().join(", ").toLocal8Bit().constData());
+        return 2;
+    }
+    page = resolved;
+    if (!backend.navigate(page)) return 2;
     if (!preview) {
         auto bus = QDBusConnection::sessionBus();
         if (!bus.isConnected()) return 1;
