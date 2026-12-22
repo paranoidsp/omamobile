@@ -44,14 +44,19 @@ CUTS = [
     (MANAGER_PY, '            "/sys/kernel/debug/sync/sw_sync",\n', "debugfs sw_sync chmod"),
 ]
 
-# (file, exact text, what goes there instead, what it does). Waydroid kills Android; this lets Android's init end its
+# (file, exact text, what goes there instead, what it does, what is wrong without it). Waydroid kills Android; this lets Android's init end its
 # apps and services and write to disk first (SIGTERM, lxc.signal.halt in lxc-omamobile.conf), and kills it only after 15 s.
 # A frozen Android wouldn't hear it.
-CLEAN = [
+SWAPS = [
     (LXC_PY, '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-k"]\n',
      '    if status(args) == "FROZEN":  # omamobile-waydroid\n        unfreeze(args)\n'
      '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-t", "15"]\n',
-     "the kill, a clean stop instead"),
+     "the kill, a clean stop instead", "Android would be killed, not stopped cleanly"),
+    # A sound server of its own that only plays: on the phone's an app could record, and open network connections
+    # (omamobile-android-sound.socket). Without that socket the container doesn't start.
+    (LXC_PY, '    pulse_host_socket = os.path.join(session["pulse_runtime_path"], "native")\n',
+     '    pulse_host_socket = os.path.join(session["xdg_runtime_dir"], "omamobile-android", "native")  # omamobile-waydroid\n',
+     "the phone's own sound server, one that only plays instead", "Android would get the phone's own sound server"),
 ]
 
 # Lines the generated config_nodes must not carry (an older or unpatched
@@ -105,7 +110,7 @@ def patch(root):
             else:
                 print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
                 ok = False
-        for f, text, clean, what in CLEAN:
+        for f, text, clean, what, _ in SWAPS:
             if f == rel and clean not in new:
                 if text in new:
                     new = new.replace(text, clean, 1)
@@ -162,9 +167,9 @@ def verify(root):
         if text in open(os.path.join(root, rel)).read():
             print(f"FAIL {rel}: {what} still active")
             ok = False
-    for rel, text, clean, what in CLEAN:
+    for rel, text, clean, _, wrong in SWAPS:
         if clean not in open(os.path.join(root, rel)).read():
-            print(f"FAIL {rel}: Android would be killed, not stopped cleanly")
+            print(f"FAIL {rel}: {wrong}")
             ok = False
     d = os.path.join(root, LXC_DIR)
     nodes = os.path.join(d, "config_nodes")
