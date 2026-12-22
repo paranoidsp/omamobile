@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Failing tests from the independent review of 2026-12-22 (mobile-os docs/reviews/2026-12-22-independent-review.md).
+# Not called by test/all. Each case prints "ok" or "not ok"; exit 1 while any fails. No root, no phone.
+set -uo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+bad=0
+check() { local n=$1; shift; if "$@"; then echo "ok - $n"; else echo "not ok - $n"; bad=1; fi; }
+sha() { sha256sum < "$1" | cut -d' ' -f1; }
+rel=7.0.0-sm8150-omamobile-r10
+fresh() {
+  rm -rf "$t/p"; mkdir -p "$t/p/share/guacamoleb" "$t/p/modules/$rel" "$t/p/state" "$t/p/boot" "$t/p/dev"
+  { printf 'ANDROID!'; head -c 40000 /dev/zero | tr '\0' N; } > "$t/p/share/guacamoleb/boot.img"
+  printf '%s  boot.img\n' "$(sha "$t/p/share/guacamoleb/boot.img")" > "$t/p/share/guacamoleb/boot.img.sha256"
+  echo oneplus,guacamoleb > "$t/p/share/guacamoleb/compatible"; echo "$rel" > "$t/p/share/kernel.release"
+  : > "$t/p/modules/$rel/modules.dep"
+  { printf 'ANDROID!'; head -c 65528 /dev/zero | tr '\0' O; } > "$t/p/dev/boot_b"
+  printf 'oneplus,guacamoleb\0' > "$t/p/compat"; echo androidboot.slot_suffix=_b > "$t/p/cmdline"
+  GOOD=$(sha "$t/p/dev/boot_b")
+}
+run() {
+  OMA_TESTING=1 OMA_SHARE=$t/p/share OMA_MODULES=$t/p/modules OMA_STAGE_DIR=$t/p/boot OMA_STATE_DIR=$t/p/state \
+    OMA_CONF=$t/p/conf OMA_COMPAT_FILE=$t/p/compat OMA_CMDLINE_FILE=$t/p/cmdline OMA_BOOT_DEV=$t/p/dev/boot_b \
+    OMA_FILL=/nonexistent PATH=$t/shim:$PATH bin/omamobile-sm8150-boot-update "$@" > "$t/out" 2>&1
+}
+mkdir -p "$t/shim"
+# dd shim. FAILN=n: the first n writes to boot_b stop half way with an I/O error.
+cat > "$t/shim/dd" <<'S'
+#!/bin/bash
+for a in "$@"; do case $a in if=*) i=${a#if=} ;; of=*) o=${a#of=} ;; esac; done
+n=$(cat "$FAILF" 2>/dev/null || echo 0)
+if [[ $o == */dev/boot_b && $n -gt 0 ]]; then
+  echo $((n - 1)) > "$FAILF"
+  head -c 20000 "$i" | /usr/bin/dd of="$o" conv=notrunc,nocreat status=none
+  echo "dd: error writing '$o': Input/output error" >&2; exit 1
+fi
+exec /usr/bin/dd "$@"
+S
+chmod +x "$t/shim/dd"; export FAILF=$t/failn
+
+fresh; echo 1 > "$FAILF"; run write --force
+check "a dd that fails half way puts the previous boot_b back" test "$(sha "$t/p/dev/boot_b")" = "$GOOD"
+
+# after such a failure (or a power cut) boot_b is half written; running the tool again must not replace the good backup
+fresh; echo 1 > "$FAILF"; run write --force; run write --force
+check "a retry after a half-finished write keeps a good previous image to roll back to" \
+  bash -c 'for f in "$1"/boot_b.*; do [[ $(sha256sum < "$f" | cut -d" " -f1) == "$2" ]] && exit 0; done; exit 1' _ "$t/p/state" "$GOOD"
+
+# pacman removed the old release's modules: rollback must say so (or restore them), not report plain success
+fresh; run write --force; run rollback --force
+check "rollback to a kernel whose modules are gone is refused or warned about" grep -qi 'module' "$t/out"
+
+# ./stage with the two phones' images swapped
+if command -v mkbootimg unpack_bootimg >/dev/null; then
+  cp -R . "$t/pkg"; b=$t/build; mkdir -p "$b/m/$rel" "$t/home/mobile-os-artifacts/scratch"
+  echo image > "$b/Image.gz"; echo dtb-op7 > "$b/sm8150-oneplus-guacamoleb.dtb"; echo dtb-7t > "$b/sm8150-oneplus-hotdogb.dtb"
+  : > "$b/m/$rel/modules.order"; tar -C "$b/m" -cf "$b/modules-$rel.tar" "$rel"; rm -r "$b/m"
+  (cd "$b" && sha256sum Image.gz ./*.dtb ./*.tar > SHA256SUMS)
+  echo rd > "$t/rd"
+  for p in guacamoleb hotdogb; do cat "$b/Image.gz" "$b/sm8150-oneplus-$p.dtb" > "$t/k-$p"; mkbootimg --header_version 0 --kernel "$t/k-$p" --ramdisk "$t/rd" -o "$t/$p.img" >/dev/null; done
+  st() { (cd "$t/pkg" && HOME=$t/home ./stage "$b" "$1" "$2" omamobile-7.0.0-10 abcdef1 >"$t/stage.out" 2>&1); }
+  check "stage accepts the images in the right order" st "$t/guacamoleb.img" "$t/hotdogb.img"
+  not() { ! "$@"; }
+  check "stage refuses the OnePlus 7T image as the OnePlus 7's (and the reverse)" not st "$t/hotdogb.img" "$t/guacamoleb.img"
+else
+  echo "ok - stage # SKIP no mkbootimg/unpack_bootimg"
+fi
+exit $bad

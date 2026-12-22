@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Failing tests from the independent review of 2026-12-22 (mobile-os docs/reviews/2026-12-22-independent-review.md):
+# bt-guard and the OnePlus 7's card-guard. Not called by test/all. Host only, every reboot is a mock.
+set -uo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." || exit 2
+BT=$PWD/omamobile-device-sm8150-oneplus/libexec/bt-guard CARD=$PWD/omamobile-device-guacamoleb/libexec/card-guard
+[[ $(id -u) != 0 ]] || { echo "run as a normal user (root ignores the read-only directory)"; exit 2; }
+t=$(mktemp -d); trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
+bad=0
+mkdir -p "$t/bin" "$t/ro" "$t/rw" "$t/rp/r0"; echo adsp > "$t/rp/r0/name"; echo running > "$t/rp/r0/state"
+echo "100.0 1" > "$t/up"; : > "$t/cards"; echo 'Bluetooth: hci0: command 0xfc00 tx timeout' > "$t/klog"
+cat > "$t/bin/systemctl" <<S
+#!/bin/bash
+[[ \$1 == show ]] && { [[ \$3 == Result ]] && echo exit-code || echo failed; exit 0; }
+echo "\$*" >> "$t/reboots"
+S
+printf '#!/bin/bash\nexit ${MMCLI_RC:-0}\n' > "$t/bin/mmcli"
+printf '#!/bin/bash\nexit 0\n' > "$t/bin/teardown"; printf '#!/bin/bash\nexit 1\n' > "$t/bin/btmgmt"
+printf '#!/bin/bash\nsleep 6; :\n' > "$t/bin/omamobile-update"
+# only this test's own processes: a pacman running on the host must not count
+printf '#!/bin/bash\nexec /usr/bin/pgrep -s 0 "$@"\n' > "$t/bin/pgrep"
+chmod +x "$t/bin"/*; chmod 555 "$t/ro"
+stays_up() { # NAME bt|card STATEDIR: the guard must not reboot
+  : > "$t/reboots"; rm -f "$t/rw/s"
+  if [[ $2 == bt ]]; then
+    PATH=$t/bin:$PATH BG_STATE=$3/s BG_OFF=$t/no BG_UPTIME=$t/up BG_PACMAN_LOCK=$t/no BG_KMSG=/dev/null BG_KLOG=$t/klog BG_MAX_DEFER=1 "$BT" > "$t/out" 2>&1
+  else
+    PATH=$t/bin:$PATH CG_ANY_DEVICE=1 CG_CARDS=$t/cards CG_STATE=$3/s CG_OFF=$t/no CG_UPTIME=$t/up CG_REMOTEPROC=$t/rp CG_PACMAN_LOCK=$t/no \
+      CG_KMSG=/dev/null CG_FORCE=$t/no CG_NO_WATCH=1 CG_LAST_INPUT=$t/no CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=1 "$CARD" > "$t/out" 2>&1
+  fi
+  if [[ -s $t/reboots ]]; then echo "not ok - $2-guard: $1: rebooted"; bad=1; else echo "ok - $2-guard: $1 ($(tail -n1 "$t/out"))"; fi
+}
+for g in bt card; do
+  stays_up "the counter cannot be written (every boot would reboot)" "$g" "$t/ro"
+  export MMCLI_RC=1; stays_up "mmcli failed, so whether there is a call is unknown" "$g" "$t/rw"; unset MMCLI_RC
+  # a real process with the update tool's name: the kernel cuts comm to 15 characters, pgrep -x never matches
+  "$t/bin/omamobile-update" >/dev/null 2>&1 & u=$!; sleep 0.3
+  stays_up "omamobile-update is running" "$g" "$t/rw"
+  wait "$u"
+done
+exit $bad
