@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.8 (unreleased)
 
+- Android apps always fill the screen, also with a second one open. Before, the app was then drawn in the top half. Tapping an Android app opens it even while Android's own home screen is open.
 - Airplane mode now also turns off the mobile radio on the OnePlus 7 and 7T. Before, the tile said "on" while calls, texts and data went on. During a call it can't be turned on. Wi-Fi or Bluetooth can be turned on again while it is on.
 
 ## 0.2.185-1.6 (unreleased)

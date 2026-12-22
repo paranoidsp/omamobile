@@ -774,6 +774,8 @@ rm -f "$fake/got"
 printf '0000\n%s\n%s\n' "$over" "$over" | timeout 10 bash "$fake/set-pin" --change 2>/dev/null && fail "513 digits are refused"
 [[ ! -e $fake/got ]] || fail "a too-long PIN never reaches passwd"
 rm -rf "$fake"
+grep -c 'hl.workspace_rule({ workspace = "name:android", layout = "monocle" })' hypr/phone.lua >/dev/null &&
+  grep -c 'waydroid.*workspace = "name:android" })' hypr/phone.lua >/dev/null || fail "Android's windows share one screen, each as big as the screen"
 grep -c 'namespace = "^osk\$" }, above_lock = 2' hypr/phone.lua >/dev/null || fail "the on-screen keyboard works above the lock"
 pass "PIN or password"
 

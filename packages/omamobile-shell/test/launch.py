@@ -317,6 +317,18 @@ def terminals_and_new_always_start_a_window():
 
 
 @test
+def an_android_app_starts_while_android_itself_is_open():
+    windows = [client("0x1", "Waydroid"), client("0x2", "waydroid.org.example.books")]
+    with Sandbox(windows) as s:
+        for app in ("dice", "books"):
+            s.desktop("waydroid.org.example." + app, Exec="waydroid app launch org.example." + app)
+        assert s.run("app", "waydroid.org.example.dice").returncode == 0
+        assert not any("focus({ window" in a[1] for a in s.actions()) and "example.dice" in s.actions()[-1][1], s.actions()
+        assert s.run("app", "waydroid.org.example.books").returncode == 0
+        assert "address:0x2" in s.actions()[-1][1], s.actions()
+
+
+@test
 def without_hyprland_the_app_still_starts():
     with Sandbox([]) as s:
         s.fail("eval")

@@ -4,7 +4,7 @@
 -- layout depends on (TOUCH-PLAN 2.2, 2.3, 3.5) have to be there, with the
 -- later rule winning where two set the same thing, as in Hyprland.
 -- Run from the package directory: lua test/phone-rules.lua
-local config, rules, animations, curves = {}, {}, {}, {}
+local config, rules, animations, curves, workspaces = {}, {}, {}, {}, {}
 local function merge(into, from)
   for k, v in pairs(from) do
     if type(v) == "table" and type(into[k]) == "table" then
@@ -20,6 +20,7 @@ local binds, devices = {}, {}
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
+  workspace_rule = function(t) workspaces[t.workspace] = t end,
   window_rule = function(t) rules[#rules + 1] = t end,
   layer_rule = noop,
   -- FADE_CASE=refused: a Hyprland that raises an error on both calls
@@ -138,6 +139,10 @@ check(index(omarchy_terms, "float") > index(modal, "float"), "the terminals' rul
 local tensaku = { class = "^dev.tensaku.Tensaku$" }
 check(effect(tensaku, "maximize") == true and effect(tensaku, "float") == false,
   "Tensaku (the screenshot editor) is tiled and maximized, not Omarchy's float")
+
+local android = { class = "^([Ww]aydroid|waydroid\\..+)$" }
+check(effect(android, "workspace") == "name:android" and (workspaces["name:android"] or {}).layout == "monocle",
+  "Android's windows share a workspace where each is as big as the screen")
 
 local pip = { tag = "pip" }
 local size, move = effect(pip, "size"), effect(pip, "move")
