@@ -1,0 +1,367 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Auto-brightness (S6): the screen's backlight follows the ambient light sensor.
+
+A client of net.hadess.SensorProxy on the system bus (iio-sensor-proxy, or omamobile-sensor-proxy on the Pixels).
+Light samples arrive as LightLevel changes; a reading is only used after the sensor has really sent one (the
+proxy's LightLevel is 0 before the first sample, which is NOT darkness: an on-change sensor lying face-down in the
+dark never sends one, and the screen must not drop to the minimum on that). The reading is smoothed and moved
+through brightnessctl in small steps with a dead band (hysteresis), never below 5 %. The curve is logarithmic:
+
+    percent = 8 + 23 * log10(1 + lux) + bias        (0 lux: 8, 10: 32, 100: 54, 1000: 77, 10000: 100)
+
+bias (-30..30, display.autobrightness_bias) lives in $XDG_CONFIG_HOME/omamobile/autobrightness.conf ("bias=N").
+Android-style: when auto-brightness is on and the brightness slider (or the brightness keys) moves the backlight
+away from what the daemon set, the difference to the curve becomes the new bias. "on=1|0" in the same file is the
+setting; without it /usr/share/omamobile/autobrightness.default (a device package's default) is used, else off.
+
+The sensor is claimed once per on-period and kept (claim/release churn crashed libssc in iio-sensor-proxy); the
+claim is asynchronous with no timeout because the proxy only answers it after the first sample.
+
+  autobrightness              run (omamobile-autobrightness.service)
+  autobrightness --probe      exit 0 when the sensor proxy has an ambient light sensor, 3 when not
+  autobrightness --curve LUX [BIAS]   print the percent for LUX (tests)
+  autobrightness --fake DIR   tests: lux from DIR/lux (none: no sample), the screen's state from DIR/lit,
+                              brightness in DIR/out; runs until DIR/stop exists, ticking every 0.05 s
+State for the conformance check: $XDG_RUNTIME_DIR/omamobile/autobrightness.json
+"""
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+
+BUS_NAME = "net.hadess.SensorProxy"
+PATH = "/net/hadess/SensorProxy"
+IFACE = "net.hadess.SensorProxy"
+FLOOR = 5
+STEP = 3              # percent per tick when moving
+DEADBAND = 4          # start moving only at this difference (hysteresis); a move runs on until within 1
+ALPHA = 0.25          # smoothing per tick, on log10(1 + lux)
+USER_JUMP = 2         # a backlight change this far from ours is not ours
+LEARN_TICKS = 3       # ... and it is the user's when it holds still this many ticks
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "omamobile",
+                    "autobrightness.conf")
+DEFAULT = os.environ.get("AUTOBRIGHTNESS_DEFAULT", "/usr/share/omamobile/autobrightness.default")
+STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile", "autobrightness.json")
+
+
+def curve(lux, bias=0):
+    p = 8 + 23 * math.log10(1 + max(0.0, lux)) + bias
+    return int(round(min(100, max(FLOOR, p))))
+
+
+def read_conf(key, path=None):
+    try:
+        with open(path or CONF) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == key:
+                    return v
+    except OSError:
+        pass
+    return None
+
+
+def read_bias():
+    try:
+        return max(-30, min(30, int(read_conf("bias") or 0)))
+    except ValueError:
+        return 0
+
+
+def read_on():
+    v = read_conf("on")
+    if v is None:
+        v = read_conf("on", DEFAULT)
+    return v == "1"
+
+
+def write_bias(b):
+    lines = []
+    try:
+        with open(CONF) as f:
+            lines = [l.rstrip("\n") for l in f if not l.startswith("bias=")]
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF + ".new", "w") as f:
+        f.write("\n".join(lines + ["bias=%d" % b]) + "\n")
+    os.replace(CONF + ".new", CONF)
+
+
+class Controller:
+    """The control law, with no hardware in it: feed it samples, tick it."""
+
+    def __init__(self, hw):
+        self.hw = hw
+        self.raw = None        # last real sample, lux
+        self.level = None      # smoothed log10(1 + lux)
+        self.ours = None       # the percent we last wrote
+        self.moving = False
+        self.was_on = False
+        self.pending = None    # (value, ticks) of an unexplained backlight change, until it has held still
+
+    def sample(self, lux):
+        if lux is not None and lux >= 0:
+            self.raw = float(lux)
+
+    def lux(self):
+        return None if self.level is None else 10 ** self.level - 1
+
+    def tick(self):
+        enabled = read_on()
+        lit = self.hw.lit()
+        self.enabled, self.lit = enabled, lit
+        on = enabled and lit
+        if not on:
+            if self.was_on:
+                self.hw.claim(False)
+                self.was_on = False
+            self.ours = None
+            self.moving = False
+            self.pending = None
+            self.report()
+            return
+        if not self.was_on:
+            self.hw.claim(True)
+            self.was_on = True
+        now = self.hw.brightness()
+        if self.raw is not None:
+            target = math.log10(1 + self.raw)
+            self.level = target if self.level is None else self.level + ALPHA * (target - self.level)
+        if now is None or self.level is None:
+            self.report()
+            return          # no real sample yet: leave the screen alone
+        if self.ours is not None and abs(now - self.ours) >= USER_JUMP:
+            # something other than us moved the backlight. Learn from it only when it has held still for LEARN_TICKS
+            # ticks (a ramp of ours that is still being applied, or a dim for idle, passes) and is not at a limit,
+            # where the curve could not have produced it (the floor/ceiling clamp would teach a bogus offset).
+            if self.pending is None or abs(self.pending[0] - now) >= 1:
+                self.pending = (now, 1)
+            else:
+                self.pending = (now, self.pending[1] + 1)
+            if self.pending[1] >= LEARN_TICKS:
+                if FLOOR + 2 < now < 98 and curve(self.lux(), 0) not in (FLOOR, 100):
+                    bias = max(-30, min(30, now - curve(self.lux(), 0)))
+                    if bias != read_bias():
+                        write_bias(bias)
+                        print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d" %
+                              (now, self.lux(), bias), file=sys.stderr, flush=True)
+                self.ours = now
+                self.moving = False
+                self.pending = None
+        else:
+            self.pending = None
+            want = curve(self.lux(), read_bias())
+            diff = want - now
+            if abs(diff) >= (1 if self.moving else DEADBAND):
+                step = max(-STEP, min(STEP, diff))
+                self.hw.set_brightness(now + step)
+                self.ours = now + step
+                self.moving = True
+            else:
+                self.moving = False
+                self.ours = now if self.ours is None else self.ours
+        self.report()
+
+    def report(self):
+        self.hw.report({"time": int(time.time()), "on": self.was_on,
+                        "enabled": getattr(self, "enabled", None), "screen_off": not getattr(self, "lit", True),
+                        "sample": self.raw is not None,
+                        "lux": None if self.raw is None else round(self.raw, 1),
+                        "brightness": self.hw.brightness(), "bias": read_bias()})
+
+
+class Hardware:
+    """The real screen and sensor."""
+
+    def __init__(self):
+        from gi.repository import Gio, GLib
+        self.Gio, self.GLib = Gio, GLib
+        self.proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None,
+                                                    BUS_NAME, PATH, IFACE, None)
+        self.claimed = False
+        self.claim_pending = False
+        self.ctl = None
+        r = subprocess.run(["omarchy-hw-display"], capture_output=True, text=True)
+        self.dev = r.stdout.strip() if r.returncode == 0 else ""
+        if not self.dev or not os.path.isdir("/sys/class/backlight/" + self.dev):
+            names = sorted(os.listdir("/sys/class/backlight")) if os.path.isdir("/sys/class/backlight") else []
+            self.dev = names[0] if names else ""
+        self.last_report = ("", 0)
+
+    def has_light(self):
+        v = self.proxy.get_cached_property("HasAmbientLight")
+        return bool(v and v.unpack())
+
+    def _on_props(self, _p, changed, _inv):
+        d = changed.unpack()
+        if "LightLevel" in d and self.claimed and self.ctl:
+            self.ctl.sample(d["LightLevel"])
+
+    def claim(self, on):
+        if on and not self.claimed:
+            self.claimed = True
+            if not self.claim_pending:
+                self.claim_pending = True
+                self.proxy.call("ClaimLight", None, self.Gio.DBusCallFlags.NONE, self.GLib.MAXINT32, None,
+                                self._claimed)
+        elif not on and self.claimed:
+            self.claimed = False
+            self.proxy.call("ReleaseLight", None, self.Gio.DBusCallFlags.NONE, 2000, None, lambda *a: None)
+
+    def _claimed(self, p, res):
+        self.claim_pending = False
+        try:
+            p.call_finish(res)
+        except self.GLib.Error as e:
+            print("autobrightness: ClaimLight failed (%s); retrying" % e, file=sys.stderr, flush=True)
+            self.claimed = False
+            return
+        # the proxy answers the claim after its first sample: that value is real
+        v = p.get_cached_property("LightLevel")
+        if v is not None and self.ctl and self.claimed:
+            self.ctl.sample(v.unpack())
+
+    def _sys(self, name):
+        try:
+            with open("/sys/class/backlight/%s/%s" % (self.dev, name)) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
+    def brightness(self):
+        b, m = self._sys("brightness"), self._sys("max_brightness")
+        return int(round(100 * int(b) / int(m))) if b and m and int(m) else None
+
+    def set_brightness(self, p):
+        cmd = ["brightnessctl"] + (["-d", self.dev] if self.dev else ["--class=backlight"])
+        subprocess.run(cmd + ["--quiet", "set", "%d%%" % p], capture_output=True, timeout=5)
+
+    def lit(self):
+        return bool(self.brightness()) and self._sys("bl_power") in (None, "0")
+
+    def report(self, d):
+        key = json.dumps({k: v for k, v in d.items() if k != "time"}, sort_keys=True)
+        if key == self.last_report[0] and d["time"] - self.last_report[1] < 10:
+            return
+        self.last_report = (key, d["time"])
+        try:
+            os.makedirs(os.path.dirname(STATE), exist_ok=True)
+            with open(STATE + ".new", "w") as f:
+                json.dump(d, f)
+            os.replace(STATE + ".new", STATE)
+        except OSError:
+            pass
+
+
+class Fake:
+    def __init__(self, d):
+        self.d = d
+        self.ctl = None
+
+    def _r(self, n, default):
+        try:
+            with open(os.path.join(self.d, n)) as f:
+                return f.read().strip()
+        except OSError:
+            return default
+
+    def poll(self):
+        v = self._r("lux", None)
+        if v is not None and self.ctl:
+            self.ctl.sample(float(v))
+
+    def claim(self, on):
+        with open(os.path.join(self.d, "claimed"), "w") as f:
+            f.write("1" if on else "0")
+
+    def brightness(self):
+        return int(self._r("out", "50"))
+
+    def set_brightness(self, p):
+        with open(os.path.join(self.d, "out"), "w") as f:
+            f.write(str(p))
+
+    def lit(self):
+        return self._r("lit", "1") == "1"
+
+    def report(self, d):
+        with open(os.path.join(self.d, "state.json"), "w") as f:
+            json.dump(d, f)
+
+
+def run_fake(d):
+    hw = Fake(d)
+    hw.ctl = Controller(hw)
+    while not os.path.exists(os.path.join(d, "stop")):
+        hw.poll()
+        hw.ctl.tick()
+        time.sleep(0.05)
+    hw.claim(False)
+
+
+def run_real(hw):
+    from gi.repository import GLib
+    import signal
+    hw.ctl = Controller(hw)
+    loop = GLib.MainLoop()
+
+    def tick():
+        try:
+            hw.ctl.tick()
+        except Exception as e:      # a bad tick must not end the daemon
+            print("autobrightness: %s" % e, file=sys.stderr, flush=True)
+        if hw.ctl.was_on and not hw.claimed and not hw.claim_pending:
+            hw.claim(True)          # a failed claim is retried here, once per second at most
+        return True
+
+    hw.proxy.connect("g-properties-changed", hw._on_props)
+    GLib.timeout_add(1000, tick)
+    try:
+        from gi.repository import GLibUnix
+        add = GLibUnix.signal_add
+    except ImportError:
+        add = GLib.unix_signal_add
+    for s in (signal.SIGTERM, signal.SIGINT):
+        def bye(s=s):
+            print("autobrightness: signal %d, stopping" % s, file=sys.stderr, flush=True)
+            loop.quit()
+            return False
+        add(GLib.PRIORITY_DEFAULT, s, bye)
+    try:
+        loop.run()
+    finally:
+        if hw.claimed:
+            try:
+                hw.proxy.call_sync("ReleaseLight", None, hw.Gio.DBusCallFlags.NONE, 2000, None)
+            except GLib.Error:
+                pass
+
+
+def main(argv):
+    if argv[:1] == ["--curve"]:
+        print(curve(float(argv[1]), int(argv[2]) if len(argv) > 2 else 0))
+        return 0
+    if argv[:1] == ["--fake"]:
+        run_fake(argv[1])
+        return 0
+    try:
+        hw = Hardware()
+        has = hw.has_light()
+    except Exception as e:  # no proxy, no bus, no gi
+        print("autobrightness: no sensor proxy: %s" % e, file=sys.stderr)
+        return 3
+    if argv[:1] == ["--probe"]:
+        return 0 if has else 3
+    if not has:
+        print("autobrightness: the sensor proxy has no ambient light sensor", file=sys.stderr)
+        return 3
+    run_real(hw)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

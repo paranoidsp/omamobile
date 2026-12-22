@@ -25,6 +25,8 @@ install -Dm755 "$source_dir/backends/system.sh" "$dest/usr/lib/omamobile-setting
 install -Dm755 "$source_dir/backends/haptics.py" "$dest/usr/lib/omamobile-settings/backends/haptics.py"
 install -Dm755 "$source_dir/backends/gsettings.sh" "$dest/usr/lib/omamobile-settings/backends/gsettings.sh"
 install -Dm755 "$source_dir/backends/input.sh" "$dest/usr/lib/omamobile-settings/backends/input.sh"
+install -Dm755 "$source_dir/backends/autobrightness.sh" "$dest/usr/lib/omamobile-settings/backends/autobrightness.sh"
+install -Dm755 "$source_dir/libexec/autobrightness" "$dest/usr/lib/omamobile-settings/autobrightness"
 install -Dm755 "$source_dir/backends/root.sh" "$dest/usr/lib/omamobile-settings/backends/root.sh"
 install -Dm755 "$source_dir/libexec/root-helper" "$dest/usr/lib/omamobile-settings/root-helper"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-settings-root@.service" "$dest/usr/lib/systemd/system/omamobile-settings-root@.service"
@@ -50,11 +52,13 @@ EOF
 chmod 755 "$dest/usr/bin/omamobile-set"
 install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
 for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
+for u in omamobile-settings-restore.service omamobile-settings-tick.service omamobile-settings-tick.timer omamobile-autobrightness.service; do
   install -Dm644 "$source_dir/vendor/systemd/user/$u" "$dest/usr/lib/systemd/user/$u"
 done
 install -d "$dest/usr/lib/systemd/user/graphical-session.target.wants"
 install -Dm644 "$source_dir/vendor/systemd/user-preset/50-omamobile-settings.preset" "$dest/usr/lib/systemd/user-preset/50-omamobile-settings.preset"
 ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-restore.service"
+ln -sfn ../omamobile-autobrightness.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
 ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
 install -Dm755 "$source_dir/bin/omamobile-skills-link" "$dest/usr/bin/omamobile-skills-link"
 for f in "$source_dir"/skills/omamobile-settings/*; do install -Dm644 "$f" "$dest/usr/share/omamobile/skills/omamobile-settings/${f##*/}"; done

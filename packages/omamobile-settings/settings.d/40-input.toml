@@ -45,3 +45,34 @@ get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "rotation"]
 set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "rotation", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-autorotate"]
 apply = "live"
+
+["display.autobrightness"]
+title = "Auto-brightness"
+short = "auto"
+glance = true
+summary = "The screen follows the light around you, using the ambient light sensor."
+page = "Display"
+section = "Screen"
+order = 15
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "get", "on"]
+set = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "set", "on", "{value}"]
+requires = ["/usr/lib/omamobile-settings/autobrightness", "--probe"]
+apply = "live"
+
+["display.autobrightness_bias"]
+title = "Auto-brightness level"
+summary = "Brighter or dimmer than auto-brightness picks by itself, in every light."
+page = "Display"
+section = "Screen"
+order = 16
+type = "int"
+min = -30
+max = 30
+step = 5
+unit = "%"
+default = 0
+get = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "get", "bias"]
+set = ["/usr/lib/omamobile-settings/backends/autobrightness.sh", "set", "bias", "{value}"]
+requires = ["/usr/lib/omamobile-settings/autobrightness", "--probe"]
+apply = "live"
