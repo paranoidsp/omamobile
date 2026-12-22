@@ -102,17 +102,39 @@ class SleepHold:
     """Holds a sleep inhibitor while `update(True)`, releases it on
     `update(False)`. `take` returns a file descriptor; closing it ends the
     inhibitor. A failure (no logind, polkit said no) leaves the phone
-    unheld and is tried again at the next update."""
+    unheld and is tried again at the next update, and, when `schedule` is
+    given, every RETRY_MS meanwhile for as long as the hold is wanted:
+    right after a resume logind refuses inhibitors for a moment
+    (OperationInProgress, 2026-12-20), and a ringing call that woke the
+    phone may send no further state change before omamobile-sleepd's
+    dark-resume grace runs out. `schedule(ms, fn)` calls fn after ms until
+    fn returns False (GLib.timeout_add)."""
 
-    def __init__(self, take=logind_inhibit, close=os.close):
+    RETRY_MS = 100
+
+    def __init__(self, take=logind_inhibit, close=os.close, schedule=None):
         self.take, self.close, self.fd = take, close, None
+        self.schedule, self.want, self.retrying = schedule, False, False
+
+    def _try(self):
+        try:
+            self.fd = self.take()
+        except Exception:  # noqa: BLE001 (D-Bus, OSError: unheld, retried)
+            self.fd = None
+        return self.fd is not None
+
+    def _retry(self):
+        if not self.want or self.fd is not None or self._try():
+            self.retrying = False
+            return False
+        return True
 
     def update(self, want):
+        self.want = bool(want)
         if want and self.fd is None:
-            try:
-                self.fd = self.take()
-            except Exception:  # noqa: BLE001 (D-Bus, OSError: unheld, retried)
-                self.fd = None
+            if not self._try() and self.schedule is not None and not self.retrying:
+                self.retrying = True
+                self.schedule(self.RETRY_MS, self._retry)
         elif not want and self.fd is not None:
             try:
                 self.close(self.fd)
@@ -167,7 +189,7 @@ def main(argv):
     hold = None
     if not observe:
         test_log = os.environ.get("OMAMOBILE_CALL_WATCH_HOLD_LOG")
-        hold = test_hold(test_log) if test_log else SleepHold()
+        hold = test_hold(test_log) if test_log else SleepHold(schedule=GLib.timeout_add)
 
     def emit():
         """Report the agent's state; returns it, written or not."""
