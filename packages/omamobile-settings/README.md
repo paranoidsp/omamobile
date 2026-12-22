@@ -95,3 +95,63 @@ Tests run the D-Bus entrypoint in a separately compiled fixture which supplies
 neutral data through DeviceInfoController's preview constructor. The D-Bus
 registration and repeat-launch paths stay unchanged. Tests do not read real
 hardware/model paths or run the host's package query.
+
+## Journaled settings: `omamobile-set` (0.2.0)
+
+`omamobile-set` is the single writer for settings. It validates a change against a TOML schema, applies it through a
+fixed backend (one of this package's `backends/*.sh`, an Omarchy "show or set" command, an Omarchy toggle flag, or
+none), and then records it as one git commit. The commit goes to branch `phone/<id>` in the user's config repo clone
+(`~/.local/share/omamobile-user/repo`, the omamobile-user mirror). It is built with git plumbing, so the mirror's
+checked-out `main` is never touched, and nothing is ever pushed. A host pulls the branch.
+
+- Schema: `settings.d/*.toml`, installed in `/usr/share/omamobile/settings.d`. Each table with a `type` is one
+  setting, and its dotted name is the id. Only packaged (root-owned) fragments may declare backends. Fragments in
+  the user repo (`settings/schema/*.toml`) and in `~/.config/omamobile/settings.d` may only restyle a packaged id
+  (title, page, order, ...) or add a journal-only id.
+- Values: `settings/common.toml` < `settings/profiles/<active>.toml` < `settings/phones/<id>.toml`, merged by key.
+  `settings/profiles/<p>.locks` pins ids to the profile. The active profile comes from
+  `/var/lib/omamobile/profile/current.json`.
+- A change lands in `--scope common|profile|phone` if given, else in the topmost layer that already holds the
+  key, else in the phone's layer. `per_device` settings stay in the phone's layer.
+- Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.
+- `risk = "lockout"` settings ask to be kept (`omamobile-set confirm ID`). If they are not confirmed, they revert
+  after `confirm_seconds` (15) and leave no commit.
+- Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
+  `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
+  without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last
+  good tag.
+- `omamobile-set build` merges the schema and the overlays into one generated JSON cache
+  (`~/.local/state/omamobile-settings/build/<id>.json`) that a schema-driven page can render. `build --check
+  --rev main` is the hub's validation run.
+- Each committed change runs `omarchy hook setting-set ID VALUE ACTOR`. `omarchy setting ...` is the same
+  command (`/usr/bin/omarchy-setting`).
+
+### Adding a setting
+
+For behaviour someone could reasonably want different. Timeouts, counters and size limits are not settings. The
+package that owns the behaviour ships the entry, in its own `settings.d/NN-name.toml`; the app needs no change.
+
+```toml
+["system.debug_log"]                       # the id: dotted, lower case, for good (it is in people's history)
+title = "Debug logging"                    # plain words, no file or service names
+summary = "Keep detailed system logs."     # one line: what changes for the person
+page = "System"                            # Display, Sound & Haptics, Power & Battery, Connectivity, Calls,
+section = "Housekeeping"                   # Lock & Security, Desktop mode or System
+type = "bool"                              # bool, int, float, enum (with choices) or string
+default = true
+get = ["/usr/bin/my-tool", "get"]          # prints on/off, a number or the word; quick, read-only, no root
+set = ["/usr/bin/my-tool", "set", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/my-tool"]   # exits non-zero: the row is not shown
+apply = "live"                             # live, session (next login) or reboot
+```
+
+- A GSettings key needs no code: `backends/gsettings.sh get|set SCHEMA KEY {value}` (`requires`: `gsettings range`).
+- Root: `set = [".../backends/root.sh", "my_action", "{value}"]` and one line in the package's
+  `settings-root.d/*.conf`: `my_action (on|off) /usr/bin/my-tool set {value}`. Never a second way to root.
+- Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
+- `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
+- `test/settings-backends.py` checks every package's entries: the commands exist and the root action is declared.
+
+`omamobile-set build --stream --all` shows what each `get` answers on a phone and how long it took (`ms`).
+
+Offline tests: `test/settings-cli.py` (71 checks: fake backends, a scratch repo, no hardware).

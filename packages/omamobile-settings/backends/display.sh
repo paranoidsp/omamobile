@@ -5,7 +5,7 @@
 # `hyprctl eval hl.monitor{...}` with the monitor's own name, size, position, scale and transform).
 # Prints one line of JSON.
 #   display.sh get                 {"brightness":50,"refresh":120,"rates":[60,120]}
-#   display.sh set brightness N    N is 10, 25, 50, 75 or 100 (never below 10, so the screen cannot go black)
+#   display.sh set brightness N    N is 5..100 (never below 5, so the screen cannot go black)
 #   display.sh set refresh N       N must be one of the rates the monitor lists at its current size
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
@@ -83,7 +83,10 @@ set)
   read_all
   case $key in
     brightness)
-      case $value in 10|25|50|75|100) ;; *) fail "bad value" ;; esac
+      # any whole percent from 5 (auto-brightness's floor; never black) to 100: the quick settings slider and
+      # auto-brightness set values like 8, which the old 10/25/50/75/100 list could not show
+      [[ $value =~ ^[0-9]{1,3}$ ]] && (( 10#$value >= 5 && 10#$value <= 100 )) || fail "bad value"
+      value=$((10#$value))
       if [[ -z $fake ]]; then set_brightness "$value" || fail "could not set the brightness"; fi
       bright=$value ;;
     refresh)
