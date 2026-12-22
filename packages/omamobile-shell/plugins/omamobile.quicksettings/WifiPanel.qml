@@ -39,7 +39,7 @@ Item {
   // The back glyph: the owner closes this and brings quick settings back.
   signal backRequested()
 
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
 
   // ---------------------------------------------------------------- lifecycle
