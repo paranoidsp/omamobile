@@ -1,0 +1,71 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# No suspend without a wake: runs in systemd-suspend.service, so before every suspend, whoever asked for it.
+#
+#   arm-wake arm     before: the RTC wakes the phone in 75 min at the latest. If that can't be set, it fails, and systemd
+#                    then doesn't suspend: a phone that stays awake can be reached, one that never wakes can't.
+#   arm-wake woke    after: our alarm is removed. If it was due, the heartbeat timer didn't do its job, so its service is
+#                    started here (it keeps the phone up and reachable for a while, unless the heartbeat is off).
+#
+# The heartbeat (hourly at most) and every other WakeSystem= timer come first; the kernel arms those by itself, and they
+# don't show in wakealarm. An alarm that does show there and isn't ours (rtcwake, a test) is a wake too: it is left alone if
+# it comes within the 75 min; a later one waits in $ours.other while ours is set, and is put back after the sleep.
+# The clock of this RTC may stand at 1970, so only its own time is used here.
+set -u
+within=4500
+rtcs=${OMAMOBILE_RTC_SYSFS:-/sys/class/rtc}
+ours=${OMAMOBILE_WAKE_FILE:-/run/omamobile-wake-armed}
+
+say() { echo "arm-wake: $*" >&2; }
+rtc=
+for d in "$rtcs"/rtc*; do [[ -e $d/wakealarm ]] && { rtc=$d; break; }; done
+read_num() { local v=; { read -r v <"$1"; } 2>/dev/null; [[ $v =~ ^[0-9]+$ ]] || v=; printf -v "$2" '%s' "$v"; }
+put() { { echo "$1" >"$rtc/wakealarm"; } 2>/dev/null; }
+
+case ${1:-} in
+  arm)
+    [[ -n $rtc ]] || { say "no clock that can wake the phone: not suspending"; exit 1; }
+    read_num "$rtc/since_epoch" now; read_num "$rtc/wakealarm" alarm; read_num "$ours" mine
+    [[ -n $now ]] || { say "the clock can't be read: not suspending"; exit 1; }
+    read_num "$ours.other" other  # still there if the last suspend failed: then nothing ran after it
+    [[ -n $alarm && $alarm != "$mine" ]] && other=$alarm
+    [[ -n $other ]] && ((other > now)) || other=
+    due=$((now + within)) own=1
+    if [[ -n $other ]] && ((other <= due)); then
+      # About to go off, maybe before the phone is asleep: then nothing would be left to wake it.
+      ((other > now + 5)) || { say "another alarm goes off in $((other - now)) s: not suspending now"; exit 1; }
+      due=$other own=0
+    fi
+    if ((own)) && [[ -n $other ]]; then echo "$other" >"$ours.other" || say "can't remember the other alarm"; fi
+    if [[ $alarm != "$due" ]]; then
+      # The kernel refuses a new alarm while one is set.
+      put 0
+      put "$due"
+      read_num "$rtc/wakealarm" alarm
+      [[ $alarm == "$due" ]] || { say "the wake alarm didn't stay set: not suspending"; exit 1; }
+    fi
+    if ((own)); then
+      echo "$due" >"$ours" || say "can't remember the alarm"
+      [[ -n $other ]] || rm -f "$ours.other"
+    else
+      rm -f "$ours" "$ours.other"
+    fi
+    ;;
+  woke)
+    read_num "$ours" mine
+    read_num "$ours.other" other
+    rm -f "$ours" "$ours.other"
+    [[ -n $rtc && -n $mine ]] || exit 0
+    read_num "$rtc/since_epoch" now; read_num "$rtc/wakealarm" alarm
+    if [[ -z $alarm || $alarm == "$mine" ]]; then
+      put 0
+      if [[ -n $now && -n $other ]] && ((other > now)); then put "$other" || say "the other alarm ($other) can't be put back"; fi
+    fi
+    if [[ -n $now ]] && ((now >= mine)); then
+      say "woken by the backstop, not by the heartbeat"
+      systemctl --no-block start omamobile-sm8150-heartbeat.service
+    fi
+    exit 0
+    ;;
+  *) echo "Usage: arm-wake arm|woke" >&2; exit 2 ;;
+esac
