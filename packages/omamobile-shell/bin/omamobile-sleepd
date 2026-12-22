@@ -35,6 +35,10 @@
 #     systemd-inhibit --what=sleep);
 #   - pacman or an omamobile update is running (one started from a terminal
 #     or another tool takes no inhibitor of its own);
+#   - the phone gets power through its cable, where the phone's package asks for
+#     that (OMAMOBILE_SLEEP_CABLE=awake). Not while a charge limit has the
+#     charger's input off: the phone then runs on its battery. A test that needs
+#     sleep with the cable in creates $XDG_RUNTIME_DIR/omamobile-sleep-on-cable;
 #   - a PipeWire sink is RUNNING (media playing), or was until less than
 #     OMAMOBILE_SLEEP_AUDIO_QUIET seconds (15) ago: the gap between two
 #     tracks, or a stream that buffers, isn't the end of the music.
@@ -169,6 +173,17 @@ updating() {
   return 1
 }
 
+# A charger or computer that gives power (its supply reads online).
+on_cable() {
+  local d type online
+  [[ ${OMAMOBILE_SLEEP_CABLE:-} == awake && ! -e ${XDG_RUNTIME_DIR:-/nonexistent}/omamobile-sleep-on-cable ]] || return 1
+  for d in "$sys"/class/power_supply/*; do
+    { read -r type <"$d/type"; } 2>/dev/null && [[ $type != Battery ]] || continue
+    { read -r online <"$d/online"; } 2>/dev/null && [[ $online == 1 ]] && return 0
+  done
+  return 1
+}
+
 # Who holds a logind sleep inhibitor in block mode (delay-mode ones, such as
 # NetworkManager's or the lock's, only delay sleep).
 blockers() {
@@ -191,6 +206,7 @@ refusal() {
   secure || { echo "the lock isn't secure"; return 0; }
   [[ -e $stay_awake ]] && { echo "Stay awake is on"; return 0; }
   ssh_open && { echo "an SSH session is open"; return 0; }
+  on_cable && { echo "the cable is in"; return 0; }
   who=$(blockers | head -n 1)
   [[ -n $who ]] && { echo "a sleep inhibitor is held ($who)"; return 0; }
   who=$(updating) && { echo "an update is running ($who)"; return 0; }
