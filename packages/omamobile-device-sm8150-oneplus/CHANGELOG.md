@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.2.0 (unreleased)
 
 - New version numbering.
-- When the mobile network ends the data session, the phone reconnects by itself. Before, mobile data could look connected and do nothing until you switched it off and on.
+- When the mobile network ends the data session, the phone reconnects by itself, and keeps trying every 5 minutes until it works or you turn mobile data off. Before, mobile data could look connected and do nothing until you switched it off and on.
 
 ## 0.1.0-36 (2026-12-22)
 
