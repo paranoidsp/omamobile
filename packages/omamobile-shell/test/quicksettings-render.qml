@@ -111,14 +111,24 @@ ShellRoot {
     })
   }
 
-  Timer { id: settle; interval: 1500; onTriggered: shell.capture() }
+  // The probe is over by then; with "android" its answer is made up, as the media player is.
+  Timer {
+    id: settle
+    interval: 1500
+    onTriggered: {
+      qs.probed = Object.assign({}, qs.probed, { android: shell.shot.android ? "on" : "off" })
+      drawn.restart()
+    }
+  }
+  Timer { id: drawn; interval: 300; onTriggered: shell.capture() }
 
   function capture() {
     var s = shell.shot
     var parts = shell.describe(qs, {})
     console.log("geometry " + s.name + " " + screen.width + "x" + screen.height
                 + " " + JSON.stringify({ parts: parts, columns: qs.tileColumns, expanded: qs.expanded, edit: qs.editing, notifications: qs.notifications.length,
-                                     media: !!s.media, titleElided: shell.elided(qs, "mediaTitle") }))
+                                     media: !!s.media, titleElided: shell.elided(qs, "mediaTitle"),
+                                     android: !!s.android, androidElided: shell.elided(qs, "androidTitle") }))
     screen.grabToImage(function(result) {
       result.saveToFile(s.png)
       console.log("shot " + s.png)

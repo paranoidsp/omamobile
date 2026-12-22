@@ -626,6 +626,36 @@ Item {
     }
   }
 
+  // Android (omamobile-waydroid) uses battery for as long as it runs, also
+  // with none of its apps on screen: a line in the sheet says so and stops
+  // it. Not a tile: it is there exactly while Android runs. Stopping takes
+  // seconds, and the command tells itself how it ended.
+  QtObject {
+    id: android
+    property bool stopping: false
+    property int looks: 0
+    readonly property bool running: root.probed.android === "on"
+    onRunningChanged: if (!running) stopping = false
+    function stop() {
+      if (stopping) return
+      stopping = true
+      looks = 0
+      Quickshell.execDetached(["omamobile-waydroid", "close"])
+      androidLook.restart()
+    }
+  }
+
+  Timer {
+    id: androidLook
+    interval: 2000
+    repeat: true
+    onTriggered: {
+      // The command itself gives up after a minute.
+      if (!android.running || ++android.looks > 35) { android.stopping = false; stop(); return }
+      root.refreshProbe()
+    }
+  }
+
   // Clipboard history: Omarchy's own clipboard overlay (omarchy.clipboard),
   // which the desktop opens with Super+Ctrl+V. The sheet goes away first so
   // a pick pastes into the app underneath. Summon, not the binding's
@@ -1692,6 +1722,54 @@ Item {
               glyph: "󰒓"
               foreground: root.foreground
               onTapped: root.openSettings()
+            }
+          }
+
+          // ---------- Android is running, and the way to stop it
+          Item {
+            objectName: "androidRow"
+            visible: !root.editing && android.running
+            width: parent.width
+            height: visible ? androidStop.height : 0
+
+            Column {
+              anchors.left: parent.left
+              anchors.right: androidStop.left
+              anchors.rightMargin: Style.spacing.md
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.spacing.xxs
+
+              Text {
+                objectName: "androidTitle"
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: "󰀲 Android is running"
+                color: root.foreground
+                font.family: Style.font.family
+                font.pixelSize: Style.font.subtitle
+              }
+
+              Text {
+                width: parent.width
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: android.stopping ? "Closing its apps" : "Uses battery until you stop it"
+                color: Qt.darker(root.foreground, 1.4)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+            }
+
+            SheetButton {
+              id: androidStop
+              objectName: "androidStop"
+              anchors.right: parent.right
+              width: Math.max(104, Style.space(112))
+              label: android.stopping ? "Stopping" : "Stop"
+              foreground: root.foreground
+              enabled: !android.stopping
+              onTapped: android.stop()
             }
           }
 

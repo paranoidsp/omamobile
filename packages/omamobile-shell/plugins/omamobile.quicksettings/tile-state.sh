@@ -8,6 +8,7 @@
 #
 #   airplane      on when every Wi-Fi, Bluetooth and WWAN rfkill switch is
 #                 soft-blocked (none without such a switch)
+#   android       on while Android (omamobile-waydroid) runs; none without it
 #   hotspot       on while NetworkManager's "Hotspot" connection is up
 #   powerprofile  power-profiles-daemon's active profile
 #   theme_mode    light or dark, as Omarchy resolves the current theme
@@ -42,6 +43,17 @@
 
 t() { timeout 3 "$@" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# android: the container service's own answer, which "omamobile-waydroid close" goes by too. Never starts the service.
+if have omamobile-waydroid && have busctl; then
+  case $(t busctl --system --auto-start=no call id.waydro.Container /ContainerManager id.waydro.ContainerManager GetSession) in
+    "a{ss} 0" | "") echo "android=off" ;;
+    "a{ss} "*) echo "android=on" ;;
+    *) echo "android=off" ;;
+  esac
+else
+  echo "android=none"
+fi
 
 # airplane
 if have rfkill; then

@@ -49,10 +49,21 @@ echo '{"enabled":false,"temperature":6500}' >"$tmp/state/night"
 
 out=$(run "$dir/tile-state.sh")
 for line in airplane=off hotspot=off powerprofile=balanced theme_mode=dark theme_name=tokyo-night \
-            nightlight=off stayawake=off record=none data=none dictation=none; do
+            nightlight=off stayawake=off record=none data=none dictation=none android=none; do
   grep -cx "$line" <<<"$out" >/dev/null || fail "tile-state.sh prints $line (got: $(tr '\n' ' ' <<<"$out"))"
 done
 pass "tile-state.sh reads every probed tile"
+
+# Android: only while its container has a session, and looking never starts the service.
+stub omamobile-waydroid 'exit 1'
+stub busctl 'echo "busctl $*" >>'"$log"'; cat '"$tmp"'/state/android 2>/dev/null'
+android() { grep -cx "android=$1" <<<"$(run "$dir/tile-state.sh")" >/dev/null; }
+android off || fail "android=off when its service isn't there"
+echo 'a{ss} 0' >"$tmp/state/android"; android off || fail "android=off without a session"
+echo 'a{ss} 2 "state" "RUNNING" "user_id" "1000"' >"$tmp/state/android"; android on || fail "android=on with a session"
+[[ $(grep '^busctl' "$log" | grep -vc -- '--auto-start=no') == 0 ]] || fail "looking for Android doesn't start its service"
+rm "$fake/omamobile-waydroid" "$fake/busctl"
+pass "Android's line shows while Android runs"
 
 # Airplane on blocks the radios, remembers which were on, leaves NFC alone;
 # off unblocks only those.

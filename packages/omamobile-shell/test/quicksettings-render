@@ -98,6 +98,7 @@ print(json.dumps({"shots": [
     shot("landscape", 1040, 480), shot("landscape-expanded", 1040, 480, expanded=True), shot("landscape-edit", 1040, 480, edit=True),
     shot("portrait-media", 480, 1040, media=song), shot("portrait-media-expanded", 480, 1040, expanded=True, media=song),
     shot("portrait-media-paused", 480, 1040, media=paused), shot("landscape-media", 1040, 480, media=song),
+    shot("portrait-android", 480, 1040, android=True), shot("landscape-android-expanded", 1040, 480, expanded=True, android=True),
 ]}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 QS_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/quicksettings-render.qml" > "$h/log-$theme" 2>&1 || true
@@ -112,7 +113,7 @@ for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
     geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
 def apart(a, b, tol=0): return a["x"] + a["w"] <= b["x"] + tol or b["x"] + b["w"] <= a["x"] + tol or a["y"] + a["h"] <= b["y"] + tol or b["y"] + b["h"] <= a["y"] + tol
-SHOTS = 9
+SHOTS = 11
 ok = not bad and len(geo) == SHOTS
 if len(geo) != SHOTS: print("not ok - %s: %d of %d shots taken" % (theme, len(geo), SHOTS))
 for l in bad: print("  " + l[:200])
@@ -143,6 +144,13 @@ for name, g in geo.items():
             check(name + ": the shade is %s the sheet" % ("beside" if landscape else "under"), beside and apart(parts["sheet"], parts["shade"]))
             check(name + ": Clear all is on the shade", "clearNotifications" in parts and inside(parts["clearNotifications"], parts["shade"], 1) and parts["clearNotifications"]["h"] >= 44)
     check(name + ": columns follow the width", g["columns"] == (3 if landscape else 2), str(g["columns"]))
+    # Android's line: there exactly while Android runs, whole, its Stop a touch target clear of the tiles.
+    row, stop = parts.get("androidRow"), parts.get("androidStop")
+    if g["android"]:
+        check(name + ": Android's line and its Stop are on the sheet, clear of the tiles", bool(row and stop) and inside(row, parts["sheet"], 1) and inside(stop, row, 1)
+              and stop["h"] >= 44 and all(apart(row, t) for t in tiles) and not g["androidElided"], json.dumps([row, stop, g["androidElided"]]))
+    else:
+        check(name + ": no Android line while it's off", row is None, json.dumps(row))
     # The media card: on the shade, above its header, every control a
     # touch target, none over another; hidden with no player.
     card = parts.get("mediaCard")
