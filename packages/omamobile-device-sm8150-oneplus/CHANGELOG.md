@@ -13,6 +13,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 - They also wait while an update is being installed, and never happen while the boot partition is damaged or half written.
 - When the mobile network ends the data session, the phone reconnects by itself, and keeps trying every 5 minutes until it works or you turn mobile data off. Before, mobile data could look connected and do nothing until you switched it off and on.
 - New version numbering.
+- On a Wi-Fi with several access points, the phone no longer wastes seconds on ones that never let it in. It still moves to a better one.
 
 ## 0.1.0-36 (2026-12-22)
 
