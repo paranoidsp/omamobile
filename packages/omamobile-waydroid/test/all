@@ -360,4 +360,21 @@ echo 'LCD_DENSITY=420' > "$d/fixed.conf"
 echo 'LCD_DENSITY=big' > "$d/bad.conf"
 if dens "$d/bad.conf" 2>/dev/null; then fail "a bad LCD_DENSITY is accepted"; fi
 
+# Android can't reach the tailnet: the shipped rule, in a private network with a
+# table 52 as Tailscale makes it; the internet still works
+if command -v ip >/dev/null && unshare -rn true 2>/dev/null; then
+  rule=$(sed -n 's/^ExecStartPre=\/usr\/bin\/ip //p' systemd/waydroid-container-omamobile.conf)
+  [[ -n $rule ]] || fail "no tailnet rule in the container service"
+  got=$(unshare -rnm bash -c '
+    mount -t sysfs s /sys 2>/dev/null || true
+    for l in waydroid0:192.168.240.1/24 tailscale0:100.100.1.1/32 wlan0:192.0.2.2/24; do
+      ip link add "${l%%:*}" type dummy; ip addr add "${l#*:}" dev "${l%%:*}"; ip link set "${l%%:*}" up; done
+    ip route add default via 192.0.2.1; ip route add 100.64.0.0/10 dev tailscale0 table 52; ip rule add priority 5270 lookup 52
+    echo 1 >/proc/sys/net/ipv4/ip_forward
+    q() { ip route get "$1" from 192.168.240.112 iif waydroid0 2>&1 | grep -oE "dev (tailscale0|wlan0)|prohibit|denied|unreachable" | head -1; }
+    q 100.90.1.1; ip '"$rule"'; q 100.90.1.1; q 1.1.1.1; ip route get 100.90.1.1 | grep -o "dev tailscale0"' 2>&1)
+  want=$'dev tailscale0\ndenied\ndev wlan0\ndev tailscale0'
+  [[ $got == "$want" ]] || fail "Android and the tailnet: got '$got'"
+fi
+
 echo "omamobile-waydroid: all tests passed"
