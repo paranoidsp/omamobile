@@ -4,7 +4,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=7
 pkgdesc="Omamobile support for the OnePlus 7 (guacamoleb): sound (TFA9894 speakers, WCD9340 mic), alert slider, haptics theme, USB networking, and the OnePlus SM8150 modem, Wi-Fi, cellular, GNSS and sensors"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(bash systemd omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.1.0' alsa-ucm-conf feedbackd pipewire wireplumber)
 provides=(omamobile-device)

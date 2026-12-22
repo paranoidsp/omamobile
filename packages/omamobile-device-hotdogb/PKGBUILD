@@ -4,7 +4,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=14
 pkgdesc="Omamobile support for the OnePlus 7T (hotdogb): sound and in-call audio (q6voice), VoLTE (81voltd), alert slider, AW8697 haptics, Volume Down bridge, USB networking, and the OnePlus SM8150 modem, Wi-Fi, cellular, GNSS and sensors"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 # The package's files are MIT; the call-audio daemon (op7t-call-audio) is
 # GPL-2.0-or-later (its PCM code comes from Linux-duo's duo-call-audio).
 license=(MIT GPL-2.0-or-later)

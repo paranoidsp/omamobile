@@ -43,4 +43,4 @@ The owner's SM8150 kernels: `firmware-name = "slpi-manual.mbn"` on the SLPI (so 
 
 ## Credits
 
-The SLPI start with the OOS10-era firmware, the mount matrix and the sensors-ready gate follow Sr-0w/hotdog-linux-bringup; the persist read with `debugfs -c` follows `omamobile-device-hotdog` (OnePlus 7T Pro, [#931](https://github.com/derekross/omamobile/pull/931), johannSo). The qcom-soc ModemManager rule follows the Surface Duo's (Linux-duo, GPL-2.0+).
+The SLPI start with the OOS10-era firmware, the mount matrix and the sensors-ready gate follow Sr-0w/hotdog-linux-bringup; the persist read with `debugfs -c` follows `omamobile-device-hotdog` (OnePlus 7T Pro, [#931](https://github.com/omamobile/omamobile/pull/931), johannSo). The qcom-soc ModemManager rule follows the Surface Duo's (Linux-duo, GPL-2.0+).

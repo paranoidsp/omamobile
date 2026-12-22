@@ -6,7 +6,7 @@ pkgver=$(cat "${startdir:-.}/version")
 pkgrel=36
 pkgdesc="Omamobile glue shared by the OnePlus 7 and 7T (SM8150): firmware partitions, guarded modem and Wi-Fi start, file-backed rmtfs, cellular, GNSS, SLPI sensors, Bluetooth address, RTC, watchdog, battery log"
 arch=(aarch64)
-url="https://github.com/derekross/omamobile"
+url="https://github.com/omamobile/omamobile"
 license=(MIT)
 # rmtfs, tqftpserv, pd-mapper, qrtr and hexagonrpc are this repository's
 # packages (built only when named); hexagonrpc carries the OnePlus

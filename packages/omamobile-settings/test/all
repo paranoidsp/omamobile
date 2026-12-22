@@ -24,6 +24,7 @@ if grep -nE '^    (width|height|minimumWidth|minimumHeight): .*Screen\.' "$sourc
   echo "not ok - Main.qml window size binds to Screen (settings-scale-stale-window)"; exit 1
 fi
 echo "ok - Main.qml window size does not bind to Screen"
+python3 -I "$source_dir/test/credits.py"
 mkdir -p "$build_dir"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT HUP INT TERM

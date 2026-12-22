@@ -27,7 +27,7 @@ Then `sudo omamobile-sm8150-cellular on <APN>` and a reboot turn on cellular and
 
 ## Credits
 
-`op7t-call-audio`'s PCM handling is adapted from Linux-duo's `duo-call-audio` (GPL-2.0-or-later, the file keeps that license); the q6voice route follows the same project's README. The first OnePlus 7T draft ([#1114](https://github.com/derekross/omamobile/pull/1114), younters) and the OnePlus 7T Pro package ([#931](https://github.com/derekross/omamobile/pull/931), johannSo) showed the layout used here.
+`op7t-call-audio`'s PCM handling is adapted from Linux-duo's `duo-call-audio` (GPL-2.0-or-later, the file keeps that license); the q6voice route follows the same project's README. The first OnePlus 7T draft ([#1114](https://github.com/omamobile/omamobile/pull/1114), younters) and the OnePlus 7T Pro package ([#931](https://github.com/omamobile/omamobile/pull/931), johannSo) showed the layout used here.
 
 ## Tests
 
