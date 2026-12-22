@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.0-25 (unreleased)
 
 - Fonts are picked from a preview, and a new font also reaches GTK apps.
+- A row that can't be read says so instead of showing the default.
 
 ## 0.2.0-24 (test build)
 
