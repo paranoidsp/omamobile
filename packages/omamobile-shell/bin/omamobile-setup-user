@@ -496,7 +496,18 @@ if omarchy-done ensure omamobile-menu-pin; then
 fi
 
 # System > Previous snapshot: recovery from the phone itself. The
+# device's update tool supplies omamobile-boot-previous (omamobile-sm8150-update
+# 0.3); the row shows only when it is installed and has a snapshot to go back
+# to, and it asks for the password (polkit) before the phone restarts. Once.
+if omarchy-done ensure omamobile-menu-boot-previous; then
+  extension=~/.config/omarchy/extensions/omarchy-menu.jsonc
+  mkdir -p "$(dirname "$extension")"
+  [[ -s $extension ]] || printf '{\n}\n' >"$extension"
+  if ! grep -q '"system.boot-previous"' "$extension"; then
     sed -i '0,/^{/s//{\n  "system.boot-previous": {"icon":"󰁯","label":"Previous snapshot","description":"Go back to the system as it was before the last update; asks for the password, then restarts","when":"command -v omamobile-boot-previous >\/dev\/null \&\& omamobile-boot-previous available","action":"omamobile-boot-previous"},/' "$extension"
+  fi
+fi
+
 # The phone's update sheet (omamobile.update, running omamobile-update from
 # omamobile-omarchy) in place of Omarchy's terminal update: the plugin, once,
 # and Update > Omarchy in Omarchy's menu opening it, through the menu
