@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Once, after omamobile-firstboot has made the user's Omarchy config: the
+# Hyprland scale for this phone's panel (DISPLAY_SCALE in the device
+# package's device.env; /etc/omamobile/sm8150-oneplus.conf overrides).
+# 2.25 on the OnePlus 7's 1080x2340 is 480x1040 logical, the reference
+# phone's logical size; omamobile-setup-user would seed 3 (360 px wide), as
+# it doesn't know these phones, so this claims its once-only marker first.
+# Retries at the next boot while there is no user or no monitors.lua.
+set -euo pipefail
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+  # shellcheck source=/dev/null
+  [[ -r $f ]] && . "$f"
+done
+SCALE=${DISPLAY_SCALE:-2.25}
+DONE=${OMAMOBILE_SM8150_SCALE_DONE:-/var/lib/omamobile/sm8150-display-scale.done}
+[[ $SCALE =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "display-scale: bad DISPLAY_SCALE '$SCALE'" >&2; exit 1; }
+u=$(awk -F: '$3>=1000 && $3<60000 {print $1; exit}' "${OMAMOBILE_PASSWD:-/etc/passwd}")
+[[ -n $u ]] || { echo "display-scale: no user yet (firstboot not done)"; exit 0; }
+h=$(getent passwd "$u" | cut -d: -f6 || true)
+[[ -n $h ]] || { echo "display-scale: no home for $u"; exit 0; }
+f=$h/.config/hypr/monitors.lua
+[[ -f $f ]] || { echo "display-scale: no $f yet; will retry next boot"; exit 0; }
+sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $SCALE/" "$f"
+mkdir -p "$h/.local/state/omarchy/done"
+touch "$h/.local/state/omarchy/done/omamobile-monitor-scale"
+chown -R "$u:" "$h/.local/state/omarchy" "$f"
+mkdir -p "${DONE%/*}" && : >"$DONE"
+echo "display-scale: $SCALE for $u"

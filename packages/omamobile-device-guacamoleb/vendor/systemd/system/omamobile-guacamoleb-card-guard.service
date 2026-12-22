@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7: reboot once when a boot has no sound card (half-dead ADSP).
+# Opt out: touch /etc/omamobile/card-guard-off
+[Unit]
+Description=omamobile OnePlus 7 sound card guard (reboot once if there is no card)
+After=sysinit.target
+ConditionPathExists=!/etc/omamobile/card-guard-off
+ConditionPathExists=/sys/class/remoteproc
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/omamobile/guacamoleb/card-guard
+TimeoutStartSec=infinity
+SyslogIdentifier=omamobile-card-guard

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# The wants links in graphical-session.target.wants start these at login, but `systemctl --user is-enabled`
+# reports "disabled" for a unit that only has vendor links (found 2026-12-20). The install script runs
+# `systemctl --global preset` on them so the state is "enabled" and survives; mask a unit to keep it off.
+enable omamobile-sm8150-alert-slider.service
+enable omamobile-sm8150-notify-feedback.service

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# iio-sensor-proxy (libssc): all four SLPI sensors, and the accelerometer's
+# mount matrix. SEE reports an all-zero matrix; X and Y negated (a half turn
+# about Z) gives upright portrait, as on the OnePlus 7T Pro. Matches both
+# fastrpc-adsp* and fastrpc-sdsp*: with the ADSP up, iio-sensor-proxy reads
+# the matrix from fastrpc-adsp first. A later file in /etc/udev/rules.d
+# overrides a phone that reads otherwise.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*|fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-compass ssc-proximity"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*|fastrpc-sdsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"

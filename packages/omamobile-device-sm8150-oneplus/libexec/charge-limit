@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Opt-in charge limit for a phone that lives on USB: stop charging at LIMIT %
+# (default 80) and charge again below LIMIT-5. The pm8150b charger has no
+# charge_control_end_threshold, so this suspends the charger's USB input
+# (status "Unknown" sets USBIN_SUSPEND; "Charging" clears it). USB data is
+# not affected. Below 20 % it always charges, and every exit restores
+# charging, so a stopped service never leaves the input off.
+#   echo 80 | sudo tee /etc/omamobile/charge-limit
+#   sudo systemctl restart omamobile-sm8150-charge-limit
+set -u
+CONF=${CHARGE_LIMIT_CONF:-/etc/omamobile/charge-limit}
+PS=${BATTERY_SYSFS:-/sys/class/power_supply}
+CHG=$PS/pm8150b-charger/status
+CAP=$PS/qcom-battery/capacity
+limit=$(tr -dc 0-9 <"$CONF" 2>/dev/null); limit=${limit:-80}
+((limit >= 50 && limit <= 100)) || { echo "charge-limit: $limit is outside 50-100, using 80"; limit=80; }
+resume=$((limit - 5))
+charge() { echo Charging >"$CHG" 2>/dev/null; }
+hold() { echo Unknown >"$CHG" 2>/dev/null; }
+trap 'charge; exit 0' EXIT INT TERM
+[[ -w $CHG && -r $CAP ]] || { echo "charge-limit: no $CHG or $CAP"; exit 0; }
+echo "charge-limit: stop at $limit %, resume below $resume %"
+state=charging
+while :; do
+  cap=$(cat "$CAP" 2>/dev/null) || cap=0
+  if [[ $state == held ]] && ((cap < resume || cap < 20)); then
+    charge; state=charging; echo "charge-limit: $cap %: charging"
+  elif [[ $state == charging ]] && ((cap >= limit)); then
+    hold; state=held; echo "charge-limit: $cap %: input suspended"
+  fi
+  sleep "${CHARGE_LIMIT_INTERVAL:-60}" & wait $!
+done

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# The sound card's nodes for every user, as on the phone's previous root:
+# the Q6 front ends are opened by the session and by root's call-audio
+# daemon alike.
+SUBSYSTEM=="sound", GROUP="audio", MODE="0666"

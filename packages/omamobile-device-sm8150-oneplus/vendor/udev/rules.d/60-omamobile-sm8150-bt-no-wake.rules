@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# The BT UART (WCN399x on geni uart0, c8c000.serial) arms a wake IRQ that
+# ended s2idle within 1-4 s whenever Bluetooth was on. RTC, modem and power
+# key still wake the phone.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="c8c000.serial", ATTR{power/wakeup}="disabled"

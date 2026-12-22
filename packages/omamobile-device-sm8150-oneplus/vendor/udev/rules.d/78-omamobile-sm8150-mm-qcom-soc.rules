@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Without IPA's rmnet_ipa0, ModemManager's qcom-soc plugin drops the QMI modem
+# ("Failed to find a net port"). A veth stand-in (made by
+# omamobile-sm8150-cellular-prep only then) joins the qcom-soc modem object,
+# so SMS, calls and location work. After the Surface Duo's
+# 78-duo-mm-qcom-soc.rules (Linux-duo, GPL-2.0+).
+SUBSYSTEM=="net", KERNEL=="qmi-standin0", ENV{ID_MM_QCOM_SOC}="1", ENV{ID_MM_PHYSDEV_UID}="qcom-soc", ENV{ID_MM_CANDIDATE}="1"

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Holds a block sleep inhibitor for OMAMOBILE_HEARTBEAT_HOLD seconds (default
+# 30) after a heartbeat wake; omamobile-sleepd refuses to sleep while one is
+# held, so the network reconnects and a remote session can start (an open SSH
+# session then keeps the phone awake by itself).
+[Unit]
+Description=omamobile heartbeat: stay awake briefly for remote reachability
+ConditionPathExists=!/etc/omamobile/heartbeat-off
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/omamobile/heartbeat.conf
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold
+TimeoutStartSec=15min

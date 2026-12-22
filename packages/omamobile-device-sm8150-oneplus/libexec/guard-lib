@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# guard-lib: what bt-guard, modem-guard and the OnePlus 7's card-guard share. Sourced, not
+# run; a guard that cannot source it must do nothing.
+#
+# The counter files decide whether a guard may act again, so a guard acts only after
+# guard_save says the new count is on disk. A full or read-only disk therefore means no
+# reboot, not a reboot on every boot.
+
+# guard_count FILE KEY: the number stored for KEY. No file = 0 (never acted). A file that is
+# there but does not hold a number = 1: assume the guard has acted.
+guard_count() {
+  local v
+  [[ -e $1 ]] || { echo 0; return; }
+  v=$(sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1)
+  [[ $v =~ ^[0-9]+$ ]] && echo "$v" || echo 1
+}
+
+# guard_save FILE KEY=VALUE...: replace FILE; 0 only if it is synced and reads back the same.
+guard_save() {
+  local f=$1 kv d; shift; d=$(dirname "$f")
+  { mkdir -p "$d" && printf '%s\n' "$@" "updated=$(date +%FT%T%z)" >"$f.tmp" && sync "$f.tmp" && mv -f "$f.tmp" "$f" && sync "$d"; } 2>/dev/null || return 1
+  for kv in "$@"; do grep -qxF -- "$kv" "$f" 2>/dev/null || return 1; done
+}
+
+# guard_unsafe: 0 = do not reboot now, the reason is in $WHY. Runs $BUSY (guard-busy).
+# Call it directly, not in $(...): it remembers since when the call state is unknown.
+# After UNKNOWN_MAX seconds of that, a dead ModemManager no longer blocks the reboot.
+UNKNOWN_SINCE=
+guard_unsafe() {
+  local rc=0
+  WHY=$("$BUSY" 2>&1) || rc=$?
+  case $rc in
+    0) UNKNOWN_SINCE=; return 0 ;;
+    1) UNKNOWN_SINCE=; return 1 ;;
+    2) : "${UNKNOWN_SINCE:=$SECONDS}"
+       (( SECONDS - UNKNOWN_SINCE < ${UNKNOWN_MAX:-180} )) && return 0
+       return 1 ;;
+    *) WHY="$BUSY failed (exit $rc)"; return 0 ;;
+  esac
+}
