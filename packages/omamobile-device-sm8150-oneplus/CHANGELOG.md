@@ -6,6 +6,8 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.2.1 (unreleased)
 
 - New: Settings > System > Debug logging. On keeps the detailed system log (at most 2 GB); off goes back to a short log of 300 MB. It is on by default for now, because both phones are test phones.
+- New: Settings > Power & Battery > Stop charging at. At 80 %, for example, the phone stops charging, runs on its battery down to 75 % and charges again. It is off (100 %) until you set it. If anything about it fails, the phone simply charges. While it charges to the limit it doesn't go to sleep; the screen can be off.
+- New: Charge to 100 % once, for before a trip. The limit is back 10 minutes after you unplug.
 - The phone checks the SIM once a minute instead of every 15 seconds, so it wakes up less.
 - A remote (SSH) connection that has died no longer keeps the phone awake: it is dropped after about 4 minutes.
 - If the modem crashes, the phone restarts once by itself to bring calls, data and Wi-Fi back. It waits for a call, for an update, and until the screen has not been touched for a minute. With a kernel older than r18 this can take up to 15 minutes. If the modem crashes again soon after, the phone tries once more an hour later, at most 4 times a day.

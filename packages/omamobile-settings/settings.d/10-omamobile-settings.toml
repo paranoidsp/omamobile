@@ -95,6 +95,7 @@ get_path = "animations.on"
 # ---- Battery: charge.sh, only where the device declares a charge limit ----
 ["battery.charge_limit"]
 title = "Stop charging at"
+summary = "80 % is easier on the battery. 100 % means no limit."
 page = "Power & Battery"
 section = "Charging"
 type = "int"
@@ -107,6 +108,7 @@ scope = "system"
 set = ["/usr/lib/omamobile-settings/backends/charge.sh", "set", "limit", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
 get_path = "limit"
+note_path = "note"             # what it is doing now ("Holding on purpose: ..."), shown in place of the summary
 requires = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
 per_device = true
 
