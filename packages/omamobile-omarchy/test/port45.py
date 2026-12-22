@@ -109,6 +109,10 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok('objectName: "lockGlanceClock"' in glance
        and 'enabled: !glance.lock || !glance.lock.displayDark' in glance,
        'real4.5: the glance\'s clock is off while dark and on at a wake (0038)')
+    scrim = glance.find('objectName: "lockGlanceScrim"')
+    ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
+       and 'Qt.rgba(0, 0, 0, 0.55)' in glance,
+       'real4.5: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
     about = read(root, 'usr/bin/omarchy-launch-about')
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
