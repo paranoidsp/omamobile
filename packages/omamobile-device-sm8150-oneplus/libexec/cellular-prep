@@ -10,6 +10,8 @@
 set -u
 log() { logger -t omamobile-sm8150-cellular "$*" 2>/dev/null || true; echo "omamobile-sm8150-cellular: $*"; }
 qmi() { timeout 20 qmicli -d qrtr://0 "$@"; }
+# airplane mode, over restarts: NetworkManager keeps its mobile switch in this file (only root can read it)
+radio_off() { grep -qs '^WWANEnabled=false' "${NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"; }
 
 i=0
 while [ "$i" -lt 60 ]; do
@@ -26,6 +28,8 @@ log "modem ${mode:-unknown}"
 # gave an emergency-only attach and the RFLM assert ~1 s later (2026-12-12 05:5x, r12 and r14 alike).
 qmi --dms-set-operating-mode=low-power >/dev/null 2>&1 && log "low-power"
 qmi --nas-set-system-selection-preference=lte >/dev/null 2>&1 && log "mode preference LTE-only"
+# Airplane mode: never online, so nothing is sent. After it is turned off, sim-watch does the rest in this same order.
+if radio_off; then log "airplane mode: the radio stays off"; exit 0; fi
 qmi --dms-set-operating-mode=online >/dev/null 2>&1 && log "online"
 # The card/USIM application appears some seconds after the UIM service; wait up to 60 s for it.
 AID=""

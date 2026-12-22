@@ -6,7 +6,9 @@
 # Nothing here writes; each probe is bounded by timeout so a hung daemon
 # cannot hold the sheet's refresh.
 #
-#   airplane      on when every Wi-Fi, Bluetooth and WWAN rfkill switch is
+#   airplane      with ModemManager's modem: on when the modem's radio is off
+#                 (Wi-Fi and Bluetooth may be on again, as on Android); else
+#                 on when every Wi-Fi, Bluetooth and WWAN rfkill switch is
 #                 soft-blocked (none without such a switch)
 #   hotspot       on while NetworkManager's "Hotspot" connection is up
 #   powerprofile  power-profiles-daemon's active profile
@@ -43,8 +45,31 @@
 t() { timeout 3 "$@" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# airplane
-if have rfkill; then
+# modem_silent: no answer about a modem, and it can't be ruled out that there
+# is one (ModemManager restarting or crashed). Not silent: ModemManager is not
+# in use, or it answers "none" on a device with nothing set up for one.
+modem_silent() {
+  command -v mmcli >/dev/null 2>&1 && ! command -v omamobile-sit >/dev/null 2>&1 || return 1
+  case $(timeout 3 systemctl is-enabled ModemManager.service 2>/dev/null) in disabled | masked | not-found) return 1 ;; esac
+  timeout 3 mmcli -L >/dev/null 2>&1 || return 0
+  for m in ${OMAMOBILE_CELLULAR_MARKS:-/etc/omamobile/*-cellular}; do [ -e "$m" ] && return 0; done
+  timeout 3 nmcli -t -f TYPE connection show 2>/dev/null | grep -qx gsm
+}
+
+# airplane. The modem has no rfkill switch on Qualcomm phones, so blocked
+# switches alone would say "on" while it transmits.
+mm=
+have mmcli && mm=$(t mmcli -J -m any)
+power=
+if [ -n "$mm" ] && ! have omamobile-sit; then
+  power=$(printf '%s' "$mm" | tr -d ' \n' | sed -n 's/.*"power-state":"\([a-z]*\)".*/\1/p')
+fi
+if [ "$power" = low ] || [ "$power" = off ]; then
+  echo "airplane=on"
+elif [ -n "$power" ] || { [ -z "$mm" ] && modem_silent; }; then
+  # transmitting, or not known: never say on
+  echo "airplane=off"
+elif have rfkill; then
   t rfkill -rn -o TYPE,SOFT | awk '
     $1 == "wlan" || $1 == "bluetooth" || $1 == "wwan" { n++; if ($2 == "blocked") b++ }
     END { print "airplane=" (n == 0 ? "none" : (b == n ? "on" : "off")) }'
@@ -164,7 +189,7 @@ if name.replace(" ", "").isdigit():
 words = [w for w in (name, str(m.get("tech") or "").strip()) if w]
 print("data_status=" + " ".join(words))
 ' "$state"
-elif have mmcli && have python3 && mm=$(t mmcli -J -m any) && [ -n "$mm" ]; then
+elif have python3 && [ -n "$mm" ]; then
   # ModemManager (phones whose modem has no omamobile-sitd, such as the
   # Qualcomm ones): data is on while NetworkManager's mobile connection is
   # up, which is what tile-action.sh brings up and down. data_backend=mm tells the sheet the Mobile network
