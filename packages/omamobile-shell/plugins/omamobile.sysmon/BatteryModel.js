@@ -430,7 +430,7 @@ function compare(t, s) {
 function drain(t) {
   if (!t) return null
   var e = t.now && t.now.est
-  if (e && e.k === "left" && e.rate > 0) return { rate: e.rate, secs: e.secs }
+  if (e && e.k === "left" && e.rate > 0) return { rate: e.rate, secs: e.secs, usual: e.usual || 0 }
   var use = 0, weight = 0, secs = 0
   for (var i = t.buckets.length - 1; i >= 0 && secs < 3 * HOUR; i--) {
     var b = t.buckets[i], dt = b.t1 - b.t0
@@ -459,10 +459,19 @@ function chargeMa(t, ma) {
 // Seconds from `level` to `goal`. A lithium cell takes a steady current to
 // about 80%, then less and less, to a tenth of it at the end. A current
 // measured above 80% is already a reduced one, so it is scaled back first.
-function chargeSecs(level, goal, cap, ma) {
+// taper: what the recorder has learned instead, [[from %, the most it takes in mA]].
+function chargeSecs(level, goal, cap, ma, taper) {
   var share = function(l) { return l <= 80 ? 1 : Math.max(0.1, 1 - (l - 80) / 20 * 0.9) }
   if (!(ma > 0) || !(goal > level)) return null
   var top = ma / share(level), secs = 0
+  if (taper && taper.length) {
+    for (var x = level; x < goal; x += 1) {
+      var most = ma
+      for (var i = 0; i < taper.length; i++) if (x >= taper[i][0]) most = Math.min(most, taper[i][1])
+      secs += Math.min(1, goal - x) / 100 * cap / Math.max(20, most) * HOUR
+    }
+    return secs
+  }
   for (var l = level; l < goal; l += 1) secs += Math.min(1, goal - l) / 100 * cap / (top * share(l + 0.5)) * HOUR
   return secs
 }
@@ -490,7 +499,7 @@ function nowView(t, live) {
   } else if (held || (plugged && limit && level >= limit)) {
     out.big = "Held at " + limit + "%"; out.sub = "Your charge limit"
   } else if (charging) {
-    var mean = chargeMa(t, ma), goal = limit || 100, secs = cap ? chargeSecs(level, goal, cap, mean) : null
+    var mean = chargeMa(t, ma), goal = limit || 100, secs = cap ? chargeSecs(level, goal, n.full_mAh > 0 ? n.full_mAh : cap, mean, n.taper) : null
     if (secs === null || mean < 100) {
       out.big = "Charging"
       out.sub = secs === null ? "Time to full isn't known yet" : "Too slowly to say when it is full"
@@ -508,6 +517,8 @@ function nowView(t, live) {
       out.rate = d.rate
       out.big = "About " + roughly(level / d.rate * HOUR) + " left"
       out.sub = "At the pace of the last " + (d.secs >= 5400 ? Math.round(d.secs / HOUR) + " hours" : d.secs >= 2700 ? "hour" : roughly(d.secs)) + " on battery"
+      if (d.usual >= 0.9) out.sub = "At your usual pace on battery"
+      else if (d.usual > 0) out.sub += ", and your usual use"
     } else {
       out.big = "Time left: not known yet"; out.sub = "It takes about 20 minutes on battery to tell"
     }

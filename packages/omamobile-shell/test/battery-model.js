@@ -160,6 +160,19 @@ test("time to full: steady to 80, slower after, and to the limit", () => {
   assert.ok(M.nowView(t, live(30, 2000, true)).canLimit)
 })
 
+test("what the recorder learned from this phone counts", () => {
+  const taper = [[80, 1500], [85, 1000], [90, 600], [95, 350], [98, 200]]
+  near(M.chargeSecs(80, 85, 3000, 1900, taper) / 3600, 0.1, 0.001, "the battery takes less than the charger gives")
+  near(M.chargeSecs(80, 85, 3000, 500, taper) / 3600, 0.3, 0.001, "the charger gives less than the battery takes")
+  const t = steady(0, 0), full = (now) => { t.now = now; return M.nowView(t, live(30, 2000, true)).big }
+  assert.notStrictEqual(full({ full_mAh: 2000, taper }), full({}))
+  assert.strictEqual(full({ full_mAh: 0, taper: null }), full({}))
+  const v = (usual) => { const s = steady(5, 200); s.now = { est: { k: "left", rate: 5, secs: 10800, usual } }; return M.nowView(s, live(50, -900, false)).sub }
+  assert.strictEqual(v(undefined), "At the pace of the last 3 hours on battery")
+  assert.strictEqual(v(0.25), "At the pace of the last 3 hours on battery, and your usual use")
+  assert.strictEqual(v(1), "At your usual pace on battery")
+})
+
 test("on a cable: full, held at the limit, too weak, too slow", () => {
   const t = steady(3, 200)
   assert.strictEqual(M.nowView(t, live(100, 0, true)).big, "Full")
