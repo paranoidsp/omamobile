@@ -1,0 +1,27 @@
+{
+  "_": "Classification fixtures for omamobile-bubble-route (bubble v2). The mock backend must pass all of them (test/bubble-route.py); the live model (Haiku 5.5) runs them with `test/bubble-route.py --live` on a signed-in phone. tool is checked for phone, setting_id/value where given.",
+  "cases": [
+    {"text": "Call Ramya", "category": "phone", "tool": "call"},
+    {"text": "call mom", "category": "phone", "tool": "call"},
+    {"text": "Text Ramya saying I'll be late", "category": "phone", "tool": "sms"},
+    {"text": "Turn on Wi-Fi", "category": "phone", "tool": "setting", "setting_id": "connectivity.wifi", "value": "true"},
+    {"text": "turn off bluetooth", "category": "phone", "tool": "setting", "setting_id": "connectivity.bluetooth", "value": "false"},
+    {"text": "Turn on do not disturb", "category": "phone", "tool": "setting", "setting_id": "notifications.dnd", "value": "true"},
+    {"text": "Set the phone to vibrate", "category": "phone", "tool": "setting", "setting_id": "sound.mode", "value": "vibrate"},
+    {"text": "switch to silent mode", "category": "phone", "tool": "setting", "setting_id": "sound.mode", "value": "silent"},
+    {"text": "Set the volume to 40 percent", "category": "phone", "tool": "setting", "setting_id": "sound.volume.media", "value": "40"},
+    {"text": "set brightness to 70", "category": "phone", "tool": "setting", "setting_id": "display.brightness", "value": "70"},
+    {"text": "Open the camera", "category": "phone", "tool": "open_app"},
+    {"text": "open Firefox", "category": "phone", "tool": "open_app"},
+    {"text": "Set an alarm for 07:30", "category": "phone", "tool": "alarm"},
+    {"text": "wake me up at 6:45", "category": "phone", "tool": "alarm"},
+    {"text": "Debug why the Wi-Fi drops after suspend on this phone", "category": "work"},
+    {"text": "Fix the bubble covering the terminal's right edge", "category": "work"},
+    {"text": "Investigate the slow boot on the OP7", "category": "work"},
+    {"text": "The keyboard is too small in landscape", "category": "feedback"},
+    {"text": "Some feedback: the notification sound keeps playing twice", "category": "feedback"},
+    {"text": "It would be nice if the clock showed seconds", "category": "feedback"},
+    {"text": "What's the capital of Australia", "category": "other"},
+    {"text": "Remind me what we talked about yesterday", "category": "other"}
+  ]
+}

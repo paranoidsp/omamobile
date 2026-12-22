@@ -1,0 +1,83 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offscreen review shots of the bubble v2 voice popup (plugins/omamobile.bubble/VoicePopup.qml) in each
+# phase (listening with live words, review, the what-to-do drop-down, no match, asking Claude, confirm a call, the feedback draft, a refusal, done), in a dark
+# and a light theme, with checks: no QML errors, the card on screen above the bottom, every button 44 px or
+# more and inside the card, the right buttons per phase. Phases are set by hand: nothing records or routes.
+# Runs on a desktop with Omarchy (/usr/share/omarchy) or in the OWL container (/omarchy-shell, /themes).
+#   bash test/bubble-render OUTDIR
+set -euo pipefail
+out=${1:?Usage: bubble-render OUTDIR}
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugins=$here/../plugins
+shell=/omarchy-shell; themes=/themes
+[[ -d $shell ]] || shell=/usr/share/omarchy/shell
+[[ -d $themes ]] || themes=/usr/share/omarchy/themes
+[[ -d $shell && -d $themes ]] || { echo "bubble-render: no Omarchy shell/themes" >&2; exit 2; }
+command -v quickshell >/dev/null || { echo "bubble-render: no quickshell" >&2; exit 2; }
+mkdir -p "$out"
+h=$(mktemp -d "${TMPDIR:-/tmp}/bubble-render.XXXXXX")
+trap 'rm -rf "$h"' EXIT
+export XDG_RUNTIME_DIR=$h/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+mkdir -p "$XDG_RUNTIME_DIR"
+for m in Commons Ui services; do cp -r "$shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r "$plugins/omamobile.bubble" "$h/omamobile.bubble"
+# The card is a layer-shell window on the phone; here an Item at the bottom of the screen.
+python3 -B - "$h/omamobile.bubble/VoicePopup.qml" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+s = re.sub(r"\n\s*IdleInhibitor \{[^}]*\}\n", "\n", s)
+s = re.sub(r"(?m)^\s*(screen: Quickshell\.screens[^\n]*|anchors \{ bottom: true[^\n]*|exclusionMode:[^\n]*|WlrLayershell\.[^\n]*|color: \"transparent\")\n", "", s)
+s = s.replace("  PanelWindow {\n    id: win\n", "  Item {\n    id: win\n    anchors.bottom: parent.bottom\n    width: parent.width\n    height: implicitHeight\n", 1)
+s = s.replace("WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None", "1 : 0")
+assert "PanelWindow" not in s, "bubble-render: a window left to stand in for"
+open(p, "w").write(s)
+PY
+cp "$here/bubble-render.qml" "$h/"
+status=0
+for theme in tokyo-night catppuccin-latte; do
+  home=$h/home-$theme
+  mkdir -p "$home/.local/state/omarchy/current"
+  ln -sfn "$themes/$theme" "$home/.local/state/omarchy/current/theme"
+  HOME=$home QT_SCALE_FACTOR=2 BUBBLE_OUT="$out" BUBBLE_THEME=$theme timeout 300 quickshell -p "$h/bubble-render.qml" > "$h/log-$theme" 2>&1 || true
+  cp "$h/log-$theme" "$out/bubble-render-$theme.log"
+  python3 -B - "$h/log-$theme" "$theme" <<'PY' || status=1
+import json, re, sys
+log, theme = sys.argv[1:]
+text = open(log).read()
+bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:|Cannot assign|Unable to assign|is not defined)", l)
+       and "hyprctl" not in l and "delayed function evaluation" not in l]
+geo = {n: dict(json.loads(g), screen={"w": int(w), "h": int(hh)}) for n, w, hh, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text)}
+want = {"listening": ["Done · Do it", "Cancel"], "review": ["Do it", "Again", "Cancel"],
+        "review-chooser": ["Ask Claude", "Again", "Cancel"], "unmatched": ["Choose above", "Edit", "Cancel"], "asking": ["Stop"], "answer": ["Copy", "Ask agent", "Close"], "confirm-call": ["Call", "Edit", "Cancel"],
+        "confirm-feedback": ["File issue", "Edit", "Cancel"], "error": ["Edit", "Close"], "done": ["Close"]}
+ok = not bad and len(geo) == len(want)
+if len(geo) != len(want): print("not ok - %s: %d of %d shots" % (theme, len(geo), len(want)))
+for l in bad: print("not ok - %s: %s" % (theme, l[:220]))
+def inside(a, b, t=1): return a["x"] >= b["x"] - t and a["y"] >= b["y"] - t and a["x"] + a["w"] <= b["x"] + b["w"] + t and a["y"] + a["h"] <= b["y"] + b["h"] + t
+for name, g in geo.items():
+    card, buttons = g["parts"].get("bubblePopup"), g["buttons"]
+    labels = [b["label"] for b in buttons]
+    def check(what, good, why=""):
+        global ok
+        print("%s - %s %s: %s%s" % ("ok" if good else "not ok", theme, name, what, "" if good else " " + why))
+        ok = ok and good
+    check("the buttons " + ", ".join(want[name]), all(l in labels for l in want[name]), json.dumps(labels))
+    check("the card is on screen, at the bottom", bool(card) and card["y"] >= 0 and card["y"] + card["h"] <= g["screen"]["h"] and card["h"] < g["screen"]["h"] * 0.8, json.dumps(card))
+    if name in ("review-chooser", "unmatched"):
+        rows = [k for k in g["parts"] if k.startswith("dest-")]
+        exp = ["dest-ask", "dest-type", "dest-copy"] + (["dest-command"] if name == "review-chooser" else [])
+        check("the drop-down lists " + ", ".join(sorted(exp)), sorted(rows) == sorted(exp), json.dumps(rows))
+        check("the drop-down is inside the card", all(inside(g["parts"][r], card) for r in rows), "")
+    if name in ("listening", "review", "review-chooser", "unmatched"):
+        check("the destination chip is shown", "destChip" in g["parts"], json.dumps(list(g["parts"])))
+    check("every button is inside the card and 44 px or more", bool(card) and all(inside(b, card) and b["h"] >= 44 for b in buttons), json.dumps(buttons))
+sys.exit(0 if ok else 1)
+PY
+done
+exit $status
