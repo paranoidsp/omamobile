@@ -52,6 +52,12 @@ class Lines(unittest.TestCase):
         self.feed(90, 'RX AssocResp from %s (capab=0x411 status=17 aid=0)' % B2)
         self.assertEqual(self.a.dead(90), {B2})
 
+    def test_switching_by_hand_is_not_a_timeout(self):
+        for t in range(0, 200, 20):     # Wi-Fi off, or another network picked, while it was joining
+            self.feed(t, 'authenticate with %s (local address=02:00:00:00:00:99)' % B2, 'aborting authentication with %s by local choice (Reason: 3=DEAUTH_LEAVING)' % B2,
+                      'aborting association with %s by local choice (Reason: 3=DEAUTH_LEAVING)' % B2)
+        self.assertEqual((self.a.dead(200), self.said), (set(), []))
+
     def test_emptied_when_the_link_is_gone(self):
         for t in (0, 40, 80):
             self.hop(t, B2)
