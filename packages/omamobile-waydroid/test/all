@@ -153,6 +153,11 @@ def generate_nodes_lxc_config(args):
         make_entry(n)
     make_entry("/sys/kernel/debug", options="rbind,create=dir,optional 0 0")
     return nodes
+
+def stop(args):
+    command = ["lxc-stop", "-P",
+               tools.config.defaults["lxc"], "-n", "waydroid", "-k"]
+    tools.helpers.run.user(args, command)
 PY
 cat > "$r/usr/lib/waydroid/tools/actions/container_manager.py" <<'PY'
 def set_permissions(args, perm_list=None, mode="777"):
@@ -182,6 +187,8 @@ python3 -I $h patch "$r" > "$t/again" || fail "patch, second run"
 python3 -I $h config "$r" > /dev/null || fail "config"
 python3 -I $h config "$r" > /dev/null || fail "config, second run"
 python3 -I $h verify "$r" > /dev/null || fail "verify after hardening"
+grep -q '"waydroid", "-t", "15"\]' "$r/usr/lib/waydroid/tools/helpers/lxc.py" && ! grep -q '"-k"' "$r/usr/lib/waydroid/tools/helpers/lxc.py" \
+  && grep -qx 'lxc.signal.halt = SIGTERM' lib/lxc-omamobile.conf || fail "Android is killed, not stopped cleanly"
 [[ $(grep -c 'lxc-omamobile.conf' "$r/var/lib/waydroid/lxc/waydroid/config") == 1 ]] || fail "include added twice"
 # A hand-opened config fails closed: Waydroid writes no device allow rule in
 # its generated files, so any uncommented one refuses the start, whatever its
@@ -383,6 +390,12 @@ echo STOPPED > "$t/fake/state"; want open 'not set up' "rc 1 1"; touch "$t/work/
 want open 'Starting Android' "rc 0 1"; want open 'show-full-ui' "rc 0 1"
 echo RUNNING > "$t/fake/state"; want open 'Starting Android' "rc 0 0"
 want close 'Android is off' "rc 0 1"; echo RUNNING > "$t/fake/state"; touch "$t/fake/stuck"; want close 'did not stop' "rc 1 1"
+# Android's downloads come out as the user's own files, into a new folder
+mkdir -p "$t/home/.local/share/waydroid/data/media/0/Download/sub" "$t/sudo"; echo hi > "$t/home/.local/share/waydroid/data/media/0/Download/sub/a b.txt"
+printf '#!/bin/bash\nexec "$@"\n' > "$t/sudo/sudo"; chmod +x "$t/sudo/sudo"
+if [[ $EUID -ne 0 ]]; then
+  HOME=$t/home XDG_DATA_HOME= PATH=$t/sudo:$PATH bash "$t/ow" downloads >/dev/null && [[ $(cat "$t/home/Downloads/Android/sub/a b.txt") == hi ]] || fail "downloads"
+fi
 if command -v desktop-file-validate >/dev/null; then for f in applications/*.desktop; do desktop-file-validate "$f" || fail "$f"; done; fi
 
 echo "omamobile-waydroid: all tests passed"
