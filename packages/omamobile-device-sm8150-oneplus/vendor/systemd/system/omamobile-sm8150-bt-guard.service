@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7/7T: reboot once when Bluetooth wedges at boot (bt-addr failed + WCN3998 wedge in the kernel log).
+# Opt out: touch /etc/omamobile/bt-guard-off
+[Unit]
+Description=omamobile OnePlus SM8150 Bluetooth guard (reboot once if the WCN3998 wedged at boot)
+After=omamobile-sm8150-bt-addr.service
+ConditionPathExists=!/etc/omamobile/bt-guard-off
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/bt-guard
+TimeoutStartSec=infinity
+SyslogIdentifier=omamobile-bt-guard
+
+[Install]
+WantedBy=multi-user.target

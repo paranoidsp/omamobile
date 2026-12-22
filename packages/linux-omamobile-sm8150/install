@@ -58,6 +58,7 @@ for pair in guacamoleb:oneplus,guacamoleb hotdogb:oneplus,hotdogb; do
   chmod 644 "$s/$cn/boot.img.sha256" "$s/$cn/compatible"
 done
 install -Dm755 bin/omamobile-sm8150-boot-update "$d/usr/bin/omamobile-sm8150-boot-update"
+install -Dm755 lib/fill-bd-address "$d/usr/lib/omamobile/sm8150/fill-bd-address"
 install -Dm644 libalpm/90-omamobile-sm8150-boot.hook "$d/usr/share/libalpm/hooks/90-omamobile-sm8150-boot.hook"
 # An example only: /etc/omamobile/boot-update.conf belongs to the owner; absent = AUTO_WRITE=no
 install -Dm644 etc/boot-update.conf "$d/usr/share/omamobile/boot-update/sm8150-boot-update.conf.example"

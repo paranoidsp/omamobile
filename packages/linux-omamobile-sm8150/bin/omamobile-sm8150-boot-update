@@ -19,14 +19,19 @@
 #  - before a write, the whole old boot_b is saved as boot_b.prev (+ sha256),
 #    read back and compared; after it, the image is read back and compared and
 #    a mismatch writes boot_b.prev straight back;
-#  - never reboots.
+#  - never reboots;
+#  - the staged image is the package image with only this phone's Bluetooth address
+#    filled into the DTB's all-zero local-bd-address placeholder (fill-bd-address;
+#    the same address bt-addr derives, so the WCN3998 comes up configured on its first
+#    firmware load). An image without the placeholder is staged unchanged. Before a
+#    write the staged image is rebuilt from the package image and must match it.
 set -euo pipefail
 umask 022
 
 if [[ ${OMA_TESTING:-} == 1 ]]; then
   # Test seam (test/all only): every path is a fake. Never set in production.
   SHARE=${OMA_SHARE:?}; MODULES=${OMA_MODULES:?}; STAGE_DIR=${OMA_STAGE_DIR:?}; STATE_DIR=${OMA_STATE_DIR:?}
-  CONF=${OMA_CONF:?}; COMPAT_FILE=${OMA_COMPAT_FILE:?}; CMDLINE_FILE=${OMA_CMDLINE_FILE:?}; BOOT_DEV=${OMA_BOOT_DEV:?}
+  CONF=${OMA_CONF:?}; COMPAT_FILE=${OMA_COMPAT_FILE:?}; CMDLINE_FILE=${OMA_CMDLINE_FILE:?}; BOOT_DEV=${OMA_BOOT_DEV:?}; FILL=${OMA_FILL:?}
 else
   PATH=/usr/bin:/bin
   SHARE=/usr/share/omamobile/sm8150
@@ -37,6 +42,7 @@ else
   COMPAT_FILE=/proc/device-tree/compatible
   CMDLINE_FILE=/proc/cmdline
   BOOT_DEV=/dev/disk/by-partlabel/boot_b
+  FILL=/usr/lib/omamobile/sm8150/fill-bd-address
 fi
 
 say() { printf '%s: %s\n' "${0##*/}" "$*"; }
@@ -49,7 +55,7 @@ size_of() { # file or block device
 }
 
 # ---- device ---------------------------------------------------------------
-CODENAME='' IMG='' RELEASE=''
+CODENAME='' IMG='' RELEASE='' STAGED=''
 detect_device() {
   [[ -r $COMPAT_FILE ]] || die "cannot read the device compatible ($COMPAT_FILE)"
   local compat d c found=()
@@ -97,17 +103,52 @@ read_conf() {
 }
 
 # ---- stage ----------------------------------------------------------------
+# make_phone_image DST: the package image, with this phone's BT address filled in
+# when the image has the placeholder. Prints what it did; never fails the stage for
+# the fill (the unfilled image is the package image, and bt-addr still sets the address).
+FILL_NOTE=''
+make_phone_image() {
+  local dst=$1 rc=0
+  cp -- "$IMG" "$dst"
+  [[ $(sha_of "$dst") == "$(cut -d' ' -f1 "$IMG.sha256")" ]] || { rm -f "$dst"; die "staged copy does not match"; }
+  if [[ -x $FILL ]]; then
+    "$FILL" "$dst" --from-machine-id >/dev/null 2>&1 || rc=$?
+  else
+    rc=127
+  fi
+  case $rc in
+    0) FILL_NOTE='Bluetooth address filled into the DTB' ;;
+    3) FILL_NOTE='no local-bd-address placeholder: staged as packaged' ;;
+    *) cp -- "$IMG" "$dst"; FILL_NOTE="fill-bd-address failed (rc=$rc): staged as packaged" ;;
+  esac
+}
+
 do_stage() {
   mkdir -p "$STAGE_DIR"
   local base=$STAGE_DIR/boot-$CODENAME t
   t=$(mktemp -p "$STAGE_DIR" ".stage.XXXXXX")
-  cp -- "$IMG" "$t"
-  [[ $(sha_of "$t") == "$(cut -d' ' -f1 "$IMG.sha256")" ]] || { rm -f "$t"; die "staged copy does not match"; }
+  make_phone_image "$t"
   chmod 644 "$t"
   mv -f -- "$t" "$base.img"
   printf '%s  boot-%s.img\n' "$(sha_of "$base.img")" "$CODENAME" > "$base.img.sha256"
   printf '%s\n' "$RELEASE" > "$base.release"
-  say "staged $base.img (release $RELEASE, sha256 $(sha_of "$base.img" | cut -c1-12))"
+  say "staged $base.img (release $RELEASE, sha256 $(sha_of "$base.img" | cut -c1-12); $FILL_NOTE)"
+}
+
+# verify_staged: rebuild the phone image from the package image into a private temp
+# file; it must match the staged image and the staged sha256. The write then uses that
+# fresh, checked copy (STAGED), never the staged file itself, so an edit to /boot after
+# the check cannot reach boot_b. The caller removes STAGED.
+verify_staged() {
+  local base=$STAGE_DIR/boot-$CODENAME want t
+  [[ -f $base.img && -f $base.img.sha256 ]] || die "no staged image for $CODENAME"
+  t=$(mktemp -p "$STATE_DIR" ".check.XXXXXX")
+  make_phone_image "$t"
+  want=$(cut -d' ' -f1 "$base.img.sha256")
+  if [[ $(sha_of "$t") != "$want" || $(sha_of "$base.img") != "$want" ]]; then
+    rm -f "$t"; die "staged image differs from a fresh build of the package image; nothing written"
+  fi
+  STAGED=$t; trap 'rm -f "$STAGED"' EXIT
 }
 
 # ---- write ----------------------------------------------------------------
@@ -222,7 +263,7 @@ main() {
         return 0
       fi
       check_slot_b; check_boot_dev; with_lock
-      do_write "$IMG" write
+      verify_staged; do_write "$STAGED" write; rm -f "$STAGED"
       ;;
     write)
       local force=0
@@ -232,7 +273,7 @@ main() {
         die "AUTO_WRITE is not yes in $CONF (use --force to write by hand)"
       fi
       check_slot_b; check_boot_dev; with_lock
-      do_write "$IMG" write
+      verify_staged; do_write "$STAGED" write; rm -f "$STAGED"
       ;;
     rollback)
       [[ ${1:-} == --force ]] || die "rollback writes boot_b: run it with --force"

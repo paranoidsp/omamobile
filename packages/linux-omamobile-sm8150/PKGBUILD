@@ -18,7 +18,7 @@ pkgdesc="Omamobile kernel for the OnePlus 7 and 7T (SM8150): Image, modules, DTB
 arch=(aarch64)
 url="https://github.com/paranoidsp/linux-sm8150-oneplus"
 license=(GPL-2.0-only)
-depends=(bash coreutils util-linux kmod grep sed)
+depends=(bash coreutils util-linux kmod grep sed python)
 checkdepends=(shellcheck)
 # The Image is not ELF, the modules are stripped already, and the boot
 # images must stay byte for byte as tested

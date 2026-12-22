@@ -1,0 +1,80 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# bt-guard: reboot the OnePlus 7/7T once when Bluetooth wedges at boot.
+# The WCN3998 firmware download sometimes corrupts ("QCA TLV response size mismatch",
+# or a "command 0xfc00 tx timeout" that the kernel's own retry cannot clear). The BT
+# supplies are shared with Wi-Fi, so nothing short of a reboot resets the chip; a wedged
+# chip has also taken the modem's WLAN process down with it (7T, 2026-12-22). So: once
+# omamobile-sm8150-bt-addr has finished, if it failed AND the kernel log shows the wedge
+# signature AND the controller is not up, `systemctl reboot` once.
+#
+# One retry in a row: /var/lib/omamobile/bt-guard holds attempts=N; a boot whose bt-addr
+# succeeds resets it to 0, so the guard can never loop. Never reboots during a call or
+# while pacman/omamobile-update/omamobile-sm8150-update runs (waits up to BG_MAX_DEFER
+# seconds, then gives up and logs). Bluetooth switched off by the user (rfkill) is not a
+# failure: bt-addr exits 0 then. Opt out with /etc/omamobile/bt-guard-off.
+# Every path and limit below can be overridden by a BG_* variable (the tests do).
+set -u
+UNIT=${BG_UNIT:-omamobile-sm8150-bt-addr.service}
+STATE=${BG_STATE:-/var/lib/omamobile/bt-guard}
+OFF=${BG_OFF:-/etc/omamobile/bt-guard-off}
+UPTIME=${BG_UPTIME:-/proc/uptime}
+PACLOCK=${BG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+UNIT_WAIT=${BG_UNIT_WAIT:-240}   # uptime by which bt-addr must have finished
+MAX_DEFER=${BG_MAX_DEFER:-600}   # longest wait for the safety conditions
+POLL=${BG_POLL:-2}
+KMSG=${BG_KMSG:-/dev/kmsg}
+KLOG=${BG_KLOG:-}                # test: a file standing in for this boot's kernel log
+
+log() { echo "bt-guard: $*"; [[ -w $KMSG ]] && echo "bt-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
+now() { cut -d. -f1 "$UPTIME"; }
+attempts() { local a; a=$(sed -n 's/^attempts=//p' "$STATE" 2>/dev/null | head -n1); [[ $a =~ ^[0-9]+$ ]] && echo "$a" || echo 0; }
+save() { mkdir -p "$(dirname "$STATE")" && printf 'attempts=%s\nupdated=%s\n' "$1" "$(date +%FT%T%z)" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
+klog() { if [[ -n $KLOG ]]; then cat "$KLOG" 2>/dev/null; else journalctl -k -b -q --no-pager -o cat 2>/dev/null; fi; }
+unit_prop() { systemctl show -p "$1" --value "$UNIT" 2>/dev/null; }
+
+[[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
+
+# wait for bt-addr to finish (it retries for up to ~35 s after hci0 appears)
+while :; do
+  st=$(unit_prop ActiveState)
+  [[ $st == active || $st == failed ]] && break
+  [[ $st == inactive && $(unit_prop Result) != success ]] && break
+  (( $(now) >= UNIT_WAIT )) && { log "$UNIT still '$st' at ${UNIT_WAIT}s uptime: not acting"; exit 0; }
+  sleep "$POLL"
+done
+result=$(unit_prop Result)
+if [[ $st == active && $result == success ]]; then
+  [[ $(attempts) != 0 ]] && log "Bluetooth up: retry counter reset (was $(attempts))"
+  save 0; exit 0
+fi
+
+# bt-addr failed: only a wedged controller is worth a reboot
+sig=$(klog | grep -E 'hci0: (QCA TLV response size mismatch|command 0xfc00 tx timeout|Retry BT power ON)' | tail -n1)
+if [[ -z $sig ]]; then log "$UNIT $st/$result but no controller wedge in the kernel log: not rebooting"; exit 0; fi
+last=$(klog | grep -nE 'hci0: (setting up wcn399x|QCA TLV response size mismatch|command 0xfc00 tx timeout|Retry BT power ON|QCA setup on UART is completed)' | tail -n1)
+if [[ $last == *'QCA setup on UART is completed'* ]] && btmgmt --index 0 info 2>/dev/null | grep -qi 'current settings:.*powered'; then
+  log "$UNIT $st/$result, but the controller recovered and is powered: not rebooting"; exit 0
+fi
+a=$(attempts)
+if (( a >= 1 )); then log "Bluetooth wedged again after a retry (attempts=$a, '$sig'): not rebooting; a boot with Bluetooth up resets this"; exit 0; fi
+
+busy() { # prints the reason and returns 0 while a reboot is unsafe
+  local calls
+  calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
+  (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
+  [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
+  local p; for p in pacman omamobile-update omamobile-sm8150-update; do
+    pgrep -x "$p" >/dev/null 2>&1 && { echo "$p is running"; return 0; }
+  done
+  return 1
+}
+t0=$SECONDS
+while why=$(busy); do
+  (( SECONDS - t0 >= MAX_DEFER )) && { log "Bluetooth wedged, but still unsafe to reboot after ${MAX_DEFER}s ($why): not rebooting"; exit 0; }
+  sleep "$POLL"
+done
+[[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
+save $((a + 1))
+log "Bluetooth wedged at boot ('$sig'; $UNIT $st/$result; uptime $(now)s, attempts=$((a + 1))): rebooting once"
+exec systemctl reboot

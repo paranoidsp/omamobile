@@ -49,6 +49,16 @@ grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/oma
 # (mobile-os runs/op7/wifi-ab-20261220T162418; regression wifi-stall).
 [[ -z $(grep -rlE '^[[:space:]]*wifi\.powersave[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no NetworkManager conf in the package sets wifi.powersave"
 [[ ! -e $r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf ]] || fail "the zz power-save-on file is gone"
+# Wi-Fi MAC stable across boots (regression wlan-mac-stable-across-boots): NM default cloned MAC = stable
+wm=$r/usr/lib/NetworkManager/conf.d/91-omamobile-sm8150-wifi-mac.conf
+[[ -f $wm ]] || fail "install stages the Wi-Fi MAC drop-in"
+grep -c '^wifi\.cloned-mac-address=stable$' "$wm" >/dev/null || fail "Wi-Fi cloned MAC defaults to stable"
+[[ -z $(grep -rlE '^[[:space:]]*wifi\.cloned-mac-address[[:space:]]*=[[:space:]]*random' "$r" 2>/dev/null) ]] || fail "no NetworkManager conf in the package randomises the Wi-Fi MAC"
+if command -v NetworkManager >/dev/null; then
+  : > "$tmp/nm.conf"; mkdir -p "$tmp/nm-empty"; nmc=$(NetworkManager --print-config --config="$tmp/nm.conf" --config-dir="$tmp/nm-empty" --system-config-dir="$r/usr/lib/NetworkManager/conf.d" --intern-config="$tmp/nm-intern.conf" 2>&1) || fail "NetworkManager parses the package conf.d"
+  grep -c '^wifi\.cloned-mac-address=stable$' <<<"$nmc" >/dev/null || fail "NetworkManager reads wifi.cloned-mac-address=stable (got: $nmc)"
+fi
+pass "Wi-Fi MAC stable across boots (NM drop-in)"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
@@ -250,6 +260,10 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/bt-guard || fail "bt-guard host tests"
+[[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
+pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, never twice in a row"
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
