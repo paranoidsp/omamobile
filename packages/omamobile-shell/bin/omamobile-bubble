@@ -1,0 +1,534 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""The screen agent bubble's helper (plugins/omamobile.bubble).
+
+The bubble (tap):
+  omamobile-bubble toggle            no agent window: start one in the background (focus stays where it is);
+                                     agent window behind: bring it forward; agent window in front: back to the app
+  omamobile-bubble status            JSON: is the agent window open, which app is the target
+  omamobile-bubble start [PROMPT]    start the agent in the background with PROMPT as its first request
+                                     (bubble v2's voice popup, category "other"); an open agent window is reused
+  omamobile-bubble window --app-id ID --title T -- ARGV...
+                                     run ARGV in a new foot window on its own workspace, silently
+                                     (bubble v2: the daresso work session)
+
+The agent's tools (Claude Code runs these through Bash; see AGENT_PROMPT):
+  omamobile-bubble screenshot        screenshot of the target app's screen, prints its path and size
+  omamobile-bubble apps              the apps that can be opened
+  omamobile-bubble act open APP      open an app
+  omamobile-bubble act tap X Y [--target TEXT]   tap at screenshot pixels X,Y
+  omamobile-bubble act type TEXT     type into the focused field
+  omamobile-bubble act key KEY [MOD...]          press Return, Tab, BackSpace, Escape, arrows...
+  omamobile-bubble confirm ...       the same as act, for a step that sends, posts, buys or deletes
+
+Settings:
+  omamobile-bubble setting get enabled | setting set enabled on|off
+
+Nothing is captured on a tap: the bubble only starts (or swaps to) the agent,
+in its own foot window on a new workspace, opened silently, so the app in
+front keeps the focus and the keyboard. The agent takes a screenshot only
+when it decides the user's request needs one.
+
+Confirmation: `act` refuses a risky step (risky(): words like send, post, buy,
+delete, or the Enter key) with exit 3. The agent then has to run `confirm`,
+which the agent's launch does not pre-allow, so Claude Code asks the user in
+the agent window before it runs. Every `act` and `screenshot` first puts the
+target app back in front if the agent window is in front, so a tap lands on
+the app, not the terminal.
+
+Coordinates: the screenshot is taken at SHOT_SCALE times the layout size
+(1.5: 675x1500 on a 450x1000 pt phone), small enough that Claude Code does
+not shrink it; tap X,Y are in its pixels and map back by the saved factor.
+"""
+import configparser
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+APP_ID = "org.omamobile.bubble-agent"
+SHOT_SCALE = 1.5
+MAX_TEXT = 2000
+KEYS = {"Return", "Tab", "BackSpace", "Escape", "Up", "Down", "Left", "Right", "Home", "End",
+        "Page_Up", "Page_Down", "Delete", "space"}
+MODS = {"ctrl", "shift", "alt", "logo"}
+RISKY_WORDS = re.compile(r"\b(send|sent|post|publish|tweet|reply|submit|buy|purchase|order|pay|checkout|"
+                         r"transfer|delete|remove|erase|wipe|trash|discard|uninstall|confirm|sign|share|"
+                         r"call|dial|accept|approve|unsubscribe|format|reset|empty)\b", re.I)
+
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "omamobile", "bubble.json")
+
+AGENT_PROMPT = """You were started from the floating screen-agent bubble on the user's Linux phone (omamobile:
+Arch Linux ARM, Hyprland, touch screen). You run in a terminal on its own workspace; the user was in
+another app (the "target") when they tapped the bubble, and will swap back and forth.
+Wait for the user's request. Be brief: the screen is small.
+
+Tools for the phone's screen (run them with Bash; they act on the target app, bringing it to the front):
+  omamobile-bubble screenshot                 take a screenshot of the target app; prints the PNG path and size.
+                                              Only take one when the request needs to see the screen. Read the file.
+  omamobile-bubble apps                       list the apps you can open
+  omamobile-bubble act open "<app>"           open an app
+  omamobile-bubble act tap X Y --target "<visible text of the element>"
+                                              tap at pixel X,Y of the LAST screenshot (centre of the element)
+  omamobile-bubble act type "<text>"          type into the focused text field (tap the field first)
+  omamobile-bubble act key Return|Tab|BackSpace|Escape|Up|Down|Left|Right [ctrl|shift|alt]
+Before each act, tell the user in one line what you are about to do. After acting, take a new screenshot
+to check the result before the next tap.
+Anything that sends, posts, replies, buys, pays, deletes, shares or confirms, and every Enter key, is
+refused by `act` (exit 3): run the same step as `omamobile-bubble confirm ...` instead, so the user is
+asked to approve it. Never type passwords, payment details or one-time codes: ask the user to do that.
+"""
+
+
+def runtime_dir():
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    d = os.path.join(base, "omamobile-bubble")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    return d
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def run(argv, timeout=5, input=None):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input)
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, obj, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump(obj, f, indent=2)
+        f.write("\n")
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+
+
+# ------------------------------------------------------------------ settings
+
+def cmd_setting(args):
+    if len(args) < 2 or args[0] not in ("get", "set") or args[1] not in ("enabled", "tuck"):
+        out({"error": "usage: setting get enabled|tuck | setting set enabled|tuck on|off"}); return 2
+    c = read_json(CONFIG, {})
+    if args[0] == "get":
+        print("off" if c.get(args[1]) is False else "on")
+        return 0
+    v = args[2] if len(args) > 2 else ""
+    if v not in ("on", "off", "true", "false"):
+        out({"error": "on or off"}); return 2
+    c[args[1]] = v in ("on", "true")
+    write_json(CONFIG, c, 0o644)
+    return 0
+
+
+# ------------------------------------------------------------------ Hyprland
+
+def hypr_json(*what):
+    rc, so, _ = run(["hyprctl", "-j", *what])
+    if rc != 0:
+        return None
+    try:
+        return json.loads(so)
+    except ValueError:
+        return None
+
+
+def dispatch(lua):
+    rc, so, se = run(["hyprctl", "dispatch", lua])
+    return rc == 0 and "error" not in (so + se).lower()
+
+
+def hypr_eval(lua):
+    """Lua that is not a dispatcher (hl.exec_cmd runs as it is evaluated): `hyprctl eval`."""
+    rc, so, se = run(["hyprctl", "eval", lua])
+    return rc == 0 and "error" not in (so + se).lower()
+
+
+def lua_string(text):
+    text = str(text)
+    level = 0
+    while ("]" + "=" * level + "]") in text or text.endswith("]" + "=" * level):
+        level += 1
+    lead = "\n" if text.startswith("\n") else ""
+    return "[" + "=" * level + "[" + lead + text + "]" + "=" * level + "]"
+
+
+def agent_windows():
+    return [c for c in (hypr_json("clients") or []) if c.get("class") == APP_ID or c.get("initialClass") == APP_ID]
+
+
+def active_window():
+    w = hypr_json("activewindow")
+    return w if isinstance(w, dict) and w.get("address") else None
+
+
+def focus(address):
+    return dispatch('hl.dsp.focus({ window = "address:%s" })' % address)
+
+
+def target_path():
+    return os.path.join(runtime_dir(), "target.json")
+
+
+def save_target(win):
+    write_json(target_path(), {"address": win.get("address"), "class": win.get("class", ""),
+                               "title": (win.get("title") or "")[:200]})
+
+
+def target_in_front():
+    """If the agent's window is in front, put the target app back. Returns the window now in front."""
+    act = active_window()
+    if act and act.get("class") == APP_ID:
+        t = read_json(target_path(), {})
+        addrs = {c.get("address") for c in (hypr_json("clients") or [])}
+        if t.get("address") in addrs:
+            focus(t["address"])
+        else:
+            dispatch('hl.dsp.focus({ workspace = "empty" })')  # the app is gone: the home screen
+        time.sleep(0.5)
+        act = active_window()
+    return act
+
+
+def agent_argv(cfg, prompt=""):
+    if cfg.get("command"):
+        return shlex.split(str(cfg["command"]))
+    claude = shutil.which("claude") or next(
+        (p for p in (os.path.join(HOME, ".local/bin/claude"), os.path.join(HOME, ".local/share/mise/shims/claude"),
+                     "/usr/bin/claude") if os.access(p, os.X_OK)), "claude")
+    argv = [claude, "--permission-mode", "default", "--append-system-prompt", AGENT_PROMPT,
+            "--allowedTools", "Read", "Bash(omamobile-bubble screenshot*)", "Bash(omamobile-bubble apps*)",
+            "Bash(omamobile-bubble act *)"]
+    if cfg.get("model"):
+        argv += ["--model", str(cfg["model"])]
+    if prompt:
+        argv += ["--", str(prompt)[:MAX_TEXT]]
+    return argv
+
+
+# The agent's own folder: Claude Code asks once to trust it (a "Yes" for the home folder lasts one
+# session only, so the question came back at every start), and its sessions are kept apart.
+AGENT_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "omamobile", "bubble-agent")
+
+
+def launch_command(cfg, prompt=""):
+    os.makedirs(AGENT_DIR, exist_ok=True)
+    term = ["foot", "--app-id=" + APP_ID, "--title=Screen agent", "--working-directory=" + AGENT_DIR, "--"]
+    return " ".join(shlex.quote(a) for a in term + agent_argv(cfg, prompt))
+
+
+def start_silent(command):
+    """A new workspace, silently: the app in front keeps the focus and the keyboard."""
+    return hypr_eval('hl.exec_cmd(%s, { workspace = "empty silent" })' % lua_string(command))
+
+
+def cmd_start(args):
+    prompt = " ".join(args).strip()
+    cfg = read_json(CONFIG, {})
+    act = active_window()
+    agents = agent_windows()
+    if agents and prompt:
+        # The agent is already open: type the request into it (it is in the background; focus it briefly).
+        if act and act.get("class") != APP_ID:
+            save_target(act)
+        focus(agents[0]["address"])
+        time.sleep(0.3)
+        rc1, _, _ = run(["wtype", "--", prompt[:MAX_TEXT]], timeout=30)
+        rc2, _, _ = run(["wtype", "-k", "Return"], timeout=5)
+        out({"did": "typed" if rc1 == 0 and rc2 == 0 else "failed"})
+        return 0 if rc1 == 0 and rc2 == 0 else 1
+    if act and act.get("class") != APP_ID:
+        save_target(act)
+    ok = start_silent(launch_command(cfg, prompt))
+    out({"did": "started" if ok else "failed"})
+    return 0 if ok else 1
+
+
+def cmd_window(args):
+    if "--" not in args:
+        print("usage: window --app-id ID --title T -- ARGV...", file=sys.stderr); return 2
+    i = args.index("--")
+    opts, argv = args[:i], args[i + 1:]
+    app_id = opts[opts.index("--app-id") + 1] if "--app-id" in opts else "org.omamobile.bubble-window"
+    title = opts[opts.index("--title") + 1] if "--title" in opts else "Agent"
+    if not argv or not re.fullmatch(r"[\w.\-]+", app_id):
+        print("nothing to run, or a bad app id", file=sys.stderr); return 2
+    term = ["foot", "--app-id=" + app_id, "--title=" + title, "--"]
+    ok = start_silent(" ".join(shlex.quote(a) for a in term + argv))
+    out({"did": "started" if ok else "failed", "app_id": app_id})
+    return 0 if ok else 1
+
+
+def cmd_toggle(args):
+    cfg = read_json(CONFIG, {})
+    agents = agent_windows()
+    act = active_window()
+    if not agents:
+        if act and act.get("class") != APP_ID:
+            save_target(act)
+        ok = start_silent(launch_command(cfg))
+        out({"did": "started" if ok else "failed", "focus": (act or {}).get("class", "")})
+        return 0 if ok else 1
+    agent = agents[0]
+    if act and act.get("address") == agent.get("address"):
+        t = target_in_front()
+        out({"did": "back", "focus": (t or {}).get("class", "")})
+        return 0
+    if act:
+        save_target(act)
+    focus(agent["address"])
+    out({"did": "agent"})
+    return 0
+
+
+def cmd_status(args):
+    agents = agent_windows()
+    out({"agent": bool(agents), "target": read_json(target_path(), {})})
+    return 0
+
+
+# ---------------------------------------------------------------- screenshot
+
+def layout_size():
+    for m in hypr_json("monitors") or []:
+        if m.get("focused", True):
+            scale = float(m.get("scale") or 1) or 1
+            w, h = int(m.get("width", 0)), int(m.get("height", 0))
+            if int(m.get("transform", 0)) % 2 == 1:
+                w, h = h, w
+            return round(w / scale), round(h / scale), scale, w, h
+    return 0, 0, 1.0, 0, 0
+
+
+def png_size(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if head[:8] == b"\x89PNG\r\n\x1a\n":
+            return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    except OSError:
+        pass
+    return 0, 0
+
+
+def shell_call(fn):
+    run(["omarchy-shell", "shell", "call", "omamobile.bubble", fn, ""], timeout=3)
+
+
+def cmd_screenshot(args):
+    d = runtime_dir()
+    for old in glob.glob(os.path.join(d, "shot-*.png")):
+        try: os.unlink(old)
+        except OSError: pass
+    win = target_in_front() or {}
+    shot = os.path.join(d, "shot-%s.png" % time.strftime("%Y%m%dT%H%M%S"))
+    shell_call("hideForShot")
+    time.sleep(0.15)
+    rc, _, err = run(["grim", "-s", str(SHOT_SCALE), shot], timeout=10)
+    shell_call("showAfterShot")
+    if rc != 0:
+        print("screenshot failed: " + (err.strip() or "grim missing"), file=sys.stderr); return 1
+    os.chmod(shot, 0o600)
+    lw, _, _, _, _ = layout_size()
+    iw, ih = png_size(shot)
+    factor = (iw / lw) if lw else SHOT_SCALE
+    write_json(os.path.join(d, "shot.json"), {"shot": shot, "factor": factor, "w": iw, "h": ih})
+    print("%s\n%dx%d pixels; app in front: %s \u2014 %s" % (shot, iw, ih, win.get("class") or "home screen",
+                                                          (win.get("title") or "")[:80]))
+    return 0
+
+
+# ---------------------------------------------------------------------- apps
+
+def desktop_entries():
+    dirs = [os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "applications")]
+    dirs += [os.path.join(p, "applications") for p in
+             os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
+    found, names, seen = {}, [], set()
+    for d in dirs:
+        for path in sorted(glob.glob(os.path.join(d, "*.desktop"))):
+            did = os.path.basename(path)[:-len(".desktop")]
+            if did in seen:
+                continue
+            seen.add(did)
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                cp.read(path, encoding="utf-8")
+                e = cp["Desktop Entry"]
+            except Exception:
+                continue
+            if e.get("NoDisplay", "false").lower() == "true" or e.get("Hidden", "false").lower() == "true":
+                continue
+            if e.get("Type", "Application") != "Application":
+                continue
+            name = e.get("Name", did)
+            for k in (name.lower(), did.lower(), did.split(".")[-1].lower()):
+                found.setdefault(k, did)
+            names.append(name)
+    return found, sorted(set(names), key=str.lower)
+
+
+def resolve_app(app):
+    entries, _ = desktop_entries()
+    key = str(app or "").strip().lower()
+    if not key:
+        return None
+    if key in entries:
+        return entries[key]
+    for k, did in entries.items():
+        if key in k:
+            return did
+    return None
+
+
+def cmd_apps(args):
+    print("\n".join(desktop_entries()[1]))
+    return 0
+
+
+# ----------------------------------------------------------------------- act
+
+def risky(kind, words):
+    if kind == "key" and words and words[0] == "Return":
+        return True
+    return bool(RISKY_WORDS.search(" ".join(words)))
+
+
+TAP_UINPUT = r'''
+import fcntl, os, struct, sys, time
+x, y, W, H = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+for ev in (0, 1, 3): fcntl.ioctl(fd, 0x40045564, ev)
+for k in (0x14A, 0x145): fcntl.ioctl(fd, 0x40045565, k)
+for ab in (0, 1, 0x2F, 0x35, 0x36, 0x39): fcntl.ioctl(fd, 0x40045567, ab)
+fcntl.ioctl(fd, 0x4004556E, 1)
+mx, mn = [0] * 64, [0] * 64
+mx[0] = mx[0x35] = W - 1; mx[1] = mx[0x36] = H - 1; mx[0x39] = 65535
+os.write(fd, struct.pack("80sHHHHi64i64i64i64i", b"omamobile-bubble-touch", 0x06, 0x1, 0x1, 1, 0, *mx, *mn, *([0] * 64), *([0] * 64)))
+fcntl.ioctl(fd, 0x5501); time.sleep(0.8)
+def e(t, c, v):
+    s = time.time(); os.write(fd, struct.pack("qqHHi", int(s), int((s % 1) * 1e6), t, c, v))
+for t, c, v in ((3, 0x2F, 0), (3, 0x39, 7), (3, 0x35, x), (3, 0x36, y), (1, 0x14A, 1), (1, 0x145, 1), (3, 0, x), (3, 1, y), (0, 0, 0)): e(t, c, v)
+time.sleep(0.08)
+for t, c, v in ((3, 0x39, -1), (1, 0x14A, 0), (1, 0x145, 0), (0, 0, 0)): e(t, c, v)
+time.sleep(0.2); fcntl.ioctl(fd, 0x5502); os.close(fd)
+'''
+
+
+def do_tap(lx, ly):
+    """A real touch (uinput through sudo -n: apps and the keyboard see a finger), else the pointer."""
+    lw, lh, scale, pw, ph = layout_size()
+    rc, err = 1, "no way to tap (needs sudo -n or omamobile-remote)"
+    if shutil.which("sudo"):
+        rc, _, err = run(["sudo", "-n", "python3", "-c", TAP_UINPUT, str(int(lx * scale)), str(int(ly * scale)),
+                          str(pw or 1080), str(ph or 2400)], timeout=10)
+    if rc != 0 and shutil.which("omamobile-remote"):
+        rc, _, err = run(["omamobile-remote", "tap", str(round(lx)), str(round(ly))], timeout=10)
+    return rc, err
+
+
+def cmd_act(args, confirmed=False):
+    if not args:
+        print(__doc__.strip(), file=sys.stderr); return 2
+    kind, rest = args[0], args[1:]
+    target = ""
+    if "--target" in rest:
+        i = rest.index("--target")
+        target = " ".join(rest[i + 1:i + 2])
+        rest = rest[:i] + rest[i + 2:]
+    words = rest + [target]
+    if kind == "type":
+        words = [target]  # typed text is the user's content, not a button: only Enter sends
+    if not confirmed and risky(kind, words):
+        print("This step may send, post, buy or delete something. Run it as `omamobile-bubble confirm %s` "
+              "so the user approves it." % " ".join(shlex.quote(a) for a in args), file=sys.stderr)
+        return 3
+    if kind == "open":
+        did = resolve_app(" ".join(rest))
+        if not did:
+            print("no app called %r (omamobile-bubble apps lists them)" % " ".join(rest), file=sys.stderr); return 1
+        argv = ["omamobile-launch", "app", did] if shutil.which("omamobile-launch") else ["gtk-launch", did]
+        rc, _, err = run(argv, timeout=15)
+        if rc == 0:
+            # Whatever opened is the new target.
+            time.sleep(1.0)
+            a = active_window()
+            if a and a.get("class") != APP_ID:
+                save_target(a)
+    elif kind == "type":
+        text = " ".join(rest)[:MAX_TEXT]
+        if not text:
+            print("nothing to type", file=sys.stderr); return 2
+        target_in_front()
+        rc, _, err = run(["wtype", "--", text], timeout=30)
+    elif kind == "key":
+        key = rest[0] if rest else ""
+        mods = [m for m in rest[1:] if m in MODS]
+        if key not in KEYS and not (mods and re.fullmatch(r"[a-z]", key)):
+            print("key %r is not allowed" % key, file=sys.stderr); return 2
+        target_in_front()
+        argv = ["wtype"]
+        for m in mods: argv += ["-M", m]
+        argv += ["-k", key]
+        for m in reversed(mods): argv += ["-m", m]
+        rc, _, err = run(argv, timeout=5)
+    elif kind == "tap":
+        try:
+            x, y = float(rest[0]), float(rest[1])
+        except (IndexError, ValueError):
+            print("tap X Y", file=sys.stderr); return 2
+        shot = read_json(os.path.join(runtime_dir(), "shot.json"), {})
+        if not shot:
+            print("take a screenshot first: tap X Y are its pixels", file=sys.stderr); return 2
+        if not (0 <= x < shot.get("w", 1e9) and 0 <= y < shot.get("h", 1e9)):
+            print("that point is off the screenshot", file=sys.stderr); return 2
+        target_in_front()
+        f = float(shot.get("factor") or SHOT_SCALE)
+        rc, err = do_tap(x / f, y / f)
+    else:
+        print("unknown step %r: open, tap, type or key" % kind, file=sys.stderr); return 2
+    if rc != 0:
+        print("failed: " + ((err or "").strip()[:200] or "exit %d" % rc), file=sys.stderr); return 1
+    print("done")
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip()); return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "act":
+        return cmd_act(rest)
+    if cmd == "confirm":
+        return cmd_act(rest, confirmed=True)
+    fns = {"toggle": cmd_toggle, "status": cmd_status, "start": cmd_start, "window": cmd_window, "screenshot": cmd_screenshot, "apps": cmd_apps,
+           "setting": cmd_setting}
+    if cmd not in fns:
+        print("unknown command %r\n\n%s" % (cmd, __doc__.strip()), file=sys.stderr); return 2
+    return fns[cmd](rest)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

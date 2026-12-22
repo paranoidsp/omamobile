@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: MIT
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import Quickshell.Wayland
+import qs.Commons
+import qs.Commons as Commons
+import "BubbleModel.js" as Model
+
+// The screen agent bubble (3.0 alpha): a round button that floats over every
+// app. Drag it anywhere; it rests against the nearer side edge, keeps its
+// place (~/.local/state/omamobile/bubble.json), and stays between the status
+// bar and the on-screen keyboard (normal exclusion, as the back gesture's
+// strips). It is not drawn over the lock screen (no above_lock rule) or a
+// fullscreen window. Dragging it onto the X near the bottom edge hides it
+// until the next login (a long press does nothing, KV 2026-12-21); Settings >
+// Screen agent turns it off (~/.config/omamobile/bubble.json).
+//
+// Left alone for a moment it tucks into its edge, as a pill in the margin
+// apps keep there, so it doesn't sit on a row's icon or switch (Settings,
+// 2026-12-22). A tap on the pill is a tap on the bubble; a drag brings the
+// whole bubble out. {"tuck": false} in bubble.json keeps it out.
+//
+// A tap captures nothing (KV, 2026-12-20). It runs `omamobile-bubble
+// toggle`: with no agent open, Claude Code starts in a new foot window on
+// its own workspace, opened silently, so the app in front keeps the focus
+// and the keyboard; with the agent open, the tap swaps to it, and a tap in
+// the agent swaps back to the app. A dot on the bubble says an agent is
+// running. The agent looks at the screen only when a request needs it
+// (`omamobile-bubble screenshot`) and acts through the helper's small set
+// (open, tap, type, key), where a step that sends, posts, buys or deletes
+// needs the user's approval in the agent window.
+//
+// Bubble v2 (KV, 2026-12-20 ~17:55): a tap opens the voice popup
+// (VoicePopup.qml) instead: live words while you speak, then edit, then
+// "Do it", routed by omamobile-bubble-route (phone control, work on
+// daresso, feedback issue, or this agent with the words). With the agent
+// window open, the popup's "Agent" link swaps to it as the alpha's tap did.
+// {"tap": "agent"} in bubble.json brings the alpha's tap back.
+Item {
+  id: root
+
+  // Injected by the host.
+  property var shell: null
+  property var manifest: null
+  readonly property string pluginId: (manifest && manifest.id) || "omamobile.bubble"
+
+  // `shell summon omamobile.bubble`: the same as a tap.
+  function open(payloadJson) {
+    Qt.callLater(function() {
+      if (root.shell && typeof root.shell.hide === "function") root.shell.hide(root.pluginId)
+      root.tapBubble()
+    })
+    return "ok"
+  }
+  function close() {}
+
+  // `shell call omamobile.bubble tap|show|hide|state ''`
+  function tap() { tapBubble(); return "ok" }
+  // The popup, for scripts and tests: voice (open listening), review TEXT
+  // (open with typed words, no mic), act (Do it / confirm), cancel, popup.
+  function voice() { return voicePopup.phase === "idle" ? voicePopup.toggle() : "busy" }
+  function review(text) { return voicePopup.review(String(text || "")) }
+  function act() { return voicePopup.act() }
+  function ask() { return voicePopup.askClaude() }
+  // The chooser (KV 2026-12-21): choose command|ask|type|copy, then go (the primary button); stopAsk.
+  function choose(d) { return voicePopup.choose(String(d || "")) }
+  function go() { return voicePopup.primary() }
+  function stopAsk() { return voicePopup.stopAsk() }
+  function popupGeometry() { return voicePopup.geometry() }
+  function typeIn() { return voicePopup.typeIntoApp() }
+  function done() { return voicePopup.done() }
+  function cancel() { return voicePopup.close() }
+  function popup() { return voicePopup.snapshot() }
+  function show() { sessionHidden = false; return "ok" }
+  function hide() { sessionHidden = true; return "ok" }
+  // The helper hides the bubble for the length of a screenshot.
+  function hideForShot() { shooting = true; shotGuard.restart(); return "ok" }
+  function showAfterShot() { shooting = false; return "ok" }
+  function state() {
+    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, tucked: tucked, agent: agentOpen,
+                            busy: toggleProc.running, place: place, x: bubbleX, y: bubbleY,
+                            area: [areaWidth, areaHeight], fullscreen: fullscreenOnScreen })
+  }
+
+  property bool enabled: true
+  property string tapMode: "voice"
+  property bool tuck: true
+  // Out in full: for a moment after it was moved or came back.
+  property bool out: true
+  readonly property bool tucked: tuck && !out
+  function comeOut() { out = true; tuckTimer.restart() }
+  Timer { id: tuckTimer; interval: 2500; running: true; onTriggered: root.out = false }
+  onShownChanged: if (shown) comeOut()
+  property bool sessionHidden: false
+  property bool shooting: false
+  // The dragged bubble is over the dismiss zone.
+  property bool dragOverDismiss: false
+  function updateOver(b, w) {
+    if (!b.dragging) return
+    dragOverDismiss = Model.overDismiss(b.x, b.y, b.width, w.width, w.height, margin)
+  }
+  property var place: ({ edge: "right", y: 0.62 })
+  readonly property bool agentOpen: Model.agentOpen(ToplevelManager.toplevels.values)
+  readonly property bool shown: enabled && !sessionHidden && !fullscreenOnScreen && !shooting
+
+  readonly property string configPath: Quickshell.env("HOME") + "/.config/omamobile/bubble.json"
+  readonly property string placeDir: Quickshell.env("HOME") + "/.local/state/omamobile"
+  readonly property string placePath: placeDir + "/bubble.json"
+
+  readonly property int size: Math.max(52, Style.space(56))
+  readonly property int margin: Style.space(6)
+
+  // Under the 20 px side margin of the phone's apps (Settings' pageMargin).
+  readonly property int tuckWidth: Model.tuckedWidth(18, size)
+
+  property real areaWidth: 0
+  property real areaHeight: 0
+  readonly property real bubbleX: Model.restX(place.edge, tucked, size, tuckWidth, areaWidth, margin)
+  readonly property real bubbleY: Model.yFor(place.y, size, areaHeight, margin)
+
+  // A screenshot that never says it is done doesn't hide the bubble for long.
+  Timer { id: shotGuard; interval: 3000; onTriggered: root.shooting = false }
+
+  FileView {
+    path: root.configPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.applyConfig(text())
+    onLoadFailed: root.applyConfig("")
+  }
+
+  function applyConfig(text) {
+    var c = Model.readConfig(text)
+    // Turning it on in Settings also undoes a drag-to-dismiss.
+    if (c.enabled) sessionHidden = false
+    enabled = c.enabled
+    tapMode = c.tap
+    tuck = c.tuck
+  }
+
+  FileView {
+    id: placeFile
+    path: root.placePath
+    atomicWrites: true
+    printErrors: false
+    onLoaded: root.place = Model.readPlace(text())
+  }
+
+  Process { id: mkdirProc; command: ["mkdir", "-p", root.placeDir]; running: true }
+
+  function savePlace(p) {
+    place = p
+    mkdirProc.running = true
+    placeFile.setText(JSON.stringify(p) + "\n")
+  }
+
+  // A real fullscreen window on the focused workspace (as omamobile.back).
+  property int hyprRevision: 0
+  readonly property bool fullscreenOnScreen: {
+    var revision = hyprRevision
+    var workspace = Hyprland.focusedWorkspace
+    if (!workspace) return false
+    var windows = workspace.toplevels ? workspace.toplevels.values : []
+    for (var i = 0; i < windows.length; i++) {
+      var ipc = windows[i].lastIpcObject || {}
+      if ((Number(ipc.fullscreen) & 2) !== 0) return true
+    }
+    return false
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      switch (event.name) {
+      case "fullscreen": case "openwindow": case "closewindow": case "workspacev2": case "focusedmonv2":
+        hyprRefresh.restart()
+      }
+    }
+  }
+  Timer { id: hyprRefresh; interval: 100; onTriggered: { Hyprland.refreshToplevels(); hyprSettle.restart() } }
+  Timer { id: hyprSettle; interval: 250; onTriggered: root.hyprRevision++ }
+
+  function haptic() {
+    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+  }
+
+  function tapBubble() {
+    if (!enabled) return
+    if (tapMode === "voice") {
+      voicePopup.toggle()
+      return
+    }
+    swapAgent()
+  }
+
+  // The alpha's tap: start the agent, or swap to it and back.
+  function swapAgent() {
+    if (toggleProc.running) return
+    haptic()
+    toggleProc.running = true
+  }
+
+  VoicePopup {
+    id: voicePopup
+    agentOpen: root.agentOpen
+    onHaptic: root.haptic()
+    onOpenAgent: { voicePopup.close(); root.swapAgent() }
+  }
+
+  Process {
+    id: toggleProc
+    command: Model.TOGGLE_ARGV
+    stdout: StdioCollector { id: toggleOut; waitForEnd: true }
+    onExited: function(code) { console.log("omamobile-bubble: toggle", code, toggleOut.text.trim()) }
+  }
+
+  Variants {
+    model: Quickshell.screens
+
+    PanelWindow {
+      id: bubbleWindow
+      required property var modelData
+      screen: modelData
+      visible: root.shown
+      anchors { top: true; bottom: true; left: true; right: true }
+      exclusionMode: ExclusionMode.Normal
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-bubble"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      // Only the bubble takes touches; everything else passes through.
+      mask: Region { item: bubble }
+
+      onWidthChanged: root.areaWidth = width
+      onHeightChanged: root.areaHeight = height
+      Component.onCompleted: { root.areaWidth = width; root.areaHeight = height }
+
+      // The dismiss zone: an X near the bottom edge, only while dragging.
+      Rectangle {
+        id: dismissZone
+        objectName: "dismissZone"
+        readonly property var geo: Model.dismissZone(bubbleWindow.width, bubbleWindow.height, root.size, root.margin)
+        visible: drag.active
+        width: geo.r * 2
+        height: width
+        radius: width / 2
+        x: geo.cx - geo.r
+        y: geo.cy - geo.r
+        scale: root.dragOverDismiss ? 1.15 : 1
+        Behavior on scale { NumberAnimation { duration: Style.duration(120) } }
+        color: root.dragOverDismiss ? Commons.Color.urgent : Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.8)
+        border.width: Math.max(1, Style.space(2))
+        border.color: Commons.Color.urgent
+        Text {
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: String.fromCodePoint(0xF0156) // nf-md-close
+          color: root.dragOverDismiss ? Commons.Color.background : Commons.Color.urgent
+          font.family: Style.font.family
+          font.pixelSize: Math.round(root.size * 0.6)
+        }
+      }
+
+      Rectangle {
+        id: bubble
+        objectName: "bubble"
+        readonly property bool dragging: drag.active
+        onXChanged: root.updateOver(bubble, bubbleWindow)
+        onYChanged: root.updateOver(bubble, bubbleWindow)
+        width: root.tucked && !drag.active ? root.tuckWidth : root.size
+        height: root.size
+        radius: width / 2
+        Behavior on width { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        x: root.bubbleX
+        y: root.bubbleY
+        Behavior on x { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        color: tapper.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+        opacity: drag.active ? 0.95 : 0.85
+        border.width: Math.max(1, Style.space(2))
+        border.color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
+
+        Text {
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          // nf-md-robot_outline when the agent is open, else nf-md-microphone
+          text: String.fromCodePoint(root.agentOpen ? 0xF167A : 0xF036C)
+          color: Commons.Color.background
+          font.family: Style.font.family
+          font.pixelSize: Math.round(Math.min(root.size * 0.48, bubble.width * 0.8))
+        }
+
+        // The agent is running.
+        Rectangle {
+          visible: root.agentOpen
+          width: Math.round(root.size * 0.28)
+          height: width
+          radius: width / 2
+          // Tucked, the dot stays inside the pill's width.
+          x: root.tucked && !drag.active ? (parent.width - width) / 2 : parent.width - width * 0.9
+          y: -width * 0.1
+          color: Commons.Color.urgent
+          border.width: Math.max(1, Style.space(2))
+          border.color: Commons.Color.background
+        }
+
+        DragHandler {
+          id: drag
+          target: bubble
+          xAxis.minimum: 0
+          xAxis.maximum: bubbleWindow.width - bubble.width
+          yAxis.minimum: root.margin
+          yAxis.maximum: bubbleWindow.height - bubble.height - root.margin
+          onActiveChanged: {
+            if (active) { tuckTimer.stop(); root.out = true; root.haptic(); return }
+            root.comeOut()
+            if (root.dragOverDismiss) {
+              root.dragOverDismiss = false
+              root.haptic()
+              root.sessionHidden = true
+              bubble.x = Qt.binding(function() { return root.bubbleX })
+              bubble.y = Qt.binding(function() { return root.bubbleY })
+              Quickshell.execDetached(["notify-send", "-a", "Screen agent", "Bubble hidden",
+                                       "It comes back at the next login, or from Settings > Screen agent."])
+              return
+            }
+            var p = { edge: Model.edgeOf(bubble.x, bubble.width, bubbleWindow.width),
+                      y: Model.yFrac(bubble.y, bubble.height, bubbleWindow.height, root.margin) }
+            root.savePlace(p)
+            // Back to the bindings (a drag broke them by moving the item).
+            bubble.x = Qt.binding(function() { return root.bubbleX })
+            bubble.y = Qt.binding(function() { return root.bubbleY })
+          }
+        }
+
+        TapHandler {
+          id: tapper
+          gesturePolicy: TapHandler.DragThreshold
+          // A long press does nothing (KV 2026-12-21); a tap is a tap.
+          onTapped: root.tapBubble()
+        }
+      }
+    }
+  }
+}

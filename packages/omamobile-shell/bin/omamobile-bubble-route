@@ -1,0 +1,1174 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-bubble-route: what the screen agent bubble's voice popup does with the words (bubble v2).
+
+  omamobile-bubble-route transcript FILE [--wait S]   wait for Voxtype's recording to end, print the cleaned
+                                                      transcript of FILE as JSON {"text"}
+  omamobile-bubble-route plan TEXT                    classify LOCALLY (rules, offline, free): a phone-control
+                                                      plan, or {"category":"unmatched"}. Never calls a model.
+  omamobile-bubble-route ask TEXT                     the explicit cloud step ("Ask Claude"): classify with
+                                                      the small model (`claude -p`, the owner's plan), prints a plan
+  omamobile-bubble-route grammar                      the local grammar table (name, examples) as JSON
+  omamobile-bubble-route run PLAN_JSON [--confirmed]  carry the plan out: phone action, daresso session,
+                                                      feedback draft, or the on-phone agent
+  omamobile-bubble-route file DRAFT_JSON              file a feedback draft as a GitHub issue (paranoidsp/mobile-os)
+  omamobile-bubble-route draft TEXT                   the feedback issue draft for TEXT (scrubbed), as JSON
+  omamobile-bubble-route debuginfo                    the scrubbed debug info a feedback issue carries
+  omamobile-bubble-route scrub [TEXT|-]               remove personal data (numbers, contacts, SSIDs, IPs, ...)
+  omamobile-bubble-route contacts QUERY               resolve a contact (JSON: match, number, or candidates)
+  omamobile-bubble-route mic                          is a recording or the live preview still holding the mic?
+
+Bubble v3 (2026-12-20): `plan` never touches the network or a model. Phone control is a small closed grammar
+(LOCAL_GRAMMAR below); anything else is "unmatched" and the popup offers Ask Claude / Type into app / Cancel.
+`claude -p` runs only from `ask`, i.e. after the owner taps "Ask Claude"; there is no automatic fallback.
+
+Categories (for `ask`: Claude Haiku 5.5 through the phone's own Claude Code login, `claude -p`):
+  phone     simple phone control, done here with a fixed tool set: call, sms, setting, open_app, alarm.
+            A call or an SMS always needs --confirmed (the popup shows the resolved contact and number first);
+            an ambiguous contact is never acted on.
+  work      complex work ("debug the Wi-Fi"): a Claude Code session with Opus 5.5 on daresso over ssh,
+            in a new foot window that doesn't take the focus.
+  feedback  feedback about the phone or the OS: a GitHub issue draft, scrubbed of personal data, shown
+            in the popup and filed on one tap to paranoidsp/mobile-os only.
+  other     anything else: the on-phone agent (the bubble alpha's Claude Code window) with the words.
+
+Environment:
+  OMAMOBILE_BUBBLE_LLM=mock|claude   the model backend (mock: keyword rules, no credentials; for tests)
+  OMAMOBILE_BUBBLE_DRYRUN=1          print what would run instead of running it (tests never call or text);
+                                     "dryRun": true in the config does the same for the popup (phone tests)
+  OMAMOBILE_BUBBLE_ASK_TIMEOUT=S     `ask`'s limit for claude -p (default 90 s, "askTimeout" in the config)
+  OMAMOBILE_BUBBLE_CONFIG            config file (default ~/.config/omamobile/bubble.json: "llm", "workHost",
+                                     "workDir", "classifyModel", "workModel")
+Exit codes: 0 done, 2 bad input, 3 needs confirmation, 4 refused (ambiguous/unsafe), 1 failed.
+"""
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+CLASSIFY_MODEL = "claude-haiku-5-5"
+WORK_MODEL = "claude-opus-5-5"
+# Feedback goes here and nowhere else: KV's private repo. Never a fork (a fork's gh default can resolve to
+# its upstream parent) and never upstream. Every gh call names it with -R.
+FEEDBACK_REPO = "paranoidsp/mobile-os"
+FEEDBACK_LABEL = "feedback"
+WORK_APP_ID = "org.omamobile.bubble-work"
+
+HOME = os.path.expanduser("~")
+CONFIG = os.environ.get("OMAMOBILE_BUBBLE_CONFIG") or os.path.join(
+    os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "omamobile", "bubble.json")
+CONTACTS_DIR = os.environ.get("OMAMOBILE_CONTACTS_DIR") or os.path.join(
+    os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "contacts")
+VOX_STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "voxtype", "state")
+
+# The settings the phone tool may change, with their value checks (omamobile-set's schema has the rest).
+SETTINGS = {
+    "connectivity.wifi": "bool",
+    "connectivity.bluetooth": "bool",
+    "connectivity.mobile_data": "bool",
+    "notifications.dnd": "bool",
+    "display.nightlight": "bool",
+    "sound.mode": ("ring", "vibrate", "silent"),
+    "sound.volume.media": (0, 100),
+    "sound.volume.ring": (0, 100),
+    "sound.volume.calls": (0, 100),
+    "display.brightness": (5, 100),
+    # Switching the hotspot on drops the Wi-Fi client link, so a plan for it always waits for a confirm step.
+    "connectivity.hotspot": "bool",
+}
+CONFIRM_SETTINGS = {"connectivity.hotspot"}
+TOOLS = ("call", "sms", "setting", "open_app", "alarm", "volume", "none")
+CATEGORIES = ("phone", "work", "feedback", "other")
+UNMATCHED = "unmatched"   # `plan` found no local rule; the popup shows the words with Ask Claude / Type / Cancel
+# Never dialled or texted from here (omatel-agent refuses them too).
+EMERGENCY = {"100", "101", "102", "108", "110", "112", "911", "999", "000", "119", "118", "1091", "1098"}
+MAX_TEXT = 2000
+
+CLASSIFY_PROMPT = """You route a spoken request from the owner of a Linux phone (omamobile: Arch Linux ARM,
+Hyprland). Reply only with the JSON the schema asks for.
+category:
+  phone    a simple phone control the phone can do itself: call someone, send an SMS, turn Wi-Fi /
+           Bluetooth / mobile data / do not disturb / night light on or off, set the sound mode (ring, vibrate,
+           silent), set a volume (media, ring, calls) or the brightness, open an app, set an alarm.
+  work     complex work for a coding agent: debug, fix, build, investigate, change code or the system.
+  feedback the owner tells you about a problem, bug, annoyance or idea about the phone or its software
+           ("the keyboard is too small", "Wi-Fi keeps dropping", "it would be nice if ...").
+  other    anything else (a question, a note, a chat).
+For phone, fill tool and its fields:
+  call: contact (a name as said) or number.       sms: contact or number, and text (the message only).
+  setting: setting_id (one of %s) and value (on/off; ring/vibrate/silent; 0-100).
+  open_app: app.                                  alarm: when ("07:30", "+10m", "tomorrow 06:45") and label.
+Otherwise tool is "none". For feedback, title is a short issue title (under 70 characters, no names or numbers)
+and kind is bug or idea. reply is one short line telling the owner what will happen.
+For other: if it is a question or request you can answer well in a few sentences, put that answer in answer
+(plain text, no markdown, under 600 characters); the phone shows it at once. Otherwise leave answer empty
+and the owner can hand the words to the on-phone agent.""" % ", ".join(SETTINGS)
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": list(CATEGORIES)},
+        "tool": {"type": "string", "enum": list(TOOLS)},
+        "contact": {"type": "string"}, "number": {"type": "string"}, "text": {"type": "string"},
+        "setting_id": {"type": "string"}, "value": {"type": "string"}, "app": {"type": "string"},
+        "when": {"type": "string"}, "label": {"type": "string"},
+        "title": {"type": "string"}, "kind": {"type": "string", "enum": ["bug", "idea"]},
+        "reply": {"type": "string"},
+        "answer": {"type": "string"},
+    },
+    "required": ["category", "tool", "reply"],
+    "additionalProperties": False,
+}
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def config():
+    try:
+        with open(CONFIG) as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def dry_run():
+    env = os.environ.get("OMAMOBILE_BUBBLE_DRYRUN", "")
+    if env != "":
+        return env != "0"
+    return config().get("dryRun") is True
+
+
+def run(argv, timeout=30, input=None):
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                           **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+
+
+def execute(argv, timeout=30, input=None, detach=False):
+    """Every side effect goes through here, so a dry run shows the exact argv and runs nothing."""
+    if dry_run():
+        return 0, json.dumps({"dry_run": argv}), ""
+    if detach:
+        try:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return 0, "", ""
+        except OSError as e:
+            return 127, "", str(e)
+    return run(argv, timeout=timeout, input=input)
+
+
+# --------------------------------------------------------------------- scrubbing
+
+# Order matters: the long, specific shapes first, so a token is not half-eaten by the number rule.
+SCRUB_RULES = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[key]"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_\-]{10,}|"
+                r"xox[abpr]-[A-Za-z0-9\-]{10,}|tskey-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16})"), "[token]"),
+    # crypt(3) hashes: $1$ $5$ $6$ $y$ $2b$ ...
+    (re.compile(r"\$(?:1|2[aby]?|5|6|y|gy|7)\$[^\s:]{8,}"), "[hash]"),
+    (re.compile(r"(?i)\b(password|passwd|pass|pin|secret|token|api[_-]?key|auth)\s*[:=]\s*\S+"), r"\1=[redacted]"),
+    (re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"), "[email]"),
+    (re.compile(r"\b[\w\-]+(?:\.[\w\-]+)*\.ts\.net\b", re.I), "[tailnet-host]"),
+    (re.compile(r"\b(?:[0-9a-f]{2}[:\-]){5}[0-9a-f]{2}\b", re.I), "[mac]"),
+    (re.compile(r"\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:)+:[0-9a-f:]*\b", re.I), "[ipv6]"),
+    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b"), "[ip]"),
+    # latitude,longitude pairs
+    (re.compile(r"-?\b\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b"), "[location]"),
+    (re.compile(r"(?i)\b(ssid|bssid|network)\s*[:=]\s*(\"[^\"]*\"|'[^']*'|\S+)"), r"\1=[ssid]"),
+    # phone numbers, IMEI/IMSI/ICCID: 7+ digits, allowing + ( ) spaces and dashes inside
+    (re.compile(r"(?<![\w.:\-])(?!\d{4}-\d{2}-\d{2})\+?\(?\d[\d\s\-()]{5,}\d(?![\w.:])"),
+     lambda m: "[number]" if len(re.sub(r"\D", "", m.group(0))) >= 7 else m.group(0)),
+    (re.compile(r"(/home|/var/home|/Users)/[^/\s]+"), r"\1/USER"),
+]
+
+
+def private_words():
+    """Exact strings that are personal on this phone: contact names, known Wi-Fi names, the user's names."""
+    words = set()
+    for c in load_contacts():
+        name = c["name"].strip()
+        if len(name) >= 2:
+            words.add(name)
+            for part in name.split():
+                if len(part) >= 3:
+                    words.add(part)
+    if shutil.which("nmcli") and not os.environ.get("OMAMOBILE_BUBBLE_NO_NMCLI"):
+        rc, so, _ = run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], timeout=5)
+        if rc == 0:
+            for line in so.splitlines():
+                name, _, kind = line.rpartition(":")
+                if "wireless" in kind and len(name) >= 2:
+                    words.add(name.replace("\\:", ":"))
+    extra = os.environ.get("OMAMOBILE_SCRUB_WORDS", "")
+    words.update(w for w in extra.split("\n") if len(w) >= 2)
+    try:
+        import pwd
+        pw = pwd.getpwuid(os.getuid())
+        for w in [pw.pw_name] + pw.pw_gecos.split(","):
+            if len(w.strip()) >= 3:
+                words.add(w.strip())
+    except (KeyError, ImportError):
+        pass
+    return sorted(words, key=len, reverse=True)
+
+
+def scrub(text, words=None):
+    text = str(text or "")
+    for w in (private_words() if words is None else words):
+        if w:
+            text = re.sub(r"(?<!\w)" + re.escape(w) + r"(?!\w)", "[private]", text, flags=re.I)
+    for rx, repl in SCRUB_RULES:
+        text = rx.sub(repl, text)
+    return text
+
+
+# ---------------------------------------------------------------------- contacts
+
+def unfold(text):
+    return re.sub(r"\r?\n[ \t]", "", text)
+
+
+def load_contacts(root=None):
+    """The vdir address book (one .vcf per contact, ~/.local/share/contacts/<book>/), as omatel keeps it."""
+    root = root or CONTACTS_DIR
+    people = []
+    for path in sorted(glob.glob(os.path.join(root, "*", "*.vcf")) + glob.glob(os.path.join(root, "*.vcf"))):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                data = unfold(f.read())
+        except OSError:
+            continue
+        for card in re.findall(r"BEGIN:VCARD(.*?)END:VCARD", data, re.S | re.I):
+            name, nums = "", []
+            for line in card.splitlines():
+                key, _, value = line.partition(":")
+                prop = key.split(";")[0].upper()
+                if prop == "FN":
+                    name = value.strip()
+                elif prop == "TEL":
+                    params = key.upper()
+                    nums.append({"number": value.strip().replace("tel:", ""),
+                                 "pref": "PREF" in params,
+                                 "type": ("cell" if "CELL" in params else "home" if "HOME" in params
+                                          else "work" if "WORK" in params else "")})
+            if name and nums:
+                people.append({"name": name, "numbers": nums})
+    return people
+
+
+def norm_number(n):
+    n = re.sub(r"[^\d+]", "", str(n or ""))
+    return n if re.fullmatch(r"\+?\d{3,15}", n) else ""
+
+
+def resolve_contact(query, people=None):
+    """{"ok": True, name, number} or {"ok": False, reason, candidates}. Ambiguity is never guessed away."""
+    q = re.sub(r"\s+", " ", str(query or "")).strip()
+    num = norm_number(q)
+    if num and re.fullmatch(r"[\d+\s\-()]+", q):
+        if num.lstrip("+") in EMERGENCY:
+            return {"ok": False, "reason": "emergency numbers can't be called or texted from here"}
+        return {"ok": True, "name": "", "number": num}
+    if not q:
+        return {"ok": False, "reason": "no contact named"}
+    people = load_contacts() if people is None else people
+    ql = q.lower()
+    exact = [p for p in people if p["name"].lower() == ql]
+    if not exact:
+        exact = [p for p in people if ql in [w.lower() for w in p["name"].split()]]
+    if not exact:
+        exact = [p for p in people if p["name"].lower().startswith(ql)]
+    if not exact:
+        return {"ok": False, "reason": "no contact called %s" % q, "candidates": []}
+    if len(exact) > 1:
+        return {"ok": False, "reason": "more than one contact matches %s" % q,
+                "candidates": [p["name"] for p in exact][:6]}
+    p = exact[0]
+    nums = p["numbers"]
+    if len(nums) > 1:
+        pref = [n for n in nums if n["pref"]]
+        if len(pref) != 1:
+            return {"ok": False, "reason": "%s has %d numbers; say which" % (p["name"], len(nums)),
+                    "candidates": ["%s (%s)" % (p["name"], n["type"] or "other") for n in nums]}
+        nums = pref
+    number = norm_number(nums[0]["number"])
+    if not number:
+        return {"ok": False, "reason": "%s's number can't be read" % p["name"]}
+    return {"ok": True, "name": p["name"], "number": number}
+
+
+# ------------------------------------------------------------------ classifying
+
+MOCK_SETTINGS = [
+    (r"\bwi-?fi\b", "connectivity.wifi"), (r"\bbluetooth\b", "connectivity.bluetooth"),
+    (r"\bmobile data\b", "connectivity.mobile_data"), (r"\b(do not disturb|dnd)\b", "notifications.dnd"),
+    (r"\bnight ?light\b", "display.nightlight"), (r"\bbrightness\b", "display.brightness"),
+    (r"\b(ring(ing)?|call) volume\b", "sound.volume.ring"), (r"\bvolume\b", "sound.volume.media"),
+]
+
+
+def mock_classify(text):
+    """Keyword rules standing in for the model: no credentials, deterministic (OMAMOBILE_BUBBLE_LLM=mock)."""
+    t = text.strip()
+    tl = t.lower()
+    r = {"category": "other", "tool": "none", "reply": "Handing this to the agent."}
+    m = re.match(r"^(?:please\s+)?(?:call|ring|dial|phone)\s+(.+?)[.!?]*$", tl)
+    if m:
+        return {"category": "phone", "tool": "call", "contact": m.group(1), "reply": "Calling."}
+    m = re.match(r"^(?:please\s+)?(?:text|sms|message)\s+(.+?)\s+(?:saying|that)\s+(.+)$", t, re.I)
+    if m:
+        return {"category": "phone", "tool": "sms", "contact": m.group(1), "text": m.group(2),
+                "reply": "Sending a text."}
+    for word in ("vibrate", "silent", "ring"):
+        if re.search(r"\b(set|switch|put|turn).*\b%s\b|\b%s mode\b" % (word, word), tl):
+            return {"category": "phone", "tool": "setting", "setting_id": "sound.mode", "value": word,
+                    "reply": "Sound mode %s." % word}
+    if re.search(r"\b(turn|switch|set|enable|disable)\b", tl):
+        for rx, sid in MOCK_SETTINGS:
+            if re.search(rx, tl):
+                num = re.search(r"\b(\d{1,3})\s*(%|percent)?", tl)
+                if SETTINGS[sid] != "bool" and num:
+                    value = num.group(1)
+                elif re.search(r"\b(off|disable)\b", tl):
+                    value = "off"
+                else:
+                    value = "on"
+                return {"category": "phone", "tool": "setting", "setting_id": sid, "value": value,
+                        "reply": "Setting it."}
+    m = re.match(r"^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?[.!?]*$", tl)
+    if m and not re.search(r"\b(debug|fix|issue)\b", tl):
+        return {"category": "phone", "tool": "open_app", "app": m.group(1), "reply": "Opening it."}
+    m = re.search(r"\b(?:set an? |wake me )?alarm (?:for |at )?(.+)$", tl) or re.search(r"\bwake me (?:up )?at (.+)$", tl)
+    if m:
+        return {"category": "phone", "tool": "alarm", "when": m.group(1).strip(" ."), "label": "Alarm",
+                "reply": "Setting an alarm."}
+    if re.search(r"\b(debug|fix|investigate|build|refactor|implement|why does|figure out|look into)\b", tl):
+        return {"category": "work", "tool": "none", "reply": "Starting a session on daresso."}
+    if re.search(r"\b(feedback|annoying|bug|broken|doesn't work|does not work|too (small|big|slow|loud)|"
+                 r"would be nice|i wish|should be|keeps)\b", tl):
+        title = re.sub(r"^(feedback|some feedback)[:,]?\s*", "", t, flags=re.I)
+        return {"category": "feedback", "tool": "none", "title": title[:68], "kind": "bug" if re.search(
+            r"\b(bug|broken|doesn't|does not|keeps)\b", tl) else "idea", "reply": "Drafting an issue."}
+    return r
+
+
+def claude_bin():
+    found = shutil.which("claude")
+    if found:
+        return found
+    for p in (os.path.join(HOME, ".local/bin/claude"), os.path.join(HOME, ".local/share/mise/shims/claude"),
+              "/usr/bin/claude"):
+        if os.access(p, os.X_OK):
+            return p
+    return ""
+
+
+# Ask Claude (2026-12-21, KV "our ask claude option actually seems to just hang"): `claude -p` cold-starts in
+# tens of seconds on a phone, so the popup shows a counter and a Stop button, and the call has a hard limit.
+# The call runs in its own process group: a timeout or the popup's Stop (SIGTERM to this process) ends claude
+# and anything it started, instead of leaving it orphaned and still spending the plan (seen on the 7T 18:55).
+ASK_TIMEOUT = 90
+TIMED_OUT = 124
+_child = None
+
+
+def ask_timeout():
+    env = os.environ.get("OMAMOBILE_BUBBLE_ASK_TIMEOUT", "")   # tests
+    try:
+        if env:
+            return max(1, int(env))
+        return max(10, min(300, int(config().get("askTimeout") or ASK_TIMEOUT)))
+    except (TypeError, ValueError):
+        return ASK_TIMEOUT
+
+
+def _kill_group(p):
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _on_term(signum, frame):
+    if _child is not None and _child.poll() is None:
+        _kill_group(_child)
+    sys.exit(128 + signum)
+
+
+def run_group(argv, timeout):
+    """run(), but the child is its own process group and is killed whole on a timeout or a SIGTERM to us."""
+    global _child
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+    except OSError as e:
+        return 127, "", str(e)
+    _child = p
+    try:
+        so, se = p.communicate(timeout=timeout)
+        return p.returncode, so, se
+    except subprocess.TimeoutExpired:
+        _kill_group(p)
+        return TIMED_OUT, "", "timed out after %d s" % timeout
+    finally:
+        _child = None
+
+
+def claude_error(text, fallback):
+    """One line the popup can show for a failed `claude -p`."""
+    t = str(text or "").strip()
+    if re.search(r"not logged in|log ?in|/login|authenticat|oauth|401|credential", t, re.I):
+        return "Claude isn't signed in on this phone (open a terminal and run claude to sign in)"
+    if re.search(r"usage limit|rate.?limit|429|quota", t, re.I):
+        return "Claude's usage limit is reached for now"
+    if re.search(r"ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network|offline|getaddrinfo", t, re.I):
+        return "Claude can't be reached (no network?)"
+    return "the classifier failed: " + ((t.splitlines() or [fallback])[-1][:200])
+
+
+def claude_classify(text, model):
+    """Haiku through the phone's own Claude Code login (no API key, no credentials copied in)."""
+    exe = claude_bin()
+    if not exe:
+        raise RuntimeError("Claude Code is not installed or not signed in on this phone")
+    argv = [exe, "-p", "--model", model, "--tools", "", "--no-session-persistence", "--output-format", "json",
+            "--setting-sources", "", "--disable-slash-commands", "--system-prompt", CLASSIFY_PROMPT,
+            "--json-schema", json.dumps(SCHEMA), text]
+    limit = ask_timeout()
+    rc, so, se = run_group(argv, timeout=limit)
+    if rc == TIMED_OUT:
+        raise RuntimeError("Claude didn't answer in %d s (nothing was done; try again, or check the network)" % limit)
+    if rc != 0:
+        raise RuntimeError(claude_error(se or so, "exit %d" % rc))
+    try:
+        d = json.loads(so)
+    except ValueError:
+        raise RuntimeError("the classifier's answer was not JSON")
+    if d.get("is_error"):
+        raise RuntimeError(claude_error(str(d.get("result", "")), "error"))
+    so = d.get("structured_output")
+    if not isinstance(so, dict):
+        raise RuntimeError("the classifier gave no structured answer")
+    return so
+
+
+def classify(text):
+    cfg = config()
+    backend = os.environ.get("OMAMOBILE_BUBBLE_LLM") or cfg.get("llm") or "claude"
+    if backend == "mock":
+        return mock_classify(text), "mock"
+    return claude_classify(text, cfg.get("classifyModel") or CLASSIFY_MODEL), CLASSIFY_MODEL
+
+
+# ----------------------------------------------------------------- local grammar (bubble v3)
+#
+# Phone control is a small closed grammar, matched offline and for free. To add a command: write one function
+# that takes the match and returns a proposal dict (same keys the model used to return: tool, setting_id,
+# value, app, ...) or None to decline, then add a rule(...) row to LOCAL_GRAMMAR with a regex and 2+ examples.
+# Rules are tried in order, each must match the WHOLE utterance (so "turn on the wifi analyzer app" is not
+# "turn on wifi"), after the text is lowercased, stripped of punctuation and of politeness ("please", "hey",
+# "can you"). `plan` validates every proposal again (allowlist, ranges, contacts), exactly as for the model.
+# Examples double as tests: test/bubble-route.py checks every example matches its own rule.
+
+POLITE_HEAD = re.compile(r"^(?:(?:hey|ok|okay|please|kindly|could you|can you|would you|will you|i want you to|"
+                         r"i want to|i would like to|i'd like to|go ahead and)\s+)+")
+POLITE_TAIL = re.compile(r"(?:\s+(?:please|now|for me|thanks|thank you))+$")
+
+
+def normalize(text):
+    t = re.sub(r"[\u2018\u2019`]", "'", str(text or "")).strip().lower()
+    t = re.sub(r"[.!?,;:]+(?=\s|$)", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    while True:
+        u = POLITE_TAIL.sub("", POLITE_HEAD.sub("", t)).strip()
+        if u == t:
+            return t
+        t = u
+
+
+ON_WORDS = r"(?:turn on|switch on|enable|activate|start|put on)"
+OFF_WORDS = r"(?:turn off|switch off|disable|deactivate|stop|shut off|kill)"
+# Longest first: "wifi hotspot" before "wifi".
+TARGETS = [
+    (r"(?:wi-?fi |mobile |phone )?hot ?spot|tethering", "connectivity.hotspot"),
+    (r"wi-?fi|wireless", "connectivity.wifi"),
+    (r"bluetooth", "connectivity.bluetooth"),
+    (r"(?:mobile|cellular) data|data connection", "connectivity.mobile_data"),
+    (r"do not disturb|don't disturb|dnd", "notifications.dnd"),
+    (r"night ?light|blue light filter", "display.nightlight"),
+]
+TARGET_RX = "(?:%s)" % "|".join("(%s)" % t for t, _ in TARGETS)
+WORD_NUM = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+            "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100}
+LEVEL_WORDS = {"max": 100, "maximum": 100, "full": 100, "half": 50, "min": 5, "minimum": 5, "lowest": 5}
+LEVEL = r"(\d{1,3}|%s)(?:\s?(?:%%|percent))?" % "|".join(sorted(list(WORD_NUM) + list(LEVEL_WORDS), key=len, reverse=True))
+ART = r"(?:the |my |this )?"
+
+
+def target_id(m, first=1):
+    for i, (_, sid) in enumerate(TARGETS):
+        if m.group(first + i):
+            return sid
+    return None
+
+
+def level_of(tok):
+    if tok.isdigit():
+        return str(int(tok))
+    return str(WORD_NUM.get(tok, LEVEL_WORDS.get(tok)))
+
+
+def r_toggle_a(m):   # turn on wifi
+    return {"tool": "setting", "setting_id": target_id(m, 2), "value": "on" if m.group(1) else "off"}
+
+
+def r_toggle_c(m):   # turn wifi on / wifi off
+    return {"tool": "setting", "setting_id": target_id(m, 1), "value": m.group(len(TARGETS) + 1)}
+
+
+def r_sound_mode(m):
+    word = m.group(1) or m.group(2) or m.group(3)
+    word = {"silent": "silent", "silence": "silent", "mute": "silent", "vibrate": "vibrate", "vibration": "vibrate",
+            "ring": "ring", "ringer": "ring", "ringing": "ring", "normal": "ring", "loud": "ring",
+            "general": "ring"}[word]
+    return {"tool": "setting", "setting_id": "sound.mode", "value": word}
+
+
+def r_brightness(m):
+    return {"tool": "setting", "setting_id": "display.brightness", "value": level_of(m.group(1))}
+
+
+def r_volume_level(m):
+    kind = (m.group(1) or "").strip()
+    sid = "sound.volume.ring" if kind in ("ring", "ringer", "ringtone") else \
+          "sound.volume.calls" if kind in ("call", "calls", "in call") else "sound.volume.media"
+    return {"tool": "setting", "setting_id": sid, "value": level_of(m.group(2))}
+
+
+def r_volume_step(m):
+    way = "up" if re.search(r"\bup\b|increase|raise|louder", m.group(0)) else "down"
+    return {"tool": "volume", "value": way}
+
+
+BAD_NAME_HEAD = re.compile(r"^(?:me|a|an|the|it|us|back|up|off|out|in|for|that|this|them|someone|somebody|"
+                           r"anyone|when|if|my phone|home)\b")
+
+
+def r_call(m):
+    who = re.sub(r"^my\s+", "", m.group(1).strip())
+    if not who or BAD_NAME_HEAD.match(who) or len(who.split()) > 3:
+        return None
+    return {"tool": "call", "contact": who}
+
+
+def r_sms(m):
+    who = re.sub(r"^my\s+", "", m.group(1).strip().lower())
+    if not who or BAD_NAME_HEAD.match(who) or len(who.split()) > 3 or not m.group(2).strip():
+        return None
+    return {"tool": "sms", "contact": who, "text": m.group(2).strip()}
+
+
+NOT_AN_APP = re.compile(r"\b(?:fix|debug|issue|ticket|bug|file|folder|door|window|account|conversation|"
+                        r"discussion|new|up|down|https?|www)\b|[./:]")
+APP_ALIASES = {"photo": "camera", "photos": "camera", "picture": "camera", "pictures": "camera",
+               "selfie": "camera", "snap": "camera"}
+
+
+def r_open(m):
+    app = re.sub(r"^the\s+", "", m.group(1).strip())
+    if not app or NOT_AN_APP.search(app) or len(app.split()) > 3 or re.match(r"^(?:a|an|my|some|that|this|it)\b", app):
+        return None
+    return {"tool": "open_app", "app": app}
+
+
+def r_camera(m):
+    return {"tool": "open_app", "app": "camera"}
+
+
+def clock(h, mi, ap):
+    h, mi = int(h), int(mi or 0)
+    if ap:
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if ap == "pm" else 0)
+    if not (0 <= h <= 23 and 0 <= mi <= 59):
+        return None
+    return "%02d:%02d" % (h, mi)
+
+
+def r_alarm_at(m):
+    when = clock(m.group(1), m.group(2), m.group(3))
+    return {"tool": "alarm", "when": when, "label": "Alarm"} if when else None
+
+
+def r_alarm_in(m):
+    n = int(m.group(1))
+    unit = m.group(2)[0]
+    if not 1 <= n <= 999:
+        return None
+    return {"tool": "alarm", "when": "+%d%s" % (n, "m" if unit == "m" else "h" if unit == "h" else "s"),
+            "label": "Alarm"}
+
+
+def rule(name, rx, fn, examples, raw=False):
+    return {"name": name, "rx": re.compile(rx, re.I if raw else 0), "fn": fn, "examples": examples, "raw": raw}
+
+
+CLOCK = r"(\d{1,2})(?::(\d{2}))?\s?(am|pm)?"
+LOCAL_GRAMMAR = [
+    rule("toggle: turn on/off X", r"(?:(%s)|%s) %s%s" % (ON_WORDS, OFF_WORDS, ART, TARGET_RX), r_toggle_a,
+         ["turn on wifi", "switch off bluetooth", "enable the hotspot", "disable mobile data",
+          "turn on do not disturb"]),
+    rule("toggle: turn X on/off", r"(?:turn |switch |set )?%s%s (on|off)" % (ART, TARGET_RX), r_toggle_c,
+         ["wifi off", "turn the bluetooth on", "dnd on", "switch night light off", "hotspot on"]),
+    rule("sound mode", r"(?:(?:put|set|switch|turn|go)(?: the)?(?: phone| it| ringer)?(?: to| on| into| in)? "
+         r"(silent|silence|mute|vibrate|vibration|ring|ringer|ringing|normal|loud|general)(?: mode)?(?: on)?"
+         r"|(silent|vibrate|ring|ringer|normal|general) mode(?: on)?"
+         r"|(silent|vibrate|vibration)(?: the phone)?)", r_sound_mode,
+         ["silent mode", "vibrate mode", "put the phone on silent", "set ringer to ring", "normal mode"]),
+    rule("brightness", r"(?:set |turn |change |put )?(?:the )?(?:screen )?brightness(?: to| at| on)? %s" % LEVEL,
+         r_brightness, ["set brightness to 40", "brightness 70 percent", "screen brightness to max",
+                        "set the brightness to fifty"]),
+    rule("volume level", r"(?:set |turn |change |put )?(?:the )?(media |ring |ringer |ringtone |call |calls |in call )?"
+         r"volume(?: to| at)? %s" % LEVEL, r_volume_level,
+         ["set volume to 30", "ring volume 50", "call volume to 80 percent", "volume to max"]),
+    rule("volume up/down", r"(?:turn |make )?(?:the )?volume (?:up|down)|(?:turn|make) (?:it|the volume|the sound) (?:up|down|louder|quieter)"
+         r"|(?:turn )?(?:up|down) the (?:volume|sound)|(?:increase|raise|decrease|lower|reduce) the volume|(?:louder|quieter)",
+         r_volume_step,
+         ["volume up", "volume down", "turn the volume down", "increase the volume", "lower the volume"]),
+    rule("camera", r"(?:open |launch |start )?(?:the )?camera(?: app)?|take (?:a |an )?(photo|picture|selfie|snap)"
+         r"|open the camera", r_camera, ["open camera", "launch the camera app", "take a photo", "camera"]),
+    rule("call", r"(?:call|ring|dial|phone) (.+)", r_call, ["call mom", "call Ramya Iyer", "dial +91 98450 12345",
+                                                           "ring my dad"]),
+    rule("text", r"(?:text|sms|message|send (?:a )?(?:text|sms|message) to) (.+?) (?:saying|that says|that|:) (.+)",
+         r_sms, ["text Ramya saying I'll be late", "message mom that I'm home"], raw=True),
+    rule("alarm at time", r"(?:set (?:an |the )?)?alarm (?:for|at) %s|wake me(?: up)? at %s" % (CLOCK, CLOCK),
+         lambda m: r_alarm_at(_clock_groups(m)),
+         ["set an alarm for 7:30", "alarm at 6 am", "wake me up at 5:45 am", "set alarm for 22:15"]),
+    rule("alarm in N", r"(?:set (?:an |a )?(?:alarm|timer) |wake me(?: up)? )?in (\d{1,3}) (minutes?|mins?|hours?|hrs?|seconds?|secs?)",
+         r_alarm_in, ["set an alarm in 10 minutes", "wake me up in 2 hours"]),
+    rule("open app", r"(?:open|launch|start up|start) (.+?)(?: app)?", r_open,
+         ["open firefox", "launch the files app", "open settings", "open phone"]),
+]
+
+
+class _Groups:
+    def __init__(self, vals): self.vals = vals
+    def group(self, i): return self.vals[i - 1]
+
+
+def _clock_groups(m):
+    g = [m.group(i) for i in range(1, m.re.groups + 1)]
+    for i in range(0, len(g), 3):
+        if g[i]:
+            return _Groups(g[i:i + 3])
+    return _Groups([None, None, None])
+
+
+def local_intent(text):
+    """The proposal for an utterance, or None. Matches the whole utterance; nothing here touches a model."""
+    t = normalize(text)
+    if not t:
+        return None
+    # Rules marked raw keep the speaker's case (the text of an SMS): same cleanup, case kept.
+    raw = re.sub(r"\s+", " ", re.sub(r"[.!?,;]+$", "", str(text).strip()))
+    raw = re.sub(r"^(?:(?:hey|ok|okay|please|kindly|can you|could you|would you)[, ]+)+", "", raw, flags=re.I)
+    for r in LOCAL_GRAMMAR:
+        m = r["rx"].fullmatch(raw if r["raw"] else t)
+        if not m:
+            continue
+        try:
+            prop = r["fn"](m)
+        except (ValueError, KeyError, IndexError):
+            prop = None
+        if prop:
+            prop.setdefault("category", "phone")
+            prop.setdefault("reply", "Okay.")
+            prop["rule"] = r["name"]
+            return prop
+    return None
+
+
+def plan_local(text):
+    """`plan`: local rules only. No match -> category "unmatched" (the popup then offers Ask Claude / Type / Cancel)."""
+    text = str(text or "").strip()[:MAX_TEXT]
+    if not text:
+        return {"ok": False, "error": "nothing was said"}
+    prop = local_intent(text)
+    if prop is None:
+        return {"ok": True, "text": text, "category": UNMATCHED, "model": "local", "confirm": False,
+                "summary": "No local command matches. Ask Claude, type it into the app, or cancel."}
+    p = plan(text, model_out=prop, source="local")
+    p["rule"] = prop["rule"]
+    return p
+
+
+def bool_value(v):
+    v = str(v).strip().lower()
+    if v in ("on", "true", "yes", "enable", "enabled", "1"):
+        return "true"
+    if v in ("off", "false", "no", "disable", "disabled", "0"):
+        return "false"
+    return None
+
+
+def check_setting(sid, value):
+    """A normalised value for omamobile-set, or None if the id or the value is not allowed here."""
+    kind = SETTINGS.get(sid)
+    if kind is None:
+        return None
+    if kind == "bool":
+        return bool_value(value)
+    if isinstance(kind, tuple) and isinstance(kind[0], str):
+        v = str(value).strip().lower()
+        return v if v in kind else None
+    m = re.fullmatch(r"\s*(\d{1,3})\s*%?\s*", str(value))
+    if not m:
+        return None
+    n = int(m.group(1))
+    return str(n) if kind[0] <= n <= kind[1] else None
+
+
+def plan(text, model_out=None, allow_cloud=False, source="given"):
+    """The validated plan: what the popup shows and `run` does. The proposal (local rules or the model) only
+    proposes; this checks. With no proposal it asks the model, and only when allow_cloud is set (`ask`)."""
+    text = str(text or "").strip()[:MAX_TEXT]
+    if not text:
+        return {"ok": False, "error": "nothing was said"}
+    if model_out is None:
+        if not allow_cloud:
+            raise RuntimeError("bubble-no-implicit-cloud: a model call needs the explicit ask step")
+        if config().get("allowCloud") is False:
+            return {"ok": False, "error": "asking Claude is switched off on this phone", "text": text}
+        try:
+            model_out, model = classify(text)
+        except RuntimeError as e:
+            return {"ok": False, "error": str(e), "text": text}
+    else:
+        model = source
+    cat = model_out.get("category")
+    if cat not in CATEGORIES:
+        cat = "other"
+    p = {"ok": True, "text": text, "category": cat, "model": model,
+         "reply": str(model_out.get("reply") or "")[:200]}
+    if cat == "other" and str(model_out.get("answer") or "").strip():
+        # Ask Claude's answer itself (2026-12-21: on the OP7 Haiku answered a question in `reply` and the popup
+        # showed only "Ask the agent on this phone?", so the answer never reached the owner).
+        p["answer"] = str(model_out.get("answer")).strip()[:800]
+    if cat == "phone":
+        tool = model_out.get("tool")
+        p["tool"] = tool
+        if tool in ("call", "sms"):
+            who = model_out.get("number") or model_out.get("contact") or ""
+            r = resolve_contact(who)
+            if not r["ok"]:
+                p.update(ok=False, refused=True, error=r["reason"], candidates=r.get("candidates", []))
+                return p
+            p.update(name=r["name"], number=r["number"], confirm=True)
+            if tool == "sms":
+                body = str(model_out.get("text") or "").strip()
+                if not body:
+                    p.update(ok=False, refused=True, error="no message to send")
+                    return p
+                p["body"] = body[:640]
+            who = r["name"] or r["number"]
+            p["summary"] = ("Call %s (%s)?" % (who, r["number"]) if tool == "call"
+                            else "Text %s (%s): \u201c%s\u201d?" % (who, r["number"], p["body"]))
+        elif tool == "setting":
+            sid = model_out.get("setting_id") or ""
+            v = check_setting(sid, model_out.get("value", ""))
+            if v is None:
+                p.update(ok=False, refused=True, error="can't set %s to %s here" % (sid or "that",
+                                                                                     model_out.get("value", "")))
+                return p
+            p.update(setting_id=sid, value=v, confirm=sid in CONFIRM_SETTINGS,
+                     summary="Set %s to %s" % (sid, {"true": "on", "false": "off"}.get(v, v)))
+        elif tool == "open_app":
+            app = str(model_out.get("app") or "").strip()
+            if not app:
+                p.update(ok=False, refused=True, error="which app?")
+                return p
+            p.update(app=app[:80], confirm=False, summary="Open %s" % app[:80])
+        elif tool == "volume":
+            way = str(model_out.get("value") or "").strip().lower()
+            if way not in ("up", "down"):
+                p.update(ok=False, refused=True, error="volume up or down?")
+                return p
+            p.update(value=way, confirm=False, summary="Volume " + way)
+        elif tool == "alarm":
+            when = str(model_out.get("when") or "").strip()
+            if not re.fullmatch(r"[\w :+\-./]{1,40}", when):
+                p.update(ok=False, refused=True, error="when should the alarm ring?")
+                return p
+            p.update(when=when, label=str(model_out.get("label") or "Alarm")[:60], confirm=False,
+                     summary="Alarm %s" % when)
+        else:
+            # The model called it phone control but chose no tool: let the agent have it.
+            p.update(category="other", tool="none")
+    if p["category"] == "feedback":
+        p["draft"] = draft(text, model_out.get("title"), model_out.get("kind"))
+        p["confirm"] = True
+        p["summary"] = "File this as an issue on %s?" % FEEDBACK_REPO
+    elif p["category"] == "work":
+        p["summary"] = "Start a Claude Code session (Opus) on %s?" % (config().get("workHost") or "daresso")
+        p["confirm"] = True
+    elif p["category"] == "other":
+        p["summary"] = p.get("answer") or "Ask the agent on this phone?"
+        p["confirm"] = True
+    return p
+
+
+# --------------------------------------------------------------------- feedback
+
+OUR_PACKAGES = re.compile(r"^(oma\S*|omamobile\S*|omarchy\S*|linux-omamobile\S*|squeekboard\S*|hyprland|quickshell|"
+                          r"voxtype\S*|pipewire|wireplumber|modemmanager|networkmanager|bluez|libcamera\S*|"
+                          r"mesa|feedbackd|claude-code)\s", re.I)
+
+
+def device_name():
+    for p in ("/sys/firmware/devicetree/base/model", "/proc/device-tree/model"):
+        try:
+            with open(p) as f:
+                return f.read().strip("\x00\n ")
+        except OSError:
+            pass
+    return os.uname().machine
+
+
+def device_label():
+    d = device_name().lower()
+    if "7t" in d or "hotdog" in d:
+        return "device:op7t"
+    if "oneplus 7" in d or "guacamole" in d or "oneplus7" in d:
+        return "device:op7"
+    return ""
+
+
+def debuginfo():
+    if os.environ.get("OMAMOBILE_BUBBLE_FAKE_INFO"):
+        return scrub(os.environ["OMAMOBILE_BUBBLE_FAKE_INFO"])
+    lines = ["- Device: " + device_name(), "- Kernel: " + " ".join(os.uname()[2:4])]
+    try:
+        with open("/etc/os-release") as f:
+            m = re.search(r'^PRETTY_NAME="?([^"\n]*)', f.read(), re.M)
+            if m:
+                lines.append("- OS: " + m.group(1))
+    except OSError:
+        pass
+    rc, so, _ = run(["pacman", "-Q"], timeout=20)
+    if rc == 0:
+        pk = [l for l in so.splitlines() if OUR_PACKAGES.match(l + " ")]
+        lines.append("- Packages:\n" + "\n".join("  - `%s`" % l for l in pk[:60]))
+    for argv in (["omamobile-selftest", "--summary"], ["omamobile-conformance", "--summary"]):
+        if shutil.which(argv[0]):
+            rc, so, _ = run(argv, timeout=60)
+            if so.strip():
+                lines.append("- Selftest:\n```\n%s\n```" % "\n".join(so.strip().splitlines()[-25:]))
+            break
+    rc, so, _ = run(["systemctl", "--failed", "--no-legend", "--plain"], timeout=10)
+    failed = [l.split()[0] for l in so.splitlines() if l.strip()]
+    rc2, so2, _ = run(["systemctl", "--user", "--failed", "--no-legend", "--plain"], timeout=10)
+    failed += ["user:" + l.split()[0] for l in so2.splitlines() if l.strip()]
+    lines.append("- Failed units: " + (", ".join(failed) if failed else "none"))
+    return scrub("\n".join(lines))
+
+
+def draft(text, title=None, kind=None, info=None):
+    said = scrub(text)
+    title = scrub(str(title or "").strip()) or said.split("\n")[0]
+    title = re.sub(r"\s+", " ", title).strip()
+    if len(title) > 70:
+        title = title[:67].rstrip() + "..."
+    kind = kind if kind in ("bug", "idea") else "bug"
+    labels = [FEEDBACK_LABEL, "bug" if kind == "bug" else "enhancement"]
+    dl = device_label()
+    if dl:
+        labels.append(dl)
+    info = debuginfo() if info is None else scrub(info)
+    body = ("## What the owner said\n\n%s\n\n"
+            "## Steps / context\n\nSpoken into the screen agent bubble's voice popup; the words above are the "
+            "transcript (personal data removed).\n\n"
+            "## Debug info\n\n%s\n\n"
+            "Filed from the phone by omamobile-bubble-route (bubble v2, %s) through the omamobile-feedback-issue "
+            "conventions.\n") % (said, info, CLASSIFY_MODEL)
+    return {"repo": FEEDBACK_REPO, "title": title, "labels": labels, "body": body}
+
+
+def gh_ready():
+    if not shutil.which("gh"):
+        return False
+    rc, _, _ = run(["gh", "auth", "status", "-h", "github.com"], timeout=15)
+    return rc == 0
+
+
+def file_issue(d):
+    """gh on the phone (its own token) if it is signed in, else the same gh command on daresso over ssh.
+    Always -R FEEDBACK_REPO: never gh's default repo, which in a fork's clone is the upstream parent."""
+    if not isinstance(d, dict) or d.get("repo") != FEEDBACK_REPO:
+        return 4, "", "feedback is filed only to %s" % FEEDBACK_REPO
+    title = scrub(str(d.get("title") or "").strip())
+    body = scrub(str(d.get("body") or ""))
+    if not title:
+        return 2, "", "no title"
+    labels = [l for l in d.get("labels") or [] if re.fullmatch(r"[\w:.\- ]{1,40}", str(l))]
+    ensure = []
+    for l in labels:
+        if l == FEEDBACK_LABEL or l.startswith("device:"):
+            ensure.append(["gh", "label", "create", l, "-R", FEEDBACK_REPO, "--color",
+                           "1d76db" if l == FEEDBACK_LABEL else "c5def5", "--force"])
+    create = ["gh", "issue", "create", "-R", FEEDBACK_REPO, "--title", title, "--body-file", "-"]
+    for l in labels:
+        create += ["--label", l]
+    if gh_ready() or dry_run():
+        for a in ensure:
+            execute(a, timeout=30)
+        return execute(create, timeout=60, input=body)
+    host = config().get("workHost") or "daresso"
+    remote = " && ".join([" ".join(shlex.quote(x) for x in a) + " >/dev/null" for a in ensure] +
+                         [" ".join(shlex.quote(x) for x in create)])
+    return execute(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)],
+                   timeout=90, input=body)
+
+
+# --------------------------------------------------------------------- carrying out
+
+def alarm_argv(when, label):
+    if shutil.which("mobile-os"):
+        return ["mobile-os", "alarm", "add", when, label]
+    # A user timer that wakes the phone (WakeSystem) and rings through feedbackd, with a notification.
+    m = re.fullmatch(r"\+(\d+)\s*([smh])", when.replace(" ", ""))
+    timing = (["--on-active=%s%s" % (m.group(1), {"s": "s", "m": "min", "h": "h"}[m.group(2)])] if m
+              else ["--on-calendar=" + when])
+    return ["systemd-run", "--user", "--collect", "--unit=omamobile-alarm-%d" % int(time.time()),
+            "--timer-property=WakeSystem=true", *timing, "--", "sh", "-c",
+            'notify-send -u critical -a Alarm "$1"; command -v fbcli >/dev/null && fbcli -E alarm-clock-elapsed',
+            "alarm", label]
+
+
+def work_argv(text):
+    cfg = config()
+    host = cfg.get("workHost") or "daresso"
+    workdir = cfg.get("workDir") or "~/git/journals/repos/mobile-os"
+    model = cfg.get("workModel") or WORK_MODEL
+    prompt = ("Request spoken into the screen agent bubble on the owner's phone (%s, omamobile). Work on it "
+              "here on %s; use the repo's AGENTS.md and the skills under ~/.agents/skills (mobile-os-userspace for "
+              "on-phone changes, omamobile-feedback-issue for issues). The request:\n\n%s") % (
+                  device_name(), host, text)
+    remote = "cd %s && exec claude --model %s %s" % (
+        workdir if workdir.startswith("~/") and re.fullmatch(r"[\w~/.\-]+", workdir) else shlex.quote(workdir),
+        shlex.quote(model), shlex.quote(prompt))
+    ssh = ["ssh", "-t", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)]
+    return ["omamobile-bubble", "window", "--app-id", WORK_APP_ID, "--title", "Agent on " + host, "--", *ssh]
+
+
+def carry_out(p, confirmed=False):
+    if not isinstance(p, dict) or not p.get("ok"):
+        return 2, {"error": "not a runnable plan"}
+    cat = p.get("category")
+    if cat == "phone":
+        tool = p.get("tool")
+        if tool in ("call", "sms"):
+            # Re-resolve: the plan came back from the popup, so its number is not trusted on its own.
+            r = resolve_contact(p.get("name") or p.get("number"))
+            if not r["ok"] or r["number"] != norm_number(p.get("number")):
+                return 4, {"error": "the contact no longer resolves to that number"}
+            if not confirmed:
+                return 3, {"needs": "confirm", "summary": p.get("summary")}
+            if tool == "call":
+                argv = ["busctl", "--user", "call", "org.omamobile.Phone1", "/org/omamobile/Phone1",
+                        "org.omamobile.Phone1", "Dial", "sb", r["number"], "false"]
+            else:
+                argv = ["busctl", "--user", "call", "org.omamobile.Messages1", "/org/omamobile/Messages1",
+                        "org.omamobile.Messages1", "Send", "ss", r["number"], str(p.get("body", ""))[:640]]
+        elif tool == "setting":
+            v = check_setting(p.get("setting_id"), p.get("value"))
+            if v is None:
+                return 4, {"error": "setting not allowed"}
+            if p["setting_id"] in CONFIRM_SETTINGS and not confirmed:
+                return 3, {"needs": "confirm", "summary": p.get("summary")}
+            argv = ["omamobile-set", "set", p["setting_id"], v, "--actor", "bubble", "--reason", "voice request"]
+        elif tool == "volume":
+            if p.get("value") not in ("up", "down"):
+                return 4, {"error": "volume up or down only"}
+            argv = ["omamobile-volume", p["value"]]
+        elif tool == "open_app":
+            argv = ["omamobile-bubble", "act", "open", str(p.get("app", ""))]
+        elif tool == "alarm":
+            argv = alarm_argv(str(p.get("when", "")), str(p.get("label") or "Alarm"))
+        else:
+            return 2, {"error": "unknown tool"}
+        rc, so, se = execute(argv, timeout=30)
+        return (0 if rc == 0 else 1), {"did": tool, "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat == "type":
+        # "Type into app": the words go to the app that had the focus, as keystrokes. No model involved.
+        rc, so, se = execute(["omamobile-bubble", "act", "type", str(p.get("text", ""))[:MAX_TEXT]], timeout=30)
+        return (0 if rc == 0 else 1), {"did": "type", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat == "work":
+        if not confirmed:
+            return 3, {"needs": "confirm", "summary": p.get("summary")}
+        rc, so, se = execute(work_argv(p.get("text", "")), timeout=20)
+        return (0 if rc == 0 else 1), {"did": "work", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat == "feedback":
+        if not confirmed:
+            return 3, {"needs": "confirm", "summary": p.get("summary")}
+        rc, so, se = file_issue(p.get("draft"))
+        url = next((l for l in so.split() if l.startswith("https://github.com/")), "")
+        return (0 if rc == 0 else (rc if rc in (2, 4) else 1)), {"did": "feedback", "rc": rc, "url": url,
+                                                                 "out": so.strip()[:400], "err": se.strip()[:300]}
+    if cat != "other":
+        # "unmatched" and anything unknown: nothing to run (the popup offers Ask Claude / Type into app instead).
+        return 2, {"error": "nothing to run for category %r" % cat}
+    if not confirmed:
+        return 3, {"needs": "confirm", "summary": p.get("summary")}
+    rc, so, se = execute(["omamobile-bubble", "start", p.get("text", "")], timeout=20)
+    return (0 if rc == 0 else 1), {"did": "agent", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
+
+
+# ---------------------------------------------------------------------- the mic
+
+def vox_state():
+    try:
+        with open(VOX_STATE) as f:
+            return f.read().strip() or "idle"
+    except OSError:
+        return "idle"
+
+
+def clean_transcript(text):
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*", " ", str(text or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def cmd_transcript(args):
+    if not args:
+        return 2
+    path = args[0]
+    wait = float(args[args.index("--wait") + 1]) if "--wait" in args else 30.0
+    end = time.time() + wait
+    while time.time() < end and vox_state() in ("recording", "streaming", "transcribing"):
+        time.sleep(0.15)
+    # Voxtype writes the file just after it goes idle.
+    for _ in range(20):
+        if os.path.exists(path):
+            break
+        time.sleep(0.1)
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    out({"text": clean_transcript(text), "state": vox_state()})
+    return 0
+
+
+def mic_holders():
+    """Processes that hold the microphone for the bubble: the preview's pw-record and a Voxtype recording."""
+    held = []
+    if vox_state() in ("recording", "streaming"):
+        held.append("voxtype:" + vox_state())
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(d + "/cmdline", "rb") as f:
+                cmd = f.read().split(b"\0")
+        except OSError:
+            continue
+        name = os.path.basename(cmd[0].decode(errors="replace")) if cmd and cmd[0] else ""
+        if name in ("pw-record", "pw-cat", "parecord", "arecord") or any(b"omamobile-voice-preview" in c for c in cmd[:2]):
+            held.append("%s:%s" % (name, os.path.basename(d)))
+    return held
+
+
+# ------------------------------------------------------------------------ main
+
+def arg_text(args):
+    if args == ["-"] or not args:
+        return sys.stdin.read()
+    return " ".join(args)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "plan":
+        p = plan_local(arg_text(rest))
+        out(p)
+        return 0 if p.get("ok") else (4 if p.get("refused") else 1)
+    if cmd == "ask":
+        signal.signal(signal.SIGTERM, _on_term)
+        signal.signal(signal.SIGHUP, _on_term)
+        t0 = time.time()
+        p = plan(arg_text(rest), allow_cloud=True)
+        p["secs"] = round(time.time() - t0, 1)
+        out(p)
+        return 0 if p.get("ok") else (4 if p.get("refused") else 1)
+    if cmd == "grammar":
+        out([{"name": r["name"], "examples": r["examples"]} for r in LOCAL_GRAMMAR])
+        return 0
+    if cmd == "run":
+        confirmed = "--confirmed" in rest
+        rest = [a for a in rest if a != "--confirmed"]
+        try:
+            p = json.loads(arg_text(rest))
+        except ValueError:
+            out({"error": "the plan is not JSON"})
+            return 2
+        rc, res = carry_out(p, confirmed)
+        out(res)
+        return rc
+    if cmd == "draft":
+        out(draft(arg_text(rest)))
+        return 0
+    if cmd == "file":
+        try:
+            d = json.loads(arg_text(rest))
+        except ValueError:
+            out({"error": "the draft is not JSON"})
+            return 2
+        rc, so, se = file_issue(d)
+        out({"rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]})
+        return rc
+    if cmd == "debuginfo":
+        print(debuginfo())
+        return 0
+    if cmd == "scrub":
+        sys.stdout.write(scrub(arg_text(rest)))
+        return 0
+    if cmd == "contacts":
+        out(resolve_contact(" ".join(rest)))
+        return 0
+    if cmd == "transcript":
+        return cmd_transcript(rest)
+    if cmd == "mic":
+        held = mic_holders()
+        out({"held": held})
+        return 1 if held else 0
+    print("unknown command %r\n\n%s" % (cmd, __doc__.strip()), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
