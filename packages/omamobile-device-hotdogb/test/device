@@ -93,3 +93,5 @@ u=vendor/systemd/system/omamobile-hotdogb-charge-heat.service
 for l in Restart=always StartLimitIntervalSec=0 WatchdogSignal=SIGKILL Type=notify; do grep -qxF "$l" "$u" || fail "charge-heat unit: $l"; done
 grep -q '^ExecStopPost=.*echo 500000 > current_max.*echo Charging > status' "$u" || fail "charge-heat: 500 mA and charging after every end"
 pass "battery temperature guard: hot and cold stop the charge, no sensor means 500 mA"
+grep -qx 'ConditionPathExists=!/usr/lib/omamobile/hotdogb/charge-heat' vendor/systemd/system/omamobile-sm8150-charge-limit.service.d/50-omamobile-hotdogb-heat.conf || fail "the old charge limit stays off next to the guard"
+python3 -c 'import tomllib; d=tomllib.load(open("settings.d/60-hotdogb-charge-heat.toml","rb"))["power.charge_limit"]; assert d["choices"]==["off"] and "hot" in d["summary"]' || fail "Settings says that a pause is normal"
