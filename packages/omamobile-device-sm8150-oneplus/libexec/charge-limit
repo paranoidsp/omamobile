@@ -1,33 +1,512 @@
-#!/bin/bash
+#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# Opt-in charge limit for a phone that lives on USB: stop charging at LIMIT %
-# (default 80) and charge again below LIMIT-5. The pm8150b charger has no
-# charge_control_end_threshold, so this suspends the charger's USB input
-# (status "Unknown" sets USBIN_SUSPEND; "Charging" clears it). USB data is
-# not affected. Below 20 % it always charges, and every exit restores
-# charging, so a stopped service never leaves the input off.
-#   echo 80 | sudo tee /etc/omamobile/charge-limit
-#   sudo systemctl restart omamobile-sm8150-charge-limit
-set -u
-CONF=${CHARGE_LIMIT_CONF:-/etc/omamobile/charge-limit}
-PS=${BATTERY_SYSFS:-/sys/class/power_supply}
-CHG=$PS/pm8150b-charger/status
-CAP=$PS/qcom-battery/capacity
-limit=$(tr -dc 0-9 <"$CONF" 2>/dev/null); limit=${limit:-80}
-((limit >= 50 && limit <= 100)) || { echo "charge-limit: $limit is outside 50-100, using 80"; limit=80; }
-resume=$((limit - 5))
-charge() { echo Charging >"$CHG" 2>/dev/null; }
-hold() { echo Unknown >"$CHG" 2>/dev/null; }
-trap 'charge; exit 0' EXIT INT TERM
-[[ -w $CHG && -r $CAP ]] || { echo "charge-limit: no $CHG or $CAP"; exit 0; }
-echo "charge-limit: stop at $limit %, resume below $resume %"
-state=charging
-while :; do
-  cap=$(cat "$CAP" 2>/dev/null) || cap=0
-  if [[ $state == held ]] && ((cap < resume || cap < 20)); then
-    charge; state=charging; echo "charge-limit: $cap %: charging"
-  elif [[ $state == charging ]] && ((cap >= limit)); then
-    hold; state=held; echo "charge-limit: $cap %: input suspended"
-  fi
-  sleep "${CHARGE_LIMIT_INTERVAL:-60}" & wait $!
-done
+"""Stop charging at the level in /etc/omamobile/charge-limit (50 to 95 %), charge again 5 % below it.
+
+Runs only while a limit is set (ConditionPathExists in omamobile-sm8150-charge-limit.service). The pm8150b charger of
+our kernel has no charge_control_end_threshold, so this switches the charger's USB input off ("Unknown" written to its
+status sets USBIN_SUSPEND, "Charging" clears it; USB data goes on). While it holds, the phone therefore runs on its
+battery, from the limit down to 5 % below it, and then charges again. The kernel switches the input on at every start.
+
+A phone that does not charge is far worse than one that charges too much, so the input is off only while all of this
+is true, and every doubt ends with it on:
+  - the cable was seen, and the level was read as at or above the limit twice, 3 s apart
+  - level and voltage can still be read, the level is above limit - 5 (never below 20 %) and the voltage above 3.6 V
+  - the level has moved in the last 6 hours (a stuck gauge would let the battery run flat with the cable in)
+  - this process is alive: systemd kills it if it hangs for 10 min while holding, and ExecStopPost switches the input
+    on after every end, a kill included
+
+It sleeps in poll() on the kernel's own power events (the gauge sends one per percent, the charger one per plug). With
+no cable there is no timer at all; with a cable it also looks every 2 min, while holding every 4.
+
+With the input off the charger always reports "offline", so an unplug can't be read. An event from the charger while
+holding therefore switches the input on for 4 s to look: still there, hold again; gone, the input stays on.
+
+Asleep, nobody could stop the charging: while it charges towards the limit, a sleep inhibitor keeps the phone awake
+(the screen may be off). While holding the phone may sleep, and an alarm wakes it after 90 min to look at the level.
+
+"Charge to 100 % once" is the file /etc/omamobile/charge-once. It ends 10 min after the cable is pulled.
+What it does now is in /run/omamobile-charge-limit/state.json, for `omamobile-sm8150-charge-limit get`.
+
+The 7T's battery temperature guard (charge-heat) uses the same switch. Whoever wants the input off holds a lock on its own
+file in /run/omamobile-charge (limit, heat); the input goes on only if nobody else holds one, so "off" wins. A lock ends
+with its program. While the guard holds the input off, "online" says nothing about the cable, so it counts as unknown.
+"""
+import errno, fcntl, json, os, select, signal, socket, subprocess, sys, time
+
+GAP, FLOOR = 5, 20             # charge again this far below the limit; never hold below this level
+MIN_UV = 3_600_000
+CONFIRM = 3                    # between the two readings that start a hold
+SETTLE = 4                     # after the input is switched on: until "online" says whether a cable is there
+SEEK = 30                      # and until "offline" is believed (the charger detection may take longer)
+GRACE = 5                      # our own switching causes charger events: ignored this long
+CHARGE_TICK, HOLD_TICK, RETRY = 120, 240, 5
+PROBE_MIN, PROBE_MAX = 60, 1800  # between two looks for the cable while holding, doubled while it is still there
+STUCK = 6 * 3600
+ONCE_GONE = 600
+ALARM = 90 * 60
+WATCHDOG = 600
+
+ETC = os.environ.get('OMAMOBILE_ETC', '/etc')
+SUPPLY = os.environ.get('BATTERY_SYSFS', '/sys/class/power_supply')
+RUN = os.environ.get('CHARGE_LIMIT_RUN', '/run/omamobile-charge-limit')
+LOCKS = os.environ.get('CHARGE_LOCKS', '/run/omamobile-charge')
+CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
+
+
+def log(text):
+    print('charge-limit: ' + text, flush=True)
+
+
+def read_limit():
+    """The saved limit, or None: no limit (no file, 100, or anything that isn't 50 to 95)."""
+    try:
+        with open(ETC + '/omamobile/charge-limit') as f:
+            n = int(f.read(16).strip())
+    except (OSError, ValueError):
+        return None
+    return n if 50 <= n <= 95 else None
+
+
+class Limiter:
+    """The decisions. `sys` does the reading, writing and waiting, so the tests can run days in a moment."""
+
+    def __init__(self, sys, limit):
+        self.sys, self.limit, self.resume = sys, limit, max(limit - GAP, FLOOR)
+        self.holding = False       # the input is off, or about to be again after a look for the cable
+        self.input_on = False      # only after a successful "on"; an "off" that failed may have happened all the same
+        self.confirm = None        # when the level was first seen at the limit
+        self.quiet = 0             # our own events until then
+        self.seek = 0              # "offline" isn't believed until then
+        self.look_at = None        # an event asked for a look at the cable, due then
+        self.looking = None        # the look ends then
+        self.look_gap, self.last_look = PROBE_MIN, None
+        self.moved = (None, 0)     # the last level, and since when
+        self.stuck = None          # the level a stuck gauge showed: no hold until it changes
+        self.gone = None           # no cable since
+        self.state = None
+
+    def start(self):
+        # also after a crash of the previous run: charging first, then look
+        self.switch(True, 'started, limit %d %%, charges again at %d %%' % (self.limit, self.resume))
+
+    def switch(self, on, why):
+        now = self.sys.now()
+        was = self.input_on
+        if not on:
+            self.sys.guard(True)   # before the write: a hang right after it is covered too
+            self.input_on = False
+        ok = self.sys.set_input(on)
+        self.quiet = now + GRACE
+        if ok:
+            if on and not was:
+                self.seek = now + SEEK
+            if on != was:
+                log(('charging on: ' if on else 'charging off: ') + why)
+            self.input_on = on
+        else:
+            log('the charger did not take "%s" (%s)' % ('on' if on else 'off', why))
+        return ok
+
+    def release(self, why):
+        self.holding, self.looking, self.look_at, self.confirm = False, None, None, None
+        self.look_gap, self.last_look = PROBE_MIN, None
+        self.switch(True, why)
+
+    def doubt(self, level, now):
+        """Why the input must be on whatever the limit says, or None."""
+        if level is None:
+            return "the battery level can't be read"
+        uv = self.sys.voltage()
+        if uv is None:
+            return "the battery voltage can't be read"
+        if level < FLOOR:
+            return 'the battery is below %d %%' % FLOOR
+        if uv < MIN_UV:
+            return 'the battery voltage is low (%.2f V)' % (uv / 1e6)
+        if self.moved[0] != level:
+            self.moved, self.stuck = (level, now), None
+        elif self.holding and now - self.moved[1] >= STUCK:
+            self.stuck = level
+        if self.stuck is not None:
+            return 'the battery level has not moved for hours'
+        return None
+
+    def step(self, charger_event=False):
+        """Look, decide, act. Returns the seconds until the next look, None: only when something happens."""
+        now = self.sys.now()
+        if self.holding:
+            wait = self.hold_step(now, charger_event)
+        else:
+            wait = self.charge_step(now)
+        self.sys.guard(self.holding or not self.input_on)
+        return wait
+
+    def hold_step(self, now, charger_event):
+        level = self.sys.level()
+        why = self.doubt(level, now)
+        if why is None and self.sys.once():
+            why = 'charge to 100 % once'
+        if why is None and level <= self.resume:
+            why = 'down to %d %%' % level
+        if why:
+            self.release(why)
+            return self.charge_step(now)
+        if self.looking is not None:
+            if now < self.looking:
+                return self.looking - now
+            self.looking = None
+            if self.sys.online() is not True:
+                self.release('the cable is out')
+                return self.charge_step(now)
+            self.look_gap = min(self.look_gap * 2, PROBE_MAX)
+            if not self.switch(False, 'still at %d %%, the cable is in' % level):
+                self.release('the hold failed')
+                return self.charge_step(now)
+        elif charger_event and now >= self.quiet and self.look_at is None:
+            self.look_at = now if self.last_look is None else max(now, self.last_look + self.look_gap)
+        if self.look_at is not None and now >= self.look_at:
+            self.look_at, self.last_look = None, now
+            if self.switch(True, 'looking for the cable'):
+                self.looking = now + SETTLE
+                return SETTLE
+            self.release('the look for the cable failed')
+            return self.charge_step(now)
+        self.tell('holding', level, True)
+        self.sys.stay_awake(False)
+        return HOLD_TICK if self.look_at is None else min(HOLD_TICK, self.look_at - now)
+
+    def charge_step(self, now):
+        if not self.input_on and not self.switch(True, 'trying again'):
+            self.tell('fault', None, None)
+            self.sys.stay_awake(True)     # asleep nobody would try again
+            return RETRY
+        online = self.sys.online()
+        once = self.sys.once()
+        if online is not True:
+            self.confirm = None
+            self.sys.stay_awake(False)
+            if online is None:
+                self.seek = now + SEEK              # and "offline" isn't believed right after it is readable again
+                self.tell('charging', None, None, once)
+                return CHARGE_TICK
+            if now < self.seek:                     # not known yet
+                self.tell('charging', None, None, once)
+                return RETRY
+            if self.gone is None:
+                self.gone = now
+            if once and self.sys.once_used():
+                left = self.gone + ONCE_GONE - now
+                if left > 0:
+                    self.tell('unplugged', None, False, once)
+                    return left
+                self.sys.end_once()
+                log('charge to 100 % once is over: unplugged')
+                once = False
+            self.tell('unplugged', None, False, once)
+            return None
+        self.gone = None
+        if once:
+            self.sys.use_once()
+        level = self.sys.level()
+        why = self.doubt(level, now)
+        if why or once or level < self.limit:
+            self.confirm = None
+            # only a charge that has to be stopped needs somebody awake
+            self.sys.stay_awake(not why and not once)
+            self.tell('fault' if why else 'once' if once else 'charging', level, True, once, why)
+            return CHARGE_TICK
+        if self.confirm is None:
+            self.confirm = now
+        if now - self.confirm < CONFIRM:
+            self.tell('charging', level, True)
+            return CONFIRM - (now - self.confirm)
+        self.confirm = None
+        if not self.switch(False, 'at %d %%, the limit is %d %%' % (level, self.limit)):
+            self.tell('fault', level, True, why='the charger does not stop')
+            return CHARGE_TICK if self.switch(True, 'it may have stopped after all') else RETRY
+        self.holding, self.moved = True, (level, now)
+        self.sys.stay_awake(False)
+        self.tell('holding', level, True)
+        return HOLD_TICK
+
+    def tell(self, state, level, cable, once=False, why=None):
+        note = {
+            'holding': 'Holding on purpose: it reached %d %%. Charges again at %d %%.' % (self.limit, self.resume),
+            'charging': 'Charging to %d %%.' % self.limit if cable else '',
+            'once': 'Charging to 100 %% this once. The limit of %d %% is back after you unplug.' % self.limit,
+            'fault': 'Charging without the limit: %s.' % (why or "the charger doesn't answer"),
+            'unplugged': '',
+        }[state]
+        new = {'state': state, 'cable': cable, 'once': once, 'limit': self.limit, 'resume': self.resume, 'note': note}
+        if new != self.state:
+            if why and (self.state or {}).get('state') != state:
+                log('no limit for now: ' + why)
+            self.state = new
+            self.sys.publish(dict(new, level=level))
+
+
+class System:
+    """The real phone."""
+
+    def __init__(self):
+        self.inhibitor = None
+        self.guarded = None
+        self.hold = None
+        self.battery = self.find_battery()
+        try:
+            os.makedirs(LOCKS, 0o700, exist_ok=True)
+        except OSError as e:
+            log('%s: %s' % (LOCKS, e.strerror))
+        self.once_file = ETC + '/omamobile/charge-once'
+        addr = os.environ.get('NOTIFY_SOCKET', '')
+        self.notify_to = '\0' + addr[1:] if addr.startswith('@') else addr
+        self.events = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_CLOEXEC, 15)  # KOBJECT_UEVENT
+        self.events.bind((0, 1))
+        self.events.setblocking(False)
+        self.poll = select.poll()
+        self.poll.register(self.events, select.POLLIN)
+        self.tick = self.timer(time.CLOCK_BOOTTIME)       # counts through sleep, so it is due right after a resume
+        self.alarm = self.timer(9)                        # CLOCK_BOOTTIME_ALARM: wakes the phone
+
+    def timer(self, clock):
+        try:
+            fd = os.timerfd_create(clock, flags=os.TFD_NONBLOCK | os.TFD_CLOEXEC)
+        except OSError as e:
+            log('no timer on clock %d: %s' % (clock, e.strerror))
+            return None
+        self.poll.register(fd, select.POLLIN)
+        return fd
+
+    def now(self):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def read(self, supply, name):
+        try:
+            with open('%s/%s/%s' % (SUPPLY, supply, name)) as f:
+                return f.read(64).strip()
+        except OSError:
+            return None
+
+    def number(self, supply, name, low, high):
+        try:
+            n = int(self.read(supply, name) or '')
+        except ValueError:
+            return None
+        return n if low <= n <= high else None
+
+    def find_battery(self):
+        """The phone's own battery: kernels after v0.5.7 name it after another gauge. scope=Device is a mouse or the like."""
+        try:
+            for name in sorted(os.listdir(SUPPLY)):
+                if self.read(name, 'type') == 'Battery' and self.read(name, 'scope') != 'Device':
+                    return name
+        except OSError:
+            pass
+        return BATTERY
+
+    def level(self):
+        n = self.number(self.battery, 'capacity', 0, 100)
+        if n is None:
+            self.battery = self.find_battery()      # its driver may have come up after us
+            n = self.number(self.battery, 'capacity', 0, 100)
+        return n
+
+    def voltage(self):
+        return self.number(self.battery, 'voltage_now', 2_000_000, 5_000_000)
+
+    def lock(self, name, seconds=0):
+        """An open file holding the lock, None: somebody else has it, False: no locks here (then only we decide)."""
+        try:
+            fd = os.open('%s/%s' % (LOCKS, name), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return False
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except OSError:
+                if time.monotonic() >= end:
+                    os.close(fd)
+                    return None
+            time.sleep(0.02)
+
+    def unlock(self, fd):
+        if fd:
+            os.close(fd)
+
+    def heat_holds(self):
+        fd = self.lock('heat')
+        self.unlock(fd)
+        return fd is None
+
+    def online(self):
+        if self.heat_holds():
+            return None
+        return {'0': False, '1': True}.get(self.read(CHARGER, 'online'))
+
+    def set_input(self, on):
+        mutex = self.lock('mutex', 2)
+        try:
+            if on:
+                self.unlock(self.hold)
+                self.hold = None
+                return True if self.heat_holds() else self.write_input(True)
+            if not self.hold:
+                self.hold = self.lock('limit', 1)
+            return self.write_input(False)
+        finally:
+            self.unlock(mutex)
+
+    def write_input(self, on):
+        try:
+            fd = os.open('%s/%s/status' % (SUPPLY, CHARGER), os.O_WRONLY | os.O_TRUNC)
+            try:
+                os.write(fd, b'Charging\n' if on else b'Unknown\n')
+            finally:
+                os.close(fd)
+            return True
+        except OSError:
+            return False
+
+    def once(self):
+        return os.path.exists(self.once_file)
+
+    def once_used(self):
+        """A cable has been in since it was asked for (it may be asked for before plugging in)."""
+        try:
+            with open(self.once_file) as f:
+                return f.read(16).strip() == 'plugged'
+        except OSError:
+            return False
+
+    def use_once(self):
+        if not self.once_used():
+            try:
+                with open(self.once_file, 'w') as f:
+                    f.write('plugged\n')
+            except OSError:
+                pass
+
+    def end_once(self):
+        try:
+            os.unlink(self.once_file)
+        except OSError:
+            pass
+
+    def stay_awake(self, want):
+        alive = self.inhibitor is not None and self.inhibitor.poll() is None
+        if want and not alive:
+            try:
+                # right after a resume (plugging in wakes the phone) logind refuses for a moment: see heartbeat-hold.
+                # tail ends when this process is gone, so the inhibitor can't outlive it whatever happens
+                self.inhibitor = subprocess.Popen(
+                    ['sh', '-c', 'for i in $(seq 100); do kill -0 "$1" 2>/dev/null || exit; systemd-inhibit '
+                     '--what=sleep --mode=block --who=omamobile-charge-limit --why="Charging to the limit" '
+                     'tail -s 10 -f --pid="$1" /dev/null; sleep 0.1; done', 'sh', str(os.getpid())],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+            except OSError:
+                self.inhibitor = None
+        elif not want and self.inhibitor is not None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(self.inhibitor.pid, sig)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.inhibitor.wait(2)
+                    break
+                except subprocess.TimeoutExpired:   # never wait for it without an end
+                    pass
+            self.inhibitor = None
+
+    def notify(self, text):
+        if self.notify_to:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                    s.sendto(text.encode(), self.notify_to)
+            except OSError:
+                pass
+
+    def guard(self, holding):
+        """While the input is off or may be: a hang gets the process killed (and the input switched on), an alarm ends sleep."""
+        if holding:
+            self.notify('WATCHDOG=1' if self.guarded else 'WATCHDOG_USEC=%d\nWATCHDOG=1' % (WATCHDOG * 10**6))
+        elif self.guarded:
+            self.notify('WATCHDOG_USEC=0')
+        self.guarded = holding
+        if self.alarm is not None:
+            os.timerfd_settime(self.alarm, initial=ALARM if holding else 0)
+        elif holding:
+            self.stay_awake(True)     # nothing could wake the phone to end the hold
+
+    def publish(self, state):
+        try:
+            with open(RUN + '/state.json.new', 'w') as f:
+                json.dump(state, f)
+            os.replace(RUN + '/state.json.new', RUN + '/state.json')
+        except OSError as e:
+            log('state.json: %s' % e.strerror)
+
+    def wait(self, seconds):
+        """Until a power event or the time is up. True: the charger said something."""
+        if self.tick is not None:
+            os.timerfd_settime(self.tick, initial=0 if seconds is None else max(seconds, 0.01))
+            timeout = None
+        else:
+            timeout = None if seconds is None else max(int(seconds * 1000), 10)
+        while True:
+            ready = self.poll.poll(timeout)
+            if not ready:
+                return False
+            charger = power = False
+            for fd, _ in ready:
+                if fd != self.events.fileno():
+                    try:
+                        os.read(fd, 8)
+                    except OSError:
+                        pass
+                    power = True
+            while True:
+                try:
+                    msg = self.events.recv(16384)
+                except BlockingIOError:
+                    break
+                except OSError as e:
+                    if e.errno != errno.ENOBUFS:
+                        raise              # systemd starts it again, with the input on
+                    charger = power = True     # events were lost: look at everything
+                    continue
+                if b'\0SUBSYSTEM=power_supply\0' in msg:
+                    power = True
+                    charger = charger or b'\0POWER_SUPPLY_NAME=' + CHARGER.encode() + b'\0' in msg
+            if power:
+                return charger
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    phone = System()
+    try:
+        limit = read_limit()
+        if limit is None:
+            log('no usable limit in %s/omamobile/charge-limit (50 to 95): charging to 100 %%' % ETC)
+            phone.notify('READY=1')
+            return 0
+        limiter = Limiter(phone, limit)
+        limiter.start()
+        wait = limiter.step()
+        phone.notify('READY=1')            # after the first look, so whoever set the limit can read the state
+        while True:
+            wait = limiter.step(phone.wait(wait))
+    finally:
+        # ExecStopPost does the same for the ends that never get here
+        if not phone.set_input(True):
+            log('could not switch the charger input on')
+        phone.stay_awake(False)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

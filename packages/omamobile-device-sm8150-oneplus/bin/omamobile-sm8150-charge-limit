@@ -1,31 +1,65 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# The opt-in charge limit as a setting (omamobile-set's power.charge_limit). Prints one line of JSON.
-#   omamobile-sm8150-charge-limit get          {"available":true,"limit":"80"} or {"available":true,"limit":"off"}
-#   omamobile-sm8150-charge-limit set off      (root) remove /etc/omamobile/charge-limit, stop the service: charges to 100 %
-#   omamobile-sm8150-charge-limit set N        (root) N is 50 to 95 in steps of 5: write it, restart the service
-# The service (libexec/charge-limit) suspends the pm8150b USB input at N % and charges below N-5 or 20 %.
-# Drain tests need it off. OMAMOBILE_ETC (tests) points at a scratch /etc and skips systemctl.
+# The charge limit of the OnePlus 7 and 7T, one line of JSON per call. Settings asks it through charge.sh, because
+# /usr/share/omamobile/charge-limit.conf names it (setting battery.charge_limit).
+#   get            {"available":true,"limit":80,"resume":75,"state":"holding","once":false,"note":"..."}
+#                  limit 100: no limit, state "off". state: off, holding (at the limit, not charging on purpose),
+#                  charging (towards the limit), once (to 100 % this once), unplugged, fault (charging, limit ignored)
+#   set N          (root) 50 to 95 in steps of 5; 100 or off: no limit
+#   once get       {"available":true,"on":false}; not available without a limit
+#   once on|off    (root) charge to 100 % this once; ends 10 min after the cable is pulled
+# Drain tests need the limit off. OMAMOBILE_ETC and CHARGE_LIMIT_RUN (tests) point at scratch directories; with
+# OMAMOBILE_ETC set, no service is touched.
 set -euo pipefail
 ETC=${OMAMOBILE_ETC:-/etc}
 F=$ETC/omamobile/charge-limit
+ONCE=$ETC/omamobile/charge-once
+STATE=${CHARGE_LIMIT_RUN:-/run/omamobile-charge-limit}/state.json
+HEAT=${CHARGE_HEAT_RUN:-/run/omamobile-charge-heat}/state.json
+UNIT=omamobile-sm8150-charge-limit.service
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
-get() {
-  local v; v=$(tr -dc 0-9 <"$F" 2>/dev/null || true)
-  if [[ ! -e $F ]]; then printf '{"available":true,"limit":"off"}\n'; else printf '{"available":true,"limit":"%s"}\n' "${v:-80}"; fi
+sc() { [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl "$@"; }
+limit() {   # the saved limit; 100 for none, or for a file the service ignores
+  local v; v=$(head -c 16 "$F" 2>/dev/null | tr -d ' \t\n') || v=''
+  if [[ $v =~ ^[0-9]{2}$ ]] && ((10#$v >= 50 && 10#$v <= 95)); then echo $((10#$v)); else echo 100; fi
 }
+field() { sed -n "s/.*\"$1\": \"\([^\"\\\\]*\)\".*/\1/p" "$STATE" 2>/dev/null || true; }
+once() { [[ -e $ONCE ]] && echo true || echo false; }
+get() {
+  local l state note heat; l=$(limit)
+  # the 7T's temperature guard has the last word on the charger: its note comes first
+  heat=$(sed -n 's/.*"note": "\([^"\\]*\)".*/\1/p' "$HEAT" 2>/dev/null || true)
+  if ((l == 100)); then printf '{"available":true,"limit":100,"state":"off","once":false,"note":"%s"}\n' "$heat"; return; fi
+  state=$(field state); note=$(field note)
+  [[ -n $state ]] || { state=fault; note="Charging without the limit: its service is not running."; }
+  [[ -z $heat ]] || note=$heat
+  printf '{"available":true,"limit":%s,"resume":%s,"state":"%s","once":%s,"note":"%s"}\n' "$l" $((l - 5)) "$state" "$(once)" "$note"
+}
+restart() { sc reset-failed "$UNIT" 2>/dev/null || true; sc restart "$UNIT" || fail "could not start the charge limit"; }
 case ${1:-get} in
   get) get ;;
   set)
     v=${2:-}
-    case $v in off|50|55|60|65|70|75|80|85|90|95) ;; *) fail "the limit is off or 50 to 95 in steps of 5" ;; esac
-    if [[ $v == off ]]; then
-      rm -f "$F"
-      [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl stop omamobile-sm8150-charge-limit.service || fail "could not stop the service"
-    else
-      mkdir -p "${F%/*}"; printf '%s\n' "$v" >"$F.new"; mv -f "$F.new" "$F"
-      [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl restart omamobile-sm8150-charge-limit.service || fail "could not start the service"
-    fi
+    case $v in
+      off|100)
+        rm -f "$F" "$ONCE"
+        sc stop "$UNIT" || fail "could not stop the charge limit" ;;
+      50|55|60|65|70|75|80|85|90|95)
+        # the same limit again (Settings re-applies its values at every login) changes nothing
+        if [[ $(limit) != "$v" ]] || ! sc is-active --quiet "$UNIT"; then
+          mkdir -p "${F%/*}"; printf '%s\n' "$v" >"$F.new"; mv -f "$F.new" "$F"
+          restart
+        fi ;;
+      *) fail "the limit is 50 to 100 in steps of 5" ;;
+    esac
     get ;;
-  *) fail "usage: get | set off|N" ;;
+  once)
+    case ${2:-get} in
+      get) (($(limit) == 100)) && { printf '{"available":false}\n'; exit 0; } ;;
+      on) (($(limit) == 100)) && fail "there is no charge limit"; [[ -e $ONCE ]] || { : >"$ONCE"; restart; } ;;
+      off) [[ ! -e $ONCE ]] || { rm -f "$ONCE"; restart; } ;;
+      *) fail "usage: once get|on|off" ;;
+    esac
+    printf '{"available":true,"on":%s}\n' "$(once)" ;;
+  *) fail "usage: get | set N | once get|on|off" ;;
 esac
