@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The roaming dispatcher script against the real wpa_supplicant, on a private
+# bus in its own namespaces (no radio: the network is added, not joined).
+# Skips where wpa_supplicant or user namespaces are missing.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+script=$PWD/dispatcher.d/70-omamobile-sm8150-roaming
+if [[ -z ${_IN_NS:-} ]]; then
+  for c in wpa_supplicant dbus-daemon busctl unshare; do command -v "$c" >/dev/null || { echo "skip - roaming: no $c"; exit 0; }; done
+  unshare -Urnm --pid --fork --mount-proc true 2>/dev/null || { echo "skip - roaming: no user namespaces"; exit 0; }
+  _IN_NS=1 exec unshare -Urnm --pid --fork --mount-proc --kill-child bash "$PWD/test/roaming"
+fi
+fail() { echo "not ok - roaming: $1"; exit 1; }
+t=$(mktemp -d); mount -t tmpfs t "$t"; mount -t tmpfs t /run; mkdir -p /run/dbus "$t/sys/class/net/wlan0/wireless" "$t/etc/omamobile" "$t/bin"
+cat >"$t/bus.conf" <<'C'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>system</type><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow user="*"/><allow own="*"/><allow send_type="method_call"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>
+C
+dbus-daemon --config-file="$t/bus.conf" --nofork --nopidfile &
+for _ in {1..50}; do [[ -S /run/dbus/system_bus_socket ]] && break; sleep .1; done
+ip link add wlan0 type dummy; ip link set wlan0 up
+wpa_supplicant -u >"$t/wpa.log" 2>&1 &
+w=fi.w1.wpa_supplicant1
+b() { busctl --system "$@"; }
+for _ in {1..50}; do b status $w >/dev/null 2>&1 && break; sleep .1; done
+i=$(b call $w /fi/w1/wpa_supplicant1 $w CreateInterface 'a{sv}' 2 Ifname s wlan0 Driver s wired | cut -d'"' -f2) || fail "$(cat "$t/wpa.log")"
+n=$(b call $w "$i" $w.Interface AddNetwork 'a{sv}' 3 ssid s test key_mgmt s NONE bgscan s simple:30:-65:300 | cut -d'"' -f2)
+# CurrentNetwork needs a radio: answer that one question for the script, pass the rest on
+real=$(command -v busctl)
+cat >"$t/bin/busctl" <<C
+#!/bin/bash
+case "\$*" in *CurrentNetwork*) echo "o \"\${FAKE_NET-$n}\"" ;; *) exec $real "\$@" ;; esac
+C
+chmod +x "$t/bin/busctl"; PATH=$t/bin:$PATH
+export OMAMOBILE_SYS=$t/sys OMAMOBILE_ETC=$t/etc IP4_GATEWAY=192.0.2.1
+got() { $real --system get-property $w "$n" $w.Network Properties | grep -oE '"bgscan" s "[^ ]*' | grep -oE 'simple[^"\\]*'; }
+[[ $(got) == simple:30:-65:300 ]] || fail "start: $(got)"
+"$script" wlan0 dhcp4-change; [[ $(got) == simple:30:-65:300 ]] || fail "only 'up' changes it"
+IP4_GATEWAY='' "$script" wlan0 up; [[ $(got) == simple:30:-65:300 ]] || fail "a hotspot is left alone"
+FAKE_NET=/ "$script" wlan0 up 2>/dev/null || fail "no network: exit status"
+"$script" wlan0 up 2>"$t/err" || fail "exit status"
+[[ $(got) == simple:300:-75:3600 ]] || fail "wpa_supplicant has '$(got)': $(cat "$t/err")"
+echo 'WIFI_BGSCAN=simple:60:-70:600' >"$t/etc/omamobile/sm8150-oneplus.conf"; "$script" wlan0 up 2>/dev/null
+[[ $(got) == simple:60:-70:600 ]] || fail "the setting is used"
+echo 'WIFI_BGSCAN=' >"$t/etc/omamobile/sm8150-oneplus.conf"; $real --system set-property $w "$n" $w.Network Properties 'a{sv}' 1 bgscan s simple:30:-65:300
+"$script" wlan0 up; [[ $(got) == simple:30:-65:300 ]] || fail "empty leaves NetworkManager's"
+echo "ok - roaming: wpa_supplicant takes the slower background scan"
+kill $(jobs -p) 2>/dev/null || true
+exit 0

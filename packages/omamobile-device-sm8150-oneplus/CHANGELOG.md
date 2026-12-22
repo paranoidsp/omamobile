@@ -5,7 +5,8 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.0 (unreleased)
 
-- New version numbering; nothing else changes from 0.1.0-36.
+- New version numbering.
+- Where several weak access points share one Wi-Fi name, the phone stays on one far longer and no longer jumps between them every half minute.
 
 ## 0.1.0-36 (2026-12-22)
 
