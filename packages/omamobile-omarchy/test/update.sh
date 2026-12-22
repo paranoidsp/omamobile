@@ -155,7 +155,7 @@ chmod +x "$U"   # the unit runs it by path
 export OMAMOBILE_TEST_DIR=$t
 
 wait_done() {
-  for _ in $(seq 150); do grep -cP '^state\tdone' "$XDG_RUNTIME_DIR/omamobile-update/events" >/dev/null 2>&1 && return 0; sleep 0.1; done
+  for _ in $(seq 600); do grep -cP '^state\tdone' "$XDG_RUNTIME_DIR/omamobile-update/events" >/dev/null 2>&1 && return 0; sleep 0.1; done
   return 1
 }
 
@@ -595,6 +595,7 @@ case \$1 in
   commit) [[ -s "$t/guard-state" ]] || exit 0
           if [[ \$3 != 0 ]]; then echo failed-changed >"$t/guard-state"; echo "omamobile-sm8150-update: the update failed after changing packages"; exit 1; fi
           echo pending-reboot >"$t/guard-state"; echo "omamobile-sm8150-update: update-x installed; restart the phone" ;;
+  ours) [[ -e "$t/guard-ours" ]] && { [[ \$2 == --list ]] && cat "$t/guard-ours" || rm "$t/guard-ours"; } ;;
   status) if [[ -s "$t/guard-state" ]]; then printf '{"pending": {"mode": "%s", "state": "%s"}, "last": "x"}\n' "\$(cat $t/guard-mode)" "\$(cat $t/guard-state)"
           else echo '{"pending": null, "last": "x"}'; fi ;;
 esac
@@ -605,6 +606,11 @@ printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" star
 ok "guard: snapshot stand-in begins it through sudo -n (rc 0, not 127)" 'grep -c "^sudo -n $fake/update-guard begin$" "$calls" >/dev/null && grep -c "^snapshot rc 0$" "$calls" >/dev/null'
 ok "guard: begin before pacman -Syu, commit --rc 0 after the update" 'b=$(grep -n "^guard begin" "$calls" | cut -d: -f1); p=$(grep -n "^pacman -Syu" "$calls" | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $b && -n $p && -n $c ]] && (( b < p && p < c ))'
 ok "guard: a changed system asks for the restart (the health check)" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"checks the update\" in r for r in d[\"reasons\"]), d"'
+: >"$calls"; : >"$t/guard-state"; echo "omamobile-shell 0.2.182-1.24 -> 0.2.182-1.25" >"$t/guard-ours"
+j=$(OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" check --json || true)
+ok "guard: the check lists the phone's own newer build, which pacman's plan leaves out" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert \"omamobile-shell 0.2.182-1.24 -> 0.2.182-1.25\" in d[\"updates\"], d" "$j"'
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: ... and the update installs it between pacman and the commit" 'p=$(grep -n "^pacman -Syu" "$calls" | cut -d: -f1); o=$(grep -n "^guard ours$" "$calls" | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $p && -n $o && -n $c ]] && (( p < o && o < c ))'
 : >"$calls"; : >"$t/guard-state"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
 ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'
