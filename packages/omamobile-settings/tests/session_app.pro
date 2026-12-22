@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 QT += core gui qml quick quickcontrols2 dbus svg
-CONFIG += c++17 release no_include_pwd
+CONFIG += c++17 release no_include_pwd qtquickcompiler
 TEMPLATE = app
 TARGET = settings-session-test-app
 INCLUDEPATH += ../app

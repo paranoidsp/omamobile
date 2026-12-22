@@ -132,6 +132,87 @@ private slots:
         }
         qputenv("OMAMOBILE_SETTINGS_CLI", cli);
     }
+    // Regression settings-slow-start: the rows of the last run are there at once but never pass for the phone's state;
+    // each value counts when its own probe has answered; a hung probe costs its own row only.
+    static QVariantMap row(const SettingsStore &store, const QString &id) { return store.setting(id); }
+    void slowProbesDoNotHoldThePage() {
+        const auto d = m_dir.path();
+        QDir().mkpath(d + "/slow");
+        const auto script = d + "/probe.sh";
+        const auto write = [](const QString &path, const QByteArray &text) {
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly)) return false;
+            f.write(text);
+            f.close();
+            return f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        };
+        QVERIFY(write(d + "/wifi", "on\n"));
+        QVERIFY(write(d + "/slow-s", "0\n"));
+        QVERIFY(write(script, ("#!/bin/sh\ncase $1 in\nset) echo \"$2\" >'" + d + "/wifi'; echo \"$2\" >>'" + d + "/sets' ;;\n"
+            "wifi) sleep $(cat '" + d + "/slow-s'); cat '" + d + "/wifi' ;;\nhang) exec sleep 600 ;;\nquick) echo 7 ;;\nesac\n").toUtf8()));
+        const auto p = script.toUtf8();
+        QVERIFY(write(d + "/slow/10.toml",
+            "[\"net.wifi\"]\ntype = \"bool\"\npage = \"Connectivity\"\nglance = true\nenforce = false\ndefault = false\nset = [\"" + p + "\", \"set\", \"{value}\"]\nget = [\"" + p + "\", \"wifi\"]\n"
+            "[\"net.hung\"]\ntype = \"bool\"\npage = \"Connectivity\"\ndefault = true\nset = [\"true\"]\nget = [\"" + p + "\", \"hang\"]\n"
+            "[\"net.quick\"]\ntype = \"int\"\npage = \"Connectivity\"\ndefault = 1\nset = [\"true\"]\nget = [\"" + p + "\", \"quick\"]\n"));
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/slow").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/slow").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_PROBE_S", "3");
+        QFile::remove(d + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            store.setFirstScope("category:Connectivity");
+            QVERIFY(!store.ready());   // first start: nothing to show yet
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready(), 10000);
+            QVERIFY(row(store, "net.hung").value("checking").toBool());
+            QVERIFY(row(store, "net.hung").value("value").isNull());   // no value yet: not its default (on)
+            QTRY_VERIFY_WITH_TIMEOUT(!row(store, "net.quick").value("checking").toBool() && !row(store, "net.wifi").value("checking").toBool(), 2500);
+            QCOMPARE(row(store, "net.quick").value("value").toInt(), 7);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), true);
+            QVERIFY(row(store, "net.hung").value("checking").toBool());   // the others did not wait for it
+            store.set("net.hung", false);
+            QVERIFY(!row(store, "net.hung").value("saving").toBool());    // no tap before its state is known
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 15000);
+            QVERIFY(row(store, "net.hung").value("unread").toBool() && !row(store, "net.hung").value("checking").toBool());
+            QVERIFY(row(store, "net.hung").value("value").isNull());
+            store.set("net.hung", false);
+            QVERIFY(!row(store, "net.hung").value("saving").toBool());    // nor when it could not be read
+        }
+        // the next start: Wi-Fi went off meanwhile, and its probe takes a second
+        QVERIFY(write(d + "/wifi", "off\n"));
+        QVERIFY(write(d + "/slow-s", "1\n"));
+        {
+            SettingsStore store;
+            QVERIFY(store.ready() && !store.loading());   // the last run's rows, before anything has run
+            QVERIFY(row(store, "net.wifi").value("checking").toBool() && row(store, "net.wifi").value("value").toBool());
+            QVERIFY(store.category("Connectivity").value("checking").toBool());
+            store.set("net.wifi", false);   // a tap on the old On
+            QVERIFY(!row(store, "net.wifi").value("saving").toBool());
+            QVERIFY(!QFileInfo::exists(d + "/sets"));
+            QTRY_VERIFY_WITH_TIMEOUT(!row(store, "net.wifi").value("checking").toBool(), 10000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), false);
+            QVERIFY(row(store, "net.quick").value("checking").toBool());   // not on the home page: not read, not known
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 15000);
+            QVERIFY(!store.checking());
+            // known now: a tap works, shows at once, and stays through the refresh after it
+            store.set("net.wifi", true);
+            QVERIFY(row(store, "net.wifi").value("saving").toBool() && row(store, "net.wifi").value("value").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(!row(store, "net.wifi").value("saving").toBool(), 10000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), true);
+            QVERIFY(!row(store, "net.wifi").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 15000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), true);
+            // opening the page reads the rest of it
+            store.show("category:Connectivity");
+            QTRY_VERIFY_WITH_TIMEOUT(!row(store, "net.quick").value("checking").toBool(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 15000);
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        qunsetenv("OMAMOBILE_SETTINGS_PROBE_S");
+        QFile::remove(d + "/state/app-cache.json");
+    }
     void switchErrorsArePlainWords() {
         QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
                  QStringLiteral("This phone has no profile called lab yet. Profiles arrive with the next config sync."));

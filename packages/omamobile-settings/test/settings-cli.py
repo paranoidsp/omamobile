@@ -509,6 +509,94 @@ ok(r.returncode != 0 and "no Hyprland session is running" in r.stderr and "jq" n
    "no session at all: a clear error, not hyprctl's", r.stderr)
 live_h.close(); live_w.close()
 
+# --- build --stream (the Settings app's reader): the journal at once, then each live value as it arrives. A slow or
+# hung command costs only its own rows (regression settings-slow-start)
+sb = os.path.join(tmp, "stream"); os.makedirs(sb)
+with open(os.path.join(fakebin, "probe"), "w") as f:
+    f.write("""#!/bin/sh
+echo "$1" >> "$FAKE_DIR/probes"
+case $1 in
+hang) echo $$ > "$FAKE_DIR/hang.pid"; exec sleep 600 ;;
+slow) sleep 0.7; echo on ;;
+gone) echo '{"available": false}' ;;
+broken) echo boom >&2; exit 2 ;;
+list) sleep 0.3; echo aa; echo bb ;;
+pair) echo '{"a": 3, "b": 4}' ;;
+*) echo off ;;
+esac
+""")
+os.chmod(os.path.join(fakebin, "probe"), 0o755)
+pb = os.path.join(fakebin, "probe")
+def sfrag(sid, get, page="Display", **kw):
+    x = f'["{sid}"]\ntype = "{kw.pop("type", "bool")}"\npage = "{page}"\ndefault = {kw.pop("default", "true")}\nset = ["true"]\nget = ["{pb}", "{get}"]\n'
+    return x + "".join(f"{k} = {v}\n" for k, v in kw.items())
+open(os.path.join(sb, "10.toml"), "w").write(
+    sfrag("s.quick", "quick", glance="true") + sfrag("s.slow", "slow") + sfrag("s.hung", "hang") + sfrag("s.hung2", "hang")
+    + sfrag("s.gone", "gone", requires=f'["{pb}", "gone"]') + sfrag("s.broken", "broken")
+    + sfrag("s.a", "pair", type="int", default=1, get_path='"a"') + sfrag("s.b", "pair", type="int", default=1, get_path='"b"')
+    + sfrag("s.list", "quick", page="Sound", type="enum", default='"aa"', choices_from=f'["{pb}", "list"]')
+    + sfrag("s.odd", "quick", page="Nowhere") + '["s.note"]\ntype = "bool"\npage = "Display"\ndefault = true\n')
+SENV = dict(ENV, OMAMOBILE_SETTINGS_SCHEMA_DIRS=sb, OMAMOBILE_SETTINGS_TRUST_DIRS=sb, OMAMOBILE_SETTINGS_PROBE_S="2")
+def stream(*a):
+    """[(seconds since the start, line)]"""
+    open(os.path.join(fake, "probes"), "w").close()
+    t0 = time.monotonic()
+    p = subprocess.Popen([sys.executable, CLI, "build", "--stream", *a], stdout=subprocess.PIPE, text=True, env=SENV)
+    got = [(time.monotonic() - t0, json.loads(l)) for l in p.stdout]
+    p.wait()
+    return got
+def probes(): return open(os.path.join(fake, "probes")).read().split()
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+got = stream("--page", "Display")
+at = {x["id"]: (t, x) for t, x in got if x["type"] == "live"}
+base_t, base = got[0]
+row = {x["id"]: x for x in base["settings"]}
+ok(base["type"] == "build" and not any("live" in x or "available" in x for x in base["settings"]) and row["s.quick"]["wants_live"]
+   and not row["s.note"]["wants_live"], "stream: the first line is the journal's build and claims nothing about the phone")
+ok(row["s.quick"].get("probing") and not row["s.list"].get("probing") and "s.list" not in at and "list" not in probes(),
+   "stream: only the asked page is probed")
+ok(at["s.quick"][1].get("live") is False and at["s.slow"][1].get("live") is True and at["s.a"][1]["live"] == 3 and at["s.b"][1]["live"] == 4,
+   "stream: live values, not defaults", str(at))
+ok(at["s.hung"][0] - base_t > 1.5 and at["s.quick"][0] - base_t < 1.5 and at["s.slow"][0] - base_t < 1.9 and at["s.slow"][0] < at["s.hung"][0],
+   "stream: a hung command does not hold the others", str({k: round(v[0] - base_t, 2) for k, v in at.items()}))
+ok("live" not in at["s.hung"][1] and "no answer" in at["s.hung"][1]["error"] and "error" in at["s.hung2"][1]
+   and got[-1][0] - base_t < 4 and got[-1][1]["type"] == "done", "stream: the hung one ends at its limit, without a value", str(at["s.hung"]))
+ok(at["s.gone"][1]["available"] is False and "boom" in at["s.broken"][1]["error"] and "live" not in at["s.broken"][1],
+   "stream: not on this phone, and failed, are told apart")
+ok(sorted(probes()) == ["broken", "gone", "hang", "pair", "quick", "slow"], "stream: each command runs once, whoever needs it", str(probes()))
+time.sleep(.2)
+ok(not alive(int(open(os.path.join(fake, "hang.pid")).read())), "stream: the hung command is killed")
+got = stream("--page", "Sound & Haptics")
+ok([x["id"] for _, x in got if x["type"] == "live"] == ["s.list"] and "list" not in probes(), "stream: short page names count, choices are not listed for a page")
+ok([x["id"] for _, x in stream("--page", "System") if x["type"] == "live"] == ["s.odd"], "stream: an unknown page is System's")
+got = stream("--id", "s.list")
+ok(any(x["type"] == "choices" and x["choices"] == ["aa", "bb"] for _, x in got) and any(x["type"] == "live" for _, x in got), "stream --id: value and choices")
+ok([x["id"] for _, x in stream("--glance") if x["type"] == "live"] == ["s.quick"], "stream --glance: what the home page shows")
+os.unlink(os.path.join(fake, "hang.pid"))
+p = subprocess.Popen([sys.executable, CLI, "build", "--stream", "--page", "Display"], stdout=subprocess.PIPE, text=True, env=SENV)
+while not os.path.exists(os.path.join(fake, "hang.pid")) or not open(os.path.join(fake, "hang.pid")).read().strip():
+    time.sleep(.05)
+p.terminate(); p.wait(5)
+time.sleep(.2)
+ok(not alive(int(open(os.path.join(fake, "hang.pid")).read())), "stream: stopped by the app, it leaves no probe running")
+
+# --- as installed: a small command and a module with its bytecode, the same tool
+stage = os.path.join(tmp, "stage")
+subprocess.run([os.path.join(HERE, "..", "install"), stage, "core"], check=True)
+pyc = os.listdir(os.path.join(stage, "usr/lib/omamobile-settings/python/__pycache__"))
+launch = os.path.join(tmp, "launch")
+open(launch, "w").write(open(os.path.join(stage, "usr/bin/omamobile-set")).read().replace("/usr/lib/", stage + "/usr/lib/"))
+r = subprocess.run([sys.executable, "-v", launch, "get", "audio.volume"], capture_output=True, text=True, env=ENV)
+ok(len(pyc) == 1 and r.returncode == 0 and r.stdout == cli("get", "audio.volume").stdout and f"matches {os.path.join(stage, 'usr/lib/omamobile-settings/python/omamobile_set.py')}" in r.stderr,
+   "installed: the command runs the module from its bytecode", r.stderr[-300:])
+r = subprocess.run([sys.executable, launch, "nonsense"], capture_output=True, text=True, env=ENV)
+ok(r.returncode == 2, "installed: exit codes pass through")
+
 # --- never pushes
 ok(git("remote").strip() == "", "no remote configured or used")
 

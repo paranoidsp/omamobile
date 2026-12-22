@@ -31,6 +31,17 @@ ok "hotspot, mobile data, airplane and Wi-Fi power saving round-trip"
 echo "No SIM" > $S/data_status
 o=$("$b" get mobile_data || true); [[ $o == *'"no SIM in this phone"'* ]] || no "no SIM: mobile data not available ($o)"
 rm -f $S/data_status; ok "no SIM: mobile data is not available"
+# omamobile-set build --stream shares one run of the tiles' script between a page's probes; a line is used when it
+# comes, and a tile the script does not print does not wait for ever
+mkdir "$t/share"; cp "$f/tile-state.sh" "$t/tiles.keep"
+printf 'echo run >>"$S/tile-runs"; echo airplane=on; sleep 1; echo hotspot=off; echo data=on\n' >"$f/tile-state.sh"
+export OMAMOBILE_TILE_CACHE=$t/share
+t0=$(date +%s%N); a=$("$b" get airplane); first=$(( ($(date +%s%N) - t0) / 1000000 ))
+"$b" get hotspot >"$t/h" & "$b" get mobile_data >"$t/m" & wait
+unset OMAMOBILE_TILE_CACHE
+[[ $a == on && $(<"$t/h") == off && $(<"$t/m") == on && $(wc -l <"$S/tile-runs") == 1 ]] || no "shared tiles: $a $(<"$t/h") $(<"$t/m") runs $(wc -l <"$S/tile-runs")"
+((first < 900)) || no "airplane waited for the whole script ($first ms)"
+mv "$t/tiles.keep" "$f/tile-state.sh"; ok "a page's probes share one run of the tiles' script"
 "$b" set timezone Europe/Berlin; [[ $("$b" get timezone) == Europe/Berlin ]] || no tz; ok "time zone"
 [[ $("$b" choices timezone | wc -l) == 3 ]] || no "tz choices"; ok "time zone choices are timedatectl's list"
 [[ $("$b" get update_channel) == stable ]] || no channel; ok "update channel reads omamobile-update's"

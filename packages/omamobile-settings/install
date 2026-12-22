@@ -35,7 +35,21 @@ install -d "$dest/usr/share/omamobile/settings-root.d"
 install -Dm755 "$source_dir/libexec/charge-limit" "$dest/usr/lib/omamobile-settings/charge-limit"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-charge-limit@.service" "$dest/usr/lib/systemd/system/omamobile-charge-limit@.service"
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-charge-limit.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-charge-limit.rules"
-install -Dm755 "$source_dir/bin/omamobile-set" "$dest/usr/bin/omamobile-set"
+# omamobile-set is a module with its bytecode beside it and a three-line command: Python compiles a script it is given
+# anew at every start (70 ms on daresso, more on a phone), and Settings starts it several times
+pydir=$dest/usr/lib/omamobile-settings/python
+install -Dm644 "$source_dir/bin/omamobile-set" "$pydir/omamobile_set.py"
+python3 -m compileall -q -s "$dest" -p / --invalidation-mode unchecked-hash "$pydir"
+install -d "$dest/usr/bin"
+cat >"$dest/usr/bin/omamobile-set" <<'EOF'
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import sys
+sys.path.insert(0, "/usr/lib/omamobile-settings/python")
+import omamobile_set
+sys.exit(omamobile_set.main(sys.argv[1:]))
+EOF
+chmod 755 "$dest/usr/bin/omamobile-set"
 install -Dm755 "$source_dir/bin/omamobile-version" "$dest/usr/bin/omamobile-version"
 install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
 for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done

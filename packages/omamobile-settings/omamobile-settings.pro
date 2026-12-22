@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 QT += core gui qml quick quickcontrols2 dbus svg
-CONFIG += c++17 release no_include_pwd
+# qtquickcompiler: the QML is compiled into the binary, not on the phone at every first start after an update
+CONFIG += c++17 release no_include_pwd qtquickcompiler
 TEMPLATE = app
 TARGET = omamobile-settings
 INCLUDEPATH += $$PWD/app

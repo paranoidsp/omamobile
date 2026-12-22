@@ -26,6 +26,11 @@ are forward commits; history is never rewritten.
                                                        omamobile-settings/build/<id>.json); --check only validates;
                                                        --probe adds availability and live values (runs backends' get)
                                                        The same tool runs on the phone and on the hub (daresso)
+  omamobile-set build --stream --page P | --glance | --id ID | --all
+                                                       the Settings app's reader: one JSON object per line. First the
+                                                       build with the journal's values, at once; then each asked-for
+                                                       setting's availability and live value as its backend answers,
+                                                       probed in parallel, each with its own time limit; then "done"
 
 Repo: $OMAMOBILE_SETTINGS_REPO, else the omamobile-user mirror ~/.local/share/omamobile-user/repo. Commits go to
 branch phone/<id> only, built with git plumbing so the mirror's checked-out main (which the host resets) is never
@@ -48,13 +53,16 @@ lives only in the journal and consumers read it with `omamobile-set get`). Stdli
 import fnmatch
 import json
 import os
+import queue
 import re
 import shutil
 import socket
 import stat
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import datetime, timezone
@@ -72,6 +80,8 @@ PROFILE_FILE = os.environ.get("OMAMOBILE_PROFILE_FILE") if TEST else None
 PROFILE_FILE = PROFILE_FILE or "/var/lib/omamobile/profile/current.json"
 CONFIRM_S = float(os.environ.get("OMAMOBILE_SETTINGS_CONFIRM_S", "15"))
 HEALTHY_S = float(os.environ.get("OMAMOBILE_SETTINGS_HEALTHY_S", "600"))
+PROBE_S = float(os.environ.get("OMAMOBILE_SETTINGS_PROBE_S", "8"))   # build --stream: the time limit of one probe
+PROBE_JOBS = 12   # probes running at once; one that takes over a second gives its place away, so hung ones never fill it
 BOOT_FAILS = int(os.environ.get("OMAMOBILE_SETTINGS_BOOT_FAILS", "3"))
 TYPES = ("int", "float", "bool", "enum", "string")
 SCOPES = ("common", "profile", "phone")
@@ -216,6 +226,7 @@ def load_schema(repo_fragments=()):
 
 
 _CHOICES = {}
+NO_CHOICES_RUN = False   # build --stream: checking a stored value must not run a (slow) list command
 
 
 def choices_of(s):
@@ -224,6 +235,8 @@ def choices_of(s):
     own set then decides (a theme that is not installed fails there and nothing is committed)."""
     if "choices_from" not in s:
         return s.get("choices") or []
+    if NO_CHOICES_RUN:
+        return []
     if s["id"] not in _CHOICES:
         try:
             rc, out, _ = run(s["choices_from"], timeout=10)
@@ -387,6 +400,33 @@ class Repo:
         self.path, self.phone = path, phone
         self.branch = f"phone/{phone}"
         self.ref = f"refs/heads/{self.branch}"
+        self.known = {}   # preload(): (kind, name...) -> answer
+
+    def preload(self, paths):
+        """One `git cat-file --batch` for what a read-only build asks git: a process each is ~10 ms on a phone."""
+        heads = (self.ref, "refs/heads/main")
+        asks = [f"{h}^{{commit}}" for h in heads] + [f"{h}:{p}" for h in heads for p in paths]
+        r = subprocess.run(["git", "-C", self.path, "cat-file", "--batch"], input="\n".join(asks).encode() + b"\n",
+                           capture_output=True, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C"))
+        if r.returncode:
+            return
+        out, at, got = r.stdout, 0, []
+        for _ in asks:
+            nl = out.index(b"\n", at)
+            head = out[at:nl].decode(errors="replace").rsplit(" ", 2)
+            at = nl + 1
+            if head[-1].isdigit():
+                n = int(head[-1])
+                got.append((head[0], out[at:at + n].decode("utf-8", "replace")))
+                at += n + 1
+            else:
+                got.append((None, None))   # "... missing"
+        for h, (oid, _) in zip(heads, got):
+            self.known["rev", h] = oid
+        rest = iter(got[len(heads):])
+        for h in heads:
+            for p in paths:
+                self.known["show", self.known["rev", h], p] = next(rest)[1]
 
     def git(self, *a, inp=None, env=None, check=True):
         e = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
@@ -404,6 +444,8 @@ class Repo:
             self.git("init", "-q", "-b", "main")
 
     def rev(self, name):
+        if ("rev", name) in self.known:
+            return self.known["rev", name]
         r = self.git("rev-parse", "-q", "--verify", f"{name}^{{commit}}", check=False)
         return r.stdout.strip() or None
 
@@ -413,6 +455,8 @@ class Repo:
     def show(self, rev, path):
         if not rev:
             return None
+        if ("show", rev, path) in self.known:
+            return self.known["show", rev, path]
         r = self.git("show", f"{rev}:{path}", check=False)
         return r.stdout if r.returncode == 0 else None
 
@@ -737,11 +781,15 @@ class Ctx:
         self.rev = (self.repo.rev(args["rev"]) if args.get("rev") and has_git else None)
         if args.get("rev") and not self.rev:
             raise Fail(f"no revision {args['rev']}", 2)
+        self.profile = active_profile()
+        if args.get("stream") and has_git and not self.rev:
+            p = self.profile
+            self.repo.preload([x for x in [layer_path(sc, self.repo.phone, p) for sc in SCOPES] if x]
+                              + ([f"settings/profiles/{p}.locks"] if p else []))
         base = self.rev or (has_git and (self.repo.tip() or self.repo.rev("refs/heads/main"))) or None
         frags = [(p, self.repo.show(base, p)) for p in self.repo.ls(base, "settings/schema/")
                  if p.endswith(".toml")] if base else []
         self.schema = load_schema([(p, t) for p, t in frags if t is not None])
-        self.profile = active_profile()
         os.makedirs(STATE, exist_ok=True)
 
     def world(self, rev="tip"):
@@ -1313,39 +1361,53 @@ def check_world(ctx, w):
     return errors, warnings
 
 
-def cmd_build(ctx, a):
-    """Merge schema fragments and value overlays into one JSON cache the Settings UI renders from."""
-    w = ctx.world()
-    errors, warnings = check_world(ctx, w)
-    rows = []
-    for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
-        d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try",
-                                                     "choices_from")}
-        d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
-                 backend=backend_kind(s), schema_source=s["source"])
-        if a.get("probe"):
-            # --probe (the Settings app): is it available here, and, where nothing chose a value, what is it now
-            d["available"] = available(s)
-            if d["available"] and "choices_from" in s:
-                d["choices"] = choices_of(s)   # what is installed now (themes, fonts)
-            # live: the real state wherever the journal has no say (nothing set, or a state the quick settings change too)
-            if d["available"] and (d["layer"] == "default" or s.get("enforce") is False) and ("get" in s or "toggle" in s):
-                try:
-                    d["live"] = live_get(s)
-                except Fail:
-                    pass
-        rows.append(d)
+def build_row(w, i, s):
+    d = {k: v for k, v in s.items() if k not in ("source", "trusted", "set", "get", "requires", "after", "try",
+                                                 "choices_from")}
+    d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
+             backend=backend_kind(s), schema_source=s["source"])
+    return d
+
+
+def wants_live(s, layer):
+    """The real state counts wherever the journal has no say: nothing set, or a state the quick settings change too."""
+    return (layer == "default" or s.get("enforce") is False) and ("get" in s or "toggle" in s)
+
+
+def build_doc(ctx, w, rows, errors, warnings):
     pages = []
     for r_ in rows:
         if r_.get("page", "Other") not in pages:
             pages.append(r_.get("page", "Other"))
     has_git = os.path.isdir(os.path.join(ctx.repo.path, ".git"))
-    out = {"_comment": "GENERATED CACHE by `omamobile-set build`; do not edit. Sources: TOML schema fragments and "
-                       "settings/{common,profiles/<p>,phones/<id>}.toml in the user config repo.",
-           "format": 1, "phone": ctx.repo.phone, "profile": ctx.profile, "built_at": now_iso(), "rev": w.rev,
-           "main": ctx.repo.rev("refs/heads/main") if has_git else None, "pages": pages, "settings": rows,
-           "errors": errors, "warnings": warnings}
-    text = json.dumps(out, indent=1, default=str) + "\n"
+    return {"_comment": "GENERATED CACHE by `omamobile-set build`; do not edit. Sources: TOML schema fragments and "
+                        "settings/{common,profiles/<p>,phones/<id>}.toml in the user config repo.",
+            "format": 1, "phone": ctx.repo.phone, "profile": ctx.profile, "built_at": now_iso(), "rev": w.rev,
+            "main": ctx.repo.rev("refs/heads/main") if has_git else None, "pages": pages, "settings": rows,
+            "errors": errors, "warnings": warnings}
+
+
+def cmd_build(ctx, a):
+    """Merge schema fragments and value overlays into one JSON cache the Settings UI renders from."""
+    if a.get("stream"):
+        return build_stream(ctx, a)
+    w = ctx.world()
+    errors, warnings = check_world(ctx, w)
+    rows = []
+    for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
+        d = build_row(w, i, s)
+        if a.get("probe"):
+            # --probe: is it available here, and, where nothing chose a value, what is it now
+            d["available"] = available(s)
+            if d["available"] and "choices_from" in s:
+                d["choices"] = choices_of(s)   # what is installed now (themes, fonts)
+            if d["available"] and wants_live(s, d["layer"]):
+                try:
+                    d["live"] = live_get(s)
+                except Fail:
+                    pass
+        rows.append(d)
+    text = json.dumps(build_doc(ctx, w, rows, errors, warnings), indent=1, default=str) + "\n"
     if not a.get("check"):
         path = a.get("out") or os.path.join(STATE, "build", f"{ctx.repo.phone}.json")
         if path == "-":
@@ -1363,11 +1425,185 @@ def cmd_build(ctx, a):
     return 1 if errors else 0
 
 
+# ---------- build --stream: the Settings app's reader ----------
+
+# the app's categories and the short page names that land in them (settingsstore.cpp has the same table)
+PAGES = ("Display", "Sound & Haptics", "Power & Battery", "Connectivity", "Calls", "Lock & Security", "Desktop mode", "System")
+PAGE_ALIAS = {"Lock": "Lock & Security", "Security": "Lock & Security", "Power": "Power & Battery",
+              "Battery": "Power & Battery", "Sound": "Sound & Haptics", "Haptics": "Sound & Haptics"}
+
+
+def app_page(s):
+    p = PAGE_ALIAS.get(s.get("page"), s.get("page"))
+    return p if p in PAGES else "System"
+
+
+class Prober:
+    """Runs each distinct command once, however many settings read it (display.sh get answers two of them, and many
+    settings use one command for both requires and get), in its own process group with a time limit. A hung command
+    costs only the settings that need its answer."""
+
+    def __init__(self, tiles):
+        self.env = dict(session_env()[0], OMAMOBILE_TILE_CACHE=tiles)
+        self.slots = threading.Semaphore(PROBE_JOBS)
+        self.lock = threading.Lock()
+        self.results, self.procs = {}, set()
+
+    def run(self, argv):
+        """(rc, stdout, stderr); rc None = no answer within the limit."""
+        key = tuple(os.path.expanduser(x) if x.startswith("~/") else x for x in argv)
+        with self.lock:
+            mine = key not in self.results
+            if mine:
+                self.results[key] = [threading.Event(), (127, "", "")]
+        ev = self.results[key][0]
+        if mine:
+            try:
+                self.results[key][1] = self._run(list(key))
+            finally:
+                ev.set()
+        ev.wait()
+        return self.results[key][1]
+
+    def _run(self, argv):
+        self.slots.acquire()
+        held = True
+        try:
+            try:
+                p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, errors="replace", env=self.env, start_new_session=True)
+            except OSError as e:
+                return 127, "", str(e)
+            with self.lock:
+                self.procs.add(p)
+            end = time.monotonic() + PROBE_S
+            try:
+                try:
+                    out, err = p.communicate(timeout=min(1.0, PROBE_S))
+                except subprocess.TimeoutExpired:
+                    self.slots.release()
+                    held = False
+                    out, err = p.communicate(timeout=max(0.01, end - time.monotonic()))
+                return p.returncode, out, err
+            except subprocess.TimeoutExpired:
+                self.kill(p)   # not waited for: a process stuck in the kernel would hold us too
+                return None, "", f"no answer in {PROBE_S:g} s"
+            finally:
+                with self.lock:
+                    self.procs.discard(p)
+        finally:
+            if held:
+                self.slots.release()
+
+    @staticmethod
+    def kill(p):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+
+    def kill_all(self):
+        for p in list(self.procs):
+            self.kill(p)
+
+
+def probe_one(pr, s, layer, emit):
+    t0 = time.monotonic()
+    d = {"type": "live", "id": s["id"], "available": True}
+    if "requires" in s:
+        rc, out, err = pr.run(s["requires"])
+        if rc is None:   # not the same as "not on this phone": nothing is known
+            emit(dict(d, available=None, error=err, ms=round(1000 * (time.monotonic() - t0))))
+            return
+        if rc != 0 or '"available":false' in out.replace(" ", ""):
+            emit(dict(d, available=False, ms=round(1000 * (time.monotonic() - t0))))
+            return
+    if wants_live(s, layer):
+        try:
+            if "toggle" in s:
+                d["live"] = live_get(s)
+            else:
+                rc, out, err = pr.run(s["get"])
+                if rc != 0:
+                    raise Fail((err or out).strip()[:200] or f"exit {rc}")
+                d["live"] = coerce(s, json_get(out, s["get_path"]) if "get_path" in s else out.strip())
+        except Fail as e:
+            d["error"] = str(e)
+        except Exception as e:   # a backend that prints nonsense costs its own row, never the stream
+            d["error"] = f"{type(e).__name__}: {e}"[:200]
+    emit(dict(d, ms=round(1000 * (time.monotonic() - t0))))
+
+
+def probe_choices(pr, s, emit):
+    rc, out, _ = pr.run(s["choices_from"])
+    if rc == 0:
+        emit({"type": "choices", "id": s["id"], "choices": [x.strip() for x in out.splitlines() if x.strip()][:1000]})
+
+
+def build_stream(ctx, a):
+    w = ctx.world()
+    errors, warnings = check_world(ctx, w)
+    if a.get("id"):
+        need(ctx, a["id"])
+    rows, asked = [], []
+    for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
+        d = build_row(w, i, s)
+        d["wants_live"], d["wants_check"] = wants_live(s, d["layer"]), "requires" in s
+        if a.get("all") or a.get("id") == i or a.get("page") and app_page(s) == a["page"] or a.get("glance") and s.get("glance"):
+            d["probing"] = True
+            asked.append((s, d["layer"]))
+        rows.append(d)
+
+    def put(d):
+        sys.stdout.write(json.dumps(d, default=str, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+    rt = os.environ.get("XDG_RUNTIME_DIR", "")
+    tiles = tempfile.mkdtemp(prefix="omamobile-tiles.", dir=rt if os.access(rt, os.W_OK) else None)
+    pr = None
+
+    def stop(*_):
+        if pr:
+            pr.kill_all()
+        shutil.rmtree(tiles, ignore_errors=True)
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stop)   # the app moved to another page
+    try:
+        put(dict(build_doc(ctx, w, rows, errors, warnings), type="build"))
+        pr = Prober(tiles)
+        q = queue.Queue()
+
+        def go(fn, *args):
+            def body():
+                try:
+                    fn(pr, *args, q.put)
+                finally:
+                    q.put(None)
+            threading.Thread(target=body, daemon=True).start()
+        n = 0
+        for s, layer in asked:
+            go(probe_one, s, layer)
+            n += 1
+            if a.get("id") and "choices_from" in s:   # only the setting's own page lists its choices
+                go(probe_choices, s)
+                n += 1
+        while n:
+            d = q.get()
+            if d is None:
+                n -= 1
+            else:
+                put(d)
+        put({"type": "done"})
+    except BrokenPipeError:   # the app was closed
+        pass
+    stop()
+
+
 # ---------- cli ----------
 
-FLAGS = {"--check": "check", "--json": "json", "--live": "live", "--probe": "probe", "--no-confirm": "no_confirm"}
+FLAGS = {"--check": "check", "--json": "json", "--live": "live", "--probe": "probe", "--stream": "stream", "--glance": "glance", "--all": "all",
+         "--no-confirm": "no_confirm"}
 OPTS = {"--scope": "scope", "--actor": "actor", "--reason": "reason", "--since": "since", "-n": "n", "--to": "to",
-        "--page": "page", "--repo": "repo", "--phone": "phone", "--rev": "rev", "--out": "out"}
+        "--page": "page", "--id": "id", "--repo": "repo", "--phone": "phone", "--rev": "rev", "--out": "out"}
 
 
 def parse(argv):
@@ -1414,6 +1650,9 @@ def main(argv):
             raise Fail("--actor: letters, digits, . _ - only", 2)
         if a.get("reason") and ("\n" in a["reason"] or len(a["reason"]) > 200):
             raise Fail("--reason: one line, at most 200 characters", 2)
+        if a.get("stream"):
+            global NO_CHOICES_RUN
+            NO_CHOICES_RUN = True   # from the schema's own checks on
         return cmds[a["cmd"]](Ctx(a), a)
     except Fail as e:
         print(f"omamobile-set: {e}", file=sys.stderr)
