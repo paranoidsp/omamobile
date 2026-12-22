@@ -12,6 +12,8 @@ mkdir -p "$t/bin" "$t/tools"
 printf '#!/bin/bash\n[[ -f "%s/mmdead" ]] && exit 1\n[[ $1 == -L ]] && { [[ -f "%s/nomodem" ]] && echo "No modems were found" || echo " /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }\n[[ -f "%s/call" ]] && echo "  /org/freedesktop/ModemManager1/Call/0"; exit 0\n' "$t" "$t" "$t" >"$t/bin/mmcli"
 printf '#!/bin/bash\n[[ $1 == show ]] && { [[ $3 == Result ]] && echo exit-code || echo failed; exit 0; }\necho "$*" >>"%s/systemctl.log"\n' "$t" >"$t/bin/systemctl"
 for n in omamobile-update omamobile-sm8150-update; do printf '#!/bin/bash\nread -r _ <"%s/fifo"\n' "$t" >"$t/tools/$n"; done
+# the real pgrep, but only this test's own processes: a pacman on the build machine must not count
+printf '#!/bin/bash\nexec "%s" -s 0 "$@"\n' "$(command -v pgrep)" >"$t/bin/pgrep"
 mkfifo "$t/fifo"; chmod +x "$t"/bin/* "$t"/tools/*
 export GB_UPDATE_MARKER=$t/pending GB_PACMAN_LOCK=$t/db.lck
 busy() { PATH=$t/bin:$PATH libexec/guard-busy >"$t/why"; }
@@ -24,8 +26,7 @@ guard() { # bt-guard on a wedged controller: would it reboot?
   grep -qx reboot "$t/systemctl.log" 2>/dev/null
 }
 
-# the test machine itself may be updating: then only the positive checks mean anything
-if busy; then echo "skip - guard-busy: this machine is busy ($(<"$t/why"))"; exit 0; fi
+! busy || fail "not busy when nothing runs ($(<"$t/why"))"
 guard || fail "bt-guard reboots when nothing is running"
 pass "idle: not busy, and the guard reboots"
 
