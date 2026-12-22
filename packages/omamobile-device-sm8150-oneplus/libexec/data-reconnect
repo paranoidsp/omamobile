@@ -1,53 +1,185 @@
-#!/bin/bash
+#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# Mobile data that is "connected" with nothing behind it: reconnect.
-# When the network ends the data session, ModemManager removes the interface
-# (qmapmux0.N) and marks that bearer disconnected. NetworkManager looks only at
-# the modem's overall state, and the VoLTE bearer keeps that "connected", so it
-# notices nothing and does not retry (7T, 2026-12-22 18:39; mobile-os regression
-# cell-connected-after-network-end). A udev rule starts this when such an
-# interface goes away; it does nothing if data was turned off, or is up.
-# Waits before each try: 2, 10, 30, 60, 120, then 300 s, so a network that ends
-# every session is not asked constantly. A session of 10 minutes starts over.
-# After 12 tries in a row it stops until an interface goes away again.
-set -u
-run=${OMAMOBILE_RUN:-/run}/omamobile-data-reconnect
-sys=${OMAMOBILE_SYS:-/sys}
-waits=(2 10 30 60 120 300)
-log() { echo "data-reconnect: $*"; }
+"""Mobile data that is "connected" with nothing behind it: reconnect, for as long as mobile data is switched on.
 
-# the connection's UUID, if NetworkManager calls mobile data connected and its interface is gone
-broken() {
-  local line dev='' type='' state='' uuid='' ip=''
-  while IFS= read -r line; do
-    case $line in
-      GENERAL.DEVICE:*) dev=${line#*:} type='' state='' uuid='' ip='' ;;
-      GENERAL.TYPE:*) type=${line#*:} ;;
-      GENERAL.STATE:*) state=${line#*:} ;;
-      GENERAL.CON-UUID:*) uuid=${line#*:} ;;
-      GENERAL.IP-IFACE:*)
-        ip=${line#*:}
-        [[ $type == gsm && $state == 100* && -n $uuid && -n $dev ]] || continue
-        [[ -n $ip && $ip != -- && -e $sys/class/net/$ip ]] || { echo "$uuid"; return 0; }
-        ;;
-    esac
-  done < <(timeout 10 nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.IP-IFACE device show 2>/dev/null)
-  return 1
-}
+When the network ends the data session, ModemManager removes the interface (qmapmux0.N) and marks that bearer
+disconnected. NetworkManager looks only at the modem's overall state, and the VoLTE bearer keeps that "connected", so it
+notices nothing and does not retry (7T, 2026-12-22 18:39).
 
-now=$(cut -d. -f1 "${OMAMOBILE_UPTIME:-/proc/uptime}")
-tries=0 last=0
-[[ -r $run ]] && read -r tries last <"$run"
-((now - last > 600)) && tries=0
-for ((n = 0; n < 12; n++)); do
-  i=$((tries < ${#waits[@]} ? tries : ${#waits[@]} - 1))
-  sleep "${waits[i]}"
-  uuid=$(broken) || { ((n)) || log "nothing to do"; exit 0; }
-  tries=$((tries + 1))
-  log "the network ended mobile data and NetworkManager still calls it connected: reconnecting (try $tries)"
-  timeout 90 nmcli --wait 60 connection up uuid "$uuid" >/dev/null 2>&1 && log "connected" || log "did not connect"
-  echo "$tries $(cut -d. -f1 "${OMAMOBILE_UPTIME:-/proc/uptime}")" >"$run"
-  # A failed try leaves the device disconnected, and NetworkManager's own autoconnect retries from there. An ended
-  # one looks "connected" again: the next round sees it.
-done
-log "gave up after 12 tries"
+A udev rule starts this when such an interface goes away, and a timer every 15 minutes in case that was missed. It ends at
+once if data is up, turned off, or still connecting. Otherwise it tries after 2, 10, 30, 60, 120 and then every 300 s, with
+no end: away from Wi-Fi this is the only way to reach the phone. The waits start over when the modem registers again,
+when another link (Wi-Fi) comes or goes (at most every 5 minutes, so a flapping network is not flooded), or after a
+session of 10 minutes.
+Turning mobile data off (tile, Settings, nmcli) or the mobile radio off ends it at once.
+"""
+import json, os, select, subprocess, sys, time
+
+WAITS = (2, 10, 30, 60, 120, 300)
+LONG_SESSION = 600
+MIN_GAP = 30
+STATE = '/run/omamobile-data-reconnect'  # "tries, time of the last one": short sessions don't start the waits over
+USER_REQUESTED = 39                     # NM_DEVICE_STATE_REASON_USER_REQUESTED
+REGISTERED = 8                          # MM_MODEM_STATE_REGISTERED
+HOME, ROAMING = 1, 5                    # MMModem3gppRegistrationState
+NM_DEV = 'org.freedesktop.NetworkManager.Device'
+MM_MODEM = 'org.freedesktop.ModemManager1.Modem'
+
+
+def log(text):
+    print('data-reconnect: ' + text, flush=True)
+
+
+class System:
+    def __init__(self):
+        self.mon = None
+        self.buf = b''
+
+    def now(self):
+        return time.monotonic()
+
+    def recall(self):
+        try:
+            tries, last = open(STATE).read().split()
+            return int(tries), float(last)
+        except (OSError, ValueError):
+            return 0, None
+
+    def remember(self, tries, last):
+        try:
+            with open(STATE, 'w') as f:
+                f.write('%d %.1f\n' % (tries, last))
+        except OSError:
+            pass
+
+    def run(self, *argv, timeout=15):
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            return p.returncode, p.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ''
+
+    def has_link(self, name):
+        return os.path.exists('/sys/class/net/' + name)
+
+    def listen(self):
+        """follow the bus from now on"""
+        sig = "type='signal',interface='%s',member='%s'"
+        self.mon = subprocess.Popen(
+            ['busctl', '--system', '--json=short', 'monitor', '--match', sig % (NM_DEV, 'StateChanged'),
+             '--match', sig % (MM_MODEM, 'StateChanged'),
+             '--match', sig % ('org.freedesktop.DBus.Properties', 'PropertiesChanged') + ",arg0='%s.Modem3gpp'" % MM_MODEM],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def messages(self, seconds):
+        """what arrived on the bus within that time; returns as soon as something did"""
+        if self.mon is None:
+            time.sleep(seconds)
+            return []
+        if not select.select([self.mon.stdout], [], [], max(0, seconds))[0]:
+            return []
+        data = os.read(self.mon.stdout.fileno(), 65536)
+        if not data:                    # the monitor died: go on with the timed tries alone
+            log('lost the bus monitor')
+            self.mon = None
+            return []
+        *lines, self.buf = (self.buf + data).split(b'\n')
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+        return out
+
+
+def mobile(s):
+    """{'state', 'reason', 'uuid', 'ip', 'path'} of the mobile device, or None"""
+    rc, out = s.run('nmcli', '-t', '-e', 'no', '-f', 'GENERAL.TYPE,GENERAL.STATE,GENERAL.REASON,GENERAL.CON-UUID,GENERAL.IP-IFACE,'
+                    'GENERAL.DBUS-PATH', 'device', 'show')
+    for block in out.split('\n\n') if rc == 0 else []:
+        f = dict(line.split(':', 1) for line in block.splitlines() if ':' in line)
+        if f.get('GENERAL.TYPE') == 'gsm':
+            num = lambda k: int((f.get(k) or '0').split()[0] or 0)
+            clean = lambda k: '' if f.get(k) in (None, '--') else f[k]
+            return {'state': num('GENERAL.STATE'), 'reason': num('GENERAL.REASON'), 'uuid': clean('GENERAL.CON-UUID'),
+                    'ip': clean('GENERAL.IP-IFACE'), 'path': clean('GENERAL.DBUS-PATH')}
+    return None
+
+
+def broken(s, d):
+    return bool(d and d['state'] == 100 and d['uuid'] and not (d['ip'] and s.has_link(d['ip'])))
+
+
+def meaning(msg, path):
+    """'off', 'fresh' or None"""
+    data = (msg.get('payload') or {}).get('data') or []
+    iface, member = msg.get('interface'), msg.get('member')
+    if iface == NM_DEV and member == 'StateChanged' and len(data) == 3:
+        new, old, reason = data
+        if msg.get('path') == path:
+            return 'off' if reason == USER_REQUESTED else None
+        return 'fresh' if 100 in (new, old) else None
+    if iface == MM_MODEM and member == 'StateChanged' and len(data) == 3:
+        old, new, _ = data
+        return 'fresh' if new == REGISTERED and old < REGISTERED else None
+    if member == 'PropertiesChanged' and len(data) >= 2:
+        st = (data[1].get('RegistrationState') or {}).get('data')
+        return 'fresh' if st in (HOME, ROAMING) else None
+    return None
+
+
+def follow(s):
+    d = mobile(s)
+    if not broken(s, d):
+        return 'nothing to do'
+    uuid, path = d['uuid'], d['path']
+    s.listen()
+    log('the network ended mobile data and NetworkManager still calls it connected')
+    tries, last = s.recall()
+    if last is not None and s.now() - last > LONG_SESSION:
+        tries = 0
+    off, fresh_at = False, None
+    while True:
+        # wait for the next try, or for a reason to try sooner
+        due = s.now() + WAITS[min(tries, len(WAITS) - 1)]
+        while True:
+            left = due - s.now()
+            for msg in s.messages(max(0, left)):
+                what = meaning(msg, path)
+                if what == 'off':
+                    off = True
+                elif what == 'fresh' and tries and (fresh_at is None or s.now() - fresh_at >= WAITS[-1]):
+                    tries, fresh_at = 0, s.now()
+                    due = min(due, max(s.now() + WAITS[0], (last or 0) + MIN_GAP))
+            if off or left <= 0:
+                break
+        d = mobile(s)
+        state = d['state'] if d else 0
+        if off or (state < 40 and d and d['reason'] == USER_REQUESTED):
+            off = False
+            if state < 40 or state > 100:
+                return 'mobile data was turned off'
+            tries = 0                   # off and on again meanwhile
+        if s.run('nmcli', 'radio', 'wwan')[1].strip() == 'disabled':
+            return 'the mobile radio is off'
+        if state == 100 and not broken(s, d):
+            return 'mobile data is up'
+        if 40 <= state < 100:           # someone else is connecting it
+            tries += 1
+            continue
+        tries += 1
+        rc, _ = s.run('nmcli', '--wait', '60', 'connection', 'up', 'uuid', uuid, timeout=90)
+        last = s.now()
+        s.remember(tries, last)
+        if tries <= len(WAITS) or tries % 12 == 0:      # about once an hour later on
+            log('try %d: %s' % (tries, 'connected' if rc == 0 else 'did not connect'))
+
+
+if __name__ == '__main__':
+    sysi = System()
+    try:
+        log(follow(sysi))
+    finally:
+        if sysi.mon:
+            sysi.mon.terminate()

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 [Unit]
-Description=omamobile OnePlus SM8150 modem guard: forget old failures while the modem is healthy
+Description=omamobile OnePlus SM8150 modem guard: forget old failures while the modem is healthy, try again if it is still down
 
 [Service]
-Type=oneshot
+# simple, not oneshot: it may wait up to half an hour for a quiet moment
+Type=simple
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/modem-guard healthy
 SyslogIdentifier=omamobile-modem-guard
