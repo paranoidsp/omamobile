@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """charge-limit and the 7T's charge-heat, both for real, on one fake charger: the input is off while either wants it off,
 and on as soon as neither does, whichever of them stops or dies, and in whichever order."""
-import os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
+import json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIMIT, HEAT = HERE + '/libexec/charge-limit', HERE + '/../omamobile-device-hotdogb/libexec/charge-heat'
@@ -115,6 +115,19 @@ class Both(unittest.TestCase):
                 self.end('limit', sig); self.is_('Unknown')
                 self.temp('41'); self.is_('Charging')
                 self.end('heat', signal.SIGKILL)
+
+    def test_what_settings_shows(self):
+        def get(limit):
+            self.put('etc/omamobile/charge-limit', limit)
+            env = dict(os.environ, OMAMOBILE_ETC=self.d + '/etc', CHARGE_LIMIT_RUN=self.d + '/run-limit', CHARGE_HEAT_RUN=self.d + '/run-heat')
+            return json.loads(subprocess.run([HERE + '/bin/omamobile-sm8150-charge-limit', 'get'], env=env, capture_output=True, check=True).stdout)
+        self.assertEqual(get('100')['note'], '')                          # no guard on this phone
+        self.put('run-heat/state.json', json.dumps({'state': 'normal', 'note': ''}))
+        self.assertIn('hot; that\'s normal', get('100')['note'])
+        self.put('run-limit/state.json', json.dumps({'state': 'charging', 'note': 'Charging to 80 %.'}))
+        self.assertEqual(get('80')['note'], "Charging to 80 %. Charging pauses when the battery is hot; that's normal.")
+        self.put('run-heat/state.json', json.dumps({'state': 'hot', 'note': 'Not charging: hot (46 °C).'}, ensure_ascii=False))
+        self.assertEqual((get('80')['note'], get('100')['note']), ('Not charging: hot (46 °C).',) * 2)
 
     def test_both_die(self):
         self.level('85'); self.temp('46')

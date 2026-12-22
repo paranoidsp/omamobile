@@ -26,12 +26,17 @@ limit() {   # the saved limit; 100 for none, or for a file the service ignores
 field() { sed -n "s/.*\"$1\": \"\([^\"\\\\]*\)\".*/\1/p" "$STATE" 2>/dev/null || true; }
 once() { [[ -e $ONCE ]] && echo true || echo false; }
 get() {
-  local l state note heat; l=$(limit)
+  local l state note heat paused=''; l=$(limit)
   # the 7T's temperature guard has the last word on the charger: its note comes first
   heat=$(sed -n 's/.*"note": "\([^"\\]*\)".*/\1/p' "$HEAT" 2>/dev/null || true)
-  if ((l == 100)); then printf '{"available":true,"limit":100,"state":"off","once":false,"note":"%s"}\n' "$heat"; return; fi
+  if [[ -z $heat && -e $HEAT ]]; then paused="Charging pauses when the battery is hot; that's normal."; fi
+  if ((l == 100)); then
+    [[ -n $heat || -z $paused ]] || heat="80 % is easier on the battery. 100 % means no limit. $paused"
+    printf '{"available":true,"limit":100,"state":"off","once":false,"note":"%s"}\n' "$heat"; return
+  fi
   state=$(field state); note=$(field note)
   [[ -n $state ]] || { state=fault; note="Charging without the limit: its service is not running."; }
+  [[ $state != charging || -z $note || -z $paused ]] || note+=" $paused"
   [[ -z $heat ]] || note=$heat
   printf '{"available":true,"limit":%s,"resume":%s,"state":"%s","once":%s,"note":"%s"}\n' "$l" $((l - 5)) "$state" "$(once)" "$note"
 }
