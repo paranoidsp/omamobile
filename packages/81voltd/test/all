@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for the 81voltd package.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+fails=0
+fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
+pass() { echo "ok: $*"; }
+
+(
+  # shellcheck disable=SC1091
+  source ./PKGBUILD
+  [[ $pkgname == 81voltd ]] || exit 1
+  [[ $pkgver == "$(tr -d ' \n' < version)" ]] || exit 2
+  [[ ${#source[@]} == "${#sha256sums[@]}" ]] || exit 3
+  [[ ${sha256sums[0]} =~ ^[0-9a-f]{64}$ ]] || exit 4
+  [[ ${source[0]} == *"/-/archive/$_commit/81voltd-$_commit.tar.gz" ]] || exit 5
+  [[ $pkgver == *".g${_commit:0:7}" ]] || exit 6
+) && pass "PKGBUILD pins the upstream commit tarball, its checksum and a matching pkgver" \
+  || fail "PKGBUILD pin check failed (exit $?)"
+
+u=81voltd.service
+grep -qx 'BindsTo=ModemManager.service' $u && grep -qx 'After=ModemManager.service' $u \
+  && pass "the unit is bound to ModemManager (follows its restarts)" \
+  || fail "$u must have After= and BindsTo=ModemManager.service"
+grep -qx 'WantedBy=ModemManager.service' $u \
+  && pass "the unit starts with ModemManager" || fail "$u must be WantedBy=ModemManager.service"
+grep -qx 'ExecStart=/usr/bin/81voltd' $u && pass "ExecStart is the packaged binary" || fail "$u ExecStart"
+if grep -q 'ModemManager.target' $u; then fail "$u names ModemManager.target, which does not exist"; else pass "no ModemManager.target"; fi
+grep -q 'rm -rf "$pkgdir/etc/init.d"' PKGBUILD && pass "OpenRC script dropped" || fail "OpenRC script must not ship"
+
+[[ $fails -eq 0 ]] || { echo "$fails check(s) failed" >&2; exit 1; }
+echo "all 81voltd checks passed"

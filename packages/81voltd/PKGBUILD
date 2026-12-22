@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: 0BSD
+# 81voltd: the AP-side IMS data service (QRTR service 770 v1) that Qualcomm
+# modems need for VoLTE. The modem's own IMS stack registers once 81voltd
+# brings up the `ims` PDN for it through ModemManager.
+# Upstream: https://gitlab.postmarketos.org/modem/81voltd (Richard Acayan).
+
+pkgname=81voltd
+pkgver=$(cat "${startdir:-.}/version")
+_commit=41925112e6075cc6bde66d7ea36b2074e6f605bd
+pkgrel=1
+pkgdesc='IMS data service on QMI/QRTR: opens the ims PDN through ModemManager so the modem can register VoLTE'
+arch=(aarch64)
+url='https://gitlab.postmarketos.org/modem/81voltd'
+license=(GPL-2.0-only)
+depends=(glib2 libmm-glib libqmi qrtr modemmanager)
+makedepends=(meson ninja)
+source=("$pkgname-$_commit.tar.gz::https://gitlab.postmarketos.org/modem/81voltd/-/archive/$_commit/81voltd-$_commit.tar.gz"
+        81voltd.service)
+sha256sums=('9fd5806f1e87f43ac585fd6a9123f1fdc51eafe8189de8228577b8cc7c9fe4bc'
+            SKIP)
+
+build() {
+  arch-meson "$pkgname-$_commit" build
+  meson compile -C build
+}
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  # Upstream's unit waits for a ModemManager.target that does not exist and
+  # does not follow ModemManager restarts; ship ours (see 81voltd.service).
+  install -Dm644 "$srcdir/81voltd.service" "$pkgdir/usr/lib/systemd/system/81voltd.service"
+  # OpenRC script: not used on Arch.
+  rm -rf "$pkgdir/etc/init.d"
+  rmdir "$pkgdir/etc" 2>/dev/null || true
+}
