@@ -7,7 +7,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
-for f in bin/omamobile-waydroid lib/omamobile-waydroid-check install omamobile-waydroid.install etc/omamobile/waydroid.conf; do
+for f in bin/omamobile-waydroid lib/omamobile-waydroid-check lib/omamobile-waydroid-timezone install omamobile-waydroid.install etc/omamobile/waydroid.conf; do
   bash -n "$f" || fail "syntax: $f"
 done
 for f in lib/omamobile-waydroid-fence lib/omamobile-waydroid-harden lib/omamobile-waydroid-mesa; do
@@ -20,6 +20,7 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 ./install "$t/stage"
 for f in usr/bin/omamobile-waydroid usr/lib/omamobile-waydroid/omamobile-waydroid-check usr/lib/omamobile-waydroid/omamobile-waydroid-fence \
          usr/lib/omamobile-waydroid/omamobile-waydroid-harden usr/lib/omamobile-waydroid/omamobile-waydroid-mesa \
+         usr/lib/omamobile-waydroid/omamobile-waydroid-timezone usr/lib/systemd/system/omamobile-waydroid-timezone.service \
          usr/share/omamobile-waydroid/lxc-omamobile.conf usr/lib/systemd/system/omamobile-waydroid-fence.service usr/share/pipewire/omamobile-android-sound.conf \
          usr/lib/systemd/user/omamobile-android-sound.service usr/lib/systemd/user/sockets.target.wants/omamobile-android-sound.socket \
          usr/lib/systemd/system/waydroid-container.service.d/omamobile.conf \
@@ -152,6 +153,8 @@ def generate_nodes_lxc_config(args):
         make_entry(n)
     for n in glob.glob("/dev/video*"):
         make_entry(n)
+    for n in glob.glob("/dev/dma_heap/*"):
+        make_entry(n)
     make_entry("/sys/kernel/debug", options="rbind,create=dir,optional 0 0")
     return nodes
 
@@ -167,6 +170,7 @@ cat > "$r/usr/lib/waydroid/tools/actions/container_manager.py" <<'PY'
 def set_permissions(args, perm_list=None, mode="777"):
     if not perm_list:
         perm_list = [
+            "/dev/ion",
             "/dev/sw_sync",
             "/sys/kernel/debug/sync/sw_sync",
         ]
@@ -179,6 +183,7 @@ lxc.mount.entry = /dev/null dev/null none bind,create=file,optional 0 0
 lxc.mount.entry = /dev/fb0 dev/fb0 none bind,create=file,optional 0 0
 lxc.mount.entry = /dev/video0 dev/video0 none bind,create=file,optional 0 0
 lxc.mount.entry = /dev/video12 dev/video12 none bind,create=file,optional 0 0
+lxc.mount.entry = /dev/dma_heap/default_cma_region dev/dma_heap/default_cma_region none bind,create=file,optional 0 0
 lxc.mount.entry = /sys/kernel/debug sys/kernel/debug none rbind,create=dir,optional 0 0
 lxc.mount.entry = /dev/dri/renderD128 dev/dri/renderD128 none bind,create=file,optional 0 0
 NODES
@@ -232,8 +237,9 @@ python3 -I $h verify "$r" > /dev/null || fail "verify refuses a commented-out al
 python3 -I $h verify "$r" > /dev/null || fail "verify fails after removing the test rules"
 grep -q 'dev/null' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "dropped a harmless node"
 grep -q 'renderD128' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "dropped the render node"
-if grep -Eq 'video|fb0|kernel/debug' "$r/var/lib/waydroid/lxc/waydroid/config_nodes"; then fail "hardware binds left"; fi
-grep -q 'dma_heap' "$r/usr/lib/waydroid/tools/actions/container_manager.py" || fail "patched too much"
+if grep -Eq 'video|fb0|kernel/debug|dma_heap' "$r/var/lib/waydroid/lxc/waydroid/config_nodes"; then fail "hardware binds left"; fi
+grep -q '^ *"/dev/ion",' "$r/usr/lib/waydroid/tools/actions/container_manager.py" || fail "patched too much"
+if grep -v '^#' "$r"/usr/lib/waydroid/tools/{helpers/lxc,actions/container_manager}.py | grep -q dma_heap; then fail "the memory pools are opened"; fi
 python3 -I -c 'import ast, sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' \
   "$r/usr/lib/waydroid/tools/helpers/lxc.py" "$r/usr/lib/waydroid/tools/actions/container_manager.py" \
   || fail "patched Python does not parse"
@@ -380,6 +386,21 @@ echo 'ANDROID_LINKS="wlan0; accept"' > "$t/links.conf"
 if OMAMOBILE_WAYDROID_CONF=$t/links.conf python3 -I lib/omamobile-waydroid-fence rules >/dev/null 2>&1; then fail "a bad interface name gets into the rules"; fi
 test/fence || fail "what Android can reach"
 test/sound || fail "what Android can do with sound"
+
+# Android's clock: waits until Android is up, then gives it the phone's zone; an odd zone or no Android changes nothing
+mkdir -p "$t/tz"; ln -s ../usr/share/zoneinfo/Asia/Kolkata "$t/tz/localtime"
+cat > "$t/tz/waydroid" <<'W'
+#!/bin/bash
+[[ $1 == shell ]] || exit 9
+if [[ $* == *boot_completed* ]]; then n=$(<"$TZT/n"); echo $((n - 1)) > "$TZT/n"; ((n > 0)) || printf '1\r\n'; else echo "$*" >> "$TZT/calls"; fi
+W
+chmod +x "$t/tz/waydroid"
+tz() { : > "$t/tz/calls"; echo "$1" > "$t/tz/n"; TZT=$t/tz PATH=$t/tz:$PATH LOCALTIME=$t/tz/localtime TIMEZONE_WAIT=$2 TIMEZONE_STEP=0 lib/omamobile-waydroid-timezone now >/dev/null 2>&1; echo "rc $? $(cat "$t/tz/calls")"; }
+[[ $(tz 2 5) == "rc 0 shell -- cmd alarm set-timezone Asia/Kolkata" ]] || fail "time zone: $(tz 2 5)"
+[[ $(tz 9 3) == "rc 1 " ]] || fail "time zone set before Android was up"
+ln -sfn '/usr/share/zoneinfo/a;reboot' "$t/tz/localtime"; [[ $(tz 0 3) == "rc 1 " ]] || fail "an odd time zone gets through"
+printf '#!/bin/bash\nexit 1\n' > "$t/tz/systemctl"; chmod +x "$t/tz/systemctl"
+PATH=$t/tz:$PATH lib/omamobile-waydroid-timezone later waydroid lxc start-host || fail "a failed time zone would keep Android from starting"
 
 # The two icons: open says that it starts, close says if it didn't stop; a fake waydroid
 mkdir -p "$t/fake" "$t/work"
