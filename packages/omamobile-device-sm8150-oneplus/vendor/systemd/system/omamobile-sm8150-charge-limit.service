@@ -12,7 +12,8 @@ Type=notify
 NotifyAccess=main
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/charge-limit
 # Whatever ended it, a kill included: the charger's input goes back on. Plain sh, so a broken python can't stop it.
-ExecStopPost=/bin/sh -c 'for i in 1 2 3 4 5; do echo Charging > /sys/class/power_supply/pm8150b-charger/status && exit 0; sleep 1; done; exit 1'
+# Not while the 7T's temperature guard holds it off (its lock is taken: flock says 75); the guard switches it on itself.
+ExecStopPost=/bin/sh -c 'for i in 1 2 3 4 5; do flock -n -E 75 /run/omamobile-charge/heat true; [ $$? = 75 ] && exit 0; echo Charging > /sys/class/power_supply/pm8150b-charger/status && exit 0; sleep 1; done; exit 1'
 RuntimeDirectory=omamobile-charge-limit
 Restart=on-failure
 RestartSec=30

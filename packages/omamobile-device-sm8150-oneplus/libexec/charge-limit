@@ -26,8 +26,12 @@ Asleep, nobody could stop the charging: while it charges towards the limit, a sl
 
 "Charge to 100 % once" is the file /etc/omamobile/charge-once. It ends 10 min after the cable is pulled.
 What it does now is in /run/omamobile-charge-limit/state.json, for `omamobile-sm8150-charge-limit get`.
+
+The 7T's battery temperature guard (charge-heat) uses the same switch. Whoever wants the input off holds a lock on its own
+file in /run/omamobile-charge (limit, heat); the input goes on only if nobody else holds one, so "off" wins. A lock ends
+with its program. While the guard holds the input off, "online" says nothing about the cable, so it counts as unknown.
 """
-import errno, json, os, select, signal, socket, subprocess, sys, time
+import errno, fcntl, json, os, select, signal, socket, subprocess, sys, time
 
 GAP, FLOOR = 5, 20             # charge again this far below the limit; never hold below this level
 MIN_UV = 3_600_000
@@ -45,6 +49,7 @@ WATCHDOG = 600
 ETC = os.environ.get('OMAMOBILE_ETC', '/etc')
 SUPPLY = os.environ.get('BATTERY_SYSFS', '/sys/class/power_supply')
 RUN = os.environ.get('CHARGE_LIMIT_RUN', '/run/omamobile-charge-limit')
+LOCKS = os.environ.get('CHARGE_LOCKS', '/run/omamobile-charge')
 CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
 
 
@@ -180,9 +185,13 @@ class Limiter:
         if online is not True:
             self.confirm = None
             self.sys.stay_awake(False)
-            if online is None or now < self.seek:   # not known yet
+            if online is None:
+                self.seek = now + SEEK              # and "offline" isn't believed right after it is readable again
                 self.tell('charging', None, None, once)
-                return RETRY if now < self.seek else CHARGE_TICK
+                return CHARGE_TICK
+            if now < self.seek:                     # not known yet
+                self.tell('charging', None, None, once)
+                return RETRY
             if self.gone is None:
                 self.gone = now
             if once and self.sys.once_used():
@@ -242,6 +251,11 @@ class System:
     def __init__(self):
         self.inhibitor = None
         self.guarded = None
+        self.hold = None
+        try:
+            os.makedirs(LOCKS, 0o700, exist_ok=True)
+        except OSError as e:
+            log('%s: %s' % (LOCKS, e.strerror))
         self.once_file = ETC + '/omamobile/charge-once'
         addr = os.environ.get('NOTIFY_SOCKET', '')
         self.notify_to = '\0' + addr[1:] if addr.startswith('@') else addr
@@ -285,10 +299,51 @@ class System:
     def voltage(self):
         return self.number(BATTERY, 'voltage_now', 2_000_000, 5_000_000)
 
+    def lock(self, name, seconds=0):
+        """An open file holding the lock, None: somebody else has it, False: no locks here (then only we decide)."""
+        try:
+            fd = os.open('%s/%s' % (LOCKS, name), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return False
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except OSError:
+                if time.monotonic() >= end:
+                    os.close(fd)
+                    return None
+            time.sleep(0.02)
+
+    def unlock(self, fd):
+        if fd:
+            os.close(fd)
+
+    def heat_holds(self):
+        fd = self.lock('heat')
+        self.unlock(fd)
+        return fd is None
+
     def online(self):
+        if self.heat_holds():
+            return None
         return {'0': False, '1': True}.get(self.read(CHARGER, 'online'))
 
     def set_input(self, on):
+        mutex = self.lock('mutex', 2)
+        try:
+            if on:
+                self.unlock(self.hold)
+                self.hold = None
+                return True if self.heat_holds() else self.write_input(True)
+            if not self.hold:
+                self.hold = self.lock('limit', 1)
+            return self.write_input(False)
+        finally:
+            self.unlock(mutex)
+
+    def write_input(self, on):
         try:
             fd = os.open('%s/%s/status' % (SUPPLY, CHARGER), os.O_WRONLY | os.O_TRUNC)
             try:

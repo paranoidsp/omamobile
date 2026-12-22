@@ -15,6 +15,7 @@ ETC=${OMAMOBILE_ETC:-/etc}
 F=$ETC/omamobile/charge-limit
 ONCE=$ETC/omamobile/charge-once
 STATE=${CHARGE_LIMIT_RUN:-/run/omamobile-charge-limit}/state.json
+HEAT=${CHARGE_HEAT_RUN:-/run/omamobile-charge-heat}/state.json
 UNIT=omamobile-sm8150-charge-limit.service
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
 sc() { [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl "$@"; }
@@ -25,10 +26,13 @@ limit() {   # the saved limit; 100 for none, or for a file the service ignores
 field() { sed -n "s/.*\"$1\": \"\([^\"\\\\]*\)\".*/\1/p" "$STATE" 2>/dev/null || true; }
 once() { [[ -e $ONCE ]] && echo true || echo false; }
 get() {
-  local l state note; l=$(limit)
-  if ((l == 100)); then printf '{"available":true,"limit":100,"state":"off","once":false,"note":""}\n'; return; fi
+  local l state note heat; l=$(limit)
+  # the 7T's temperature guard has the last word on the charger: its note comes first
+  heat=$(sed -n 's/.*"note": "\([^"\\]*\)".*/\1/p' "$HEAT" 2>/dev/null || true)
+  if ((l == 100)); then printf '{"available":true,"limit":100,"state":"off","once":false,"note":"%s"}\n' "$heat"; return; fi
   state=$(field state); note=$(field note)
   [[ -n $state ]] || { state=fault; note="Charging without the limit: its service is not running."; }
+  [[ -z $heat ]] || note=$heat
   printf '{"available":true,"limit":%s,"resume":%s,"state":"%s","once":%s,"note":"%s"}\n' "$l" $((l - 5)) "$state" "$(once)" "$note"
 }
 restart() { sc reset-failed "$UNIT" 2>/dev/null || true; sc restart "$UNIT" || fail "could not start the charge limit"; }
