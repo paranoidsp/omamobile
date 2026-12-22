@@ -41,6 +41,25 @@ if [[ -f $dev ]]; then   # the OnePlus package's real declarations, with stand-i
   [[ $(cat "$t/ran") == "omamobile-sm8150-charge-limit set 80" ]] || no "sm8150 declarations"
   refuse charge_limit:100; ok "the OnePlus package's declarations work and keep to their values"
 fi
+cp "$here/settings-root.d/15-battery-history.conf" "$t/usr/share/omamobile/settings-root.d/"
+printf '#!/bin/sh\necho "$*" > "%s/ran"\n' "$t" >"$t/usr/bin/omamobile-battery"; chmod 755 "$t/usr/bin/omamobile-battery"
+# every value of every range, against the settings' own min and max
+python3 - "$here/settings.d/15-battery-history.toml" "$here/settings-root.d/15-battery-history.conf" <<'EOF' || no "battery history ranges"
+import re, sys, tomllib
+entries, actions = tomllib.load(open(sys.argv[1], "rb")), {l.split()[0]: l.split() for l in open(sys.argv[2]) if not l.startswith("#")}
+assert len(entries) == len(actions) == 4
+for sid, s in entries.items():
+    a = actions[s["set"][1]]
+    got = {v for v in range(0, 12000) if re.fullmatch(a[1], str(v))}
+    assert got == set(range(s["min"], s["max"] + 1)), sid
+    assert not re.fullmatch(a[1], "0" + str(s["min"])) and a[5] == s["get_path"] and s["default"] in s["choices"], sid
+    assert all(s["min"] <= c <= s["max"] for c in s["choices"]) and s["choices"][-1] == s["max"] and s["choices"][0] == s["min"], sid
+EOF
+"$h" battery_history_limit:200 2>/dev/null; [[ $(cat "$t/ran") == "config set history_limit 200" ]] || no "battery history limit"
+"$h" battery_measure_off:900 2>/dev/null; [[ $(cat "$t/ran") == "config set measure_screen_off 900" ]] || no "battery measure"
+for v in 0 5 49 1001 5000 50MB 050; do refuse "battery_history_limit:$v"; done
+[[ $(cat "$t/ran") == "config set measure_screen_off 900" ]] || no "a refused value reached the recorder"
+ok "the battery history settings reach the recorder, and nothing outside their ranges does"
 refuse nosuch:on; refuse 'Bad:on'; refuse 'wifi_powersave'; refuse 'wifi_powersave:-rf'; refuse 'wifi_powersave:on;id'
 refuse 'heartbeat:lab x'; refuse 'heartbeat:'
 ok "unknown actions, options, shell syntax and empty values are refused"

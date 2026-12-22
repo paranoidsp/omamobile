@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-25 (unreleased)
 
+- Power & Battery > Battery history: how much history is kept, how much goes when it is full, and how often the battery is measured with the screen on and off.
 - Based on omamobile-settings 0.1.8: a switch for the long press that opens the context menu in Chromium browsers.
 - Settings > Lock & Security > Change password: asks for the current password and the new one twice, on the full keyboard, with Show and Hide. The lock screen then opens on letters instead of the number pad. A swipe pattern keeps working.
 - Fonts are picked from a preview, and a new font also reaches GTK apps.

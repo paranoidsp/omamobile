@@ -16,7 +16,7 @@ OMARCHY = "/usr/share/omarchy/bin"
 # system programs a fragment may name; anything else in /usr/bin has to come from a package here
 SYSTEM = {"test", "gsettings", "true"}
 # in packages that are not built from this tree
-ELSEWHERE = {"omamobile-keyboard-languages"}
+ELSEWHERE = {"omamobile-keyboard-languages", "omamobile-battery"}
 
 
 def text(p):
