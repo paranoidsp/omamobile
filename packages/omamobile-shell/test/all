@@ -1510,6 +1510,12 @@ bash test/sleepd.sh || fail "omamobile-sleepd"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
 python3 -B test/doubletap.py >/dev/null || { python3 -B test/doubletap.py | grep -v '^ok'; fail "omamobile-doubletap"; }
 pass "omamobile-doubletap: double taps and the touchscreen by its capabilities"
+python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-call-proximity || fail "omamobile-call-proximity parses"
+python3 -B test/call-proximity.py >/dev/null || { python3 -B test/call-proximity.py | grep -v '^ok'; fail "omamobile-call-proximity"; }
+if [[ -r /usr/share/omarchy/bin/omarchy-brightness-display ]]; then
+  python3 -B test/call-ear-review.py >/dev/null || fail "omamobile-call-proximity: a panel that stays off although Hyprland says it is on"
+fi
+pass "omamobile-call-proximity: which calls, a missing, stuck or silent sensor, and the screen on again after a call's end, a stop or a kill"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
 python3 -B test/longpress-menu.py >/dev/null || { python3 -B test/longpress-menu.py | grep -v '^ok'; fail "omamobile-longpress-menu"; }
 pass "omamobile-longpress-menu: long presses, the screen transform and where a press lands"
@@ -1589,6 +1595,12 @@ grep -cx 'ExecStart=/usr/bin/omamobile-sleepd' systemd/user/omamobile-sleepd.ser
    $(readlink "$u/graphical-session.target.wants/omamobile-doubletap.service") == ../omamobile-doubletap.service ]] \
   || fail "the double-tap watcher is staged and runs for every user's session"
 grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doubletap.service >/dev/null || fail "the unit runs the double-tap watcher"
+# The screen off at the ear in calls: staged for every session; the unit's
+# condition is the device package's opt-in file, which this package lacks.
+[[ -x $tmp/root/usr/bin/omamobile-call-proximity && -f $u/omamobile-call-proximity.service &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-call-proximity.service") == ../omamobile-call-proximity.service &&
+   ! -e $tmp/root/usr/share/omamobile/call-proximity ]] \
+  || fail "the call proximity guard is staged, and off without a device's opt-in"
 # Long press for the context menu: staged for every session, but off until
 # the owner's toggle file exists (Settings > Accessibility).
 [[ -x $tmp/root/usr/bin/omamobile-longpress-menu && -f $u/omamobile-longpress-menu.service &&
