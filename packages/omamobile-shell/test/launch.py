@@ -278,13 +278,13 @@ def a_new_app_gets_an_empty_workspace_through_an_exec_rule():
         assert acts[0] == ("dispatch", 'hl.dsp.focus({ workspace = "empty" })'), acts
         assert acts[1][0] == "eval" and len(acts) == 2, acts
         assert acts[1][1].startswith("hl.exec_cmd(") and acts[1][1].endswith(', { workspace = "empty" })'), acts
-        assert "exec env -- " in acts[1][1] and "uwsm-app -- gtk-launch org.gnome.Nautilus.desktop" in acts[1][1], acts
+        assert "exec env -- " in acts[1][1] and "uwsm-app -a org.gnome.Nautilus -- gtk-launch org.gnome.Nautilus.desktop" in acts[1][1], acts
         if LUA:
             name, args = lua_run("eval", acts[1][1])
             assert name == "exec_cmd" and args["rule.workspace"] == "empty", args
             # The command Hyprland's sh -c would run starts Omarchy's launch path.
             subprocess.run(["sh", "-c", args["cmd"]], env=s.env, check=True)
-            assert s.wait_spawned() == [["uwsm-app", "--", "gtk-launch", "org.gnome.Nautilus.desktop"]], s.spawned()
+            assert s.wait_spawned() == [["uwsm-app", "-a", "org.gnome.Nautilus", "--", "gtk-launch", "org.gnome.Nautilus.desktop"]], s.spawned()
 
 
 @test
@@ -322,7 +322,7 @@ def without_hyprland_the_app_still_starts():
         s.fail("eval")
         out = s.run("app", "foo")
         assert out.returncode == 0, out.stderr
-        assert s.wait_spawned() == [["uwsm-app", "--", "gtk-launch", "foo.desktop"]], s.spawned()
+        assert s.wait_spawned() == [["uwsm-app", "-a", "foo", "--", "gtk-launch", "foo.desktop"]], s.spawned()
 
 
 @test

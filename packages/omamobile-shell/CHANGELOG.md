@@ -6,6 +6,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 - The bubble no longer sits on the edge of rows and switches: left alone, it shrinks to a thin pill at the edge of the screen. Tap or drag it as before. Settings > System > Tuck the bubble into the edge turns this off.
 - Tapping an app's icon twice while it starts no longer starts it twice.
+- Battery stats name the app: what an app started from the home screen uses is listed under its own name, not as "gtk-launch".
 - Less work in the background: the check that the on-screen keyboard is running no longer looks every second.
 
 ## 0.2.182-1.25 (2026-12-21)
