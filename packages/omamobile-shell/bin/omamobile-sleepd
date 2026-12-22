@@ -27,10 +27,17 @@
 # Never while:
 #   - the toggle is off, the screen is on, or the lock isn't secure;
 #   - Omarchy's "Stay awake" is on (the quick-settings tile);
-#   - an SSH session is open (the USB link drops while the phone sleeps);
+#   - an SSH session is open (the USB link drops while the phone sleeps), or
+#     one closed less than OMAMOBILE_SLEEP_SSH_LINGER seconds (30) ago: an
+#     agent runs one command per connection, and the phone must not go to
+#     sleep between two of them;
 #   - something holds a logind sleep inhibitor in block mode (a call, GNSS,
 #     systemd-inhibit --what=sleep);
-#   - a PipeWire sink is RUNNING (media playing).
+#   - pacman or an omamobile update is running (one started from a terminal
+#     or another tool takes no inhibitor of its own);
+#   - a PipeWire sink is RUNNING (media playing), or was until less than
+#     OMAMOBILE_SLEEP_AUDIO_QUIET seconds (15) ago: the gap between two
+#     tracks, or a stream that buffers, isn't the end of the music.
 set -u
 
 int() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo "$2"; }
@@ -49,6 +56,29 @@ idle_poll=5
 # full checks run every 2 s with the screen off, about 20 processes each
 # (the lock's state from the shell, the inhibitors, SSH): 8 % of a core.
 recheck=$(int "${OMAMOBILE_SLEEP_RECHECK:-30}" 30)
+# A radio wake (the modem's GLINK edge as a wakeup source: an incoming call or
+# SMS) is held this long before sleeping again, not the dark-resume grace: the
+# modem's message has to reach ModemManager and the call or message apps, and
+# a ringing call has to light the screen and take its inhibitor
+# (omamobile-call-watch). A wake like this records no wake IRQ (the kernel
+# reports it with pm_wakeup_dev_event), so the edges' wakeup_active_count is
+# what tells it apart. Not wakeup_count: the kernel only counts that while
+# events_check_enabled (userspace wrote /sys/power/wakeup_count, which
+# systemd-sleep never does), so it stays 0 (7T 2026-12-21: 4 modem wakes,
+# wakeup_count 0, wakeup_active_count 4). OMAMOBILE_SLEEP_RADIO_WAKE: sysfs
+# device glob(s) under /sys whose power/wakeup_active_count to watch; only
+# those with power/wakeup "enabled".
+radio_hold=$(int "${OMAMOBILE_SLEEP_RADIO_HOLD:-30}" 30)
+radio_glob=${OMAMOBILE_SLEEP_RADIO_WAKE:-class/remoteproc/remoteproc*/*glink-edge}
+# What ends a refusal early, looked for by the light polls too: an inhibitor
+# taken or dropped (logind keeps one file per inhibitor in this directory;
+# only the list of names is compared, the files are private to logind and
+# aren't read) and the last SSH connection closing. Without it a wake that did
+# its job in 20 s stayed up until the next full check, 35 s after the resume
+# (the OnePlus 7T, 2026-12-21: 38 s awake for a 20 s job).
+inhibit_dir=${OMAMOBILE_SLEEP_INHIBIT_DIR:-/run/systemd/inhibit}
+ssh_linger=$(int "${OMAMOBILE_SLEEP_SSH_LINGER:-30}" 30)
+audio_quiet=$(int "${OMAMOBILE_SLEEP_AUDIO_QUIET:-15}" 15)
 # A request that didn't lead to a sleep (logind refused, or the suspend failed)
 # is repeated no sooner than this.
 retry=30
@@ -107,6 +137,38 @@ ssh_open() {
   [[ -n $out ]]
 }
 
+# An established connection to the SSH port, read from /proc/net/tcp* without
+# starting a process (0016 is port 22, state 01 is established): the light
+# version, for every poll. ssh_open has the last word before a sleep.
+ssh_seen() {
+  local f _ local_addr st
+  for f in "$proc/net/tcp" "$proc/net/tcp6"; do
+    [[ -r $f ]] || continue
+    while read -r _ local_addr _ st _; do
+      [[ $st == 01 && $local_addr == *:0016 ]] && return 0
+    done <"$f"
+  done
+  return 1
+}
+
+# The names in logind's inhibitor directory, into $inhibitors, without
+# starting a process.
+read_inhibitors() {
+  local f
+  inhibitors=
+  for f in "$inhibit_dir"/*; do inhibitors+=" ${f##*/}"; done
+}
+
+# A package transaction or an update (its health check after the reboot
+# included). By command line for the updates: the kernel cuts a process's name
+# at 15 characters, so pgrep -x never finds omamobile-update. Only as the
+# program or an interpreter's script, not a shell whose command mentions it.
+updating() {
+  pgrep -x pacman >/dev/null 2>&1 && { echo pacman; return 0; }
+  pgrep -f '^([^ ]+ (-[^ ]+ )*)?([^ ]*/)?omamobile-(sm8150-)?update( |$)' >/dev/null 2>&1 && { echo omamobile-update; return 0; }
+  return 1
+}
+
 # Who holds a logind sleep inhibitor in block mode (delay-mode ones, such as
 # NetworkManager's or the lock's, only delay sleep).
 blockers() {
@@ -131,6 +193,7 @@ refusal() {
   ssh_open && { echo "an SSH session is open"; return 0; }
   who=$(blockers | head -n 1)
   [[ -n $who ]] && { echo "a sleep inhibitor is held ($who)"; return 0; }
+  who=$(updating) && { echo "an update is running ($who)"; return 0; }
   who=$(playing)
   [[ -n $who ]] && { echo "audio is playing ($who)"; return 0; }
   return 1
@@ -176,7 +239,24 @@ read_pmic_keys() {
   return 0
 }
 
+# Sum the wakeup_active_count of the enabled radio wakeup sources into $radio.
+read_radio() {
+  local d w v g s=0 gs
+  read -ra gs <<<"$radio_glob"
+  for g in "${gs[@]}"; do
+    for d in "$sys"/$g; do
+      [[ -r $d/power/wakeup ]] || continue
+      read -r w 2>/dev/null <"$d/power/wakeup" || continue
+      [[ $w == enabled ]] || continue
+      read -r v 2>/dev/null <"$d/power/wakeup_active_count" || continue
+      [[ $v =~ ^[0-9]+$ ]] && ((s += v))
+    done
+  done
+  radio=$s
+}
+
 request() {
+  read_radio; last_radio=$radio
   if [[ -n ${last_pmic_keys:-} ]]; then read_pmic_keys; last_pmic_keys=${pmic_keys:-$last_pmic_keys}; fi
   log "sleeping ($1)"
   # The lock goes back to its glance view before the freeze, for a screen
@@ -242,8 +322,10 @@ listen() {
 want_now=0
 evt=0
 watch() {
-  local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at=
-  local last_pmic_keys pmic_keys pmic_key_woke
+  local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at= off_said=
+  local last_pmic_keys pmic_keys pmic_key_woke last_radio radio
+  local inhibitors refused_inh= last_ssh= audio= quiet_since=
+  read_radio; last_radio=$radio
   last_ok=$(count success)
   last_fail=$(count fail)
   read_pmic_keys; last_pmic_keys=$pmic_keys
@@ -261,9 +343,15 @@ watch() {
     # logind's signal (evt) and in suspend_stats, since a raw freeze sends no
     # signal and a power-key wake after one must light the PIN pad now, not
     # at the next full check.
+    # An inhibitor that came or went, or the end of the last SSH connection's
+    # linger, ends the wait: a full check now.
     if [[ -n $refused_at ]] && ((!evt && t < refused_at + recheck)) && dark && no_resume; then
-      pause "$poll"
-      continue
+      read_inhibitors
+      if ssh_seen; then last_ssh=$t; fi
+      if [[ $inhibitors == "$refused_inh" ]] && ! { [[ $reason == *SSH* ]] && ((t - last_ssh >= ssh_linger)); }; then
+        pause "$poll"
+        continue
+      fi
     fi
     evt=0 refused_at=
     read_count success ok
@@ -300,6 +388,13 @@ watch() {
       # sleep after the grace. A power-key wake lights the screen and
       # resets everything below.
       off_since=$t deadline=$((t + grace)) cause="dark resume, ${grace} s grace" requested=-1 said=
+      # A radio wake (a call ringing, an SMS) holds longer: see radio_hold.
+      read_radio
+      if ((radio > last_radio)); then
+        deadline=$((t + radio_hold)) cause="radio wake, ${radio_hold} s hold"
+        log "a radio wake (modem): holding ${radio_hold} s for a call or message"
+      fi
+      last_radio=$radio
     fi
     if [[ $fail != "$last_fail" ]]; then
       last_fail=$fail
@@ -310,7 +405,16 @@ watch() {
     if ((want_now)); then want_now=0 now_at=$t; fi
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
     if ! enabled || ! screen_off || ! secure; then
-      off_since= said= requested=-1
+      off_since= said= requested=-1 audio= last_ssh=
+      # The one silent refusal that costs a battery: the toggle is off while
+      # the phone sits dark and locked (the 7T spent 4.4 h that way on
+      # 2026-12-20 with no line in the journal). Say so once per dark spell.
+      if [[ -z $off_said ]] && ! enabled && screen_off && secure; then
+        log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; Settings > Power & Battery > Sleep when the screen is off)"
+        off_said=1
+      elif [[ -n $off_said ]] && ! screen_off; then
+        off_said=
+      fi
       if [[ -n $last_pmic_keys ]] && no_resume; then read_pmic_keys; last_pmic_keys=${pmic_keys:-$last_pmic_keys}; fi
       if [[ -n $now_at ]]; then pause "$poll"; else pause "$idle_poll"; fi
       continue
@@ -322,12 +426,21 @@ watch() {
       if ((now_at + now_delay < deadline)); then deadline=$((now_at + now_delay)) cause="power key"; fi
       now_at=
     fi
+    if ssh_seen; then last_ssh=$t; fi
     if ((t >= deadline)); then
+      read_inhibitors
       if reason=$(refusal); then
         [[ $reason == "$said" ]] || log "not sleeping: $reason"
-        said=$reason refused_at=$t
+        said=$reason refused_at=$t refused_inh=$inhibitors
+        # last_ssh too when only ss saw the connection: the linger counts from here.
+        [[ $reason == *SSH* ]] && last_ssh=$t
+        if [[ $reason == "audio is playing"* ]]; then audio=1 quiet_since=; fi
+      elif [[ -n $last_ssh ]] && ((t - last_ssh < ssh_linger)); then
+        : # an SSH session closed just now: another may follow
+      elif [[ -n $audio ]] && { [[ -n $quiet_since ]] || quiet_since=$t; } && ((t - quiet_since < audio_quiet)); then
+        : # the sound stopped just now: maybe only between two tracks
       elif ((requested < 0 || t - requested >= retry)); then
-        said=
+        said= audio=
         requested=$t
         request "$cause"
       fi
