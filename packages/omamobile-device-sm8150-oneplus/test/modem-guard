@@ -163,5 +163,36 @@ reset; echo running >"$R/state"; printf 'reboots=1\ninflight=1\n' >"$t/var/modem
 [[ $(st reboots) == 0 && $(st inflight) == 0 ]] || fail "healthy resets"
 printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; printf 'restarts=1\nlast=3000\n' >"$t/run/modem-guard"; UP=3700 run healthy
 [[ $(st reboots) == 1 ]] || fail "healthy keeps the counters within an hour of a restart"
-echo crashed >"$R/state"; rm -f "$t"/run/*; UP=9000 run healthy; [[ $(st reboots) == 1 ]] || fail "healthy keeps them with a crashed modem"
+newboot() { rm -f "${t:?}"/run/*; }
+printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; newboot; UP=600 run healthy
+[[ $(st reboots) == 1 ]] || fail "a boot younger than an hour is not an hour of a working modem"
 pass "counters reset only after an hour with a working modem"
+
+# The modem crashes again soon after the guarded reboot: one more reboot when the boot is an hour old
+times() { sed -n 's/^times=//p' "$t/var/modem-guard-times" 2>/dev/null; }
+ago() { local e o= x; e=$(date +%s); for x in "$@"; do o+=,$((e - x)); done; echo "times=${o#,}" >"$t/var/modem-guard-times"; }
+again() { reset; printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; }   # the boot after a guarded reboot, modem crashed
+default() { MG_RESTART='' run "$1"; }
+reset; UP=500 default crash; rebooted && [[ $(times) =~ ^[0-9]+$ ]] || fail "the reboot's time is kept"
+newboot; UP=900 default crash; ! rebooted || fail "second crash after 15 minutes: not yet"
+UP=1800 default healthy; ! rebooted && grep -q waiting "$t/out" || fail "the timer waits for the hour"
+UP=3700 default healthy; rebooted && [[ $(st reboots) == 1 && $(times) == *,* ]] || fail "still crashed after an hour: one more reboot, counted"
+again; UP=3700 default crash; rebooted || fail "a second crash later than an hour: reboot at once"
+again; UP=3700 default healthy; ! rebooted || fail "no crash reported in this boot (kernel before r18): the timer does nothing"
+again; : >"$t/run/modem-guard-crash"; touch "$t/etc/off"; UP=3700 default healthy; ! rebooted || fail "opt-out holds for the timer"
+again; : >"$t/run/modem-guard-crash"; touch "$t/call"; UP=3700 default healthy; ! rebooted && [[ -z $(times) ]] || fail "the retry waits for a call"
+rm "$t/call"; UP=4600 default healthy; rebooted || fail "and is tried again by the next timer run"
+again; : >"$t/run/modem-guard-crash"; chmod 555 "$t/var"; UP=3700 default healthy; chmod 755 "$t/var"; ! rebooted || fail "retry: counter cannot be written: no reboot"
+again; : >"$t/run/modem-guard-crash"; (flock 9; sleep 3) 9>"$t/run/modem-guard.lock" & sleep 0.3; UP=3700 default healthy; ! rebooted || fail "the timer leaves a crash that is being handled alone"; wait $! || true
+pass "a second crash: one more reboot after an hour, at a quiet moment"
+
+again; ago 3700 7400 11100 14800; UP=3700 default crash; ! rebooted && grep -q 'limit 4' "$t/out" || fail "daily limit, crash"
+UP=3800 default healthy; ! rebooted || fail "daily limit, timer"
+ago 3700 7400 11100 86500; UP=3700 default healthy; rebooted && [[ $(times | tr , '\n' | wc -l) == 4 ]] || fail "the oldest one is over a day ago: allowed, and forgotten"
+reset; ago 3700 7400 11100 14800; default crash; ! rebooted || fail "the daily limit also holds after an hour of a working modem"
+again; ago -5000 -6000 -7000 -8000; UP=3700 default crash; ! rebooted || fail "times from the future (clock went back) count"
+UP=90000 default crash; rebooted || fail "but not for ever: a day of uptime clears them"
+again; echo garbage >"$t/var/modem-guard-times"; UP=3700 default crash; ! rebooted || fail "an unreadable time file counts as full"
+n=0; reset; for _ in 1 2 3 4 5 6 7 8; do echo crashed >"$R/state"; newboot; UP=100 default crash; if rebooted; then n=$((n + 1)); fi; UP=3700 default healthy; if rebooted; then n=$((n + 1)); fi; done
+[[ $n == 4 ]] || fail "a modem that crashes in every boot: 4 reboots, then none (got $n)"
+pass "never more than 4 guarded reboots in 24 hours"

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # modem-guard: get the OnePlus 7/7T modem (MPSS, which also runs the Wi-Fi firmware) back
 # after a crash: restart it once, and if that does not help reboot the phone once. Never in
-# a loop.
+# a loop. If it crashes again soon after that reboot, one more reboot an hour later, at most
+# MG_DAILY in 24 hours: a phone without a modem cannot be called or reached.
 #
 # THE RESTART IS OFF BY DEFAULT (MG_RESTART=0): a crash goes straight to the guarded reboot.
 # The first restart tried on a phone reset it hard (7T, kernel r18-rc1, 2026-12-22), which is
@@ -12,8 +13,9 @@
 #
 #   modem-guard crash    handle a crash (omamobile-sm8150-modem-guard.service, started by
 #                        udev on the kernel's REMOTEPROC_EVENT=crash uevent)
-#   modem-guard healthy  forget the last failure once the modem has been fine for an hour
-#                        (omamobile-sm8150-modem-guard-ok.timer)
+#   modem-guard healthy  every 15 minutes (omamobile-sm8150-modem-guard-ok.timer): forget the
+#                        last failure once the modem has been fine for an hour; reboot if it
+#                        is still crashed and a reboot is allowed again
 #   modem-guard status   print both counter files
 #   modem-guard reset    clear them (tests)
 #
@@ -24,8 +26,11 @@
 # Limits:
 #   - this boot ($RUN): a crash less than MG_WINDOW seconds after the previous restart, or
 #     after MG_MAX_RESTARTS restarts, is not restarted again but goes to the reboot;
-#   - across boots ($STATE): reboots=1 is written before the reboot, and no second one
-#     happens until `healthy` clears it. inflight=1 is written before a restart and cleared
+#   - across boots ($STATE): reboots=1 is written before the reboot. Until `healthy` clears
+#     it, the next one waits until this boot is MG_RETRY seconds (an hour) old. That is
+#     uptime, so a wrong clock cannot shorten it;
+#   - never more than MG_DAILY reboots in 24 hours ($TIMES, clock time; entries from the
+#     future count, and only a boot older than 24 hours overrides them). inflight=1 is written before a restart and cleared
 #     after it: if a restart took the whole phone down, the next crash finds it still set
 #     and neither restarts nor reboots.
 # The reboot (not the modem restart: a call on a crashed modem is already gone) waits for
@@ -39,7 +44,9 @@ HERE=$(dirname "$(readlink -f "$0")")
 # shellcheck source=/dev/null
 [[ -r ${MG_CONF:=/etc/omamobile/modem-guard.conf} ]] && . "$MG_CONF"
 STATE=${MG_STATE:-/var/lib/omamobile/modem-guard}
+TIMES=$STATE-times                  # when the guard rebooted the phone (epoch seconds)
 RUN=${MG_RUN:-/run/omamobile-modem-guard}
+SEEN=$RUN-crash                     # a crash was reported in this boot (never on kernels before r18)
 OFF=${MG_OFF:-/etc/omamobile/modem-guard-off}
 CELLULAR=${MG_CELLULAR:-/etc/omamobile/sm8150-cellular}
 RPGLOB=${MG_REMOTEPROC:-/sys/class/remoteproc}
@@ -62,6 +69,9 @@ SETTLE=${MG_SETTLE:-30}             # the modem must stay up this long afterward
 INPUT_IDLE=${MG_INPUT_IDLE:-60}
 MAX_DEFER=${MG_MAX_DEFER:-1800}
 HEALTHY=${MG_HEALTHY:-3600}
+RETRY=${MG_RETRY:-3600}
+DAILY=${MG_DAILY:-4}
+DAY=86400
 POLL=${MG_POLL:-1}
 BUSY_POLL=${MG_BUSY_POLL:-10}       # between checks whether a reboot is safe (each asks ModemManager)
 UNBIND_WAIT=${MG_UNBIND_WAIT:-90}   # the driver waits for a dead firmware several times
@@ -181,11 +191,31 @@ wifi_back() {
   fi
 }
 
-reboot_once() { # reboot_once WHY
-  local t0 watcher
-  if (( $(get "$STATE" reboots) >= 1 )); then
-    log "$1, but the last guarded reboot has not led to an hour with a working modem: not rebooting again"; return
+# recent_reboots: the times of the guard's reboots in the last 24 hours, one per line. A file
+# or entry that makes no sense counts as recent.
+recent_reboots() {
+  local e x
+  [[ -e $TIMES ]] || return 0
+  (( $(now) >= DAY )) && return 0      # up for a day: none, whatever the clock says
+  e=$(date +%s); x=$(sed -n 's/^times=//p' "$TIMES" 2>/dev/null | head -n1)
+  [[ $x =~ ^[0-9]+(,[0-9]+)*$ ]] || { for ((x = 0; x < DAILY; x++)); do echo "$e"; done; return 0; }
+  for x in ${x//,/ }; do (( 10#$x > e - DAY )) && echo "$x"; done
+  return 0
+}
+
+not_yet() { # 0 while the limits forbid a reboot, the reason in $WHY
+  local n
+  if (( $(get "$STATE" reboots) >= 1 && $(now) < RETRY )); then
+    WHY="the last guarded reboot has not led to an hour with a working modem; the next one is allowed at uptime ${RETRY}s"; return 0
   fi
+  n=$(recent_reboots | wc -l)
+  (( n >= DAILY )) && { WHY="$n guarded reboots in the last 24 hours (limit $DAILY)"; return 0; }
+  return 1
+}
+
+reboot_once() { # reboot_once WHY
+  local t0 watcher times
+  not_yet && { log "$1, not rebooting: $WHY"; return; }
   if [[ -z ${MG_NO_WATCH:-} && -x $HELPERS/guard-input ]]; then
     "$HELPERS/guard-input" "$LAST_INPUT" & watcher=$!
   fi
@@ -202,6 +232,8 @@ reboot_once() { # reboot_once WHY
   done
   [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
   [[ -e $OFF ]] && { log "disabled by $OFF"; return; }
+  times=$( (recent_reboots; date +%s) | paste -sd,)
+  guard_save "$TIMES" "times=$times" || { log "cannot write $TIMES: not rebooting"; return; }
   guard_save "$STATE" reboots=1 inflight=0 || { log "cannot write $STATE: not rebooting"; return; }
   log "$1: rebooting once"
   exec systemctl reboot
@@ -233,20 +265,32 @@ handle() { # 0 = recovered; everything else is final for this run
   fi
 }
 
+# keep the phone awake (logind refuses inhibitors for a moment after a resume: try again)
+stay_awake() {
+  [[ -z ${MG_NO_INHIBIT:-} ]] || return 0
+  ( exec 9>&-
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      systemd-inhibit --what=sleep --mode=block --who=modem-guard --why="restarting the modem" \
+        tail --pid=$$ -f /dev/null && exit
+      sleep 1
+    done ) 2>/dev/null &
+}
+
+# the crash handler and the timer never act at the same time
+one_at_a_time() {
+  mkdir -p "$(dirname "$RUN")" && { exec 9>"$RUN.lock"; } 2>/dev/null || { log "cannot write $RUN.lock: doing nothing"; exit 0; }
+  flock "$@" 9
+}
+
 case ${1:-} in
 crash)
   [[ -e $OFF ]] && { log "modem crashed, but disabled by $OFF"; exit 0; }
   [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] && { log "system stopping: nothing to do"; exit 0; }
   find_modem || { log "no modem remoteproc"; exit 0; }
   [[ $(state) == crashed ]] || { log "modem is '$(state)', not crashed: nothing to do"; exit 0; }
-  # keep the phone awake (logind refuses inhibitors for a moment after a resume: try again)
-  if [[ -z ${MG_NO_INHIBIT:-} ]]; then
-    ( for _ in 1 2 3 4 5 6 7 8 9 10; do
-        systemd-inhibit --what=sleep --mode=block --who=modem-guard --why="restarting the modem" \
-          tail --pid=$$ -f /dev/null && exit
-        sleep 1
-      done ) 2>/dev/null &
-  fi
+  { : >"$SEEN"; } 2>/dev/null
+  one_at_a_time -w 10 || { log "this crash is already being handled"; exit 0; }
+  stay_awake
   # a crash during the last steps sent its uevent to this already running service: look
   # again after a recovery (the per-boot limits bound this)
   while handle && [[ $(state) == crashed ]]; do :; done
@@ -254,15 +298,24 @@ crash)
   ;;
 healthy)
   find_modem || exit 0
+  one_at_a_time -n || { echo "modem-guard: a crash is being handled"; exit 0; }
   t=$(now); last=$(get "$RUN" last)
-  if [[ $(state) != running ]] || (( $(get "$RUN" restarts) > 0 && t - last < HEALTHY )); then
+  if [[ $(state) == crashed && -e $SEEN && ! -e $OFF ]]; then
+    # only a line for the journal while it waits, not the kernel log every 15 minutes
+    not_yet && { echo "modem-guard: modem still crashed, waiting: $WHY"; exit 0; }
+    [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] && exit 0
+    stay_awake
+    reboot_once "modem still crashed at uptime ${t}s"
+    exit 0
+  fi
+  if (( t < HEALTHY )) || [[ $(state) != running ]] || (( $(get "$RUN" restarts) > 0 && t - last < HEALTHY )); then
     echo "modem-guard: modem '$(state)', last restart at uptime ${last}s: keeping the counters"; exit 0
   fi
   if (( $(get "$STATE" reboots) != 0 || $(get "$STATE" inflight) != 0 )); then
     guard_save "$STATE" reboots=0 inflight=0 && log "modem healthy at uptime ${t}s: counters reset" || log "cannot reset $STATE"
   fi
   ;;
-status) for f in "$STATE" "$RUN"; do echo "$f:"; cat "$f" 2>/dev/null || echo "(none)"; done ;;
-reset) rm -f "$STATE" "$RUN"; log "counters cleared by hand" ;;
+status) for f in "$STATE" "$TIMES" "$RUN"; do echo "$f:"; cat "$f" 2>/dev/null || echo "(none)"; done ;;
+reset) rm -f "$STATE" "$TIMES" "$RUN"; log "counters cleared by hand" ;;
 *) echo "usage: modem-guard crash|healthy|status|reset" >&2; exit 2 ;;
 esac

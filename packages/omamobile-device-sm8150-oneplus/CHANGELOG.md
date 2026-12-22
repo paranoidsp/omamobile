@@ -5,7 +5,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.0 (unreleased)
 
-- If the modem crashes, the phone restarts once by itself to bring calls, data and Wi-Fi back. It waits for a call, for an update, and until the screen has not been touched for a minute. Needs kernel r18.
+- If the modem crashes, the phone restarts once by itself to bring calls, data and Wi-Fi back. It waits for a call, for an update, and until the screen has not been touched for a minute. Needs kernel r18. If the modem crashes again soon after, the phone tries once more an hour later, at most 4 times a day.
 - The restarts that bring back Bluetooth or the modem can no longer repeat: if the phone cannot save that it already tried, it does not restart.
 - They also wait while an update is being installed, and never happen while the boot partition is damaged or half written.
 - New version numbering.
