@@ -7,7 +7,7 @@
 post_install() {
   /usr/lib/omamobile-omarchy/lock-pam || true
   /usr/lib/omamobile-omarchy/lock-pattern-setup || true
-  systemctl start omamobile-lock-pattern.socket >/dev/null 2>&1 || true
+  systemctl start omamobile-lock-pattern.socket omamobile-password.socket >/dev/null 2>&1 || true
   echo "omamobile-omarchy: 'omarchy update' now runs omamobile-update (the phone's exclusions);"
   echo "  OMAMOBILE_UPDATE=1 omarchy-update runs Omarchy's own flow. Patch log: /var/log/omamobile/omarchy-patches.log"
 }
@@ -17,7 +17,7 @@ post_upgrade() {
   # mobile-os's earlier pattern hook comes out. 'sudo omamobile-pattern set'.
   /usr/lib/omamobile-omarchy/lock-pattern-setup || true
   systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl start omamobile-lock-pattern.socket >/dev/null 2>&1 || true
+  systemctl start omamobile-lock-pattern.socket omamobile-password.socket >/dev/null 2>&1 || true
 }
 pre_remove() {
   /usr/lib/omamobile-omarchy/lock-pattern-setup --remove >/dev/null 2>&1 || true

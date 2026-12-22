@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.1.66-1.13 (unreleased)
 
+- A password can be changed from Settings. The new one is tried through the lock screen's own check before it counts; if that fails, the old one is put back.
 - The update sheet no longer says "Updated", or asks for a restart, when the new kernel could not be checked. It doesn't start an update when it can't take a snapshot first.
 - An update from the sheet also brings our newer shell, lock screen and app fixes.
 
