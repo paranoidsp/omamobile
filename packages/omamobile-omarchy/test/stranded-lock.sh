@@ -22,6 +22,8 @@ mkdir -p "$t/omarchy/bin" "$t/fake" "$t/procs"
 cp "$package_root/usr/bin/omarchy-hyprland-session-lock-stranded" "$t/omarchy/bin/"
 (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0037-lock-recover-a-stranded-lock-after-a-shell-crash.patch \
   || fail "0037 applies to the real omarchy-hyprland-session-lock-stranded"
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0051-lock-ipc-clients-dont-strand-a-lock.patch \
+  || fail "0051 applies after 0037"
 helper=$t/omarchy/bin/omarchy-hyprland-session-lock-stranded
 
 printf '#!/bin/bash\n[[ ${LOCKED:-1} == 1 ]]\n' >"$t/fake/omarchy-hyprland-session-locked"
@@ -53,7 +55,9 @@ foreign_zombie=$(ps -o pid=,stat= --ppid "$foreign" | awk '$2 ~ /^Z/ {print $1}'
 # Voxtype's overlay, and another live shell
 "$t/procs/qs" -p /usr/share/voxtype/quickshell & voxtype=$!; pids+=("$voxtype")
 "$t/procs/qs" -p /usr/share/omarchy/shell & other=$!; pids+=("$other")
-wait_comm "$voxtype" qs; wait_comm "$other" qs
+# An IPC client, as omarchy-shell runs one
+"$t/procs/qs" ipc -p /usr/share/omarchy/shell call lock isLocked & ipc=$!; pids+=("$ipc")
+wait_comm "$voxtype" qs; wait_comm "$other" qs; wait_comm "$ipc" qs
 
 list "$own"
 [[ $(run "$own") == 0 ]] || fail "alone: stranded"
@@ -66,4 +70,8 @@ list "$own" "$child" "$zombie" "$foreign_zombie" "$voxtype"
 [[ $(run "$own") == 0 ]] || fail "Voxtype's overlay is no other locker"
 list "$own" "$child" "$zombie" "$voxtype" "$other"
 [[ $(run "$own") == 2 ]] || fail "another live shell leaves it undetermined"
-pass "a lock stranded by a shell crash is recovered beside its crash processes and Voxtype (0037)"
+list "$own" "$child" "$ipc"
+[[ $(run "$own") == 0 ]] || fail "an IPC client is no other locker (0051)"
+list "$own" "$ipc" "$other"
+[[ $(run "$own") == 2 ]] || fail "an IPC client beside another live shell: still undetermined"
+pass "a lock stranded by a shell crash is recovered beside its crash processes and Voxtype (0037) and IPC clients (0051)"

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+# Lock: IPC clients don't keep a stranded lock "undetermined". When the
+# shell restarts under the lock (a crash, `omarchy-restart-shell`, a probe),
+# Hyprland keeps the session locked and the new shell asks
+# omarchy-hyprland-session-lock-stranded whether to take the lock back. It
+# answers undetermined while any other quickshell, qs or hyprlock process of
+# the user runs, and the shell asks for only 10 s. On a phone an IPC client
+# (`qs ipc ...`, which omarchy-shell and the shell's own plugins run) is
+# nearly always running, so the shell gave up and the phone sat on
+# Hyprland's failsafe lock screen until the idle lock, 60 s later (a OnePlus
+# 7, 2026-12-19). An IPC client holds no lock and exits in a moment, so it
+# no longer counts.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0037.
+--- i/bin/omarchy-hyprland-session-lock-stranded
++++ w/bin/omarchy-hyprland-session-lock-stranded
+@@ -29,6 +29,10 @@
+ for pid in $(pgrep -u "$UID" -x 'quickshell|qs|hyprlock'); do
+   own "$pid" "$1" && continue
+   [[ $(ps -o stat= -p "$pid" 2>/dev/null) == Z* ]] && continue
+-  [[ $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) == *" -p /usr/share/voxtype/quickshell "* ]] && continue
++  cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)
++  [[ $cmdline == *" -p /usr/share/voxtype/quickshell "* ]] && continue
++  # An IPC client (qs ipc ..., as omarchy-shell and the shell's plugins run
++  # it) holds no lock and exits in a moment.
++  [[ $cmdline =~ (^|[/ ])(quickshell|qs)\ ipc\  ]] && continue
+   exit 2
+ done
