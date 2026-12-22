@@ -35,6 +35,20 @@ test("Clipboard and Dictation close the default's second page, leaving the first
   assert.strictEqual(M.pages(M.defaults()).length, 2)
   assert.strictEqual(M.label("clipboard"), "Clipboard")
   assert.strictEqual(M.label("dictation"), "Dictation")
+})
+
+test("pickTorch finds white:torch, a torch LED, or the flash LEDs", () => {
+  const list = (...rows) => rows.join("\n")
+  assert.deepStrictEqual(M.pickTorch(list("white:torch,leds,0,0%,255", "white:flash-0,leds,0,0%,255")),
+    { devices: ["white:torch"], on: false })
+  assert.deepStrictEqual(M.pickTorch(list("led:torch_0,leds,3,1%,200", "red:status,leds,0,0%,255")),
+    { devices: ["led:torch_0"], on: true })
+  assert.deepStrictEqual(M.pickTorch(list("white:flash-0,leds,0,0%,500", "yellow:flash-1,leds,0,0%,500", "rgb:status,leds,0,0%,255")),
+    { devices: ["white:flash-0", "yellow:flash-1"], on: false })
+  assert.deepStrictEqual(M.pickTorch(list("rgb:status,leds,0,0%,255", "backlight,backlight,80,50%,160")), { devices: [], on: false })
+  assert.deepStrictEqual(M.pickTorch(""), { devices: [], on: false })
+})
+
 test("dataOffStatus: a modem problem shows instead of Off", () => {
   assert.strictEqual(M.dataOffStatus("No SIM"), "No SIM")
   assert.strictEqual(M.dataOffStatus("Modem failed"), "Modem failed")
