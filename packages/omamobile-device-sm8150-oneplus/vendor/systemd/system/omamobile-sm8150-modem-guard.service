@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7/7T: restart the crashed modem once, else reboot the phone once.
+# Started by udev (83-omamobile-sm8150-modem-guard.rules) when the kernel reports the crash.
+# Opt out: touch /etc/omamobile/modem-guard-off
+[Unit]
+Description=omamobile OnePlus SM8150 modem guard (restart the modem once after a crash)
+ConditionPathExists=/sys/class/remoteproc
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/modem-guard crash
+SyslogIdentifier=omamobile-modem-guard

@@ -263,6 +263,13 @@ unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
 bash test/guard-busy || fail "guard-busy host tests"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-busy ]] || fail "install stages guard-busy"
 grep -lE "pgrep -x .?omamobile" libexec/* && fail "pgrep -x never matches a name longer than 15 characters"
+bash test/modem-guard || fail "modem-guard host tests"
+gu=$r/usr/lib/udev/rules.d/83-omamobile-sm8150-modem-guard.rules
+grep -c 'ENV{REMOTEPROC_EVENT}=="crash".*start omamobile-sm8150-modem-guard.service"$' "$gu" >/dev/null || fail "udev starts the modem guard on a crash uevent"
+[[ -f $r/usr/lib/systemd/system/omamobile-sm8150-modem-guard.service && -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-modem-guard-ok.timer ]] || fail "install stages the modem guard units"
+grep -c '^echo disabled > "$RP/recovery"$' libexec/modem-start >/dev/null || fail "modem-start keeps kernel recovery off (the guard restarts once instead)"
+grep -E 'echo enabled *>.*recovery' libexec/* && fail "nothing turns automatic modem recovery on"
+pass "modem-guard: one restart per crash, else one reboot; kernel recovery stays off"
 bash test/bt-guard || fail "bt-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
