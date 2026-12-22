@@ -43,6 +43,7 @@ SUPPLY = os.environ.get('BATTERY_SYSFS', '/sys/class/power_supply')
 LOCKS = os.environ.get('CHARGE_LOCKS', '/run/omamobile-charge')
 RUN = os.environ.get('CHARGE_HEAT_RUN', '/run/omamobile-charge-heat')
 CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
+NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limits the charge by it itself
 
 NOTES = {
     'hot': 'Not charging: the battery is hot (%s). It charges again at 42 °C.',
@@ -445,8 +446,8 @@ class System:
     # files
     def put(self, name, data):
         try:
-            with open('%s/%s.new' % (RUN, name), 'w') as f:
-                json.dump(data, f)
+            with open('%s/%s.new' % (RUN, name), 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False)
             os.replace('%s/%s.new' % (RUN, name), '%s/%s' % (RUN, name))
         except OSError as e:
             log('%s: %s' % (name, e.strerror))
@@ -504,9 +505,16 @@ class System:
                 return charger
 
 
+def replaced():
+    return os.path.exists('%s/%s' % (SUPPLY, NEW_GAUGE))
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    if replaced():
+        log('this kernel watches the temperature itself')
+        return 0
     phone = System()
     try:
         guard = Guard(phone)
@@ -517,10 +525,16 @@ def main():
             event = phone.wait(wait)
             # our own writes may cause events: at most one look a second
             time.sleep(max(0.0, 1 - (time.monotonic() - began)))
+            if replaced():             # its driver came up after us
+                log('this kernel watches the temperature itself')
+                return 0
             wait = guard.step(event)
     finally:
         # never leave the input off without somebody watching; ExecStopPost does the same for the ends that miss this
-        phone.set_current(SLOW)
+        if replaced():
+            phone.restore_current()
+        else:
+            phone.set_current(SLOW)
         phone.set_input(True)
         phone.stay_awake(False)
 
