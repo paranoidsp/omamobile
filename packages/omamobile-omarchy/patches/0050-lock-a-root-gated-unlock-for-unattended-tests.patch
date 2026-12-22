@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: MIT
+# Lock: a root-gated unlock for unattended tests. Agents that test a phone
+# over SSH (screenshots of the home screen, the drawer, quick settings;
+# frame timing) find it locked, and the lock takes only the owner's
+# password. `omarchy-shell lock testUnlock` asks the lock to check, and it
+# unlocks only on a device with a root-owned /etc/omamobile/dev-unlock (a
+# test device's provisioning makes it; no package ships it) and while root
+# has made /run/omamobile/test-unlock in the last 30 s, a 0600 root file in
+# a root 0755 directory. Making it needs root on the phone, which can end
+# the session anyway, so it opens nothing a user process couldn't before.
+# Every check is logged (test-unlock / test-unlock refused).
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0049.
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -703,6 +703,32 @@
+     onTriggered: root.timeoutFingerprintReach()
+   }
+ 
++  // omamobile: a root-gated unlock for unattended tests (0050). Only on a
++  // device that has a root-owned /etc/omamobile/dev-unlock (test devices;
++  // never shipped by a package), and only while root has just made
++  // /run/omamobile/test-unlock, a 0600 root file in a root 0755 directory,
++  // so it needs root on the phone, which can end the session anyway. The
++  // `lock testUnlock` call only asks for the check; anyone may make it.
++  Process {
++    id: testUnlockCheck
++    command: ["sh", "-c", 'f=/etc/omamobile/dev-unlock; d=/run/omamobile; t=$d/test-unlock; '
++      + '[ -f "$f" ] && [ "$(stat -c %u -- "$f")" = 0 ] && [ "$(stat -c %u:%a -- /etc/omamobile)" = 0:755 ] '
++      + '&& [ "$(stat -c %u:%a -- "$d")" = 0:755 ] && [ -f "$t" ] && [ ! -L "$t" ] '
++      + '&& [ "$(stat -c %u:%a -- "$t")" = 0:600 ] '
++      + '&& [ $(( $(date +%s) - $(stat -c %Y -- "$t") )) -le 30 ] && echo granted']
++    stdout: StdioCollector {
++      waitForEnd: true
++      onStreamFinished: {
++        if (String(text || "").trim() !== "granted") {
++          root.logEvent("test-unlock refused")
++          return
++        }
++        root.logEvent("test-unlock")
++        root.finishUnlock()
++      }
++    }
++  }
++
+   Process {
+     id: readlinkProc
+     command: ["bash", "-c", "path=$(readlink -f -- \"$1\") && printf '%s\\n%s\\n' \"$path\" \"$(stat -Lc %Y:%s -- \"$path\" 2>/dev/null)\"", "_", root.currentBackgroundLink]
+@@ -933,6 +959,15 @@
+       return "ok"
+     }
+ 
++    // Unattended tests (0050): unlocks only if root has just made the
++    // trigger file on a device with the dev-unlock flag; see testUnlockCheck.
++    function testUnlock(): string {
++      if (!root.currentlyLocked()) return "unlocked"
++      if (testUnlockCheck.running) return "checking"
++      testUnlockCheck.running = true
++      return "checking"
++    }
++
+     function isLocked(): string {
+       return root.currentlyLocked() ? "true" : "false"
+     }
