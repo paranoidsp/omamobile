@@ -189,6 +189,8 @@ cmd_open() {
   # starting the session also starts the container service (D-Bus), which asks
   # for no password and refuses without the fence
   running || tell "Starting Android" "This takes up to a minute. It uses battery until you tap Stop Android."
+  # there since login, except right after this package was installed
+  systemctl --user start omamobile-android-sound.socket 2>/dev/null || true
   exec waydroid show-full-ui
 }
 
@@ -205,7 +207,7 @@ cmd_downloads() {
   [[ $EUID -ne 0 ]] || die "run as the user, not root"
   local from=${XDG_DATA_HOME:-$HOME/.local/share}/waydroid/data/media/0/Download to=$HOME/Downloads/Android
   mkdir -p "$to"
-  sudo tar -C "$from" -c . | tar -C "$to" -x --no-same-owner --no-same-permissions || die "nothing copied; has Android been started yet?"
+  sudo tar -C "${from%/*}" -c Download | tar -C "$to" -x --strip-components=1 --no-same-owner --no-same-permissions || die "nothing copied; has Android been started yet?"
   echo "Android's downloads are in $to"
 }
 

@@ -17,6 +17,10 @@ install -Dm644 lib/lxc-omamobile.conf "$d/usr/share/omamobile-waydroid/lxc-omamo
 install -Dm644 systemd/waydroid-container-omamobile.conf \
   "$d/usr/lib/systemd/system/waydroid-container.service.d/omamobile.conf"
 install -Dm644 systemd/omamobile-waydroid-fence.service "$d/usr/lib/systemd/system/omamobile-waydroid-fence.service"
+install -Dm644 -t "$d/usr/lib/systemd/user" systemd/user/omamobile-android-sound.{socket,service}
+install -d "$d/usr/lib/systemd/user/sockets.target.wants"
+ln -sf ../omamobile-android-sound.socket "$d/usr/lib/systemd/user/sockets.target.wants/"
+install -Dm644 pipewire/omamobile-android-sound.conf "$d/usr/share/pipewire/omamobile-android-sound.conf"
 install -Dm644 libalpm/90-omamobile-waydroid.hook "$d/usr/share/libalpm/hooks/90-omamobile-waydroid.hook"
 install -Dm644 etc/omamobile/waydroid.conf "$d/etc/omamobile/waydroid.conf"
 for f in applications/*.desktop; do install -Dm644 "$f" "$d/usr/share/$f"; done

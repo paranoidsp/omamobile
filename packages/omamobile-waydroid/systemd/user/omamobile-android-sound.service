@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Starts when Android first plays a sound.
+[Unit]
+Description=Sound for Android, playing only
+Requires=omamobile-android-sound.socket
+ConditionUser=!root
+BindsTo=pipewire.service
+After=pipewire.service pipewire-session-manager.service
+
+[Service]
+Environment=PULSE_RUNTIME_PATH=%t/omamobile-android
+ExecStart=/usr/bin/pipewire-pulse -c omamobile-android-sound.conf
+Restart=on-failure
+Slice=session.slice
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX
