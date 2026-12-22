@@ -49,7 +49,7 @@ CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
 NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limits the charge by it itself
 
 NOTES = {
-    'hot': 'Not charging: the battery is hot (%s). That's normal under heavy use. It charges again at 42 °C.',
+    'hot': "Not charging: the battery is hot (%s). That's normal under heavy use. It charges again at 42 °C.",
     'warm': 'Charging slowly: the battery is warm (%s).',
     'cold': 'Not charging: the battery is too cold (%s). It charges again at 2 °C.',
     'rest': "Not charging for up to 30 minutes: the battery was warm and its temperature can't be read any more.",
