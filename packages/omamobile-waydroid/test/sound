@@ -1,0 +1,43 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Android's sound server: an app can play, but not record, load a module, or have it open a network connection past the
+# fence. A private PipeWire and WirePlumber, the shipped config, the app is user 10123. Without the config (OPEN=1) the
+# same app does all of it. Skips without subuids or these programs, and in a sandbox.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+if [[ ${1:-} != inside ]]; then
+  for c in pipewire pipewire-pulse wireplumber pactl paplay parecord ss setpriv dbus-daemon; do command -v $c >/dev/null || { echo "skip - sound: no $c"; exit 0; }; done
+  unshare --map-auto --map-root-user -nm true 2>/dev/null || { echo "skip - sound: no subuids here"; exit 0; }
+  exec unshare --map-auto --map-root-user -nmpf --mount-proc --kill-child bash test/sound inside
+fi
+mount -t tmpfs t /run; mkdir -p /run/u/omamobile-android /run/u/pulse /run/h/.config/pipewire /run/h/.local/state
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY NOTIFY_SOCKET LISTEN_FDS LISTEN_PID
+export XDG_RUNTIME_DIR=/run/u HOME=/run/h XDG_CONFIG_HOME=/run/h/.config XDG_STATE_HOME=/run/h/.local/state DBUS_SESSION_BUS_ADDRESS=unix:path=/run/u/bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/none
+cp pipewire/omamobile-android-sound.conf "$XDG_CONFIG_HOME/pipewire/"
+ip link set lo up; ip addr add 100.90.1.1/32 dev lo                   # stands for a machine on the tailnet
+dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork --nopidfile >/dev/null 2>&1 & sleep .5
+pipewire >/dev/null 2>&1 & sleep 1; wireplumber >/dev/null 2>&1 & sleep 2; pipewire-pulse >/dev/null 2>&1 & sleep 1
+for k in Audio/Sink:speaker Audio/Source/Virtual:mic; do
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=${k#*:} media.class=${k%:*} object.linger=true audio.position=[FL FR] }" >/dev/null; done
+if [[ -n ${OPEN:-} ]]; then s=/run/u/pulse/native; else
+  PULSE_RUNTIME_PATH=/run/u/omamobile-android pipewire-pulse -c omamobile-android-sound.conf >/run/log 2>&1 & s=/run/u/omamobile-android/native; fi
+sleep 2; bad=0; chmod 666 $s
+ok() { if [[ $2 == "$3" ]]; then echo "ok - $1"; else echo "not ok - $1 (got '$2')"; bad=1; fi; }
+app() { setpriv --reuid 10123 --regid 10123 --clear-groups env HOME=/ PULSE_SERVER=unix:$s timeout 4 "$@"; }
+head -c 700000 /dev/zero >/run/sound; chmod 755 /run /run/u; chmod 644 /run/sound
+app paplay --raw --rate=48000 --channels=2 --format=s16le /run/sound 2>/dev/null & p=$!; sleep 1.5
+ok "Android plays through the phone's PipeWire" "$(PULSE_SERVER=unix:/run/u/pulse/native pactl list short sink-inputs | wc -l)" 1; wait $p || :
+for x in "" "--property=omamobile.any=x" "--device=speaker.monitor"; do
+  ok "an app can't record${x:+ ($x)}" "$(app parecord $x --raw 2>/dev/null | head -c 2000 | wc -c)" 0; done
+ok "  the phone's own server still records" "$(PULSE_SERVER=unix:/run/u/pulse/native timeout 4 parecord --raw 2>/dev/null | head -c 2000 | wc -c)" 2000
+python3 -I -c 'import socket
+s = socket.create_server(("100.90.1.1", 22)); s.settimeout(6)
+try: s.accept(); print("reached")
+except TimeoutError: print("not reached")' >/run/got & l=$!; sleep .5
+app pactl load-module module-tunnel-sink server=tcp:100.90.1.1:22 >/dev/null 2>&1 || :
+app pactl load-module module-native-protocol-tcp port=4713 listen=0.0.0.0 >/dev/null 2>&1 || :
+wait $l; ok "an app can't connect to the tailnet through it" "$(</run/got)" "not reached"
+ok "an app can't open a port on the phone" "$(ss -ltnH 'sport = 4713' | wc -l)" 0
+app pactl set-sink-volume speaker 150% 2>/dev/null || :
+ok "an app can't turn the phone's volume up" "$(PULSE_SERVER=unix:/run/u/pulse/native pactl get-sink-volume speaker | grep -c 150%)" 0
+exit $bad
