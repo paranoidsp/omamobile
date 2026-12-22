@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.0 (unreleased)
+
+- When Wi-Fi has no internet for a while, the phone moves to another saved network in range that has it. It stays away from the bad one for 10 minutes or more, and doesn't jump back and forth. A network you picked yourself is only left if it had internet and lost it; pick it again and the phone stays there. If no other network works either, mobile data carries on. To turn this off, set WIFI_LEAVE_NO_INTERNET=0 in /etc/omamobile/sm8150-oneplus.conf.
+- A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five).
+
 ## 0.2.1 (unreleased)
 
 - New: Settings > System > Debug logging. On keeps the detailed system log (at most 2 GB); off goes back to a short log of 300 MB. It is on by default for now, because both phones are test phones.
