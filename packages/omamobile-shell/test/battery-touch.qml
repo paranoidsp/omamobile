@@ -69,6 +69,9 @@ Item {
       compare(view.selFrom, s.from); compare(view.selTo, s.to)
       tap(on(0.9))
       verify(!view.chosen, "a second tap shows everything again")
+      drag(on(0.6), on(0.8))
+      tap(on(0.7))
+      verify(!view.chosen, "and so does a tap inside a stretch that was dragged")
     }
 
     function test_a_sideways_drag_chooses_freely() {
