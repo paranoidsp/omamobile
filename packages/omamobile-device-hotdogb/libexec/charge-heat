@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stop charging a hot or freezing battery; charge slowly when its temperature can't be read. OnePlus 7T.
+
+The kernel has no temperature limit for this battery: the gauge it uses always says 24.0 C. The real sensor is a second
+gauge chip (address 0x55 on i2c@a80000, BQ27411 register layout), which this only reads.
+
+  hot      45.0 C or more: USB input off, on again at 42.0 or less
+  warm     43.0 C or more: at most 500 mA, back to normal at 41.0 or less. A wall charger's own heat then rarely takes it
+           to 45, and a phone used in the heat still charges a little. On a computer's port nothing changes: 500 mA anyway
+  cold     below 0 C: off, on again at 2.0 or more
+  failed   3 bad readings in a row, or a value that stands still while the level rises 5 % (or for 2 h with the input
+           off): at most 500 mA, with a notice. If the last good reading was 43 C or more: off for 30 min first
+  start    500 mA until 3 good readings in a row, also after a failure
+
+It works with or without a charge limit. Both switch the input the same way: whoever wants it off holds a lock on its own
+file in /run/omamobile-charge (limit, heat). The input goes on only if nobody else holds one, so "off" wins, and the
+kernel drops the lock of a program that died. "mutex" keeps the two from writing at the same time.
+
+The driver sets its own current again about 1.5 s after each plug, and at every start; so the 500 mA is written again at
+every look, and every 2 s after a charger event. Off is written again at every look too.
+
+If this program dies, ExecStopPost sets 500 mA and switches the input on (unless the limit holds it), and systemd starts
+it again after 5 s. A hang is ended by the watchdog. With no cable there is no timer. With one, a look every 30 s, and
+the phone stays awake while it charges (the screen may be off), because asleep nobody would look. With the input off it
+may sleep; an alarm wakes it every 10 min.
+
+State for people and tests: /run/omamobile-charge-heat/state.json. For a test, a number (C) or "bad" in
+/run/omamobile-charge-heat/simulate replaces the reading until the file is gone or an
+hour old.
+"""
+import ctypes, errno, fcntl, glob, json, os, pwd, select, signal, socket, subprocess, sys, time
+
+HOT, HOT_OK, COLD, COLD_OK = 45.0, 42.0, 0.0, 2.0
+WARM, WARM_OK = 43.0, 41.0
+REST = 1800                    # a sensor lost at WARM or more: off this long first
+SLOW = 500_000                 # uA
+GOOD, BAD = 3, 3               # readings in a row
+TICK, RETRY, SETTLE, SETTLE_TICK = 30, 5, 10, 2
+LIMIT_TICK = 240               # the charge limit holds the input off: nothing to protect
+STILL_RISE, STILL_OFF = 5, 7200
+FRESH = 3600                   # an older "last good" reading says nothing about the battery now
+ALARM, WATCHDOG = 600, 120
+NOTICE_GAP = 3600
+
+SUPPLY = os.environ.get('BATTERY_SYSFS', '/sys/class/power_supply')
+LOCKS = os.environ.get('CHARGE_LOCKS', '/run/omamobile-charge')
+RUN = os.environ.get('CHARGE_HEAT_RUN', '/run/omamobile-charge-heat')
+CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
+NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limits the charge by it itself
+
+NOTES = {
+    'hot': "Not charging: the battery is hot (%s). That's normal under heavy use. It charges again at 42 °C.",
+    'warm': 'Charging slowly: the battery is warm (%s).',
+    'cold': 'Not charging: the battery is too cold (%s). It charges again at 2 °C.',
+    'rest': "Not charging for up to 30 minutes: the battery was warm and its temperature can't be read any more.",
+    'failed': "Charging slowly: the battery's temperature can't be read.",
+}
+
+
+def log(text):
+    print('charge-heat: ' + text, flush=True)
+
+
+class Guard:
+    """The decisions. `sys` reads, writes and waits, so the tests can run days in a moment."""
+
+    def __init__(self, sys):
+        self.sys = sys
+        self.mode = 'start'        # start, normal, warm, hot, cold, failed, rest
+        self.good = self.bad = 0
+        self.settle = 0            # look every 2 s until then
+        self.limited = False       # the charge limit held the input off at the last look
+        self.raised = True         # the driver's own current is back (after a slow phase)
+        self.temp = None
+        self.still = None          # (raw, lowest level, since): the value has not changed since
+        self.stuck = False
+        self.failed_at = None
+        self.told = {}             # kind of notice: when
+        self.pending = None        # a notice nobody has seen yet
+        self.state = None
+        old = sys.restore()
+        self.last = old.get('last')            # (C, when) of the last good reading
+        self.failed_at = old.get('failed_at')
+
+    def off(self):
+        return self.mode in ('hot', 'cold', 'rest')
+
+    def slow(self):
+        return self.mode in ('start', 'failed', 'warm')
+
+    def set_mode(self, mode, why):
+        if mode != self.mode:
+            log('%s -> %s: %s' % (self.mode, mode, why))
+            if self.slow():
+                self.raised = False
+            self.mode = mode
+            if mode in NOTES and mode != 'warm':       # warm is ordinary: only shown in the state
+                self.pending = mode
+
+    def step(self, charger_event=False):
+        """Look, decide, act. Returns the seconds until the next look, None: only when something happens."""
+        now = self.sys.now()
+        if charger_event:
+            self.settle = now + SETTLE
+        limited, self.limited = self.limited, self.sys.limit_holds()
+        if limited and not self.limited:
+            self.settle = now + SETTLE     # it just let go: "no cable" isn't believed yet
+        if self.limited and not self.off():
+            self.sys.stay_awake(False)
+            self.sys.guard(False, False)
+            self.tell(idle=True)
+            return LIMIT_TICK
+        online = self.sys.online()
+        if not self.off() and online is not True:
+            # no cable. "Not known" is treated as one, but without keeping the phone awake for good
+            if not self.stuck:
+                self.still = None
+            self.sys.guard(online is None or now < self.settle, False)
+            ok = not self.slow() or self.sys.set_current(SLOW)
+            on = self.sys.set_input(True)
+            self.sys.stay_awake(False)
+            self.tell(idle=True)
+            if not on or not ok:
+                # a refused "on" also reads as "no cable": stay awake and wake up again until it is on
+                self.sys.guard(True, not on)
+                self.sys.stay_awake(not on)
+                return RETRY
+            return SETTLE_TICK if now < self.settle else TICK if online is None else None
+        self.sys.guard(True, self.off())    # before anything that can hang
+        self.look(now)
+        return self.act(now)
+
+    def look(self, now):
+        raw, temp = self.sys.temperature()      # temp is None: raw says why
+        level = self.sys.level()
+        if temp is not None:
+            low = 101 if level is None else level
+            if self.still is None or self.still[0] != raw:
+                self.still, self.stuck = (raw, low, now), False
+            elif low < self.still[1]:
+                self.still = (raw, low, self.still[2])
+            if low != 101 and low - self.still[1] >= STILL_RISE or self.off() and now - self.still[2] >= STILL_OFF:
+                self.stuck = True          # until it moves
+            if self.stuck:
+                raw, temp = 'it has shown %.1f C for too long' % temp, None
+        if temp is None:
+            self.good, self.bad = 0, self.bad + 1
+            if self.bad == 1:
+                log('no temperature: %s' % raw)
+            if self.bad >= BAD and self.mode not in ('failed', 'rest'):
+                warm = self.last is not None and self.last[0] >= WARM and now - self.last[1] < FRESH
+                if self.failed_at is None:
+                    self.failed_at = now
+                self.set_mode('rest' if warm and now < self.failed_at + REST else 'failed', str(raw))
+            if self.mode == 'rest' and now >= self.failed_at + REST:
+                self.set_mode('failed', '30 minutes are over')
+            self.temp = None
+            self.sys.save({'last': self.last, 'failed_at': self.failed_at})
+            return
+        self.bad, self.good, self.temp = 0, self.good + 1, temp
+        self.last = (temp, now)
+        if temp >= WARM and self.mode != 'rest':
+            self.failed_at = None      # a sensor lost after this gets its own 30 minutes
+        text = '%.1f C' % temp
+        if temp >= HOT:
+            self.set_mode('hot', text)
+        elif temp < COLD:
+            self.set_mode('cold', text)
+        elif self.mode == 'hot' and temp > HOT_OK or self.mode == 'cold' and temp < COLD_OK:
+            pass
+        elif self.mode in ('normal', 'warm', 'hot', 'cold') or self.good >= GOOD:
+            slow = temp >= WARM or temp > WARM_OK and self.mode in ('warm', 'hot')
+            self.set_mode('warm' if slow else 'normal', text)
+        if self.good >= GOOD:
+            self.failed_at = None
+        self.sys.save({'last': self.last, 'failed_at': self.failed_at})
+
+    def act(self, now):
+        off = self.off()
+        self.sys.guard(True, off)
+        ok = True
+        if self.slow() or off:
+            # also with the input off: should it come on without us, then slowly
+            ok = self.sys.set_current(SLOW)
+            self.raised = False
+        elif not self.raised:
+            self.raised = self.sys.restore_current()
+        ok = self.sys.set_input(not off) and ok
+        self.tell(None if ok else 'The charger does not answer.')
+        self.sys.stay_awake(not off or not ok)
+        if self.pending:
+            if now - self.told.get(self.pending, -NOTICE_GAP) < NOTICE_GAP:
+                self.pending = None
+            elif self.sys.notice(self.note(self.pending)):
+                self.told[self.pending], self.pending = now, None
+        if not ok:
+            return RETRY
+        if now < self.settle:
+            return SETTLE_TICK
+        if 0 < self.bad < BAD or (self.good < GOOD and self.mode in ('start', 'failed', 'rest') and self.bad == 0):
+            return RETRY
+        if self.mode == 'rest':
+            return max(1, min(TICK, self.failed_at + REST - now))
+        return TICK
+
+    def note(self, mode):
+        text = NOTES.get(mode, '')
+        return text % ('%.0f °C' % self.temp if self.temp is not None else 'last reading') if '%s' in text else text
+
+    def tell(self, fault=None, idle=False):
+        new = {'state': self.mode, 'input': 'off' if self.off() else 'slow' if self.slow() else 'on',
+               'temp': None if idle else self.temp,
+               'note': fault or ('' if idle else self.note(self.mode))}
+        if new != self.state:
+            self.state = new
+            self.sys.publish(new)
+
+
+class Msg(ctypes.Structure):
+    _fields_ = [('addr', ctypes.c_uint16), ('flags', ctypes.c_uint16), ('len', ctypes.c_uint16), ('buf', ctypes.c_void_p)]
+
+
+class Rdwr(ctypes.Structure):
+    _fields_ = [('msgs', ctypes.POINTER(Msg)), ('n', ctypes.c_uint32)]
+
+
+def judge(temp_raw, mv, soc, level, uv):
+    """Why the gauge chip can't be trusted, or None. The same test as tools/charge-temp-probe.py in mobile-os."""
+    if None in (temp_raw, mv, soc):
+        return 'the sensor does not answer'
+    if not -20 <= (temp_raw - 2731) / 10 <= 80:
+        return 'impossible temperature %.1f C' % ((temp_raw - 2731) / 10)
+    if level is None or abs(soc - level) > 15:
+        return 'level %d %% against %s %% from the kernel' % (soc, level)
+    if uv is None or abs(mv - uv / 1000) > 150:
+        return 'voltage %d mV against %s uV from the kernel' % (mv, uv)
+    return None
+
+
+class System:
+    """The real phone."""
+
+    def __init__(self):
+        self.inhibitor = self.guarded = self.hold = self.bus = None
+        addr = os.environ.get('NOTIFY_SOCKET', '')
+        self.notify_to = '\0' + addr[1:] if addr.startswith('@') else addr
+        for d in (LOCKS, RUN):
+            try:
+                os.makedirs(d, 0o700 if d == LOCKS else 0o755, exist_ok=True)
+            except OSError as e:
+                log('%s: %s' % (d, e.strerror))
+        self.events = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_CLOEXEC, 15)  # KOBJECT_UEVENT
+        self.events.bind((0, 1))
+        self.events.setblocking(False)
+        self.poll = select.poll()
+        self.poll.register(self.events, select.POLLIN)
+        self.tick = self.timer(time.CLOCK_BOOTTIME)
+        self.alarm = self.timer(9)                        # CLOCK_BOOTTIME_ALARM: wakes the phone
+
+    def timer(self, clock):
+        try:
+            fd = os.timerfd_create(clock, flags=os.TFD_NONBLOCK | os.TFD_CLOEXEC)
+        except OSError as e:
+            log('no timer on clock %d: %s' % (clock, e.strerror))
+            return None
+        self.poll.register(fd, select.POLLIN)
+        return fd
+
+    def now(self):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def read(self, supply, name):
+        try:
+            with open('%s/%s/%s' % (SUPPLY, supply, name)) as f:
+                return f.read(128).strip()
+        except OSError:
+            return None
+
+    def number(self, supply, name, low, high):
+        try:
+            n = int(self.read(supply, name) or '')
+        except ValueError:
+            return None
+        return n if low <= n <= high else None
+
+    def level(self):
+        return self.number(BATTERY, 'capacity', 0, 100)
+
+    def online(self):
+        return {'0': False, '1': True}.get(self.read(CHARGER, 'online'))
+
+    def write(self, name, text):
+        try:
+            fd = os.open('%s/%s/%s' % (SUPPLY, CHARGER, name), os.O_WRONLY | os.O_TRUNC)
+            try:
+                os.write(fd, text)
+            finally:
+                os.close(fd)
+            return True
+        except OSError as e:
+            log('the charger did not take %s=%s: %s' % (name, text.decode().strip(), e.strerror))
+            return False
+
+    # the switch, shared with charge-limit
+    def lock(self, name, seconds=0):
+        """An open file holding the lock, None: somebody else has it, False: no locks here (then only we decide)."""
+        try:
+            fd = os.open('%s/%s' % (LOCKS, name), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return False
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except OSError:
+                if time.monotonic() >= end:
+                    os.close(fd)
+                    return None
+            time.sleep(0.02)
+
+    def unlock(self, fd):
+        if isinstance(fd, int) and not isinstance(fd, bool):
+            os.close(fd)
+
+    def limit_holds(self):
+        fd = self.lock('limit')
+        self.unlock(fd)
+        return fd is None
+
+    def set_input(self, on):
+        mutex = self.lock('mutex', 2)
+        try:
+            if on:
+                self.unlock(self.hold)
+                self.hold = None
+                return True if self.limit_holds() else self.write('status', b'Charging\n')
+            if self.hold is None:
+                self.hold = self.lock('heat', 1) or None
+            return self.write('status', b'Unknown\n')
+        finally:
+            self.unlock(mutex)
+
+    def set_current(self, ua):
+        return self.write('current_max', b'%d\n' % ua)
+
+    def restore_current(self):
+        """What the driver gives this kind of charger. False: it doesn't know the kind yet."""
+        text = self.read(CHARGER, 'usb_type') or ''
+        kind = text[text.find('[') + 1:text.find(']')] if '[' in text else text
+        if kind in ('DCP', 'CDP'):
+            return self.set_current(1_500_000)
+        return kind == 'SDP'       # 500 mA it is
+
+    # the sensor
+    def word(self, reg):
+        out, back = ctypes.create_string_buffer(bytes([reg]), 1), ctypes.create_string_buffer(2)
+        msgs = (Msg * 2)(Msg(0x55, 0, 1, ctypes.cast(out, ctypes.c_void_p)), Msg(0x55, 1, 2, ctypes.cast(back, ctypes.c_void_p)))
+        fcntl.ioctl(self.bus, 0x0707, Rdwr(msgs, 2))
+        return int.from_bytes(back.raw, 'little')
+
+    def temperature(self):
+        """(raw, C), or (why not, None)."""
+        try:
+            with open(RUN + '/simulate') as f:
+                if time.time() - os.fstat(f.fileno()).st_mtime > 3600:
+                    raise OSError(errno.ESTALE, 'forgotten by a test')
+                text = f.read(16).strip()
+            try:
+                return 'simulated ' + text, float(text)
+            except ValueError:
+                return 'simulated failure', None
+        except OSError:
+            pass
+        try:
+            if self.bus is None:
+                for d in glob.glob('/sys/bus/i2c/devices/i2c-*'):
+                    if 'a80000.i2c' in os.path.realpath(d):
+                        self.bus = os.open('/dev/' + os.path.basename(d), os.O_RDWR | os.O_CLOEXEC)
+                        break
+                else:
+                    return 'its bus is not there', None
+            raw, mv, soc = self.word(0x02), self.word(0x04), self.word(0x1c)
+        except OSError as e:
+            if self.bus is not None:
+                os.close(self.bus)
+                self.bus = None
+            return 'the sensor does not answer (%s)' % e.strerror, None
+        why = judge(raw, mv, soc, self.level(), self.number(BATTERY, 'voltage_now', 2_000_000, 5_000_000))
+        return (why, None) if why else (raw, (raw - 2731) / 10)
+
+    # awake, watchdog, notices
+    def stay_awake(self, want):
+        alive = self.inhibitor is not None and self.inhibitor.poll() is None
+        if want and not alive:
+            try:
+                # right after a resume logind refuses for a moment. tail ends with this process, whatever ended it
+                self.inhibitor = subprocess.Popen(
+                    ['sh', '-c', 'for i in $(seq 100); do kill -0 "$1" 2>/dev/null || exit; systemd-inhibit '
+                     '--what=sleep --mode=block --who=omamobile-charge-heat --why="Watching the battery temperature" '
+                     'tail -s 10 -f --pid="$1" /dev/null; sleep 0.1; done', 'sh', str(os.getpid())],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+            except OSError:
+                self.inhibitor = None
+        elif not want and self.inhibitor is not None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(self.inhibitor.pid, sig)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.inhibitor.wait(2)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+            self.inhibitor = None
+
+    def notify(self, text):
+        if self.notify_to:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                    s.sendto(text.encode(), self.notify_to)
+            except OSError:
+                pass
+
+    def guard(self, watch, alarm):
+        """The watchdog while a cable may be in; the alarm while the input is off and the phone may sleep."""
+        if watch:
+            self.notify('WATCHDOG=1' if self.guarded else 'WATCHDOG_USEC=%d\nWATCHDOG=1' % (WATCHDOG * 10**6))
+        elif self.guarded:
+            self.notify('WATCHDOG_USEC=0')
+        self.guarded = watch
+        if self.alarm is not None:
+            os.timerfd_settime(self.alarm, initial=ALARM if alarm else 0)
+
+    def notice(self, text):
+        """A notification for the person logged in. True: shown."""
+        if 'CHARGE_HEAT_NOTICES' in os.environ:      # tests
+            with open(os.environ['CHARGE_HEAT_NOTICES'], 'a') as f:
+                f.write(text + '\n')
+            return True
+        for bus in sorted(glob.glob('/run/user/*/bus')):
+            uid = int(bus.split('/')[3])
+            if uid < 1000:
+                continue
+            try:
+                r = subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % pwd.getpwuid(uid).pw_gid, '--clear-groups', 'env',
+                                    'DBUS_SESSION_BUS_ADDRESS=unix:path=' + bus, 'notify-send', '-u', 'critical', '-a',
+                                    'Battery', 'Battery', text], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            except (OSError, KeyError, subprocess.TimeoutExpired):
+                continue
+            if r.returncode == 0:
+                return True
+        return False
+
+    # files
+    def put(self, name, data):
+        try:
+            with open('%s/%s.new' % (RUN, name), 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace('%s/%s.new' % (RUN, name), '%s/%s' % (RUN, name))
+        except OSError as e:
+            log('%s: %s' % (name, e.strerror))
+
+    def publish(self, state):
+        self.put('state.json', state)
+
+    def save(self, data):
+        self.put('last.json', data)
+
+    def restore(self):
+        try:
+            with open(RUN + '/last.json') as f:
+                old = json.load(f)
+            last, at = old.get('last'), old.get('failed_at')
+            now = self.now()
+            return {'last': (float(last[0]), float(last[1])) if last and float(last[1]) <= now else None,
+                    'failed_at': float(at) if at is not None and float(at) <= now else None}
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+            return {}
+
+    def wait(self, seconds):
+        """Until a power event or the time is up. True: the charger said something."""
+        if self.tick is not None:
+            os.timerfd_settime(self.tick, initial=0 if seconds is None else max(seconds, 0.01))
+            timeout = None
+        else:
+            timeout = None if seconds is None else max(int(seconds * 1000), 10)
+        while True:
+            ready = self.poll.poll(timeout)
+            if not ready:
+                return False
+            charger = power = False
+            for fd, _ in ready:
+                if fd != self.events.fileno():
+                    try:
+                        os.read(fd, 8)
+                    except OSError:
+                        pass
+                    power = True
+            while True:
+                try:
+                    msg = self.events.recv(16384)
+                except BlockingIOError:
+                    break
+                except OSError as e:
+                    if e.errno != errno.ENOBUFS:
+                        raise
+                    charger = power = True     # events were lost: look at everything
+                    continue
+                if b'\0SUBSYSTEM=power_supply\0' in msg:
+                    power = True
+                    charger = charger or b'\0POWER_SUPPLY_NAME=' + CHARGER.encode() + b'\0' in msg
+            if power:
+                return charger
+
+
+def replaced():
+    return os.path.exists('%s/%s' % (SUPPLY, NEW_GAUGE))
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    if replaced():
+        log('this kernel watches the temperature itself')
+        return 0
+    phone = System()
+    try:
+        guard = Guard(phone)
+        wait = guard.step(True)            # the driver may set its own current in the next second
+        phone.notify('READY=1')
+        while True:
+            began = time.monotonic()
+            event = phone.wait(wait)
+            # our own writes may cause events: at most one look a second
+            time.sleep(max(0.0, 1 - (time.monotonic() - began)))
+            if replaced():             # its driver came up after us
+                log('this kernel watches the temperature itself')
+                return 0
+            wait = guard.step(event)
+    finally:
+        # never leave the input off without somebody watching; ExecStopPost does the same for the ends that miss this
+        if replaced():
+            phone.restore_current()
+        else:
+            phone.set_current(SLOW)
+        phone.set_input(True)
+        phone.stay_awake(False)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

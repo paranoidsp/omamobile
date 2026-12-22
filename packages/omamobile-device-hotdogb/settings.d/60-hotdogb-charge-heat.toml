@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Replaces the row of omamobile-device-sm8150-oneplus while its limit can't run next to the temperature guard.
+["power.charge_limit"]
+title = "Charge limit"
+page = "Power & Battery"
+section = "Charging"
+summary = "Charging pauses when the battery is hot. That's normal: it goes on by itself once it has cooled down. A limit can't be set on this phone yet."
+type = "enum"
+choices = ["off"]
+default = "off"
+scope = "system"
+per_device = true
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "charge_limit", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/lib/omamobile-settings/backends/root.sh"]
+get = ["/usr/bin/echo", "off"]
+risk = "safe"
+apply = "live"
