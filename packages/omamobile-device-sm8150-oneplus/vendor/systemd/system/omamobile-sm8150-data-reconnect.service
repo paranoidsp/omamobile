@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Started by 84-omamobile-sm8150-data-reconnect.rules and the timer of the same name. Runs as long as mobile data is
+# down against the user's wish, which can be hours (so not Type=oneshot: a start job would stay open that long).
+[Unit]
+Description=Reconnect mobile data the network ended behind NetworkManager's back
+After=NetworkManager.service ModemManager.service
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/data-reconnect
+Restart=on-failure
+RestartSec=60

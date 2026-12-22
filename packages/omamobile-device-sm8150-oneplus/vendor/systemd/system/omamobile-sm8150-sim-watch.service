@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Off by default: omamobile-sm8150-cellular on enables it.
+[Unit]
+Description=OnePlus SM8150 SIM hot-insert watcher (UIM provisioning session)
+After=omamobile-sm8150-cellular-prep.service
+Requires=omamobile-sm8150-cellular-prep.service
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Service]
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/sim-watch
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

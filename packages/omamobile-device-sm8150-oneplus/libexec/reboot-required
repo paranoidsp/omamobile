@@ -1,0 +1,19 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Run by omamobile-sm8150-reboot-required.hook: touch Omarchy's restart marker
+# (~/.local/state/omarchy/reboot-required) for every regular user, owned by
+# them. omamobile-update's restart step then lists "Omarchy asked for a
+# restart", and the update sheet offers it. Never fails the transaction.
+# OMAMOBILE_PASSWD / OMAMOBILE_HOME_ROOT: test hooks.
+passwd=${OMAMOBILE_PASSWD:-/etc/passwd}
+while IFS=: read -r name _ uid gid _ home shell; do
+  (( uid >= 1000 && uid < 60000 )) || continue
+  case $shell in */nologin|*/false) continue ;; esac
+  home=${OMAMOBILE_HOME_ROOT:-}$home
+  [[ -d $home ]] || continue
+  d=$home/.local/state/omarchy
+  install -d -o "$uid" -g "$gid" "$home/.local" "$home/.local/state" "$d" 2>/dev/null || mkdir -p "$d"
+  touch "$d/reboot-required" && chown "$uid:$gid" "$d/reboot-required" 2>/dev/null
+  echo "restart requested for $name"
+done < "$passwd"
+exit 0

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Last-resort IMS repair a few minutes after boot: if IMS is not
+# registered for voice, restart 81voltd; if that does not register it within 90 s, restart
+# ModemManager once (the only thing that helped on 2026-12-20). Skips while a call is up.
+[Unit]
+Description=OnePlus 7T: check that IMS (VoLTE) registered after boot, repair once
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+After=ModemManager.service 81voltd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/hotdogb/ims-check

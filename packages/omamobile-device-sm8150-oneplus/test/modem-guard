@@ -1,0 +1,207 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/modem-guard: a fake remoteproc whose "recover" is answered by a
+# small background "kernel", mock systemctl/mmcli/qrtr-lookup/nmcli/ip on PATH. No phone.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - modem-guard: %s\n' "$1" >&2; [[ -f ${t:-}/out ]] && sed 's/^/  | /' "$t/out" >&2; exit 1; }
+pass() { printf 'ok - modem-guard: %s\n' "$1"; }
+t=$(mktemp -d); trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
+G=$PWD/libexec/modem-guard
+R=$t/rp/remoteproc1; EDGE="$R/4080000.remoteproc:glink-edge/power/wakeup"
+mkdir -p "$t/bin" "$t/var" "$t/run" "$t/etc" "$t/rp/remoteproc0" "$(dirname "$EDGE")" "$t/net/wlan0" "$t/ath/18800000.wifi"
+echo adsp >"$t/rp/remoteproc0/name"; echo modem >"$R/name"
+mock() { cat >"$t/bin/$1"; chmod +x "$t/bin/$1"; }
+mock systemctl <<M
+#!/bin/bash
+[[ \$1 == is-system-running ]] && { cat "$t/sysstate"; exit 0; }
+echo "\$*" >>"$t/log"
+M
+mock mmcli <<M
+#!/bin/bash
+[[ -f "$t/mmdead" ]] && exit 1
+[[ \$1 == -L ]] && { echo "    /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }
+[[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"; exit 0
+M
+mock pgrep <<M
+#!/bin/bash
+exit 1
+M
+mock qrtr-lookup <<M
+#!/bin/bash
+[[ \$(cat "$R/state") == running ]] || exit 0
+echo "  Service Version Instance Node  Port"; echo "        2       1        1    0    12 Device Management Service"
+[[ -f "$t/nowlfw" ]] || echo "       69       1        1    0    39 WLAN Firmware Service"
+M
+mock journalctl <<M
+#!/bin/bash
+echo "qcom_q6v5_pas 4080000.remoteproc: fatal error received: test"
+M
+mock ip <<M
+#!/bin/bash
+if [[ \$1 == link && \$2 == show ]]; then [[ -f "$t/wlandown" ]] && echo "3: wlan0: <BROADCAST,MULTICAST>" || echo "3: wlan0: <BROADCAST,MULTICAST,UP>"
+else echo "ip \$*" >>"$t/log"; rm -f "$t/wlandown"; fi
+M
+mock nmcli <<M
+#!/bin/bash
+case "\$*" in *radio*) echo enabled ;; *STATE*) echo "20 (unavailable)" ;; esac
+M
+# The fake kernel: what "recover" does is in \$t/behaviour (ok | dead | again | wifidead)
+kernel() {
+  while sleep 0.05; do
+    [[ $(cat "$R/recovery" 2>/dev/null) == recover ]] || continue
+    echo disabled >"$R/recovery"; echo x >>"$t/recovers"
+    case $(<"$t/behaviour") in
+      ok) echo disabled >"$EDGE"; echo running >"$R/state" ;;
+      wifidead) echo down >"$t/net/wlan0/operstate"; echo running >"$R/state" ;;
+      again) echo running >"$R/state"; sleep 0.4; echo crashed >"$R/state" ;;
+    esac
+  done
+}
+# the fake Wi-Fi driver, for MG_UNBIND_WIFI=1
+unbinder() {
+  : >"$t/order"
+  while sleep 0.05; do
+    if [[ -s $t/ath/unbind ]]; then echo unbind >>"$t/order"; rm -rf "$t/ath/unbind" "$t/ath/18800000.wifi" "$t/net/wlan0"; fi
+    if [[ -s $t/ath/bind ]]; then echo bind >>"$t/order"; rm -f "$t/ath/bind"; mkdir -p "$t/ath/18800000.wifi" "$t/net/wlan0"; echo up >"$t/net/wlan0/operstate"; fi
+  done
+}
+# The waits are long, so that a slow machine (qemu) does not turn a success into a failure;
+# cases that wait for something that never comes shorten theirs: UW up, SW services, WW Wi-Fi, BW unbind.
+run() { # run ACTION
+  echo "${UP:-1000}.00 1" >"$t/uptime"; rm -f "$t/log"; : >"$t/recovers"
+  kernel & local k=$!
+  env PATH="$t/bin:$PATH" MG_CONF=$t/etc/conf MG_STATE=$t/var/modem-guard MG_RUN=$t/run/modem-guard MG_OFF=$t/etc/off MG_CELLULAR=$t/etc/cellular \
+    MG_REMOTEPROC=$t/rp MG_NET=$t/net MG_UPTIME=$t/uptime MG_ATH10K=$t/ath MG_HELPERS=$t/none MG_LAST_INPUT=$t/input \
+    MG_BUSY=$PWD/libexec/guard-busy GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending \
+    MG_KMSG=/dev/null MG_POLL=0.05 MG_BUSY_POLL=0.05 MG_UNBIND_WIFI=${MG_UNBIND_WIFI:-0} MG_UNBIND_WAIT=${BW:-30} MG_UP_WAIT=${UW:-30} MG_SVC_WAIT=${SW:-30} MG_WIFI_WAIT=${WW:-30} MG_SETTLE=2 MG_INPUT_LISTEN=0 MG_MAX_DEFER=1 MG_NO_INHIBIT=1 MG_NO_WATCH=1 MG_RESTART=${MG_RESTART-1} \
+    timeout 300 "$G" "$1" >"$t/out" 2>&1 || true
+  kill $k 2>/dev/null; wait $k 2>/dev/null || true
+}
+reset() {
+  rm -f "$t"/{mmdead,call,pending,db.lck,input,nowlfw,wlandown,log} "$t"/etc/* "$t"/var/* "$t"/run/* "$t"/ath/{un,}bind
+  mkdir -p "$t/net/wlan0" "$t/ath/18800000.wifi"
+  echo crashed >"$R/state"; echo disabled >"$R/recovery"; echo disabled >"$EDGE"; echo ok >"$t/behaviour"; echo running >"$t/sysstate"; echo up >"$t/net/wlan0/operstate"
+}
+rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
+recovers() { wc -l <"$t/recovers"; }
+st() { sed -n "s/^$1=//p" "$t/var/modem-guard" 2>/dev/null; }
+line() { grep -n -m1 -- "$1" "$t/log" | cut -d: -f1; }
+
+reset; MG_RESTART='' run crash
+[[ $(recovers) == 0 ]] && rebooted && [[ $(st reboots) == 1 ]] || fail "by default a crash means one guarded reboot, no modem restart"
+echo crashed >"$R/state"; MG_RESTART='' run crash; ! rebooted || fail "default: no second reboot in a row"
+pass "default: no modem restart, one guarded reboot"
+
+reset; touch "$t/etc/cellular"; run crash
+[[ $(recovers) == 1 ]] && ! rebooted && [[ $(<"$R/state") == running ]] || fail "one restart, no reboot"
+[[ $(st inflight) == 0 && $(st reboots) == 0 ]] || fail "counters clear after a recovery"
+[[ $(<"$EDGE") == enabled ]] || fail "the modem edge can wake the phone again"
+[[ $(<"$R/recovery") == disabled ]] || fail "recovery stays disabled"
+(( $(line 'restart omamobile-sm8150-rmtfs') < $(line 'stop ModemManager') && $(line 'stop ModemManager') < $(line 'restart omamobile-sm8150-cellular-prep') )) || fail "order: rmtfs, ModemManager stop, prep"
+(( $(line 'restart omamobile-sm8150-cellular-prep') < $(line 'start ModemManager') && $(line 'start ModemManager') < $(line 'restart omamobile-sm8150-mobile-data') )) || fail "order: prep, ModemManager, data"
+grep -q 'fatal error received: test' "$t/out" || fail "the crash reason is logged"
+pass "a crash: one restart, telephony brought back in boot order"
+
+UP=1100 run crash
+[[ $(recovers) == 0 && ! -s $t/log ]] || fail "nothing to do when the modem runs"
+echo crashed >"$R/state"; UP=1300 run crash
+[[ $(recovers) == 0 ]] && rebooted && [[ $(st reboots) == 1 ]] || fail "a crash 300 s after a restart: reboot, no restart"
+pass "a second crash within the window: one reboot instead"
+rm -f "$t"/run/*; echo crashed >"$R/state"; echo again >"$t/behaviour"; UW=2 UP=60 run crash
+[[ $(recovers) == 1 ]] && ! rebooted || fail "after a guarded reboot: a restart is tried, but no second reboot"
+pass "never a second reboot in a row"
+
+reset; UP=1000 run crash; echo crashed >"$R/state"; UP=2000 run crash; echo crashed >"$R/state"; UP=3000 run crash
+[[ $(recovers) == 1 ]] && ! rebooted || fail "crashes far apart are each restarted"
+echo crashed >"$R/state"; UP=4000 run crash
+[[ $(recovers) == 0 ]] && rebooted || fail "at most 3 restarts per boot"
+pass "at most 3 restarts per boot, however far apart"
+
+for b in dead again; do reset; echo $b >"$t/behaviour"; UW=2 run crash; [[ $(recovers) == 1 ]] && rebooted || fail "restart ends '$b': reboot"; done
+pass "failed restarts fall back to one reboot"
+
+reset; printf 'reboots=0\ninflight=1\n' >"$t/var/modem-guard"; run crash
+[[ $(recovers) == 0 ]] && ! rebooted || fail "a restart that took the phone down is not repeated"
+pass "an unfinished restart from an earlier boot stops the guard"
+
+for d in var run; do
+  reset; chmod 555 "$t/$d"; run crash; chmod 755 "$t/$d"
+  [[ $(recovers) == 0 ]] && ! rebooted && grep -q 'cannot write' "$t/out" || fail "unwritable counter in $d: no restart, no reboot"
+done
+reset; UP=1000 run crash; echo crashed >"$R/state"; chmod 555 "$t/var"; UP=1100 run crash; chmod 755 "$t/var"
+! rebooted && grep -q 'cannot write' "$t/out" || fail "the reboot counter cannot be written: no reboot"
+reset; echo garbage >"$t/var/modem-guard"; run crash; [[ $(recovers) == 0 ]] && ! rebooted || fail "an unreadable counter counts as used"
+pass "counters that cannot be written or read: no restart and no reboot"
+reset; echo dead >"$t/behaviour"; touch "$t/mmdead"; UW=2 run crash; ! rebooted || fail "call state unknown: wait"
+reset; echo dead >"$t/behaviour"; touch "$t/mmdead"; UW=2 MG_UNKNOWN_MAX=0 run crash; rebooted || fail "a dead ModemManager does not block the reboot for ever"
+pass "call state unknown: waits, for a limited time"
+
+for why in call db.lck input pending; do
+  reset; echo dead >"$t/behaviour"; echo state=upgrading >"$t/$why"; UW=2 run crash
+  ! rebooted && [[ $(st reboots) == 0 ]] || fail "no reboot with $why"
+done
+reset; touch "$t/call"; run crash; [[ $(recovers) == 1 ]] || fail "the restart itself does not wait for a (dead) call"
+pass "no reboot during a call, touch input, pacman or an update"
+
+reset; touch "$t/etc/off"; run crash; [[ $(recovers) == 0 && ! -s $t/log ]] || fail "opt-out file"
+reset; echo stopping >"$t/sysstate"; run crash; [[ $(recovers) == 0 ]] || fail "nothing while the system stops"
+pass "opt-out, and nothing while shutting down"
+
+reset; touch "$t/wlandown"; run crash; grep -qx 'ip link set wlan0 up' "$t/log" || fail "a wlan0 that was shut down is brought up"
+reset; echo wifidead >"$t/behaviour"; WW=1 run crash
+[[ $(recovers) == 1 && $(<"$R/state") == running ]] && rebooted || fail "modem back but Wi-Fi unavailable: one reboot at a quiet moment"
+reset; echo wifidead >"$t/behaviour"; touch "$t/call"; WW=1 run crash
+[[ $(<"$R/state") == running ]] && ! rebooted || fail "that reboot waits for a call"
+reset; unbinder & u=$!; MG_UNBIND_WIFI=1 run crash; kill $u; wait $u 2>/dev/null || true
+[[ $(recovers) == 1 && $(cat "$t/order") == $'unbind\nbind' && -d $t/net/wlan0 ]] && ! rebooted || fail "MG_UNBIND_WIFI: driver off, restart, driver on"
+reset; BW=2 MG_UNBIND_WIFI=1 run crash; [[ $(recovers) == 0 ]] && rebooted || fail "a driver that does not come off: no restart, reboot"
+reset; touch "$t/nowlfw"; SW=2 run crash; ! rebooted || fail "missing Wi-Fi firmware alone is no reason to reboot"
+pass "Wi-Fi is brought back"
+
+reset; echo running >"$R/state"; printf 'reboots=1\ninflight=1\n' >"$t/var/modem-guard"; UP=3700 run healthy
+[[ $(st reboots) == 0 && $(st inflight) == 0 ]] || fail "healthy resets"
+printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; printf 'restarts=1\nlast=3000\n' >"$t/run/modem-guard"; UP=3700 run healthy
+[[ $(st reboots) == 1 ]] || fail "healthy keeps the counters within an hour of a restart"
+newboot() { rm -f "${t:?}"/run/*; }
+printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; newboot; UP=600 run healthy
+[[ $(st reboots) == 1 ]] || fail "a boot younger than an hour is not an hour of a working modem"
+pass "counters reset only after an hour with a working modem"
+
+# The modem crashes again soon after the guarded reboot: one more reboot when the boot is an hour old
+times() { sed -n 's/^times=//p' "$t/var/modem-guard-times" 2>/dev/null; }
+ago() { local e o= x; e=$(date +%s); for x in "$@"; do o+=,$((e - x)); done; echo "times=${o#,}" >"$t/var/modem-guard-times"; }
+again() { reset; printf 'reboots=1\ninflight=0\n' >"$t/var/modem-guard"; }   # the boot after a guarded reboot, modem crashed
+default() { MG_RESTART='' run "$1"; }
+reset; UP=500 default crash; rebooted && [[ $(times) =~ ^[0-9]+$ ]] || fail "the reboot's time is kept"
+newboot; UP=900 default crash; ! rebooted || fail "second crash after 15 minutes: not yet"
+UP=1800 default healthy; ! rebooted && grep -q waiting "$t/out" || fail "the timer waits for the hour"
+UP=3700 default healthy; rebooted && [[ $(st reboots) == 1 && $(times) == *,* ]] || fail "still crashed after an hour: one more reboot, counted"
+again; UP=3700 default crash; rebooted || fail "a second crash later than an hour: reboot at once"
+again; touch "$t/etc/off"; UP=3700 default healthy; ! rebooted || fail "opt-out holds for the timer"
+again; touch "$t/call"; UP=3700 default healthy; ! rebooted && [[ -z $(times) ]] || fail "the retry waits for a call"
+rm "$t/call"; UP=4600 default healthy; rebooted || fail "and is tried again by the next timer run"
+again; chmod 555 "$t/var"; UP=3700 default healthy; chmod 755 "$t/var"; ! rebooted || fail "retry: counter cannot be written: no reboot"
+again; (flock 9; sleep 3) 9>"$t/run/modem-guard.lock" & sleep 0.3; UP=3700 default healthy; ! rebooted || fail "the timer leaves a crash that is being handled alone"; wait $! || true
+pass "a second crash: one more reboot after an hour, at a quiet moment"
+
+# Kernels before r18 send no crash uevent: only the timer runs there
+reset; UP=600 run healthy; rebooted && [[ $(recovers) == 0 && $(st reboots) == 1 && $(times) =~ ^[0-9]+$ ]] || fail "no uevent: the timer reboots once, and never restarts the modem (MG_RESTART=1 set here)"
+newboot; UP=900 run healthy; ! rebooted || fail "no uevent: not again before the hour"
+UP=3700 run healthy; rebooted || fail "no uevent: again after the hour"
+for why in call db.lck input pending; do reset; echo state=upgrading >"$t/$why"; UP=600 run healthy; ! rebooted || fail "no uevent: no reboot with $why"; done
+for s in running offline; do reset; echo $s >"$R/state"; UP=600 run healthy; ! rebooted || fail "no uevent: nothing to do when the modem is $s"; done
+n=0; reset; for _ in 1 2 3 4 5 6; do newboot; UP=600 run healthy; if rebooted; then n=$((n + 1)); fi; UP=3700 run healthy; if rebooted; then n=$((n + 1)); fi; done
+[[ $n == 4 ]] || fail "no uevent: the daily limit holds (got $n)"
+pass "without a crash uevent (r16, r17): the timer alone does it, with the same limits"
+
+again; ago 3700 7400 11100 14800; UP=3700 default crash; ! rebooted && grep -q 'limit 4' "$t/out" || fail "daily limit, crash"
+UP=3800 default healthy; ! rebooted || fail "daily limit, timer"
+ago 3700 7400 11100 86500; UP=3700 default healthy; rebooted && [[ $(times | tr , '\n' | wc -l) == 4 ]] || fail "the oldest one is over a day ago: allowed, and forgotten"
+reset; ago 3700 7400 11100 14800; default crash; ! rebooted || fail "the daily limit also holds after an hour of a working modem"
+again; ago -5000 -6000 -7000 -8000; UP=3700 default crash; ! rebooted || fail "times from the future (clock went back) count"
+UP=90000 default crash; rebooted || fail "but not for ever: a day of uptime clears them"
+again; echo garbage >"$t/var/modem-guard-times"; UP=3700 default crash; ! rebooted || fail "an unreadable time file counts as full"
+n=0; reset; for _ in 1 2 3 4 5 6 7 8; do echo crashed >"$R/state"; newboot; UP=100 default crash; if rebooted; then n=$((n + 1)); fi; UP=3700 default healthy; if rebooted; then n=$((n + 1)); fi; done
+[[ $n == 4 ]] || fail "a modem that crashes in every boot: 4 reboots, then none (got $n)"
+pass "never more than 4 guarded reboots in 24 hours"

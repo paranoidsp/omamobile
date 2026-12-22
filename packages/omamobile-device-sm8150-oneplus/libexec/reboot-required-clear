@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run at login by omamobile-sm8150-reboot-required-clear.service: remove Omarchy's
+# restart marker when it is older than this boot. omarchy-system reboot clears
+# it itself, but a reboot from systemctl, the power menu of another shell or a
+# crash does not, and the update sheet would keep asking for a restart that
+# already happened. Test hooks: OMAMOBILE_BTIME (seconds), OMAMOBILE_STATE_DIR.
+d=${OMAMOBILE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy}
+f=$d/reboot-required
+[ -f "$f" ] || exit 0
+btime=${OMAMOBILE_BTIME:-$(awk '$1 == "btime" {print $2}' /proc/stat)}
+[ -n "$btime" ] || exit 0
+[ "$(stat -c %Y "$f")" -lt "$btime" ] && rm -f "$f" && echo "cleared a restart marker from before this boot"
+exit 0

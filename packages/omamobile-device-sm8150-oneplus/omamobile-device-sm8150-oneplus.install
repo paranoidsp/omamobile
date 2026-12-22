@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+# rmtfs.service would serve the modem's real modemst1/2, fsg and fsc
+# partitions: keep it masked (omamobile-sm8150-rmtfs serves files instead,
+# and every modem start checks the mask). Never unmasked on removal.
+mask_rmtfs() {
+  systemctl mask rmtfs.service >/dev/null 2>&1 ||
+    ln -sfn /dev/null /etc/systemd/system/rmtfs.service
+}
+
+# User units that must start at login: the vendor wants links start them, but is-enabled said "disabled" for a unit
+# with only vendor links, so apply the package's user preset globally (/etc/systemd/user links; a user's own
+# `systemctl --user mask` still wins). OMAMOBILE_SYSTEMCTL overrides the binary for the test.
+preset_user_units() {
+  ${OMAMOBILE_SYSTEMCTL:-systemctl} --global preset omamobile-sm8150-alert-slider.service \
+    omamobile-sm8150-notify-feedback.service >/dev/null 2>&1 || true
+}
+
+# pacman downloads that survive Wi-Fi stalls (2026-12-20): the OP7's Wi-Fi freezes 1-5 s every
+# ~15 s and libcurl's "too slow" abort (<1 B/s for 10 s) killed `omarchy update` twice. In [options]: at most
+# 3 parallel downloads, no low-speed abort, and curl with resume + retries as XferCommand. pacman.conf belongs to pacman (a backup file), so it is edited in
+# place, once; a user's own ParallelDownloads below 3 is kept. OMAMOBILE_PACMAN_CONF overrides for the test.
+tune_pacman_downloads() {
+  local conf=${OMAMOBILE_PACMAN_CONF:-/etc/pacman.conf} n
+  [[ -f $conf ]] && grep -q '^\[options\]' "$conf" || return 0
+  n=$(sed -n 's/^ParallelDownloads[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$conf" | head -1)
+  if [[ -z $n ]]; then
+    sed -i '0,/^\[options\]/s//[options]\nParallelDownloads = 3/' "$conf"
+  elif ((n > 3)); then
+    sed -i 's/^ParallelDownloads[[:space:]]*=.*/ParallelDownloads = 3/' "$conf"
+  fi
+  grep -q '^DisableDownloadTimeout' "$conf" ||
+    sed -i '0,/^ParallelDownloads = [0-9]*/s//&\nDisableDownloadTimeout/' "$conf"
+  # The stalls also drop connections ("end of response with N bytes missing", OP7 update-check 10:05): curl
+  # resumes the .part file and retries, through pacman-fetch, which does not retry an HTTP error (the 404 .db.sig
+  # files cost ~14 s each with --retry-all-errors). Only when no XferCommand is set, or ours from -19..-31 (a
+  # user's own stays).
+  local xfer='XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u'
+  sed -i "s|^XferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %o %u\$|$xfer|" "$conf"
+  grep -q '^XferCommand' "$conf" ||
+    sed -i "0,/^DisableDownloadTimeout/s||&\\n$xfer|" "$conf"
+}
+
+# ALARM's mirrorlist ships one server, the geo-redirector, and the OP7's database fetches through it timed out while
+# direct mirrors answered (2026-12-21, checkupdates "Cannot fetch updates"). pacman tries the next Server when one
+# fails, so add direct mirrors after it, once (marker line); a user's own list without the redirector is left alone.
+# mirrorlist belongs to pacman-mirrorlist (a backup file). OMAMOBILE_MIRRORLIST overrides for the test.
+add_mirror_fallbacks() {
+  local ml=${OMAMOBILE_MIRRORLIST:-/etc/pacman.d/mirrorlist}
+  [[ -f $ml ]] || return 0
+  grep -q '^# omamobile: fallback mirrors' "$ml" && return 0
+  grep -q '^Server = http://mirror.archlinuxarm.org/\$arch/\$repo' "$ml" || return 0
+  sed -i '0,/^Server = http:\/\/mirror.archlinuxarm.org\/\$arch\/\$repo.*/s//&\n# omamobile: fallback mirrors (tried in order when the one above fails)\nServer = http:\/\/de.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/fl.us.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/de3.mirror.archlinuxarm.org\/$arch\/$repo/' "$ml"
+}
+
+# Trim the journal to SystemMaxUse (journald itself applies the cap from its next start).
+vacuum_journal() {
+  journalctl --vacuum-size=2G >/dev/null 2>&1 || true
+}
+
+post_install() {
+  mask_rmtfs
+  vacuum_journal
+  preset_user_units
+  systemd-sysusers >/dev/null 2>&1 || true
+  tune_pacman_downloads
+  add_mirror_fallbacks
+  echo "==> OnePlus SM8150: cellular is off; turn it on with"
+  echo "    sudo omamobile-sm8150-cellular on [APN]   (needs /var/lib/mobile-os/efs-seed)"
+}
+
+post_upgrade() {
+  mask_rmtfs
+  vacuum_journal
+  preset_user_units
+  tune_pacman_downloads
+  add_mirror_fallbacks
+}

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Start hexagonrpcd for the SLPI as soon as /dev/fastrpc-sdsp appears.
+ACTION=="remove", GOTO="omamobile_sm8150_sensors_end"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-sm8150-sensors.service"
+LABEL="omamobile_sm8150_sensors_end"

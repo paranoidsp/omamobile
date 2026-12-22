@@ -1,0 +1,151 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-hotdogb-voldown: Volume Down for a 7T device tree without gpio-keys.
+
+The 7T's Volume Down button is wired to PM8150 GPIO 7 (offset 6 on the
+pmic@0 GPIO chip, input with pull-up set by the bootloader, active low).
+Device trees without a gpio-keys node give no input device for it, so
+omamobile-keys' Hyprland binding never sees XF86AudioLowerVolume. This reads
+the line through the GPIO character device and sends KEY_VOLUMEDOWN from a
+uinput device ("omamobile-hotdogb-voldown").
+
+It does nothing (exit 0) when any input device already has KEY_VOLUMEDOWN,
+so a kernel with gpio-keys makes it a no-op. Read-only on the hardware: the
+line is requested as an input, never driven.
+
+  voldown            run the bridge (omamobile-hotdogb-voldown.service)
+  voldown --check    print whether a key device exists, exit 0
+  voldown --selftest parse checks, no hardware
+"""
+import fcntl, glob, os, select, struct, sys, time
+
+KEY_VOLUMEDOWN, EV_SYN, EV_KEY = 114, 0, 1
+NAME = "omamobile-hotdogb-voldown"
+VOLDOWN_GPIO = [("c440000.spmi:pmic@0:gpio@c000", 6)]
+GPIO_REQ_SZ = 592
+GPIO_V2_GET_LINE_IOCTL = (3 << 30) | (GPIO_REQ_SZ << 16) | (0xB4 << 8) | 0x07
+GPIO_V2_LINE_GET_VALUES_IOCTL = (3 << 30) | (16 << 16) | (0xB4 << 8) | 0x0E
+F_ACTIVE_LOW, F_INPUT, F_EDGE_RISING, F_EDGE_FALLING = 1 << 1, 1 << 2, 1 << 4, 1 << 5
+GPIO_EV_SZ = 48
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_DEV_CREATE = 0x40045564, 0x40045565, 0x5501
+EVFMT = "llHHi"
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def has_bit(words, bit):
+    """sysfs capabilities/key: hex words, most significant first, 64 bits each."""
+    words = words.split()
+    if not words:
+        return False
+    value = int("".join(w.zfill(16) for w in words), 16)
+    return bool(value >> bit & 1)
+
+
+def key_device_exists(root="/sys/class/input"):
+    for p in glob.glob(root + "/input*"):
+        try:
+            name = open(p + "/name").read().strip()
+            caps = open(p + "/capabilities/key").read()
+        except OSError:
+            continue
+        if name != NAME and has_bit(caps, KEY_VOLUMEDOWN):
+            return name
+    return None
+
+
+def request_line():
+    for chip in sorted(glob.glob("/sys/bus/gpio/devices/gpiochip*")):
+        label = os.path.basename(os.path.realpath(chip + "/.."))
+        for want, off in VOLDOWN_GPIO:
+            if label != want:
+                continue
+            dev = "/dev/" + os.path.basename(chip)
+            for flags, mode in ((F_ACTIVE_LOW | F_INPUT | F_EDGE_RISING | F_EDGE_FALLING, "edge"),
+                                (F_ACTIVE_LOW | F_INPUT, "poll")):
+                req = bytearray(GPIO_REQ_SZ)
+                struct.pack_into("I", req, 0, off)
+                req[256:256 + len(NAME)] = NAME.encode()
+                struct.pack_into("Q", req, 288, flags)
+                struct.pack_into("I", req, 560, 1)
+                try:
+                    cfd = os.open(dev, os.O_RDONLY)
+                    try:
+                        fcntl.ioctl(cfd, GPIO_V2_GET_LINE_IOCTL, req, True)
+                    finally:
+                        os.close(cfd)
+                except OSError as e:
+                    log("gpio %s offset %d (%s) failed: %s" % (dev, off, mode, e))
+                    continue
+                log("volume down from GPIO %s offset %d (%s, %s)" % (label, off, dev, mode))
+                return struct.unpack_from("i", req, 588)[0], mode
+    return None
+
+
+def line_value(lfd):
+    buf = bytearray(16)
+    struct.pack_into("QQ", buf, 0, 0, 1)
+    fcntl.ioctl(lfd, GPIO_V2_LINE_GET_VALUES_IOCTL, buf, True)
+    return struct.unpack_from("Q", buf, 0)[0] & 1
+
+
+def uinput():
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+    fcntl.ioctl(fd, UI_SET_EVBIT, EV_SYN)
+    fcntl.ioctl(fd, UI_SET_KEYBIT, KEY_VOLUMEDOWN)
+    os.write(fd, struct.pack("80sHHHHi", NAME.encode(), 0x19, 0x1, 0x2, 1, 0) + b"\0" * (4 * 64 * 4))
+    fcntl.ioctl(fd, UI_DEV_CREATE)
+    return fd
+
+
+def emit(fd, value):
+    os.write(fd, struct.pack(EVFMT, 0, 0, EV_KEY, KEY_VOLUMEDOWN, value) + struct.pack(EVFMT, 0, 0, EV_SYN, 0, 0))
+
+
+def selftest():
+    assert has_bit("4000000000000", KEY_VOLUMEDOWN) is False
+    assert has_bit("%x" % (1 << 114 - 64) + " 0", KEY_VOLUMEDOWN)
+    assert has_bit("40000 0 0", KEY_VOLUMEDOWN) is False
+    assert not has_bit("", KEY_VOLUMEDOWN)
+    print("selftest ok")
+
+
+def main(argv):
+    if "--selftest" in argv:
+        selftest()
+        return 0
+    existing = key_device_exists()
+    if "--check" in argv:
+        print("volume down: %s" % (existing or "no input device (the bridge is needed)"))
+        return 0
+    if existing:
+        log("'%s' already sends KEY_VOLUMEDOWN: nothing to do" % existing)
+        return 0
+    line = request_line()
+    if not line:
+        log("no PM8150 GPIO line for volume down: nothing to do")
+        return 0
+    lfd, mode = line
+    ufd = uinput()
+    pressed = line_value(lfd)
+    if pressed:
+        emit(ufd, 1)
+    while True:
+        if mode == "edge":
+            r, _, _ = select.select([lfd], [], [], 60)
+            if not r:
+                continue
+            os.read(lfd, GPIO_EV_SZ * 16)
+        else:
+            time.sleep(0.03)
+        now = line_value(lfd)
+        if now != pressed:
+            pressed = now
+            emit(ufd, pressed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

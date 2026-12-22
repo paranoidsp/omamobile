@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# In-call speaker and mute for the OnePlus 7T: org.mobian_project.CallAudio
+# (what omatel-agent calls) forwarded to op7t-call-audio's control FIFO.
+[Unit]
+Description=OnePlus 7T call audio controls (CallAudio for op7t-call-audio)
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Service]
+Type=dbus
+BusName=org.mobian_project.CallAudio
+ExecStart=/usr/lib/omamobile/hotdogb/op7t-callaudio
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

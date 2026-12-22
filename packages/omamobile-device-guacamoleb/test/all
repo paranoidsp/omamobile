@@ -1,0 +1,84 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline tests for the OnePlus SM8150 device packages (omamobile-device-
+# guacamoleb, omamobile-device-hotdogb: the same checks, then each phone's
+# own values in test/device).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+c=$(sed -n 's/^DEVICE=//p' device.env)
+[[ $(basename "$PWD") == "omamobile-device-$c" ]] || fail "device.env's DEVICE matches the package"
+
+bash -n install || fail "install parses"
+grep -c '\.\./\.\.' install >/dev/null && fail "install reaches outside the package directory"
+for f in libexec/*; do
+  [[ -f $f ]] || continue
+  case $(head -1 "$f") in
+    *python*) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses" ;;
+    *) bash -n "$f" || fail "$f parses" ;;
+  esac
+  sed -n 2p "$f" | grep -c 'SPDX-License-Identifier' >/dev/null || fail "$f has no SPDX header"
+done
+pass "scripts parse"
+
+if [[ -f ../omamobile-device-cheetah/omamobile-device-cheetah.install ]]; then
+  cmp -s "omamobile-device-$c.install" ../omamobile-device-cheetah/omamobile-device-cheetah.install \
+    || fail "the pacman install script drifted from the cheetah package"
+  cmp -s etc/omamobile-mirrorlist ../omamobile-device-cheetah/etc/omamobile-mirrorlist \
+    || fail "the mirrorlist drifted from the cheetah package"
+  cmp -s vendor/systemd/logind.conf.d/10-omamobile-power-key.conf \
+    ../omamobile-device-cheetah/vendor/systemd/logind.conf.d/10-omamobile-power-key.conf \
+    || fail "the power-key drop-in drifted from the cheetah package"
+  pass "install script, mirrorlist and power key match the cheetah package"
+fi
+grep -c '^provides=(omamobile-device)$' PKGBUILD >/dev/null || fail "provides omamobile-device"
+grep -c "'omamobile-device-sm8150-oneplus>=" PKGBUILD >/dev/null || fail "depends on the shared SM8150 package"
+grep -rcE '^(IgnorePkg|HoldPkg)' . 2>/dev/null | grep -v ':0$' && fail "no package pins"
+pass "PKGBUILD: one device package, the shared package, no pins"
+
+# device.env: KEY=value only (the shared scripts source it), with the keys they read
+quoted='^([A-Z][A-Z0-9_]*)="([^"$`\\]*)"$' bare='^([A-Z][A-Z0-9_]*)=([^"$`\\'"'"'[:space:]]*)$'
+while IFS= read -r line || [[ -n $line ]]; do
+  [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+  [[ $line =~ $quoted || $line =~ $bare ]] || fail "device.env: not a KEY=value line: $line"
+done < device.env
+for k in DEVICE WLAN_BOARD MODEM_LOAD_IPA EFS_SEED SLPI_PRJNAME DISPLAY_SCALE DATA_CONN; do
+  grep -c "^$k=" device.env >/dev/null || fail "device.env sets $k"
+done
+pass "device.env is data with the keys the shared scripts read"
+
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["name"]==sys.argv[2]' "feedbackd/oneplus,$c.json" "oneplus,$c" \
+  || fail "the feedbackd theme is valid JSON named oneplus,$c"
+pass "feedbackd theme"
+
+# UCM: every File a conf.d entry names is shipped
+for conf in ucm2/conf.d/sm8150/*.conf; do
+  while read -r f; do
+    [[ -f ucm2$f ]] || fail "$conf names $f, which is not shipped"
+  done < <(sed -n 's/^[[:space:]]*File "\(.*\)"/\1/p' "$conf")
+done
+grep -c "QUAT_MI2S_RX Audio Mixer MultiMedia1' 1" "ucm2/OnePlus/$c/HiFi.conf" >/dev/null || fail "HiFi routes the speakers"
+pass "UCM files resolve"
+
+./install "$tmp/root"
+r=$tmp/root
+for f in usr/share/omamobile/sm8150-oneplus/device.env "usr/share/feedbackd/themes/oneplus,$c.json" \
+         usr/lib/systemd/network/20-usb-gadget.network usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf \
+         usr/lib/systemd/logind.conf.d/10-omamobile-power-key.conf "usr/lib/modules-load.d/omamobile-$c-audio.conf" \
+         "usr/lib/udev/rules.d/72-omamobile-$c-alert-slider.rules" "usr/lib/udev/rules.d/90-omamobile-$c-audio.rules" \
+         "usr/share/alsa/ucm2/OnePlus/$c/HiFi.conf" etc/pacman.d/omamobile-mirrorlist \
+         "usr/share/licenses/omamobile-device-$c/LICENSE" "usr/share/omamobile/device-$c/version" usr/share/omamobile/auto-sleep-default; do
+  [[ -f $r/$f ]] || fail "install stages $f"
+done
+grep -c '^snd-soc-tfa98xx$' "$r/usr/lib/modules-load.d/omamobile-$c-audio.conf" >/dev/null || fail "the TFA9894 driver loads"
+while IFS= read -r -d '' l; do
+  t=$(readlink "$l")
+  [[ $t == /* ]] && continue
+  [[ -f $(dirname "$l")/$t ]] || fail "dangling link $l"
+done < <(find "$r" -type l -print0)
+pass "install stages the layout"
+
+# shellcheck source=/dev/null
+. test/device

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# The modem (MPSS), which also runs the Wi-Fi firmware, started behind its
+# guards (/usr/lib/omamobile/sm8150-oneplus/modem-start). Needs rmtfs and tqftpserv.
+# Ordered after them so that on shutdown it stops BEFORE them: with rmtfs already gone the MPSS never acks the
+# stop and remoteproc waits out a 10 s timeout.
+[Unit]
+Description=OnePlus SM8150 modem and Wi-Fi (guarded start)
+After=omamobile-sm8150-firmware.service omamobile-sm8150-rmtfs.service tqftpserv.service
+Wants=omamobile-sm8150-firmware.service omamobile-sm8150-rmtfs.service tqftpserv.service
+ConditionDirectoryNotEmpty=/sys/class/remoteproc
+ConditionPathExists=/usr/bin/rmtfs
+ConditionPathExists=/usr/bin/tqftpserv
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+TimeoutStopSec=30
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/modem-start
+ExecStop=/usr/lib/omamobile/sm8150-oneplus/modem-stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+# The OnePlus 7T's own values and call handling, sourced by test/all after
+# the shared checks.
+grep -c '^SLPI_PRJNAME=18865$' device.env >/dev/null || fail "OnePlus 7T SLPI project 18865"
+grep -c '^WLAN_BOARD=4bdwlan.b0c$' device.env >/dev/null || fail "OnePlus 7T board data 4bdwlan.b0c"
+grep -c '^WLANMDSP_SHA8=c3c22b29$' device.env >/dev/null || fail "the HL.3.0 wlanmdsp is checked by hash"
+grep -c '^REQUIRE_DLOAD_NODE=1$' device.env >/dev/null || fail "the 7T requires the TCSR dload node"
+grep -c "AMIC4_5 SEL' AMIC4" ucm2/OnePlus/hotdogb/HiFi.conf >/dev/null || fail "the 7T's handset mic is AMIC4"
+grep -c "VoiceMMode1" ucm2/OnePlus/hotdogb/VoiceCall.conf >/dev/null || fail "the voice call use case"
+grep -c '^q6voice-dai$' vendor/modules-load.d/omamobile-hotdogb-audio.conf >/dev/null || fail "q6voice loads"
+grep -c 'Awinic AW8697 haptics' vendor/udev/rules.d/72-omamobile-hotdogb-haptics.rules >/dev/null || fail "AW8697 is feedbackd's vibra"
+grep -c '172.16.43.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.43.1"
+for n in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
+  [[ $(readlink "$r/usr/bin/$n") == /usr/lib/omamobile/hotdogb/op7t-call-audio ]] || fail "$n links to the call daemon"
+done
+[[ -x $r/usr/lib/omamobile/hotdogb/op7t-call-audio && -x $r/usr/lib/omamobile/hotdogb/voldown ]] || fail "call daemon and voldown are staged"
+[[ -f "$r/usr/lib/systemd/system/systemd-backlight@backlight:ae94000.dsi.0.service.d/10-omamobile-hotdogb-panel-off.conf" ]] || fail "backlight drop-in"
+[[ ! -e $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-call-audio.service ]] || fail "call audio waits for cellular"
+[[ -L $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-voldown.service ]] || fail "voldown is enabled"
+grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/system/omamobile-hotdogb-call-audio.service >/dev/null || fail "call audio needs cellular on"
+grep -c '^CELLULAR_EXTRA_UNITS=omamobile-hotdogb-call-audio.service$' device.env >/dev/null || fail "cellular on enables call audio"
+grep -c "'omamobile-sm8150-mobile-data'" libexec/op7t-call-audio >/dev/null || fail "call audio restarts the shared mobile-data unit"
+[[ $(readlink "$r/usr/lib/systemd/system/ModemManager.service.wants/81voltd.service") == /usr/lib/systemd/system/81voltd.service ]] || fail "81voltd (VoLTE IMS data) starts with ModemManager"
+grep -c "81voltd" PKGBUILD >/dev/null || fail "the package depends on 81voltd"
+[[ -x $r/usr/lib/omamobile/hotdogb/ims-status ]] || fail "ims-status is staged"
+grep -c "IMS_STATUS, '--check', 'voice'" libexec/op7t-call-audio >/dev/null || fail "the call daemon keeps VoLTE calls on LTE"
+pass "OnePlus 7T values, call handling layout"
+
+python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
+pass "voldown self-test"
+
+[[ $(readlink "$r/usr/bin/omamobile-tel-log") == /usr/lib/omamobile/hotdogb/tel-log ]] || fail "omamobile-tel-log links to tel-log"
+[[ -L $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-hotdogb-tel-log.service ]] || fail "the outcome log is enabled"
+grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/system/omamobile-hotdogb-tel-log.service >/dev/null || fail "the outcome log needs cellular on"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/tel-log.py >"$tmp/tl" 2>&1 || { cat "$tmp/tl" >&2; fail "call/SMS outcome log (tel-log)"; }
+pass "call/SMS outcome log (tel-log)"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-audio.py >"$tmp/ca" 2>&1 || { cat "$tmp/ca" >&2; fail "call state machine (mocked ModemManager)"; }
+pass "call state machine (mocked ModemManager)"
+
+# In-call speaker/mute: the session's CallAudio service (op7t-callaudio) is shipped and enabled for every user
+[[ -x $r/usr/lib/omamobile/hotdogb/op7t-callaudio ]] || fail "op7t-callaudio is installed"
+[[ -f $r/usr/lib/systemd/user/omamobile-hotdogb-callaudio.service ]] || fail "the CallAudio user unit is installed"
+[[ -L $r/usr/lib/systemd/user/default.target.wants/omamobile-hotdogb-callaudio.service ]] || fail "the CallAudio user unit is enabled"
+grep -c 'BusName=org.mobian_project.CallAudio' "$r/usr/lib/systemd/user/omamobile-hotdogb-callaudio.service" >/dev/null || fail "the unit owns org.mobian_project.CallAudio"
+grep -c 'CONTROL' "$r/usr/lib/omamobile/hotdogb/op7t-call-audio" >/dev/null || fail "the call daemon reads the control FIFO"
+pass "in-call speaker and mute (CallAudio -> op7t-call-audio)"
+
+# omamobile-set fragment: staged and parses (omamobile-set build --check runs in the settings package's tests)
+[[ -f $r/usr/share/omamobile/settings.d/50-device-hotdogb.toml ]] || fail "install stages the settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) == {"calls.mute_amp","calls.tx_topology"}' "$r/usr/share/omamobile/settings.d/50-device-hotdogb.toml" || fail "settings fragment parses"
+pass "call audio settings fragment"
+
+# IMS after boot: 81voltd waits for MM's modem; a timer repairs once
+[[ -f $r/usr/lib/systemd/system/81voltd.service.d/10-omamobile-hotdogb-wait-modem.conf ]] || fail "81voltd wait drop-in is staged"
+grep -c '^ExecStartPre=/usr/lib/omamobile/hotdogb/wait-mm-modem$' vendor/systemd/system/81voltd.service.d/*.conf >/dev/null \
+  || fail "81voltd waits for the modem"
+[[ -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-hotdogb-ims-check.timer ]] || fail "IMS check timer is enabled"
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\necho "systemctl $*" >> %s/calls\n' "$tmp" > "$tmp/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/ims-ok"; printf '#!/bin/sh\nexit 1\n' > "$tmp/ims-no"
+chmod +x "$tmp/bin/"* "$tmp/ims-ok" "$tmp/ims-no"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-ok" libexec/ims-check >/dev/null || fail "ims-check passes when registered"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing when registered"
+printf '#!/bin/sh\necho "  /org/freedesktop/ModemManager1/Call/1 incoming (active)"\n' > "$tmp/bin/mmcli"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" libexec/ims-check >/dev/null || fail "ims-check leaves a call alone"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing during a call"
+# review F3: mmcli erroring, or audio.json saying in_call, counts as a call (fail closed)
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/mmcli"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" libexec/ims-check >/dev/null || fail "ims-check exits 0 when mmcli errors"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing when mmcli errors"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
+echo '{"in_call": true, "route": "earpiece"}' > "$tmp/audio.json"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/audio.json" libexec/ims-check >/dev/null || fail "ims-check exits 0 when the call daemon says in_call"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing when audio.json says in_call"
+# review F12: no SIM -> exit 0, nothing restarted
+printf '#!/bin/sh\ncase "$*" in *-K*) echo "modem.generic.sim                           : --"; echo "modem.generic.state                         : enabled" ;; esac\nexit 0\n' > "$tmp/bin/mmcli"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null || fail "ims-check exits 0 with no SIM"
+[[ ! -e $tmp/calls ]] || fail "ims-check restarts nothing with no SIM"
+# a repairable case still repairs (SIM present, no call): 81voltd restarted
+printf '#!/bin/sh\ncase "$*" in *-K*) echo "modem.generic.sim                           : /org/freedesktop/ModemManager1/SIM/0"; echo "modem.generic.state                         : registered" ;; esac\nexit 0\n' > "$tmp/bin/mmcli"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
+PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null 2>&1 || true
+grep -c 'restart 81voltd' "$tmp/calls" >/dev/null || fail "ims-check still repairs when there is a SIM and no call"
+rm -f "$tmp/calls" "$tmp/bin/sleep"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
+WAIT_MM_MODEM_TIMEOUT=0 PATH="$tmp/bin:$PATH" libexec/wait-mm-modem >/dev/null || fail "wait-mm-modem never fails its unit"
+pass "IMS after boot: 81voltd waits for the modem, the check repairs only when needed"

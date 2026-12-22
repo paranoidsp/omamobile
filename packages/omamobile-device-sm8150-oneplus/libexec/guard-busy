@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# guard-busy: is a reboot unsafe right now? Exit 0: yes, the reason is printed. Exit 1: no.
+# Exit 2: nothing else speaks against it, but ModemManager did not say whether there is a
+# call; that is not "no call" (guard-lib waits a limited time for an answer).
+# Shared by the guards that may reboot the phone by themselves: bt-guard, modem-guard and
+# the OnePlus 7's card-guard. A caller must treat any other exit code as "unsafe" too.
+#
+# An update is recognised by omamobile-sm8150-update's own marker: "state=upgrading" from
+# before the first pacman call until the update is committed (`run`, and `begin`/`commit`
+# around the shell's update sheet). A reboot in that state throws the update away. The
+# later states are not busy: the updater's boot check allows for the guards' reboot, and
+# waiting for that check would let it fail on the very fault the reboot clears.
+# The exception is boot_b, the partition the phone starts from: while writing-boot_b exists
+# (omamobile-sm8150-boot-update) or the marker says "state=boot-b-failed", boot_b is not a
+# verified image and a reboot may not come back. No guard may reboot then, however long.
+# The command lines cover the moments without a marker. Never `pgrep -x` for these names:
+# the kernel cuts a process name at 15 characters, so it matches nothing.
+# GB_* variables override the paths (tests).
+set -u
+MARKER=${GB_UPDATE_MARKER:-/.snapshots/omamobile-update/pending}
+WRITING=${GB_WRITING_BOOT_B:-/var/lib/omamobile/boot/writing-boot_b}
+PACLOCK=${GB_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+UPDATERS='^([^ ]+ (-[^ ]+ )*){0,2}([^ ]*/)?(omamobile-sm8150-update (run|begin|commit|boot-previous)|omamobile-sm8150-boot-update (hook|write|rollback)|omamobile-update)( |$)'
+
+unknown=
+if ! modems=$(timeout 10 mmcli -L 2>/dev/null); then unknown="ModemManager does not answer"
+elif [[ $modems == */Modem/* ]]; then   # no modem at all: no call
+  if out=$(timeout 10 mmcli -m any --voice-list-calls 2>/dev/null); then
+    calls=$(grep -c '/Call/' <<<"$out")
+    (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; exit 0; }
+  else unknown="ModemManager does not list the calls"; fi
+fi
+[[ -e $WRITING ]] && { echo "boot_b is only half written ($WRITING): the phone might not start again"; exit 0; }
+state=$(sed -n 's/^state=//p' "$MARKER" 2>/dev/null | tail -n1)
+[[ $state == boot-b-failed ]] && { echo "boot_b does not hold a verified image ($MARKER): the phone might not start again"; exit 0; }
+[[ -e $PACLOCK ]] && { echo "pacman holds its lock"; exit 0; }
+[[ $state == upgrading ]] && { echo "an update is in progress ($MARKER)"; exit 0; }
+pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; exit 0; }
+pgrep -f "$UPDATERS" >/dev/null 2>&1 && { echo "an update tool is running"; exit 0; }
+[[ -n $unknown ]] && { echo "$unknown, so a call is possible"; exit 2; }
+exit 1

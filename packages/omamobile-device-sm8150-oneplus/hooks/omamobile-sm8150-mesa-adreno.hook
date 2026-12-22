@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Refuse a mesa without the Adreno (freedreno) driver on the OnePlus 7 / 7T:
+# [omamobile]'s mesa is Mali-only. Checks the package's content, not its
+# version (no pin). See /usr/lib/omamobile/sm8150-oneplus/mesa-adreno-guard.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = mesa
+
+[Action]
+Description = Checking that mesa keeps the Adreno (freedreno) driver...
+When = PreTransaction
+Exec = /usr/lib/omamobile/sm8150-oneplus/mesa-adreno-guard
+Depends = libarchive
+NeedsTargets
+AbortOnFail

@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-sm8150-dock: desktop mode for the phone. Watches Hyprland's event socket and,
+when an external monitor appears (USB-C DisplayPort), switches to a large-screen layout;
+back to the phone layout when the last external monitor goes.
+
+  omamobile-sm8150-dock daemon            run (user unit); reacts to monitoradded/monitorremoved
+  omamobile-sm8150-dock status            print mode and outputs
+  omamobile-sm8150-dock get|set KEY [VALUE]   read/write dock.json (settings backend)
+  omamobile-sm8150-dock enter|leave       force a mode (also `--dry-run`: print the plan only)
+
+Config (optional) ~/.config/mobile-os/dock.json:
+  {"enabled": true, "internal": "off"|"keep"|"touchpad", "scale": 1, "debounce": 1.5,
+   "external_regex": "^(DP|HDMI)-", "internal_regex": "^(eDP|DSI)-"}
+Desktop mode actions: external output = preferred mode, scale, position 0x0 and primary;
+internal panel off (or kept to the right of it with "keep"; "touchpad" keeps it and runs
+omamobile-sm8150-touchpad, the panel as a laptop touchpad); a flag file
+~/.local/state/mobile-os/desktop-mode that hypr/phone.lua honours (no maximize, gaps back)
+followed by `hyprctl reload`; the shell profile swapped to ~/.config/omarchy/shell.desktop.json
+(seeded from Omarchy's default) with phone's saved as shell.phone.json, then the shell restarted.
+Leaving reverses all of it. Input device presence is deliberately not part of the decision.
+"""
+import json, os, re, shutil, socket, subprocess, sys, time
+
+HOME = os.path.expanduser("~")
+STATE = os.environ.get("MOBILE_OS_DOCK_STATE", HOME + "/.local/state/mobile-os")
+FLAG = STATE + "/desktop-mode"
+CONF = os.environ.get("MOBILE_OS_DOCK_CONF", HOME + "/.config/mobile-os/dock.json")
+SHELL_DIR = os.environ.get("MOBILE_OS_DOCK_SHELLDIR", HOME + "/.config/omarchy")
+DEFAULT_SHELL = "/usr/share/omarchy/config/omarchy/shell.json"
+DEFAULTS = {"enabled": True, "internal": "off", "scale": 1, "debounce": 1.5,
+            "external_regex": r"^(DP|HDMI|DVI|HEADLESS)-", "internal_regex": r"^(eDP|DSI)-"}
+DRY = False
+
+
+def conf():
+    c = dict(DEFAULTS)
+    try:
+        c.update(json.load(open(CONF)))
+    except (OSError, ValueError):
+        pass
+    return c
+
+
+def run(cmd):
+    print("+ " + " ".join(cmd), flush=True)
+    if DRY:
+        return ""
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
+
+
+def monitors():
+    try:
+        return [m["name"] for m in json.loads(subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True).stdout)]
+    except (ValueError, OSError):
+        return []
+
+
+def split(names, c):
+    ext = [n for n in names if re.search(c["external_regex"], n)]
+    return [n for n in names if re.search(c["internal_regex"], n)], ext
+
+
+def plan(mode, names, c):
+    """Pure: the hyprctl eval strings for a mode, given output names."""
+    internal, ext = split(names, c)
+    out = []
+    if mode == "desktop" and ext:
+        e = ext[0]
+        out.append('hl.monitor({output="%s", mode="preferred", position="0x0", scale=%s})' % (e, c["scale"]))
+        for i in internal:
+            if c["internal"] in ("keep", "touchpad"):
+                out.append('hl.monitor({output="%s", mode="preferred", position="auto-right", scale=2})' % i)
+            else:
+                out.append('hl.monitor({output="%s", disabled=true})' % i)
+    elif mode == "phone":
+        for i in internal:
+            out.append('hl.monitor({output="%s", mode="preferred", position="0x0", scale=2})' % i)
+    return out
+
+
+def swap_shell(mode):
+    cur, phone, desk = (SHELL_DIR + "/" + n for n in ("shell.json", "shell.phone.json", "shell.desktop.json"))
+    if mode == "desktop":
+        if not os.path.exists(desk):
+            if os.path.exists(DEFAULT_SHELL):
+                print("+ seed %s from %s" % (desk, DEFAULT_SHELL))
+                if not DRY:
+                    shutil.copy(DEFAULT_SHELL, desk)
+            else:
+                return False
+        if not os.path.exists(phone) and os.path.exists(cur):
+            print("+ save %s" % phone)
+            if not DRY:
+                shutil.copy(cur, phone)
+        print("+ install desktop shell.json")
+        if not DRY:
+            shutil.copy(desk, cur)
+        return True
+    if os.path.exists(phone):
+        if os.path.exists(cur) and not DRY:   # keep desktop edits for next dock
+            shutil.copy(cur, desk)
+        print("+ restore phone shell.json")
+        if not DRY:
+            shutil.copy(phone, cur)
+        return True
+    return False
+
+
+def apply(mode, names=None):
+    c = conf()
+    names = names if names is not None else monitors()
+    os.makedirs(STATE, exist_ok=True)
+    if mode == "desktop":
+        if not DRY:
+            open(FLAG, "w").write(str(int(time.time())) + "\n")
+    elif os.path.exists(FLAG) and not DRY:
+        os.remove(FLAG)
+    print("mode ->", mode, flush=True)
+    changed = swap_shell(mode)
+    run(["hyprctl", "reload"])          # phone.lua reads the flag
+    for code in plan(mode, names, c):
+        run(["hyprctl", "eval", code])
+    if changed:
+        run(["omarchy-restart-shell"])
+    run(["systemctl", "--user", "start" if mode == "desktop" and c["internal"] == "touchpad" else "stop", "omamobile-sm8150-touchpad.service"])
+
+
+def current():
+    return "desktop" if os.path.exists(FLAG) else "phone"
+
+
+def want(names, c):
+    return "desktop" if c["enabled"] and split(names, c)[1] else "phone"
+
+
+def sock():
+    d = "%s/hypr/%s/.socket2.sock" % (os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), os.environ["HYPRLAND_INSTANCE_SIGNATURE"])
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(d)
+    return s
+
+
+def daemon():
+    c = conf()
+    w = want(monitors(), c)
+    if w != current():
+        apply(w)
+    s, buf, deadline = sock(), b"", None
+    s.settimeout(0.5)
+    while True:
+        try:
+            data = s.recv(4096)
+            if not data:
+                return 1
+            buf += data
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                if line.startswith((b"monitoradded", b"monitorremoved")):
+                    deadline = time.time() + c["debounce"]
+        except socket.timeout:
+            pass
+        if deadline and time.time() >= deadline:
+            deadline = None
+            c = conf()
+            w = want(monitors(), c)
+            if w != current():
+                apply(w)
+
+
+def main(a):
+    global DRY
+    if "--dry-run" in a:
+        DRY = True
+        a.remove("--dry-run")
+    cmd = a[0] if a else "status"
+    if cmd == "daemon":
+        return daemon()
+    if cmd == "status":
+        n = monitors()
+        print(json.dumps({"mode": current(), "outputs": n, "wanted": want(n, conf())}))
+    elif cmd == "get":                      # JSON for booleans and numbers (true, 1.5), bare text otherwise
+        v = conf().get(a[1], "")
+        print(json.dumps(v) if isinstance(v, (bool, int, float)) else v)
+    elif cmd == "set":                      # omamobile-sm8150-dock set KEY VALUE (JSON value or bare string); the settings backend
+        c = {}
+        try:
+            c = json.load(open(CONF))
+        except (OSError, ValueError):
+            pass
+        try:
+            c[a[1]] = json.loads(a[2])
+        except ValueError:
+            c[a[1]] = a[2]
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        json.dump(c, open(CONF, "w"), indent=1)
+    elif cmd == "enter":
+        apply("desktop")
+    elif cmd == "leave":
+        apply("phone")
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

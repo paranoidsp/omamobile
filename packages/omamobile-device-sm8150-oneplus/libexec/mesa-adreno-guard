@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# pacman PreTransaction hook (omamobile-sm8150-mesa-adreno.hook): refuse a mesa
+# that has no Adreno (freedreno) driver. The OnePlus 7 and 7T run on the
+# Adreno 640; [omamobile] is listed first in pacman.conf and its mesa is built
+# for Mali only (panfrost), so the day it is newer than the installed mesa a
+# plain `pacman -Syu` would swap the GPU driver out and leave Hyprland on
+# software rendering or failing. This checks what the package contains
+# (usr/lib/dri/msm_dri.so), not a version: once [omamobile] ships a mesa with
+# freedreno it passes by itself. No version pin.
+#
+# When it stops a transaction, run that upgrade once as
+#   pacman -Syu --ignore mesa && pacman -S extra/mesa
+# Override (you know the mesa works, e.g. a local build with freedreno that
+# the check cannot see): OMAMOBILE_MESA_GUARD=off pacman ...
+#
+# Targets arrive on stdin (NeedsTargets). The packages are already downloaded
+# when PreTransaction hooks run.
+set -uo pipefail
+tag=omamobile-sm8150-mesa-adreno
+[[ ${OMAMOBILE_MESA_GUARD:-} == off ]] && exit 0
+grep -qx mesa || exit 0
+
+has_adreno() { bsdtar -tf "$1" 2>/dev/null | grep -qx 'usr/lib/dri/msm_dri.so'; }
+
+# 1. pacman -U FILE: the file named on pacman's command line
+#    (and pacman -S REPO/mesa: that repository, not the first one)
+files=() want_repo=
+pid=$$
+for _ in 1 2 3 4 5 6; do
+  pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null) || break
+  [[ -n $pid && $pid != 0 && $pid != 1 ]] || break
+  [[ $(cat "/proc/$pid/comm" 2>/dev/null) == pacman ]] || continue
+  while IFS= read -r -d '' a; do
+    [[ ${a##*/} == mesa-[0-9]*.pkg.tar.* && ${a##*/} != *.sig && -r $a ]] && files+=("$a")
+    [[ $a =~ ^([A-Za-z0-9_.-]+)/mesa$ ]] && want_repo=${BASH_REMATCH[1]}
+  done < "/proc/$pid/cmdline"
+  break
+done
+# 2. pacman -S/-Syu: the first repository in pacman.conf that has mesa wins
+#    (whatever the version elsewhere); read its file name from that sync
+#    database (no pacman call: the transaction holds the lock) and take the
+#    file from the package cache.
+repo=
+if ((${#files[@]} == 0)); then
+  db=$(pacman-conf DBPath 2>/dev/null || echo /var/lib/pacman/); db=${db%/}/sync
+  while read -r r; do
+    [[ -z $want_repo || $r == "$want_repo" ]] || continue
+    [[ -r $db/$r.db ]] || continue
+    entry=$(bsdtar -tf "$db/$r.db" 2>/dev/null | grep -m1 -E '^(\./)?mesa-[0-9][^/]*/desc$') || continue
+    fn=$(bsdtar -xOf "$db/$r.db" "$entry" 2>/dev/null | awk 'x {print; exit} /^%FILENAME%$/ {x=1}')
+    repo=$r
+    while read -r d; do
+      [[ -n $fn && -r ${d%/}/$fn ]] && files+=("${d%/}/$fn")
+    done < <(pacman-conf CacheDir 2>/dev/null || echo /var/cache/pacman/pkg/)
+    break
+  done < <(pacman-conf --repo-list 2>/dev/null)
+fi
+if ((${#files[@]} == 0)); then
+  echo "$tag: could not find the mesa package being installed; not checked (make sure it has freedreno)" >&2
+  exit 0
+fi
+f=${files[0]}
+if has_adreno "$f"; then
+  exit 0
+fi
+cat >&2 <<MSG
+$tag: ${f##*/}${repo:+ (from [$repo])} has no Adreno driver (no usr/lib/dri/msm_dri.so).
+  This phone's GPU is an Adreno 640: installing it would leave the shell without hardware GL.
+  Run this upgrade as:  pacman -Syu --ignore mesa   then   pacman -S extra/mesa
+  (or OMAMOBILE_MESA_GUARD=off pacman ... if you know this mesa works here)
+MSG
+exit 1
