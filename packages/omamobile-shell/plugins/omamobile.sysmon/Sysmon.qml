@@ -8,6 +8,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "SysmonModel.js" as Model
+import "BatteryModel.js" as BatteryModel
 import "Readable.js" as Readable
 
 // The system monitor: Omarchy's btop, for a thumb. CPU load and frequency per
@@ -19,8 +20,11 @@ import "Readable.js" as Readable
 // Nothing runs while the page is closed: `omamobile-sysmon watch` (bin/) is
 // started on open and stopped on close, and prints one JSON line every two
 // seconds. Rows the hardware lacks (a GPU, a battery, a mobile link, zram)
-// are hidden. The top-apps-by-energy list comes from omamobile-battery-stats
-// when it is installed, read once on open and every 30 s.
+// are hidden.
+//
+// The Battery tab (BatteryView.qml) shows the history omamobile-battery-stats
+// keeps: read when the tab opens and once a minute while it is up. Open it
+// directly with `omarchy-shell shell summon omamobile.sysmon '{"tab":"battery"}'`.
 //
 // Portrait stacks the sections; landscape (or any width past 560 logical px)
 // puts them in two columns.
@@ -33,7 +37,11 @@ Item {
 
   property bool opened: false
   property var sample: null
-  property var apps: null
+  property string tab: "system"
+  // The battery history, one per range. Kept after closing, so the next open shows it at once.
+  property var timelines: ({})
+  property string batteryRange: "day"
+  readonly property alias batteryView: batteryLoader.item
   property string sortBy: "cpu"
   // The process the confirm row is for (0: none).
   property int confirmPid: 0
@@ -49,7 +57,6 @@ Item {
   readonly property var gpu: Model.gpuView(sample)
   readonly property var thermal: Model.thermalRows(sample)
   readonly property var battery: Model.batteryView(sample)
-  readonly property var appList: Model.appRows(apps)
   readonly property var net: Model.netRows(sample)
   readonly property var procs: Model.procRows(sample, sortBy, 6)
 
@@ -60,11 +67,15 @@ Item {
   // ---------------------------------------------------------------- host API
 
   function open(payloadJson) {
+    // "battery" on its own too: a desktop entry can't quote JSON the same way for every launcher.
+    var ask = Model.parseJson(payloadJson), wanted = ask && ask.tab ? ask.tab : String(payloadJson || "")
     sample = null
     confirmPid = 0
     killMessage = ""
+    tab = wanted === "battery" ? "battery" : "system"
+    batteryLoader.fresh()
     opened = true
-    refreshApps()
+    if (tab === "battery") refreshBattery()
   }
 
   function close() {
@@ -84,8 +95,25 @@ Item {
     return Model.snapshot(opened, sample)
   }
 
-  function refreshApps() {
-    if (!appsProc.running) appsProc.running = true
+  function showTab(name) {
+    if (tab === name) return
+    tab = name
+    confirmPid = 0
+    if (name === "battery") refreshBattery()
+  }
+
+  function refreshBattery() {
+    if (batteryProc.running) return
+    batteryProc.range = batteryRange
+    batteryProc.command = BatteryModel.rangeArgv(batteryRange)
+    batteryProc.running = true
+  }
+
+  function setTimeline(range, value) {
+    var next = {}
+    for (var k in timelines) next[k] = timelines[k]
+    next[range] = value
+    timelines = next
   }
 
   function askKill(pid) { confirmPid = confirmPid === pid ? 0 : pid; killMessage = "" }
@@ -114,10 +142,14 @@ Item {
   }
 
   Process {
-    id: appsProc
-    command: Model.APPS_ARGV
-    stdout: StdioCollector { id: appsOut; waitForEnd: true }
-    onExited: root.apps = Model.parseJson(appsOut.text)
+    id: batteryProc
+    property string range: "day"
+    stdout: StdioCollector { id: batteryOut; waitForEnd: true }
+    onExited: {
+      root.setTimeline(batteryProc.range, BatteryModel.parse(batteryOut.text))
+      // the other range was asked for meanwhile
+      if (root.opened && root.tab === "battery" && root.batteryRange !== batteryProc.range) root.refreshBattery()
+    }
   }
 
   Process {
@@ -130,10 +162,10 @@ Item {
   }
 
   Timer {
-    interval: 30000
-    running: root.opened
+    interval: 60000
+    running: root.opened && root.tab === "battery"
     repeat: true
-    onTriggered: root.refreshApps()
+    onTriggered: root.refreshBattery()
   }
 
   // ---------------------------------------------------------------- surface
@@ -196,17 +228,12 @@ Item {
           anchors.right: parent.right
           height: root.touchSize
 
-          Text {
+          Row {
             anchors.left: parent.left
-            anchors.right: closeButton.left
-            anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: "System monitor"
-            color: root.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.title
-            font.bold: true
-            elide: Text.ElideRight
+            height: parent.height
+            spacing: Style.spacing.huge
+            TabTap { objectName: "tab-system"; height: parent.height; label: "System"; current: root.tab === "system"; onTapped: root.showTab("system") }
+            TabTap { objectName: "tab-battery"; height: parent.height; label: "Battery"; current: root.tab === "battery"; onTapped: root.showTab("battery") }
           }
 
           GlyphTap {
@@ -220,7 +247,40 @@ Item {
         }
 
         Flickable {
+          id: batteryFlick
+          objectName: "batteryPage"
+          visible: root.tab === "battery"
+          anchors.fill: flick
+          contentHeight: batteryLoader.height
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          // Built the first time the tab is shown; nothing of it exists before.
+          Loader {
+            id: batteryLoader
+            width: batteryFlick.width
+            height: item ? item.contentHeight : 0
+            active: false
+            Binding on active { when: root.tab === "battery"; value: true; restoreMode: Binding.RestoreNone }
+            function fresh() {
+              batteryFlick.contentY = 0
+              if (item) { item.clearChoice(); item.readTheme() }
+            }
+            sourceComponent: BatteryView {
+              width: batteryFlick.width
+              timeline: root.timelines[root.batteryRange] || null
+              live: root.sample ? root.sample.battery : null
+              range: root.batteryRange
+              loading: batteryProc.running || root.timelines[root.batteryRange] === undefined
+              onRangeAsked: function(range) { root.batteryRange = range; root.refreshBattery() }
+              onLimitAsked: { root.dismiss(); Quickshell.execDetached(["omamobile-settings", "--page", "battery"]) }
+            }
+          }
+        }
+
+        Flickable {
           id: flick
+          visible: root.tab === "system"
           anchors.top: headerRow.bottom
           anchors.topMargin: Style.spacing.lg
           anchors.left: parent.left
@@ -370,6 +430,7 @@ Item {
                 MeterRow {
                   width: parent.width
                   objectName: "battery"
+                  MouseArea { anchors.fill: parent; anchors.margins: -Style.spacing.lg; onClicked: root.showTab("battery") }
                   title: root.battery ? root.battery.status : ""
                   value: root.battery ? root.battery.capacityText : ""
                   detail: root.battery ? root.battery.flowText : ""
@@ -380,43 +441,11 @@ Item {
                   width: parent.width
                   visible: text !== ""
                   textFormat: Text.PlainText
-                  text: root.battery ? [root.battery.tempText, root.battery.voltText].filter(function(x) { return x !== "" }).join("   ") : ""
+                  text: root.battery ? [root.battery.tempText, root.battery.voltText].filter(function(x) { return x !== "" }).concat(["See the Battery tab for what uses it"]).join("   ") : ""
                   color: root.foreground
                   opacity: 0.7
                   font.family: Style.font.family
                   font.pixelSize: Readable.px(Style.font.caption)
-                }
-                Repeater {
-                  model: root.appList || []
-                  delegate: Item {
-                    id: dlg2
-                    required property var modelData
-                    width: parent.width
-                    height: Math.max(Style.space(32), 24)
-                    Text {
-                      anchors.left: parent.left
-                      anchors.right: appText.left
-                      anchors.rightMargin: Style.spacing.lg
-                      anchors.verticalCenter: parent.verticalCenter
-                      textFormat: Text.PlainText
-                      text: dlg2.modelData.label
-                      color: root.foreground
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.body
-                      elide: Text.ElideRight
-                    }
-                    Text {
-                      id: appText
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      textFormat: Text.PlainText
-                      text: dlg2.modelData.text
-                      color: root.foreground
-                      opacity: 0.7
-                      font.family: Style.font.family
-                      font.pixelSize: Readable.px(Style.font.caption)
-                    }
-                  }
                 }
               }
 
@@ -724,6 +753,39 @@ Item {
         opacity: 0.45
         Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
       }
+    }
+  }
+
+  component TabTap: Item {
+    id: tabItem
+    property string label: ""
+    property bool current: false
+    signal tapped()
+    width: tabText.implicitWidth
+    Text {
+      id: tabText
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: tabItem.label
+      color: Commons.Color.popups.text
+      opacity: tabItem.current ? 1 : 0.6
+      font.family: Style.font.family
+      font.pixelSize: Style.font.title
+      font.bold: true
+    }
+    Rectangle {
+      visible: tabItem.current
+      anchors.top: tabText.bottom
+      anchors.topMargin: Style.spacing.sm
+      width: parent.width
+      height: 2
+      color: Commons.Color.accent
+    }
+    MouseArea {
+      anchors.fill: parent
+      anchors.leftMargin: -Style.spacing.lg
+      anchors.rightMargin: -Style.spacing.lg
+      onClicked: tabItem.tapped()
     }
   }
 
