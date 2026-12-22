@@ -87,6 +87,7 @@ run() {
     bash bin/omamobile-setup-user "$@" >"$t/out" 2>&1 || { cat "$t/out"; fail "omamobile-setup-user runs"; }
 }
 run
+[[ $bp == "Previous snapshot|omamobile-boot-previous|command -v omamobile-boot-previous >/dev/null && omamobile-boot-previous available" ]] ||
 # Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
 when='grep -qsx Relogin=true '"$t"'/sddm/*.conf'
