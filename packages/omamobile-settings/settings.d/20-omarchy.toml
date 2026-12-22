@@ -4,6 +4,7 @@
 # so the Settings app, the shell's menus and `omarchy ...` in a terminal all change the same thing.
 
 ["look.theme"]
+enforce = "once"
 title = "Theme"
 short = ""
 glance = true
@@ -19,6 +20,7 @@ requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-theme-set"]
 apply = "live"
 
 ["look.font"]
+enforce = "once"
 title = "Font"
 summary = "The monospace font of the shell, terminals and apps. Open apps show it when they start again."
 preview = "font"
