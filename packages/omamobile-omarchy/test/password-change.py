@@ -4,13 +4,16 @@
 
 1. with stand-ins for PAM, chpasswd and the shadow file: every way a change can fail, and that the old one is back;
 2. the real thing (real libpam, pam_unix, pam_faillock, chpasswd, a socket, the peer's uid) in a user and mount
-   namespace with an /etc of its own and a made-up account. Skipped where namespaces aren't allowed.
+   namespace with an /etc of its own and a made-up account. Skipped where namespaces aren't allowed;
+3. the units as they ship, started by a real systemd with every sandbox line in force, in a rootless podman container
+   without a network (`password-change.py units` runs only this). Skipped without podman, and inside another sandbox.
 
 The passwords are throwaway values of this test."""
 import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -36,6 +39,144 @@ def load():
     loader.exec_module(mod)
     return mod
 
+
+# ---------------------------------------------------------------- 3. the units, under a real systemd
+
+UNITS = os.path.join(PKG, "systemd")
+
+
+def make_etc(t):
+    """An /etc with one made-up account and the lock's own PAM service."""
+    etc = t + "/etc"
+    os.makedirs(etc + "/pam.d")
+    for name in ("nsswitch.conf", "login.defs", "ld.so.cache", "ld.so.conf", "environment", "localtime", "shells"):
+        if os.path.exists("/etc/" + name):
+            shutil.copy("/etc/" + name, etc)
+    shutil.copytree("/etc/security", etc + "/security", ignore=lambda d, n: [x for x in n if not os.access(os.path.join(d, x), os.R_OK)])
+    open(etc + "/passwd", "w").write("root:x:0:0::/root:/bin/sh\ntester:x:1000:1000::/home/tester:/bin/sh\n")
+    open(etc + "/group", "w").write("root:x:0:\ntester:x:1000:\n")
+    open(etc + "/shadow", "w").write("root:*:20000::::::\ntester:!:20000:0:99999:7:::\n")
+    os.chmod(etc + "/shadow", 0o600)
+    unix = "auth required pam_unix.so\naccount required pam_unix.so\npassword required pam_unix.so nullok shadow\n"
+    open(etc + "/pam.d/system-local-login", "w").write(unix)
+    open(etc + "/pam.d/other", "w").write("auth required pam_deny.so\n")
+    open(etc + "/pam.d/chpasswd", "w").write("auth sufficient pam_rootok.so\naccount required pam_permit.so\npassword required pam_unix.so nullok shadow\n")
+    subprocess.run(["bash", PKG + "/lib/lock-pam", "--root", t], check=True, stdout=subprocess.DEVNULL)   # the lock's own stack
+
+
+def shut_off(text):
+    """The paths of ReadWritePaths= that stay read-only: ProtectSystem= lists the very same path, and of two entries for
+    one path systemd keeps the read-only one. A folder below it is fine."""
+    get = lambda k: re.findall(r"^%s=(.*)$" % k, text, re.M)
+    level = (get("ProtectSystem") or [""])[-1].strip()
+    shut = {"yes": ["/usr", "/boot", "/efi"], "true": ["/usr", "/boot", "/efi"], "full": ["/usr", "/boot", "/efi", "/etc"], "strict": ["/"]}.get(level, [])
+    return [p for line in get("ReadWritePaths") for p in line.split() if (p.lstrip("-+").rstrip("/") or "/") in shut]
+
+
+BROKEN = "[Service]\nProtectSystem=full\nReadWritePaths=/etc\n"
+
+DRIVER = r"""
+import json, os, subprocess, time
+new, old, sh = bytes.fromhex(os.environ["NEW"]), b"13579", subprocess.run
+subprocess.run(["chpasswd"], input=b"tester:" + old + b"\n", check=True)
+def shadow(): return [l for l in open("/etc/shadow") if l.startswith("tester:")][0].split(":")[1]
+def ask(a, b):
+    p = sh(["/usr/bin/python3", "-I", "/t/omamobile-password", "change"], input=a + b"\0" + b + b"\0", capture_output=True, user=1000, group=1000, extra_groups=[],
+           env={"HOME": "/home/tester", "USER": "tester", "PATH": "/usr/bin", "OMAMOBILE_SET_PIN": "/bin/true"})
+    return json.loads(p.stdout or b"{}")
+os.makedirs("/run/faillock", exist_ok=True)
+out, h0 = {}, shadow()
+d = "/run/systemd/system/omamobile-password@.service.d"
+os.makedirs(d); open(d + "/x.conf", "w").write(os.environ["BROKEN"].replace("|", "\n")); sh(["systemctl", "daemon-reload"], check=True)
+out["readonly"] = ask(old, new); out["readonly_kept"] = shadow() == h0
+os.unlink(d + "/x.conf"); sh(["systemctl", "daemon-reload"], check=True)
+out["wrong"] = ask(b"nope-nope", new); out["wrong_kept"] = shadow() == h0
+out["good"] = ask(old, new); out["changed"] = shadow() != h0
+out["old_refused"] = ask(old, b"another-one")
+out["again"] = ask(new, b"last one 22")
+sh(["journalctl", "--sync"])
+out["log"] = sh(["journalctl", "-b", "-o", "cat", "--no-pager"], capture_output=True, text=True).stdout
+json.dump(out, open("/out/result", "w"))
+"""
+
+
+def container():
+    """Boots systemd on an /etc of our own and this machine's /usr, read-only; returns (result, what it printed)."""
+    t = tempfile.mkdtemp(dir=os.environ.get("OMAMOBILE_TEST_DIR"))
+    name = "omamobile-password-test-%d" % os.getpid()
+    try:
+        root, sysd = t + "/root", t + "/root/etc/systemd/system"
+        for d in ("usr", "proc", "sys", "dev", "run", "tmp", "var", "root", "out", "t", "home/tester"):
+            os.makedirs(os.path.join(root, d))
+        os.mkdir(t + "/out")
+        for link, to in (("bin", "usr/bin"), ("sbin", "usr/bin"), ("lib", "usr/lib"), ("lib64", "usr/lib")):
+            os.symlink(to, os.path.join(root, link))
+        make_etc(root)
+        os.makedirs(sysd)
+        open(root + "/etc/machine-id", "w").write("0123456789abcdef0123456789abcdef\n")
+        # of this machine's start-up units only the journal
+        for wants in ("sysinit", "sockets", "basic"):
+            for u in os.listdir("/usr/lib/systemd/system/%s.target.wants" % wants) if os.path.isdir("/usr/lib/systemd/system/%s.target.wants" % wants) else []:
+                if not u.startswith("systemd-journald") and not os.path.lexists(os.path.join(sysd, u)):
+                    os.symlink("/dev/null", os.path.join(sysd, u))
+        shutil.copy(CLIENT, root + "/t")
+        os.chmod(root + "/t/omamobile-password", 0o755)
+        shutil.copy(SERVER, root + "/t")
+        os.chmod(root + "/t/password-change", 0o755)
+        shutil.copy(UNITS + "/omamobile-password.socket", sysd)
+        unit = open(UNITS + "/omamobile-password@.service").read()
+        assert unit.count("ExecStart=/usr/lib/omamobile-omarchy/password-change\n") == 1
+        open(sysd + "/omamobile-password@.service", "w").write(unit.replace("/usr/lib/omamobile-omarchy/password-change\n", "/t/password-change\n"))   # the only change
+        open(root + "/t/driver.py", "w").write(DRIVER)
+        open(sysd + "/pwtest.service", "w").write(
+            "[Unit]\nRequires=omamobile-password.socket\nAfter=omamobile-password.socket\nSuccessAction=exit-force\nFailureAction=exit-force\n"
+            "[Service]\nType=oneshot\nTimeoutStartSec=150\nEnvironment=NEW=%s \"BROKEN=%s\"\nExecStart=/usr/bin/python3 -B /t/driver.py\nStandardError=file:/out/errors\n"
+            % (NEW.hex(), BROKEN.replace("\n", "|")))
+        p = subprocess.run(["podman", "run", "--rm", "--name", name, "--network", "none", "--systemd=always", "--cap-add", "SYS_ADMIN,NET_ADMIN", "--security-opt", "unmask=ALL", "--security-opt", "seccomp=unconfined",
+                            "-v", "/usr:/usr:ro", "-v", t + "/out:/out", "--rootfs", root, "/usr/lib/systemd/systemd", "--unit=pwtest.service"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=200)
+        said = p.stdout[-1500:] + p.stderr[-1500:]
+        if os.path.exists(t + "/out/errors"):
+            said += open(t + "/out/errors").read()[-2000:]
+        try:
+            return json.load(open(t + "/out/result")), said
+        except (OSError, ValueError):
+            return {}, said
+    finally:
+        subprocess.run(["podman", "rm", "-f", "-i", name], capture_output=True)
+        subprocess.run(["podman", "unshare", "rm", "-rf", t], capture_output=True)
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def units():
+    ok(shut_off(BROKEN) == ["/etc"] and shut_off("ProtectSystem=strict\nReadWritePaths=/etc /run\n") == [], "the rule for ReadWritePaths knows a wrong unit from a right one")
+    for f in sorted(os.listdir(UNITS)):
+        if f.endswith(".service"):
+            bad = shut_off(open(os.path.join(UNITS, f)).read())
+            ok(not bad, "%s: every ReadWritePaths is really writable %s" % (f, bad or ""))
+    works = shutil.which("podman") and os.path.exists("/usr/lib/systemd/systemd") \
+        and subprocess.run(["podman", "info"], capture_output=True).returncode == 0
+    if not works:
+        print("ok - the units under a real systemd # SKIP no usable podman here: run test/password-change.py units outside the sandbox")
+        return
+    r, said = container()
+    g = lambda k: r.get(k) if isinstance(r.get(k), dict) else {}
+    if not r or os.environ.get("VERBOSE"):
+        print(json.dumps(r, indent=1), said)
+    ok(g("readonly").get("why") == "set" and r.get("readonly_kept"), "units: with /etc read-only it says so and changes nothing (the sandbox is in force) %s" % r.get("readonly"))
+    ok("could not be saved" in g("readonly").get("error", ""), "units: and calls it a fault of the phone, not of the password")
+    ok(g("wrong").get("why") == "current" and r.get("wrong_kept"), "units: a wrong current password changes nothing")
+    ok(g("good").get("ok") is True and g("good").get("synced") is True and r.get("changed"), "units: the change works with the unit as it ships %s" % r.get("good"))
+    ok(g("old_refused").get("why") == "current" and g("again").get("ok") is True, "units: the new password is the one that counts now")
+    log = r.get("log") or ""
+    ok(re.search(r"chpasswd failed for tester, exit \d+: .*\w", log) and "changed and checked" in log, "units: the journal says why it failed")
+    ok(log and "proceeding without" not in log, "units: systemd skipped none of the sandbox lines")
+    ok(log and not any(s in log for s in (NEW.decode(), "13579", "nope-nope", "another-one", "last one")), "units: no password in the whole journal")
+
+
+if sys.argv[1:] == ["units"]:
+    units()
+    sys.exit(1 if failures else 0)
 
 # ---------------------------------------------------------------- 1. stand-ins
 
@@ -120,6 +261,9 @@ for h in ("!", "*", "!locked"):
     ok(World(hash_=h).change() == "NO account", "an account without a password login (%s) is left alone" % h)
 w = World(refuse=(NEW,), back_fails=1)
 w.change(); w.change(old=b"wrong-secret")
+m = load()
+ok(m.reason(b"line 1: Authentication token lock busy\n", NEW) == "line 1: Authentication token lock busy" and NEW.decode() not in m.reason(b"bad: " + NEW, NEW),
+   "the log gets chpasswd's reason, but never with the password in it")
 ok(not any(s in line for line in w.lines for s in (NEW.decode(), OLD.decode(), "wrong-secret")), "no password in what it logs")
 
 # ---------------------------------------------------------------- 2. the real thing, in a namespace
@@ -169,21 +313,7 @@ print(json.dumps(out))
 def namespace():
     t = tempfile.mkdtemp()
     try:
-        etc = t + "/etc"
-        os.makedirs(etc + "/pam.d")
-        for name in ("nsswitch.conf", "login.defs", "ld.so.cache", "ld.so.conf", "environment", "localtime", "shells"):
-            if os.path.exists("/etc/" + name):
-                shutil.copy("/etc/" + name, etc)
-        shutil.copytree("/etc/security", etc + "/security", ignore=lambda d, n: [x for x in n if not os.access(os.path.join(d, x), os.R_OK)])
-        open(etc + "/passwd", "w").write("root:x:0:0::/root:/bin/sh\ntester:x:1000:1000::/home/tester:/bin/sh\n")
-        open(etc + "/group", "w").write("root:x:0:\ntester:x:1000:\n")
-        open(etc + "/shadow", "w").write("root:*:20000::::::\ntester:!:20000:0:99999:7:::\n")
-        os.chmod(etc + "/shadow", 0o600)
-        unix = "auth required pam_unix.so\naccount required pam_unix.so\npassword required pam_unix.so nullok shadow\n"
-        open(etc + "/pam.d/system-local-login", "w").write(unix)
-        open(etc + "/pam.d/other", "w").write("auth required pam_deny.so\n")
-        open(etc + "/pam.d/chpasswd", "w").write("auth sufficient pam_rootok.so\naccount required pam_permit.so\npassword required pam_unix.so nullok shadow\n")
-        subprocess.run(["bash", PKG + "/lib/lock-pam", "--root", t], check=True, stdout=subprocess.DEVNULL)   # the lock's own stack
+        make_etc(t)
         for f in (SERVER, CLIENT, os.path.join(PKG, "../omamobile-shell/bin/omamobile-set-pin")):
             shutil.copy(f, t)
             os.chmod(os.path.join(t, os.path.basename(f)), 0o755)
@@ -225,6 +355,8 @@ else:
     logged = (r.get("log") or "") + p.stderr
     ok(r and "changed and checked" in logged and not any(s in logged for s in (NEW.decode(), "13579", "nope-nope", "back again", "last one")),
        "nothing it logs has a password in it")
+
+units()
 
 # the client without a service
 c = subprocess.run([sys.executable, "-I", CLIENT, "change"], input=OLD + b"\0" + NEW + b"\0", capture_output=True,
