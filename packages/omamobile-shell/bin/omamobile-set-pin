@@ -11,6 +11,10 @@
 #                               callers that have their own page (Settings)
 #                               and for the tests. It doesn't record the
 #                               PIN-or-password choice or touch the toggles.
+#   omamobile-set-pin --record pin|password   only record the choice: Settings'
+#                               "Change password" sets the password itself
+#                               (omamobile-password), then the lock and the
+#                               prompts must open on letters.
 # (A phone without one is pointed here by omamobile-onboarding at login.)
 #
 # The choice decides how the phone asks for it, like Android: a PIN gets the
@@ -201,11 +205,15 @@ case "${1:-}" in
   --type)
     current_type
     ;;
+  --record)
+    [[ ${2:-} == pin || ${2:-} == password ]] || { echo "Usage: omamobile-set-pin --record pin|password" >&2; exit 1; }
+    record_type "$2" && [[ $(current_type) == "$2" ]]
+    ;;
   "")
     exec omarchy-launch-floating-terminal-with-presentation "omamobile-set-pin --inner"
     ;;
   *)
-    echo "Usage: omamobile-set-pin [--type | --change]" >&2
+    echo "Usage: omamobile-set-pin [--type | --change | --record pin|password]" >&2
     exit 1
     ;;
 esac
