@@ -270,7 +270,7 @@ Item {
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
-    "clipboard": clipboard, "dictation": dictation
+    "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon
   })
 
   // ---------------------------------------------------------------- layout
@@ -578,6 +578,20 @@ Item {
     function toggle() {
       root.dismiss()
       screenshotLater.restart()
+    }
+  }
+
+  // System monitor (omamobile.sysmon): the sheet slides away, the monitor
+  // opens; it samples only while it is open.
+  QtObject {
+    id: sysmon
+    readonly property bool available: true
+    readonly property bool enabled: false
+    readonly property string icon: "󰓅"
+    readonly property string status: "CPU, memory, battery"
+    function toggle() {
+      root.dismiss()
+      Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"])
     }
   }
 
