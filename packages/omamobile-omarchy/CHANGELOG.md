@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.12 (unreleased)
+
+- The update sheet no longer says "Updated", or asks for a restart, when the new kernel could not be checked. It doesn't start an update when it can't take a snapshot first.
+
 ## 0.1.66-1.11 (2026-12-21)
 
 - The lock screen's keyboard also comes up after waking the OnePlus 7T.

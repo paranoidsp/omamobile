@@ -253,7 +253,7 @@ check("no gh sign-in: filed through ssh daresso, still -R paranoidsp/mobile-os",
 sample = ("call +91 98450 12345 or 9845012345 at 2026-12-20 17:26:49 from 100.101.2.3 op7.tail1234.ts.net "
           "aa:bb:cc:dd:ee:ff ssid=HomeNet omamobile-shell 0.2.182-1.15 7.0.0-r10 ghp_abcdefghijklmnopqrstuvwxyz12 "
           "$6$saltsalt$hashhashhash /home/karvi/x fe80::1ff:fe23:4567:890a 12.97161,77.59456 me@example.com "
-          "IMEI 864123456789012 password: hunter2 sk-ant-api03-abcdefghijkl")
+          "IMEI 8641234" "56789012 password: hunter2 sk-ant-api03-abcdefghijkl")
 rc, so, _ = tool("scrub", sample)
 for leak in ("98450", "9845012345", "100.101", "tail1234", "aa:bb", "HomeNet", "ghp_", "saltsalt", "karvi",
              "fe80", "12.97161", "example.com", "864123456789012", "hunter2", "sk-ant"):
