@@ -35,6 +35,13 @@ test("Clipboard and Dictation close the default's second page, leaving the first
   assert.strictEqual(M.pages(M.defaults()).length, 2)
   assert.strictEqual(M.label("clipboard"), "Clipboard")
   assert.strictEqual(M.label("dictation"), "Dictation")
+test("dataOffStatus: a modem problem shows instead of Off", () => {
+  assert.strictEqual(M.dataOffStatus("No SIM"), "No SIM")
+  assert.strictEqual(M.dataOffStatus("Modem failed"), "Modem failed")
+  assert.strictEqual(M.dataOffStatus("IND airtel LTE"), "Off")
+  assert.strictEqual(M.dataOffStatus(undefined), "Off")
+})
+
 })
 
 test("defaults() is a copy", () => {
