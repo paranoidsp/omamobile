@@ -45,6 +45,22 @@ Item {
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
 
+    // What is on screen, so the store reads the phone's state for that and nothing else.
+    readonly property string scope: !stack.currentItem ? "" : root.query !== "" ? "all" : (stack.currentItem.scope || "")
+    onScopeChanged: store.show(scope)
+    // values still not read after a second say so instead of showing the last ones, faded
+    property bool slow: false
+    Timer { interval: 1000; running: store.checking; onTriggered: root.slow = true; onRunningChanged: if (!running) root.slow = false }
+    // a Repeater whose model is a list of ids, kept while the ids stay the same: values arrive one by one, and a
+    // rebuilt row would lose the finger that is on it
+    function ids(list) { return list.map(s => s.id).join("\n") }
+    function split(key) { return key === "" ? [] : key.split("\n") }
+    function valueText(s) {
+        if (s.unread === true) return qsTr("can't read it")
+        if (s.checking === true && (root.slow || s.value === undefined || s.value === null)) return root.slow ? qsTr("checking…") : "…"
+        return store.display(s.value, s.id)
+    }
+
     // ---- shared look ---------------------------------------------------------------------------------------
     readonly property color fg: SettingsStyle.foreground
     // muted text is read on a phone in daylight: faded foreground at 4.5:1 or better, not a theme token that can sit near 2:1
@@ -121,13 +137,18 @@ Item {
     // switch for a toggle), and a tap opens the detail page.
     component SettingRow: SettingsItemDelegate {
         id: row
-        required property var s
+        required property string settingId
+        readonly property var s: (store.revision, store.setting(settingId))
         property bool raw: false
+        // the phone's own state is known: only then does the switch show it and take a tap
+        readonly property bool known: s.checking !== true && s.unread !== true
+        // no last value to show faded, or it took too long: words instead of a switch
+        readonly property bool words: s.unread === true || (s.checking === true && (root.slow || s.value === undefined || s.value === null))
         readonly property bool changed: s.layer !== "default"
         readonly property bool toggle: s.widget === "toggle" && !raw
         Layout.fillWidth: true
         implicitHeight: Math.max(raw ? 52 : 64, rowBody.implicitHeight + (raw ? 16 : 24))
-        onClicked: root.openSetting(s.id)
+        onClicked: root.openSetting(settingId)
         contentItem: RowLayout {
             id: rowBody
             spacing: 12
@@ -158,16 +179,17 @@ Item {
                 }
             }
             SettingsLabel {
-                visible: !row.toggle
-                text: row.raw ? (row.s.value === undefined || row.s.value === null ? "—" : String(row.s.value)) : store.display(row.s.value, row.s.id)
+                visible: !row.toggle || row.words
+                text: row.raw && !row.words ? (row.s.value === undefined || row.s.value === null ? "—" : String(row.s.value)) : root.valueText(row.s)
+                opacity: row.known ? 1 : .5
                 color: row.changed ? root.accent : root.muted
                 font.pixelSize: SettingsStyle.fontPx(15); horizontalAlignment: Text.AlignRight
                 Layout.maximumWidth: row.width * .38; elide: Text.ElideRight
             }
             SettingsSwitch {
-                visible: row.toggle
+                visible: row.toggle && !row.words
                 checked: row.s.value === true
-                enabled: !row.s.locked && row.s.saving !== true
+                enabled: row.known && !row.s.locked && row.s.saving !== true
                 onToggled: store.set(row.s.id, checked)
             }
             SettingsLabel { visible: !row.toggle; text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
@@ -246,6 +268,10 @@ Item {
     Component {
         id: homePage
         PageScroll {
+            id: hp
+            readonly property string scope: "home"
+            readonly property string foundKey: root.query !== "" ? (store.revision, root.ids(store.search(root.query))) : ""
+            readonly property string categoryKey: (store.revision, store.categories.map(c => c.name).join("\n"))
             PageHeader {
                 title: qsTr("Settings")
                 subtitle: [store.phone, store.changedCount === 1 ? qsTr("1 setting changed") : qsTr("%1 settings changed").arg(store.changedCount)].join("  ·  ")
@@ -273,11 +299,11 @@ Item {
             }
             // search results replace the home page's content
             Repeater {
-                model: root.query !== "" ? (store.settings, store.search(root.query)) : []
-                delegate: SettingRow { required property var modelData; s: modelData }
+                model: root.split(hp.foundKey)
+                delegate: SettingRow { required property var modelData; settingId: modelData }
             }
             SettingsLabel {
-                visible: root.query !== "" && (store.settings, store.search(root.query)).length === 0
+                visible: root.query !== "" && hp.foundKey === ""
                 text: qsTr("No setting matches “%1”.").arg(root.query); color: root.muted
             }
             ColumnLayout {
@@ -310,26 +336,30 @@ Item {
 
                 Caption { text: qsTr("Categories") }
                 Repeater {
-                    model: store.categories
+                    model: root.split(hp.categoryKey)
                     delegate: SettingsItemDelegate {
+                        id: catRow
                         required property var modelData
+                        readonly property var c: (store.revision, store.category(modelData))
                         Layout.fillWidth: true
                         implicitHeight: Math.max(72, cat.implicitHeight + 24)
-                        visible: modelData.count > 0      // a category with nothing on this phone is hidden, not shown dead
-                        onClicked: root.openCategory(modelData.name)
+                        visible: c.count > 0      // a category with nothing on this phone is hidden, not shown dead
+                        onClicked: root.openCategory(modelData)
                         contentItem: RowLayout {
                             id: cat
                             spacing: 14
-                            Icon { name: modelData.icon }
+                            Icon { name: catRow.c.icon }
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 4
-                                SettingsLabel { text: modelData.name; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                                SettingsLabel { text: catRow.modelData; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
                                 SettingsLabel {
-                                    text: modelData.count > 0 ? modelData.glance : qsTr("Nothing to set on this phone yet")
+                                    // faded while a value in it is only the last one seen
+                                    text: catRow.c.count === 0 ? qsTr("Nothing to set on this phone yet") : catRow.c.checking && root.slow ? qsTr("checking…") : catRow.c.glance
+                                    opacity: catRow.c.checking ? .5 : 1
                                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true
                                 }
                             }
-                            Chip { visible: modelData.changed > 0; text: modelData.changed; tone: root.accent; solid: true }
+                            Chip { visible: catRow.c.changed > 0; text: catRow.c.changed; tone: root.accent; solid: true }
                             SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
                         }
                     }
@@ -400,16 +430,19 @@ Item {
         PageScroll {
             id: cp
             property string category
+            readonly property string scope: "category:" + category
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: (store.settings, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
+            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
                 return out
             }
-            PageHeader { title: cp.category; subtitle: (store.categories, store.category(cp.category)).glance || "" }
+            readonly property string sectionKey: sections.join("\n")
+            readonly property var info: (store.revision, store.category(category))
+            PageHeader { title: cp.category; subtitle: cp.info.checking ? "…" : cp.info.glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
                 visible: cp.lockPage
@@ -430,14 +463,16 @@ Item {
                 }
             }
             Repeater {
-                model: cp.sections
+                model: cp.rows.length ? cp.sectionKey.split("\n") : []   // one section without a name is a section too
                 delegate: ColumnLayout {
                     required property var modelData
+                    readonly property string rowKey: root.ids(cp.rows.filter(s => (s.section || "") === modelData))
+                    id: section
                     Layout.fillWidth: true; spacing: 8
                     Caption { visible: modelData !== ""; text: modelData }
                     Repeater {
-                        model: cp.rows.filter(s => (s.section || "") === modelData)
-                        delegate: SettingRow { required property var modelData; s: modelData }
+                        model: root.split(section.rowKey)
+                        delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
                 }
             }
@@ -450,7 +485,10 @@ Item {
         PageScroll {
             id: dp
             property string settingId
-            readonly property var s: (store.settings, store.setting(settingId))
+            readonly property string scope: "id:" + settingId
+            readonly property var s: (store.revision, store.setting(settingId))
+            readonly property bool checking: s.checking === true
+            readonly property bool known: !checking && s.unread !== true
             readonly property var hist: (store.history, store.historyOf(settingId))
             readonly property bool locked: s.locked === true
             PageHeader { title: dp.s.title || dp.settingId; subtitle: dp.s.summary || "" }
@@ -463,15 +501,15 @@ Item {
                     BusyIndicator { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
                     SettingsLabel {
                         // follows the bar while it moves; the value being saved after that
-                        text: store.display(slider.visible && slider.pressed ? slider.value : dp.s.value, dp.settingId)
+                        text: slider.visible && slider.pressed ? store.display(slider.value, dp.settingId) : root.valueText(dp.s)
                         color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold
-                        opacity: dp.s.saving === true ? .6 : 1
+                        opacity: dp.s.saving === true || !dp.known ? .5 : 1
                     }
                 }
                 SettingsSwitch {
-                    visible: dp.s.widget === "toggle"; Layout.fillWidth: true
+                    visible: dp.s.widget === "toggle" && dp.s.value !== undefined && dp.s.value !== null; Layout.fillWidth: true
                     text: dp.s.value === true ? qsTr("On") : qsTr("Off")
-                    checked: dp.s.value === true; enabled: !dp.locked && dp.s.saving !== true
+                    checked: dp.s.value === true; enabled: dp.known && !dp.locked && dp.s.saving !== true
                     onToggled: store.set(dp.settingId, checked)
                 }
                 ColumnLayout {
@@ -482,7 +520,7 @@ Item {
                         from: dp.s.min !== undefined ? dp.s.min : 0; to: dp.s.max !== undefined ? dp.s.max : 100
                         stepSize: dp.s.step || (dp.s.type === "int" ? 1 : 0.05); snapMode: Slider.SnapAlways
                         value: typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
-                        enabled: !dp.locked && dp.s.saving !== true
+                        enabled: !dp.checking && !dp.locked && dp.s.saving !== true
                         onPressedChanged: if (!pressed && value !== dp.s.value) store.set(dp.settingId, value)
                     }
                     RowLayout {
@@ -502,21 +540,21 @@ Item {
                             required property var modelData
                             text: store.display(modelData, dp.settingId)
                             highlighted: String(dp.s.value) === String(modelData)
-                            enabled: !dp.locked && dp.s.saving !== true
+                            enabled: !dp.checking && !dp.locked && dp.s.saving !== true
                             onClicked: if (!highlighted) store.set(dp.settingId, String(modelData))
                         }
                     }
                 }
                 RowLayout {
                     visible: dp.s.widget === "stepper"; Layout.fillWidth: true; spacing: 12
-                    SettingsButton { text: "−"; enabled: !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
-                    SettingsLabel { text: store.display(dp.s.value, dp.settingId); color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
-                    SettingsButton { text: "+"; enabled: !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
+                    SettingsButton { text: "−"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
+                    SettingsLabel { text: root.valueText(dp.s); color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
+                    SettingsButton { text: "+"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
                 }
                 RowLayout {
                     visible: dp.s.widget === "text"; Layout.fillWidth: true
-                    SettingsTextField { id: textValue; Layout.fillWidth: true; text: dp.s.value || ""; enabled: !dp.locked; color: root.fg }
-                    SettingsButton { text: qsTr("Save"); enabled: !dp.locked && textValue.text !== dp.s.value; onClicked: store.set(dp.settingId, textValue.text) }
+                    SettingsTextField { id: textValue; Layout.fillWidth: true; text: dp.s.value || ""; enabled: !dp.checking && !dp.locked; color: root.fg }
+                    SettingsButton { text: qsTr("Save"); enabled: !dp.checking && !dp.locked && textValue.text !== dp.s.value; onClicked: store.set(dp.settingId, textValue.text) }
                 }
                 SettingsLabel {
                     visible: dp.locked; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.muted
@@ -641,6 +679,8 @@ Item {
         PageScroll {
             id: ap
             property string filter: ""
+            readonly property string scope: "all"
+            readonly property string rowKey: (store.revision, root.ids(store.settings.filter(s => ap.filter === "" || s.id.indexOf(ap.filter) >= 0)))
             PageHeader { title: qsTr("Advanced"); subtitle: qsTr("Every key with its raw value, the layer it comes from and its backend. Same as `omamobile-set list`.") }
             SettingsTextField {
                 Layout.fillWidth: true; Layout.preferredHeight: 48
@@ -649,8 +689,8 @@ Item {
                 background: Rectangle { radius: SettingsStyle.radius(width, height); color: SettingsStyle.fill("normal") }
             }
             Repeater {
-                model: store.settings.filter(s => ap.filter === "" || s.id.indexOf(ap.filter) >= 0)
-                delegate: SettingRow { required property var modelData; s: modelData; raw: true }
+                model: root.split(ap.rowKey)
+                delegate: SettingRow { required property var modelData; settingId: modelData; raw: true }
             }
         }
     }

@@ -23,7 +23,7 @@ mkdir -p "$demo"/{home,schema,fake,state,bin}
 cat >"$demo/bin/fake" <<'EOF'
 #!/bin/sh
 f="$FAKE_DIR/$2"
-case $1 in get) [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) [ -f "$FAKE_DIR/slow" ] && sleep 4; echo "$3" >"$f" ;; esac
+case $1 in get) [ -f "$FAKE_DIR/slowget" ] && sleep 9; [ -f "$f" ] && cat "$f" || echo "${3:-}" ;; set) [ -f "$FAKE_DIR/slow" ] && sleep 4; echo "$3" >"$f" ;; esac
 EOF
 chmod +x "$demo/bin/fake"
 # the lock's pattern helper and pkexec, faked: state comes from a file; "set" stores only that a pattern exists
@@ -92,7 +92,8 @@ with open(os.path.join(dst, "10-demo.toml"), "w") as f:
                             "display.scale": [1.5, 2, 2.25, 2.5, 3]}.get(sid, ["a", "b"])
             e.setdefault("default", e["choices"][0])
         e["set"] = [fake, "set", sid, "{value}"]
-        e["get"] = [fake, "get", sid, str(e.get("default", "")).lower() if isinstance(e.get("default"), bool) else str(e.get("default", ""))]
+        now = e.get("default", {"bool": False, "enum": (e.get("choices") or [""])[0], "int": e.get("min", 50)}.get(e["type"], ""))
+        e["get"] = [fake, "get", sid, str(now).lower() if isinstance(now, bool) else str(now)]
         e["verify"] = False
         f.write(f'[{json.dumps(sid)}]\n' + "".join(f"{k} = {val(v)}\n" for k, v in e.items()) + "\n")
 PY
@@ -139,7 +140,7 @@ at 3 set desktop.internal touchpad --actor ui --no-confirm
 w=${SETTINGS_RENDER_SIZE:-412x892}; dpr=${SETTINGS_RENDER_DPR:-2}
 printf '{"screens":[{"name":"phone","x":0,"y":0,"width":%d,"height":%d,"logicalDpi":96,"logicalBaseDpi":96}]}\n' \
   $(( ${w%x*} * dpr )) $(( ${w#*x} * dpr )) >"$demo/screen.json"
-export HOME=$demo/home QT_QPA_PLATFORM=offscreen:configfile=$demo/screen.json QT_SCALE_FACTOR=$dpr QT_FORCE_STDERR_LOGGING=1 QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 NO_AT_BRIDGE=1 \
+export HOME=$demo/home OMAMOBILE_SETTINGS_STATE=$demo/state QT_QPA_PLATFORM=offscreen:configfile=$demo/screen.json QT_SCALE_FACTOR=$dpr QT_FORCE_STDERR_LOGGING=1 QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 NO_AT_BRIDGE=1 \
   QT_QPA_PLATFORMTHEME= GSETTINGS_BACKEND=memory OMAMOBILE_SETTINGS_CLI=$demo/bin/omamobile-set \
   OMAMOBILE_PATTERN_CLI=$demo/bin/pattern OMAMOBILE_PKEXEC=$demo/bin/pkexec FAKE_DIR=$demo/fake \
   OMAMOBILE_PROFILE_TOOL=$demo/bin/profile
@@ -174,6 +175,8 @@ for theme in $themes; do
     # a slider change being saved (the fake backend takes 4 s), and a profile switch in progress
     touch "$demo/fake/slow"; shot saving "set:haptics.keypress.strength=75"; rm -f "$demo/fake/slow"
     shot switching "switch:carry"
+    # probes that take long: the last run's values, then words instead of them, and no switch to tap
+    touch "$demo/fake/slowget"; shot checking "category:Display"; shot checking-home "home"; rm -f "$demo/fake/slowget"
     # the Lock page without and with a pattern, and the enrolment sheet on its second step
     rm -f "$demo/fake/pattern-state"
     shot lock-unset "category:Lock & Security"
