@@ -128,6 +128,20 @@ class T(unittest.TestCase):
         self.assertEqual(self.s.tech, ['lte'])
         self.assertTrue(self.s.data)
 
+    def test_open_delay_after_answer(self):
+        from unittest import mock
+        for delay, opened_at in ((0, 1), (3, 4)):
+            self.setUp()
+            with mock.patch.object(M, 'OPEN_DELAY', delay):
+                self.s.calls = [{'id': '7', 'state': 'ringing-in', 'direction': 'incoming'}]
+                self.tick(5)
+                self.assertFalse(self.a.is_open)
+                self.s.calls[0]['state'] = 'active'
+                self.tick(opened_at - 1)
+                self.assertFalse(self.a.is_open)
+                self.tick()
+                self.assertTrue(self.a.is_open)
+
     def test_manual_cs_holds_for_incoming_and_expires(self):
         self.assertTrue(self.c.mode_cs(10))
         self.tick(10)
