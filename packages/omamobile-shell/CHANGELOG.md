@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.1 (unreleased)
 
+- After Settings' Change password, the lock and the password prompts open on letters.
 - The phone goes back to sleep sooner after a background job woke it.
 - It doesn't fall asleep during an update, in the pause between two songs, or within 30 seconds of a remote (SSH) connection.
 - Based on omamobile-shell 0.2.185: 1Password fits the screen, and a long press can open the context menu in Chromium browsers.

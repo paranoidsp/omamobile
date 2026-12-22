@@ -101,6 +101,19 @@ pass "install stages the lock pattern's verifier, helper, CLI, PAM service and s
 python3 -B test/lock-pattern.py >/dev/null || { python3 -B test/lock-pattern.py | grep '^not ok' >&2; fail "lock pattern verifier"; }
 pass "the lock pattern's verifier, helper, CLI and setup (test/lock-pattern.py)"
 
+# Change password (Settings): staged, the socket starts at boot, and the change offline
+for f in usr/lib/omamobile-omarchy/password-change usr/bin/omamobile-password; do
+  [[ -x $t/stage/$f ]] || fail "change password: $f staged executable"
+done
+[[ $(readlink "$u/sockets.target.wants/omamobile-password.socket") == ../omamobile-password.socket ]] || fail "change password: the socket starts at boot"
+grep -qxF 'ListenStream=/run/omamobile/password.sock' "$u/omamobile-password.socket" && grep -qxF 'Accept=yes' "$u/omamobile-password.socket" \
+  && grep -qxF 'StandardInput=socket' "$u/omamobile-password@.service" && grep -qxF 'ReadWritePaths=/etc' "$u/omamobile-password@.service" \
+  || fail "change password: the units"
+[[ $(grep -c 'omamobile-password.socket' omamobile-omarchy.install) == 2 ]] || fail "change password: install and upgrade start the socket"
+python3 -B test/password-change.py >"$t/pw.out" 2>&1 || { grep -v '^ok' "$t/pw.out" >&2; fail "change password"; }
+grep -c SKIP "$t/pw.out" >/dev/null && grep SKIP "$t/pw.out"
+pass "change password: checked, put back when it fails, never logged (test/password-change.py)"
+
 # Every patch file says what it is for, before its first diff
 for p in patches/*.patch; do
   [[ $(sed -n '1p' "$p") == \#* || $(sed -n '1p' "$p") == commit* ]] || fail "$p starts with a header"

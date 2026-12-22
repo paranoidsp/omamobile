@@ -56,6 +56,8 @@ void settingsTiming(const char *what) {
 SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     const auto env = QProcessEnvironment::systemEnvironment();
     m_program = env.value("OMAMOBILE_SETTINGS_CLI", "/usr/bin/omamobile-set");
+    m_passwordCli = env.value("OMAMOBILE_PASSWORD_CLI", "/usr/bin/omamobile-password");
+    m_passwordSock = env.value("OMAMOBILE_PASSWORD_SOCK", "/run/omamobile/password.sock");
     m_patternCli = env.value("OMAMOBILE_PATTERN_CLI", "/usr/bin/omamobile-pattern");
     m_pkexec = env.value("OMAMOBILE_PKEXEC", "/usr/bin/pkexec");
     m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
@@ -348,6 +350,23 @@ void SettingsStore::setPattern(const QString &digits) {
         emit patternSaved(code == 0, code == 0 ? tr("Pattern saved. The next lock asks for your password once.") : why);
         reload();
     }, m_pkexec, digits.toUtf8() + "\n");
+}
+
+bool SettingsStore::passwordChangeable() const {
+    return QFileInfo(m_passwordCli).isExecutable() && QFileInfo::exists(m_passwordSock);
+}
+
+void SettingsStore::changePassword(const QString &current, const QString &next) {
+    if (current.contains(QChar(0)) || next.contains(QChar(0))) {   // it ends each password on the pipe
+        emit passwordDone({{"ok", false}, {"changed", false}, {"error", tr("The new password has a character that can't be used.")}});
+        return;
+    }
+    // Nothing here is logged or kept. The helper goes on by itself if the app is closed.
+    run({"change"}, [this](int, const QByteArray &out, const QByteArray &) {
+        auto r = QJsonDocument::fromJson(out).object().toVariantMap();
+        if (!r.contains("ok")) r = {{"ok", false}, {"error", tr("No answer from the system. The change may or may not have worked: try the new password first.")}};
+        emit passwordDone(r);
+    }, m_passwordCli, current.toUtf8() + '\0' + next.toUtf8() + '\0', 170000);
 }
 
 void SettingsStore::loadBuild(const QJsonObject &doc) {
