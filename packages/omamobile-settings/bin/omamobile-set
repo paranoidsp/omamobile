@@ -266,6 +266,8 @@ def schema_error(s):
         return f"widget must be one of {WIDGETS}"
     if s.get("risk", "safe") not in ("safe", "lockout", "hardware"):
         return "risk must be safe, lockout or hardware"
+    if s.get("enforce", True) not in (True, False, "once"):
+        return 'enforce must be true, false or "once"'
     if s.get("scope", "user") not in ("user", "system"):
         return "scope must be user or system"
     if "default" in s:
@@ -737,6 +739,32 @@ def apply_one(s, v):
             raise Fail(f"{s['id']}: set {fmt(v)} but it reads back {fmt(got)}")
 
 
+def once_path():
+    return os.path.join(STATE, "applied-once.json")
+
+
+def once_load():
+    """{id: the journal's value last applied} for enforce = "once"; None when there is no usable file."""
+    try:
+        d = json.load(open(once_path()))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def once_save(d):
+    with open(once_path() + ".tmp", "w") as f:
+        json.dump(d, f)
+    os.replace(once_path() + ".tmp", once_path())
+
+
+def once_note(schema, values):
+    """Remember what was just applied, so that a session start leaves it alone from now on."""
+    new = {i: v for i, v in values.items() if schema[i].get("enforce") == "once"}
+    if new:
+        once_save({**(once_load() or {}), **new})
+
+
 def apply_changes(schema, before, after):
     """before/after: {id: value}. Applies changed ids in order; on failure restores what it already applied."""
     done = []
@@ -761,6 +789,7 @@ def apply_changes(schema, before, after):
                 except Fail as e2:
                     print(f"omamobile-set: could not restore {d}: {e2}", file=sys.stderr)
             raise
+    once_note(schema, {i: after[i] for i in done})
     return done
 
 
@@ -890,6 +919,15 @@ def cmd_set(ctx, a, reset=False):
                 raise Fail(f"{sid} is secret and is not journaled; use its own tool", 2)
             n.layers[sc][sid] = v
         if w.effective(sid) == n.effective(sid) and w.layers[sc].get(sid, DEFAULT) == n.layers[sc].get(sid, DEFAULT):
+            v = n.effective(sid)
+            live = v if reset else live_elsewhere(s, v)
+            if live != v:   # changed outside Settings (a tile, Omarchy's menu): the journal is right, the phone isn't
+                if s.get("risk", "safe") == "lockout" and not a.get("no_confirm"):
+                    return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+                apply_one(s, v)
+                once_note(ctx.schema, {sid: v})
+                print(json.dumps({"id": sid, "value": v, "changed": True}))
+                return 0
             print(json.dumps({"id": sid, "value": w.effective(sid), "changed": False}))
             return 0
         risky = s.get("risk", "safe") == "lockout" and not a.get("no_confirm") and not reset
@@ -902,9 +940,21 @@ def cmd_set(ctx, a, reset=False):
         return 0
 
 
+def live_elsewhere(s, v):
+    """The live value of a setting that is also changed outside Settings; v where that can't be or isn't known."""
+    if s.get("enforce") not in (False, "once") or s.get("user_data") is True or not ("get" in s or "toggle" in s) or not available(s):
+        return v
+    try:
+        return live_get(s)
+    except Fail:
+        return v
+
+
 def start_pending(ctx, s, w, n, sc, actor, reason):
     sid = s["id"]
     old, new = w.effective(sid), n.effective(sid)
+    if old == new:
+        old = live_elsewhere(s, new)   # the journal has it already, the phone was changed since
     # what an unconfirmed change goes back to: the journal's value, or, when the journal has none (never set, no
     # default), the live value read from the backend before the change; else the phone would stay on the new value
     restore = old
@@ -1173,6 +1223,16 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
         w = ctx.world()
         failed = []
         applied = []
+        once, once_now = once_load() or {}, {}
+        # A setting without a record (from before "once" existed): if the last start already applied this same value,
+        # what differs now was changed by the owner since, so keep it.
+        last = None
+        try:
+            d = json.load(open(os.path.join(STATE, "applied.json")))
+            if d["profile"] == ctx.profile and d["head"]:
+                last = World(ctx.repo, d["head"], ctx.profile, ctx.schema)
+        except (OSError, ValueError, KeyError, TypeError, Fail):
+            pass
         for i in sorted(w.ids()):
             s = ctx.schema.get(i)
             if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
@@ -1180,6 +1240,11 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             if s.get("enforce") is False or is_user_data(ctx.schema, i):
                 continue   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
             v = w.effective(i)
+            if s.get("enforce") == "once" and v is not None:
+                if (once[i] if i in once else last and last.effective(i)) == v:
+                    once_now[i] = v
+                    if i not in w.locks:
+                        continue   # applied before; what the phone shows now was chosen elsewhere since
             if v is None or not available(s):
                 continue
             try:
@@ -1187,12 +1252,17 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             except Fail:
                 cur = DEFAULT
             if cur == v:
+                once_now[i] = v
                 continue
             try:
                 apply_one(s, v)
                 applied.append(i)
+                once_now[i] = v
             except Fail as e:
                 failed.append(f"{i}: {e}")
+        once_now = {i: v for i, v in once_now.items() if ctx.schema[i].get("enforce") == "once"}
+        if once_now != once:
+            once_save(once_now)
         main = ctx.repo.rev("refs/heads/main")
         rec = f"profile = {json.dumps(ctx.profile or '')}\nmain = {json.dumps(main or '')}\n"
         sha = None
@@ -1385,7 +1455,7 @@ def build_row(w, i, s):
 
 def wants_live(s, layer):
     """The real state counts wherever the journal has no say: nothing set, or a state the quick settings change too."""
-    return (layer == "default" or s.get("enforce") is False or s.get("user_data") is True) and ("get" in s or "toggle" in s)
+    return (layer == "default" or s.get("enforce") in (False, "once") or s.get("user_data") is True) and ("get" in s or "toggle" in s)
 
 
 def build_doc(ctx, w, rows, errors, warnings):
