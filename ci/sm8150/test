@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests of ci/sm8150/select-packages and publish-release: a scratch git
+# repository and a fake gh whose release is a folder. No network, no build.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail() { echo "not ok - $1" >&2; exit 1; }
+is() { [[ $2 == "$3" ]] || fail "$1: got '$2', want '$3'"; echo "ok - $1"; }
+
+# every listed package exists, and its flags are known ones
+while read -r n flags; do
+  [[ -f $here/../../packages/$n/PKGBUILD ]] || fail "ci/sm8150/packages: no packages/$n/PKGBUILD"
+  for f in $flags; do [[ $f == base || $f == nocheck ]] || fail "ci/sm8150/packages: $n: unknown flag $f"; done
+done < <(grep -vE '^(#|$)' "$here/packages")
+echo "ok - the package list"
+
+# ---- select-packages
+r=$t/r; mkdir -p "$r/ci/sm8150" "$r/packages"/{one,one-more,two}
+cp "$here/select-packages" "$r/ci/sm8150/"
+printf '# c\none base\none-more nocheck\ntwo\n' > "$r/ci/sm8150/packages"
+g() { git -C "$r" -c user.name=t -c user.email=t@invalid -c commit.gpgsign=false "$@"; }
+g init -q -b main; touch "$r"/packages/{one,one-more,two}/f; g add -A; g commit -qm 0
+c0=$(g rev-parse HEAD)
+sel() { "$r/ci/sm8150/select-packages" "$@"; }
+echo x > "$r/packages/one-more/f"; echo x > "$r/README"; g add -A; g commit -qm 1; c1=$(g rev-parse HEAD)
+is "one changed package, not its name's prefix" "$(sel "$c0")" '["one-more"]'
+mkdir "$r/packages/other"; echo x > "$r/packages/other/f"; g add -A; g commit -qm 2; c2=$(g rev-parse HEAD)
+is "a package that is not listed builds nothing" "$(sel "$c1")" '[]'
+echo x > "$r/packages/two/f"; g add -A; g commit -qm 3
+is "two pushes' worth of changes" "$(sel "$c0")" '["one-more","two"]'
+is "no base commit: the last commit" "$(sel 0000000000000000000000000000000000000000)" '["two"]'
+is "an unknown base commit: the last commit" "$(sel 1234567890123456789012345678901234567890)" '["two"]'
+echo '# d' >> "$r/ci/sm8150/packages"; echo y > "$r/packages/one/f"; g add -A; g commit -qm 4
+is "a builder change adds the base set, once" "$(sel "$c2")" '["one","two"]'
+is "--names" "$(sel --names 'packages/two/ one')" '["two","one"]'
+if sel --names nope 2>/dev/null; then fail "an unlisted --names is refused"; fi
+echo "ok - an unlisted --names is refused"
+
+# ---- publish-release, against a folder
+mkdir "$t/bin" "$t/rel"
+cat > "$t/bin/gh" <<'SH'
+#!/bin/bash
+set -euo pipefail
+[[ $1 == release ]]; verb=$2; shift 2
+case $verb in
+  view) if [[ " $* " == *" --json "* ]]; then ls "$REL"; fi ;;
+  download) while (($#)); do [[ $1 == -D ]] && d=$2; shift; done; [[ -f $REL/SHA256SUMS ]] && cp "$REL/SHA256SUMS" "$d/" ;;
+  delete-asset) rm "$REL/$2" ;;
+  upload) shift; while (($#)); do case $1 in -R) shift 2 ;; --*) shift ;; *) cp "$1" "$REL/"; shift ;; esac; done ;;
+  *) echo "fake gh: $verb?" >&2; exit 2 ;;
+esac
+SH
+chmod +x "$t/bin/gh"
+export REL=$t/rel GITHUB_REPOSITORY=o/r PATH=$t/bin:$PATH
+put() { # DIR FILE... : a build output folder
+  local d=$1; shift; rm -rf "$d"; mkdir -p "$d"; echo "commit: x" > "$d/BUILDINFO.txt"
+  for f; do echo "$f$RANDOM" > "$d/$f-aarch64.pkg.tar.zst"; done
+}
+pkgs() { (cd "$REL" && ls ./*.zst | sed 's|./||; s|-aarch64.*||' | paste -sd' '); }
+sums() { (cd "$REL" && sha256sum --quiet --strict -c SHA256SUMS) && [[ $(wc -l < "$REL/SHA256SUMS") == $(ls "$REL"/*.zst | wc -l) ]]; }
+put "$t/o" aa-1-1 zz-1-1; "$here/publish-release" "$t/o" >/dev/null
+is "first publish" "$(pkgs)" "aa-1-1 zz-1-1"; sums || fail "sums after the first publish"
+# the version bump of the package whose line sorts last: what failed on CI from 2026-12-21
+put "$t/o" zz-1-2; "$here/publish-release" "$t/o" >/dev/null || fail "a version bump makes publish-release fail"
+is "a version bump replaces the old file" "$(pkgs)" "aa-1-1 zz-1-2"; sums || fail "sums after a version bump"
+put "$t/o" aa-1-1; "$here/publish-release" "$t/o" >/dev/null
+is "the same version again" "$(pkgs)" "aa-1-1 zz-1-2"; sums || fail "sums after a rebuild"
+echo "ok - SHA256SUMS always covers exactly the packages on the release"

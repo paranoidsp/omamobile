@@ -1,0 +1,40 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Which SM8150 packages a push has to build, as a JSON array for the
+# workflow's matrix ([] = nothing to build).
+#
+#   ci/sm8150/select-packages BASE [HEAD]    the listed packages changed since BASE
+#   ci/sm8150/select-packages --names "a b"  exactly these (each must be listed)
+#   ci/sm8150/select-packages --base         the "base" set
+#
+# The list is ci/sm8150/packages. A change under ci/sm8150/, tools/lib/alarm*
+# or to the workflow adds the base set (it proves the builder still works).
+# BASE missing from the clone (a force-push, a new branch) means HEAD~1.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+list=ci/sm8150/packages
+names() { awk '!/^#/ && NF {print $1}' "$list"; }
+base() { awk '!/^#/ && NF { for (i = 2; i <= NF; i++) if ($i == "base") print $1 }' "$list"; }
+json() { awk 'NF && !seen[$0]++ { printf "%s\"%s\"", (n++ ? "," : "["), $0 } END { print (n ? "]" : "[]") }'; }
+
+case ${1:?usage: select-packages BASE [HEAD] | --names "a b" | --base} in
+  --base) base | json ;;
+  --names)
+    for n in ${2:-}; do
+      n=${n#packages/}; n=${n%/}
+      if ! names | grep -xF -- "$n" >/dev/null; then echo "select-packages: $n is not in $list" >&2; exit 1; fi
+      echo "$n"
+    done | json
+    ;;
+  *)
+    from=$1 head=${2:-HEAD}
+    if [[ $from =~ ^0*$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then from=$head~1; fi
+    changed=$(git diff --name-only "$from" "$head")
+    {
+      if grep -E '^(ci/sm8150/|tools/lib/alarm|\.github/workflows/sm8150-packages\.yml$)' <<<"$changed" >/dev/null; then base; fi
+      names | while read -r n; do
+        if grep -F -- "packages/$n/" <<<"$changed" | grep "^packages/$n/" >/dev/null; then echo "$n"; fi
+      done
+    } | json
+    ;;
+esac

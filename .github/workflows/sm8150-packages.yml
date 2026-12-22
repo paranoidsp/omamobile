@@ -1,82 +1,72 @@
 # SPDX-License-Identifier: MIT
 # Fork-only (paranoidsp/omamobile): the OnePlus 7 / 7T (SM8150) packages,
 # built natively for aarch64 in an Arch Linux ARM container on GitHub's free
-# arm64 runner (free for public repositories), with each package's check().
-# On main the unsigned packages go to the rolling prerelease "ci-sm8150"
-# with SHA256SUMS; the [omamobile-sm8150] publisher signs them off CI.
-# Mesa (hours under emulation, under an hour here) is its own job, run when
-# packages/mesa changes or on request.
+# arm64 runner (free for public repositories), with each package's check()
+# where it can run there. A push to main builds the packages it changed
+# (ci/sm8150/packages lists them, ci/sm8150/select-packages picks), one job
+# each. When all are green, the unsigned packages go to the rolling prerelease
+# "ci-sm8150" with SHA256SUMS; the [omamobile-sm8150] publisher signs them off
+# CI. A run started by hand on a branch builds and publishes nothing.
 name: sm8150-packages
 
 on:
   push:
     branches: [main]
     paths:
-      - packages/omamobile-device-sm8150-oneplus/**
-      - packages/omamobile-device-guacamoleb/**
-      - packages/omamobile-device-hotdogb/**
-      - packages/qbootctl/**
-      - packages/tqftpserv/**
-      - packages/pd-mapper/**
-      - packages/mesa/**
+      - packages/**
       - ci/sm8150/**
       - tools/lib/alarm*
       - .github/workflows/sm8150-packages.yml
   workflow_dispatch:
     inputs:
       packages:
-        description: "packages to build (space-separated; empty = the default set)"
+        description: "packages to build (space-separated; empty = the base set)"
         required: false
         default: ""
-      mesa:
-        description: "build mesa too"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# Pull requests: the newest push wins. Pushes to main each get their own
-# run (a shared group would drop a queued run, and with it a Mesa change
-# that only that push's diff shows).
+# Pushes to main each get their own run (a shared group would drop a queued
+# run, and with it a change that only that push's diff shows).
 concurrency:
-  group: sm8150-packages-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  DEFAULT_PACKAGES: >-
-    qbootctl tqftpserv pd-mapper omamobile-device-sm8150-oneplus
-    omamobile-device-guacamoleb omamobile-device-hotdogb
+  group: sm8150-packages-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
-  changes:
+  select:
+    name: What to build
     if: github.repository == 'paranoidsp/omamobile'
     runs-on: ubuntu-24.04
     outputs:
-      mesa: ${{ steps.c.outputs.mesa }}
+      packages: ${{ steps.s.outputs.packages }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - id: c
+      - name: The builder's own tests
+        run: ci/sm8150/test
+      - id: s
         env:
-          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          NAMES: ${{ inputs.packages }}
         run: |
-          if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then
-            echo "mesa=${{ inputs.mesa }}" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [[ -z $BEFORE || $BEFORE =~ ^0+$ ]]; then BEFORE=HEAD~1; fi
-          if git diff --name-only "$BEFORE" HEAD | grep -q '^packages/mesa/'; then
-            echo mesa=true >> "$GITHUB_OUTPUT"
-          else
-            echo mesa=false >> "$GITHUB_OUTPUT"
-          fi
+          if [[ $EVENT == workflow_dispatch && -n $NAMES ]]; then sel=$(ci/sm8150/select-packages --names "$NAMES")
+          elif [[ $EVENT == workflow_dispatch ]]; then sel=$(ci/sm8150/select-packages --base)
+          else sel=$(ci/sm8150/select-packages "${BEFORE:-0}"); fi
+          echo "packages=$sel" | tee -a "$GITHUB_OUTPUT"
 
-  packages:
-    name: SM8150 packages (aarch64, ALARM)
-    needs: changes
+  build:
+    name: ${{ matrix.package }} (aarch64, ALARM)
+    needs: select
+    if: needs.select.outputs.packages != '[]'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.select.outputs.packages) }}
     steps:
       - uses: actions/checkout@v5
       - name: Host tools
@@ -94,51 +84,18 @@ jobs:
           restore-keys: alarm-tarball-
       - name: Build
         env:
-          PKGS: ${{ inputs.packages }}
-        run: ci/sm8150/build-pkgs out ${PKGS:-$DEFAULT_PACKAGES}
+          PKG: ${{ matrix.package }}
+        run: ci/sm8150/build-pkgs out "$PKG"
       - uses: actions/upload-artifact@v4
         with:
-          name: sm8150-packages
-          path: out/
-          retention-days: 30
-
-  mesa:
-    name: Mesa with freedreno + Turnip (aarch64, ALARM)
-    needs: changes
-    if: needs.changes.outputs.mesa == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v5
-      - name: Host tools and disk
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
-          df -h / /mnt 2>/dev/null || df -h /
-      - id: week
-        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/omamobile-rootfs/ArchLinuxARM-aarch64-latest.tar.gz*
-            ~/.cache/omamobile-rootfs/*.asc
-            ~/.cache/omamobile-rootfs/omarchy-keyring
-            ~/.cache/omamobile-rootfs/pgp
-          key: alarm-tarball-${{ steps.week.outputs.w }}
-          restore-keys: alarm-tarball-
-      - name: Build mesa
-        run: ci/sm8150/build-pkgs out mesa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sm8150-mesa
+          name: sm8150-pkg-${{ matrix.package }}
           path: out/
           retention-days: 30
 
   publish:
     name: Publish unsigned to the ci-sm8150 prerelease
-    needs: [packages, mesa]
-    if: >-
-      always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      needs.packages.result == 'success' && needs.mesa.result != 'failure'
+    needs: [select, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -149,16 +106,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: sm8150-packages
-          path: out/packages
-      - uses: actions/download-artifact@v4
-        if: needs.mesa.result == 'success'
-        with:
-          name: sm8150-mesa
-          path: out/mesa
+          pattern: sm8150-pkg-*
+          path: out
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ci/sm8150/publish-release out/packages
-          if [[ -d out/mesa ]]; then ci/sm8150/publish-release out/mesa; fi
+        run: for d in out/*/; do ci/sm8150/publish-release "$d"; done

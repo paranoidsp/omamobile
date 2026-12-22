@@ -1,0 +1,30 @@
+# The packages .github/workflows/sm8150-packages.yml builds, one per line.
+# A push to main builds the ones whose packages/<name>/ it changed; a change
+# to ci/sm8150/ or the workflow builds the ones marked "base" too.
+# <name> [base] [nocheck]
+#   nocheck: check() does not run in the arm64 build container; checks.yml
+#   runs the same test/all (tests/packages) on every push to main.
+# Not here: linux-omamobile-sm8150 (packaged on the build host from a tested
+# kernel build and the phones' ramdisks: no CI build can make its boot images).
+qbootctl base
+tqftpserv base
+pd-mapper base
+omamobile-device-sm8150-oneplus base
+omamobile-device-guacamoleb base
+omamobile-device-hotdogb base
+qrtr
+rmtfs
+hexagonrpc
+81voltd
+modemmanager
+aquamarine
+libcamera
+omacam
+omatel
+omamobile-volume
+omamobile-apps nocheck
+omamobile-omarchy nocheck
+omamobile-settings nocheck
+omamobile-shell nocheck
+squeekboard-omamobile
+mesa

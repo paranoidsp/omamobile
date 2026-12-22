@@ -11,7 +11,8 @@
 #
 #   ci/sm8150/build-pkgs OUTDIR [packages/<name>|<name>...]
 #
-# Each package's check() runs in the container (its test/all). Packages are
+# Each package's check() runs in the container (its test/all), except those
+# marked nocheck in ci/sm8150/packages. Packages are
 # built in the order given; a later one may depend on an earlier one (the
 # finished ones are offered to it as a local repository). An epoch's ":" in
 # a file name becomes "." (as on GitHub release assets). Writes
@@ -50,11 +51,14 @@ for p; do
     # shellcheck disable=SC2086 # one key per word
     GNUPGHOME=$kr gpg -q --batch --armor --export $keys > "$work/pgp.asc" 2>/dev/null || true
   fi
+  # packages marked nocheck in ci/sm8150/packages: checks.yml runs their tests
+  nocheck=''
+  if grep -qE "^$name( .*)? nocheck( |\$)" "$ROOT/ci/sm8150/packages"; then nocheck=--nocheck; fi
   start=$(date +%s)
   docker run --rm --platform linux/arm64 \
     -v "$work:/work" -v "$repo:/repo/aarch64:ro" -v "$ROOT/tools/lib/alarm-deps.sh:/alarm-deps.sh:ro" \
     -v "$ALARM_CACHE/pkg:/var/cache/pacman/pkg" -v "$ALARM_CACHE/src:/srcdest" \
-    -e NAME="$name" -e PACKAGER="${PACKAGER:-omamobile-sm8150 CI <ci@invalid>}" \
+    -e NAME="$name" -e NOCHECK="$nocheck" -e PACKAGER="${PACKAGER:-omamobile-sm8150 CI <ci@invalid>}" \
     "$image" bash -c '
       set -euo pipefail
       owner=$(stat -c %u:%g /work) cache_owner=$(stat -c %u:%g /var/cache/pacman/pkg) src_owner=$(stat -c %u:%g /srcdest)
@@ -72,7 +76,7 @@ for p; do
       source /alarm-deps.sh
       alarm_install_deps <<<"$info"
       [[ -s /work/pgp.asc ]] && su builder -c "gpg -q --batch --import /work/pgp.asc"
-      su builder -c "PACKAGER=\"$PACKAGER\" SRCDEST=/srcdest PKGDEST=/work/out PKGEXT=.pkg.tar.zst makepkg -f --nodeps --noconfirm" 2>&1 | tail -40
+      su builder -c "PACKAGER=\"$PACKAGER\" SRCDEST=/srcdest PKGDEST=/work/out PKGEXT=.pkg.tar.zst makepkg -f --nodeps --noconfirm $NOCHECK" 2>&1 | tail -40
       ls /work/out/*.pkg.tar.zst >/dev/null
     ' || { rm -rf "$work"; alarm_die "$name: build failed"; }
   rm -f "$work"/out/*-debug-*.pkg.tar.zst   # debug splits stay off the release
