@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# omamobile-sound-osd ring|vibrate|silent  (also feedbackd's full|quiet|silent)
+# The sound-mode counterpart of the volume OSD: the same Omarchy on-screen card
+# (same place, style and 1.2 s timing), an icon and a label instead of a bar.
+# Called when the alert slider moves and when the Sound tile or Settings changes
+# the ringer. Never fails: a missing shell must not break the change itself.
+case ${1:-} in
+  ring | full) glyph="󰕾"; label=Ring ;;
+  vibrate | quiet) glyph="󰕦"; label=Vibrate ;;
+  silent) glyph="󰖁"; label=Silent ;;
+  *) echo "usage: omamobile-sound-osd ring|vibrate|silent" >&2; exit 2 ;;
+esac
+omarchy-osd -i "$glyph" -m "$label" >/dev/null 2>&1 || true
+exit 0

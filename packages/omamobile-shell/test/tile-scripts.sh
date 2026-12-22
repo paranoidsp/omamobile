@@ -12,7 +12,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fake=$tmp/bin; basic=$tmp/basic; log=$tmp/log
 mkdir -p "$fake" "$basic" "$tmp/home/.local/state/omarchy/current" "$tmp/state"
-for tool in sh awk sort cat head grep mkdir rm timeout printf; do
+for tool in sh awk sort cat head grep mkdir rm timeout printf tr; do
   ln -s "$(command -v "$tool")" "$basic/$tool"
 done
 : >"$log"
@@ -265,3 +265,47 @@ for line in "omamobile-voice start" "omamobile-voice done"; do
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "dictation follows voxtype's service and state, opens and finishes the voice bar by direction"
+
+# Sound-mode OSD: a label and the tile's icon through omarchy-osd; always exits 0
+stub omarchy-osd 'echo "osd $*" >>'"$log"
+: >"$log"
+for m in ring:Ring:󰕾 full:Ring:󰕾 vibrate:Vibrate:󰕦 quiet:Vibrate:󰕦 silent:Silent:󰖁; do
+  IFS=: read -r arg label glyph <<<"$m"
+  PATH=$fake:$basic sh bin/omamobile-sound-osd "$arg"
+  grep -qxF "osd -i $glyph -m $label" "$log" || fail "omamobile-sound-osd $arg shows $label (got: $(cat "$log"))"
+done
+rm -f "$fake/omarchy-osd"
+PATH=$fake:$basic sh bin/omamobile-sound-osd ring || fail "omamobile-sound-osd survives a missing shell"
+if PATH=$fake:$basic sh bin/omamobile-sound-osd bogus 2>/dev/null; then fail "omamobile-sound-osd rejects an unknown mode"; fi
+: >"$log"
+pass "omamobile-sound-osd: Ring/Vibrate/Silent card through omarchy-osd, never fails"
+
+# Sound mode: feedbackd's profile (full, quiet, silent) as ring, vibrate, silent.
+# Do not disturb silences the phone, and off restores the ringer it found.
+prof=$tmp/state/profile
+stub gsettings 'echo "gsettings $*" >>'"$log"'; case $1 in get) echo "'"'"'$(cat '"$prof"')'"'"'" ;; set) echo "$4" >'"$prof"' ;; esac'
+sound_state() { run "$dir/tile-state.sh" | grep -E '^sound' | tr '\n' ' '; }
+echo full >"$prof"
+[[ $(sound_state) == "sound=off sound_mode=ring " ]] || fail "ring reads as sound=off ring (got: $(sound_state))"
+stub omamobile-sound-osd 'echo "sound-osd $*" >>'"$log"
+: >"$log"
+run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == quiet ]] || fail "cycle: ring -> vibrate"
+grep -qxF "sound-osd quiet" "$log" || fail "the Sound tile shows the sound-mode OSD (got: $(cat "$log"))"
+[[ $(sound_state) == "sound=on sound_mode=vibrate " ]] || fail "vibrate reads as sound=on vibrate"
+run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == silent ]] || fail "cycle: vibrate -> silent"
+[[ $(sound_state) == "sound=on sound_mode=silent " ]] || fail "silent reads as sound=on silent"
+run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == full ]] || fail "cycle: silent -> ring"
+run "$dir/tile-action.sh" sound on; [[ $(cat "$prof") == silent ]] || fail "sound on is silent"
+run "$dir/tile-action.sh" sound off; [[ $(cat "$prof") == full ]] || fail "sound off is ring"
+pass "the Sound mode tile reads and cycles feedbackd's profile"
+
+echo quiet >"$prof"; rm -f "$tmp/home/.local/state/omamobile/dnd-prev-profile"
+run "$dir/tile-action.sh" dnd on; [[ $(cat "$prof") == silent ]] || fail "dnd on silences the phone"
+run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == quiet ]] || fail "dnd off restores vibrate"
+echo full >"$prof"; run "$dir/tile-action.sh" dnd on; run "$dir/tile-action.sh" dnd on
+run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == full ]] || fail "dnd on twice still restores ring"
+echo full >"$prof"; run "$dir/tile-action.sh" dnd on; echo quiet >"$prof"
+run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == quiet ]] || fail "dnd off leaves a ringer the slider moved meanwhile"
+echo silent >"$prof"; rm -f "$tmp/home/.local/state/omamobile/dnd-prev-profile"
+run "$dir/tile-action.sh" dnd on; run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == silent ]] || fail "dnd from silent: off leaves it silent"
+pass "Do not disturb mutes the phone and puts the ringer back"

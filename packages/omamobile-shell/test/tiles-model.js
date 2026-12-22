@@ -171,6 +171,13 @@ test("parseProbe reads key=value lines and ignores the rest", () => {
   assert.deepStrictEqual(M.parseProbe(""), {})
 })
 
+test("Sound mode: a tile, its status words, and parseProbe reads the mode", () => {
+  assert.ok(M.known("sound"))
+  assert.deepStrictEqual([M.soundStatus("ring"), M.soundStatus("vibrate"), M.soundStatus("silent"), M.soundStatus("")],
+                         ["Ring", "Vibrate", "Silent", "No sound profile"])
+  assert.strictEqual(M.parseProbe("sound=on\nsound_mode=silent\n").sound_mode, "silent")
+})
+
 test("status helpers", () => {
   assert.strictEqual(M.powerStatus("power-saver"), "On")
   assert.strictEqual(M.powerStatus("balanced"), "Off")

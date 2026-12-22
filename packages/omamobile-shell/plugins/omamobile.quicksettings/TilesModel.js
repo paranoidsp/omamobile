@@ -28,6 +28,7 @@ var CATALOG = [
   { id: "airplane", label: "Airplane mode" },
   { id: "hotspot", label: "Hotspot" },
   { id: "dnd", label: "Do not disturb" },
+  { id: "sound", label: "Sound mode" },
   { id: "torch", label: "Torch" },
   { id: "rotation-lock", label: "Rotation lock" },
   { id: "location", label: "Location" },
@@ -197,6 +198,14 @@ function parseProbe(text) {
 }
 
 // Status lines for the probed tiles, from parseProbe's object.
+// The Sound mode tile's status from tile-state.sh's sound_mode key.
+function soundStatus(mode) {
+  if (mode === "ring") return "Ring"
+  if (mode === "vibrate") return "Vibrate"
+  if (mode === "silent") return "Silent"
+  return "No sound profile"
+}
+
 function powerStatus(profile) {
   if (profile === "power-saver") return "On"
   if (profile === "performance") return "Off · performance"
@@ -303,6 +312,7 @@ if (typeof module !== "undefined") {
     pages: pages,
     parseProbe: parseProbe,
     powerStatus: powerStatus,
+    soundStatus: soundStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,
