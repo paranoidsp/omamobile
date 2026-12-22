@@ -153,7 +153,25 @@ check "new connections use mobile data" "$(via)" $C
 nmcli -w 15 con up wifi0 >/dev/null
 check "Wi-Fi on again: back within 10 s" "$(within "$(until_via $W 20)" 10)" yes
 
-say "4. Nothing is left behind"
+say "4. wifi-no-internet tells what is done by hand from its own joins"
+nmcli con clone wifi0 other >/dev/null
+check "a network picked, picked again, and turned off; our own join is not one" "$(python3 -B - <<'P'
+import importlib.machinery as m, importlib.util as u, subprocess, time
+l = m.SourceFileLoader('w', 'libexec/wifi-no-internet'); w = u.module_from_spec(u.spec_from_loader('w', l)); l.exec_module(w)
+nm = lambda *a: subprocess.run(('nmcli', '-w', '15') + a, stdout=subprocess.DEVNULL, check=True)
+x = w.Watch(w.System())
+x.path = subprocess.run(['nmcli', '-g', 'GENERAL.DBUS-PATH', 'dev', 'show', 'wifi0'], capture_output=True, text=True).stdout.strip()
+time.sleep(1); x.by_hand(); got = []
+nm('con', 'up', 'other'); got += [x.by_hand(1), x.replaced]             # ours
+nm('con', 'up', 'wifi0'); got += [x.by_hand(), x.replaced]              # someone's
+nm('con', 'up', 'wifi0'); nm('con', 'up', 'other'); got += [x.by_hand(1)]
+nm('con', 'down', 'other'); got += [x.by_hand(), x.replaced]
+nm('con', 'up', 'wifi0'); got += [x.by_hand(), x.replaced]              # with nothing connected: can't be told
+print(*[int(g) for g in got]); x.s.mon.terminate()
+P
+)" "0 0 1 1 1 1 0 0 0"
+
+say "5. Nothing is left behind"
 nmcli con down wifi0 >/dev/null; nmcli con down cell0 >/dev/null; sleep 1
 check "no rules" "$(ip rule show pref 5300 | wc -l)" 0
 check "no routes in our tables" "$(ip route show table all | grep -cE 'table 71[0-9][0-9]' || true)" 0

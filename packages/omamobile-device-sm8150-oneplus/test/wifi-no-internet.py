@@ -16,7 +16,7 @@ class Air:
         self.n = {k: dict({'net': lambda t: 'ok', 'signal': 70, 'auto': 'yes', 'stamp': '9', 'priority': 0, 'mode': 'infrastructure',
                            'joins': True}, **v) for k, v in networks.items()}
         self.t, self.on, self.moves, self.scans, self.picks, self.waits = 0.0, 'a', [], 0, [], 0
-        self.seen = None
+        self.connecting, self.ev, self.auto_back = None, [], None
 
     def now(self):
         return self.t
@@ -25,8 +25,22 @@ class Air:
         return self.on, self.n[self.on]['net'](self.t) if self.on else None
 
     def pick(self):
+        """what someone does by hand: a name, '+name' (still connecting), None (disconnect), 'off' (Wi-Fi off)"""
         while self.picks and self.picks[0][0] <= self.t:
-            self.on = self.picks.pop(0)[1]
+            who = self.picks.pop(0)[1]
+            self.connecting = None
+            if who in (None, 'off'):
+                self.ev.append((20, 0) if who else (110, 39))
+                self.on = None
+            else:
+                if self.on:
+                    self.ev.append((110, 60))
+                self.on, self.connecting = (None, who[1:]) if who[0] == '+' else (who, None)
+
+    def states(self, path):
+        assert path in (None, '/wifi')
+        got, self.ev = self.ev, []
+        return got
 
     def wait(self, seconds):
         self.waits += 1
@@ -35,7 +49,7 @@ class Air:
         while self.t < min(end, self.limit):
             self.t += 1
             self.pick()
-            if self.state() != first:
+            if self.state() != first or self.ev:
                 return
         self.t = min(end, self.limit)
 
@@ -44,8 +58,8 @@ class Air:
             on, net = self.state()
             c = {'ok': '4 (full)', 'portal': '2 (portal)', 'none': '3 (limited)', None: '1 (none)'}[net]
             return 0, ('GENERAL.TYPE:gsm\nGENERAL.STATE:100 (connected)\nGENERAL.CON-UUID:cell\nGENERAL.IP4-CONNECTIVITY:4 (full)\n'
-                       'GENERAL.IP6-CONNECTIVITY:4 (full)\n\nGENERAL.TYPE:wifi\nGENERAL.STATE:%s\nGENERAL.CON-UUID:%s\n'
-                       'GENERAL.IP4-CONNECTIVITY:%s\nGENERAL.IP6-CONNECTIVITY:1 (none)\n' % ('100 (connected)' if on else '30 (x)', on or '', c))
+                       'GENERAL.IP6-CONNECTIVITY:4 (full)\n\nGENERAL.TYPE:wifi\nGENERAL.DBUS-PATH:/wifi\nGENERAL.STATE:%s\nGENERAL.CON-UUID:%s\n'
+                       'GENERAL.IP4-CONNECTIVITY:%s\nGENERAL.IP6-CONNECTIVITY:1 (none)\n' % ('100 (connected)' if on else '50 (x)' if self.connecting else '30 (x)', on or self.connecting or '', c))
         if 'list' in argv:
             self.scans += 1
             self.t += 3
@@ -55,7 +69,13 @@ class Air:
             who = argv[-1]
             self.t += 5
             self.moves.append((self.t, who))
+            if self.on or self.connecting:
+                self.ev.append((110, 60))
+            self.connecting = None
             self.on = who if self.n[who]['joins'] and self.n[who]['signal'] else None
+            if not self.on:
+                self.ev.append((120, 4))
+                self.on = self.auto_back
             self.pick()
             return 0 if self.on == who else 4, ''
         if '-g' in argv:
@@ -162,6 +182,53 @@ class Leave(unittest.TestCase):
         a.go(300)
         self.assertEqual((a.moves, a.on), ([], 'c'))
 
+    def test_picked_by_hand_and_never_had_internet(self):
+        a = Air(a={}, b=dead, c={})
+        a.picks = [(1000, 'b')]
+        a.go(6 * 3600)
+        self.assertEqual((a.moves, a.scans, a.on), ([], 0, 'b'))
+
+    def test_picked_by_hand_then_lost_its_internet(self):
+        a = Air(a={}, b=dies(5000), c={})
+        a.picks = [(1000, 'b')]
+        self.assertEqual(len(a.go(20000).moves), 1)
+        self.assertGreater(a.moves[0][0], 5000)
+
+    def test_picked_again_after_we_left_it(self):
+        a = Air(a={'net': lambda t: 'ok' if t < 1000 or 3000 < t < 4000 else 'none'}, b={})
+        a.picks = [(1500, 'a')]
+        a.go(12 * 3600)
+        self.assertEqual((names(a), a.on), (['b'], 'a'))
+
+    def test_wifi_off_or_disconnected_during_the_search(self):
+        for what in ('off', None):
+            for when in range(56, 110, 3):
+                a = Air(a=dies(10), b=dead, c=dead)
+                a.picks = [(when, what)]
+                a.go(3 * 3600)
+                self.assertIsNone(a.on, (what, when))
+                self.assertFalse([m for m in a.moves if m[0] > when + 5], (what, when))
+
+    def test_a_pick_that_is_still_connecting(self):
+        a = Air(a=dies(10), b={'joins': False, 'signal': 90}, c={'signal': 80}, d={'signal': 60})
+        a.picks = [(60, '+d')]
+        a.go(170)
+        self.assertEqual((names(a), a.connecting), (['b'], 'd'))
+
+    def test_the_first_one_picked_again_during_the_search(self):
+        a = Air(a=dies(10), b=dead, c={'signal': 50})
+        a.picks = [(75, 'a')]
+        a.go(6 * 3600)
+        self.assertEqual((names(a), a.on), (['b'], 'a'))
+
+    def test_networkmanager_goes_back_by_itself(self):
+        a = Air(a=dies(10), b={'joins': False, 'signal': 90}, c={'signal': 80})
+        a.auto_back = 'a'
+        self.assertEqual(names(a.go(300)), ['b', 'c'])
+        a = Air(a=dies(10), b={'joins': False})
+        a.auto_back = 'a'
+        self.assertEqual(names(a.go(300)), ['b'])           # no second join of the first
+
     def test_no_wifi(self):
         a = Air(a={}, b={}); a.on = None
         self.assertEqual(a.go(3600).moves, [])
@@ -175,6 +242,12 @@ class Messages(unittest.TestCase):
         self.assertFalse(W.matters(m(LastScan=5)))
         for bad in (b'', b'{}', b'[]', b'null', b'{"payload":null}'):
             self.assertFalse(W.matters(bad))
+
+    def test_state_changes(self):
+        m = lambda member, data: json.dumps({'path': '/w', 'member': member, 'payload': {'data': data}}).encode()
+        self.assertEqual(W.state_change(m('StateChanged', [110, 100, 60])), ('/w', 110, 60))
+        for bad in (m('StateChanged', [1]), m('Other', [1, 2, 3]), b'', b'[]', b'null', b'{"member":"StateChanged","payload":null}'):
+            self.assertIsNone(W.state_change(bad))
 
     def test_names_with_colons(self):
         self.assertEqual(W.fields(r'70:a\:b\\c:d', 2), ['70', r'a:b\c:d'])
