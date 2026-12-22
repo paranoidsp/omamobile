@@ -68,6 +68,11 @@ python3 test/data-reconnect.py >/dev/null 2>"$tmp/dr" || { cat "$tmp/dr" >&2; fa
 pass "mobile data the network ended comes back, for as long as it is switched on"
 python3 -B test/wifi-dead-aps.py >/dev/null 2>"$tmp/da" || { cat "$tmp/da" >&2; fail "skip access points that never let the phone in (test/wifi-dead-aps.py)"; }
 pass "access points that never let the phone in are skipped"
+nc=$r/usr/lib/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf
+grep -cx 'timeout=10' "$nc" >/dev/null && ! grep -q '^interval' "$nc" || fail "the internet check waits 10 s at most, and doesn't ask over mobile data every minute ($nc)"
+python3 -B test/wifi-no-internet.py >/dev/null 2>"$tmp/wn" || { cat "$tmp/wn" >&2; fail "leave a Wi-Fi without internet (test/wifi-no-internet.py)"; }
+test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real NetworkManager (test/wifi-no-internet-nm)"
+pass "a Wi-Fi without internet is left for a saved one that has it"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
