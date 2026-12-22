@@ -9,11 +9,11 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/modules-cleanup lib/power-profile test/update.sh \
-         test/lock-pam.sh test/lock-glance test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/modules-cleanup.sh test/zram.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
+for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile test/update.sh \
+         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/modules-cleanup.sh test/zram.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
-for f in bin/omamobile-omarchy-patches bin/omamobile-update test/patches.py; do
+for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py; do
   python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses"
 done
 pass "scripts parse"
@@ -78,6 +78,28 @@ grep -qxF 'Environment=POWER_PROFILE_DAEMON_FAKE_DRIVER=1' "$u/power-profiles-da
   || fail "power-profiles-daemon offers all three profiles"
 pass "install stages the power-profile follower, starts it at boot, and gives the daemon all three profiles"
 bash test/power-profile.sh || fail "power-profile"
+
+# The lock pattern (0053): staged, its socket enabled by a vendor link, the PAM
+# service only the pattern helper, then the verifier offline
+for f in usr/lib/omamobile-omarchy/lock-pattern-verify usr/lib/omamobile-omarchy/lock-pattern-pam \
+         usr/lib/omamobile-omarchy/lock-pattern-setup usr/bin/omamobile-pattern; do
+  [[ -x $t/stage/$f ]] || fail "lock pattern: $f staged executable"
+done
+[[ $(readlink "$u/sockets.target.wants/omamobile-lock-pattern.socket") == ../omamobile-lock-pattern.socket ]] \
+  || fail "lock pattern: the socket starts at boot"
+grep -qxF 'ListenStream=/run/omamobile/lock-pattern.sock' "$u/omamobile-lock-pattern.socket" || fail "lock pattern: socket path"
+grep -qxF 'Accept=yes' "$u/omamobile-lock-pattern.socket" || fail "lock pattern: one verifier per connection"
+grep -qxF 'StandardInput=socket' "$u/omamobile-lock-pattern@.service" || fail "lock pattern: the verifier reads the connection"
+pp=$t/stage/etc/pam.d/omarchy-lock-pattern
+[[ $(grep -c '^auth' "$pp") == 2 ]] && grep -q '^auth .*pam_exec.so quiet expose_authtok /usr/lib/omamobile-omarchy/lock-pattern-pam check$' "$pp" \
+  && [[ $(grep '^auth' "$pp" | tail -1) == *pam_deny.so ]] \
+  || fail "lock pattern: the PAM service is the pattern helper alone"
+grep -v '^#' "$pp" | grep -c 'pam_faillock\|pam_unix' >/dev/null && fail "lock pattern: no faillock or password in the pattern's service"
+grep -qxF "backup=('etc/pam.d/omarchy-lock-pattern')" PKGBUILD || fail "lock pattern: the PAM file is a backup file"
+grep -q 'lock-pattern-setup || true' omamobile-omarchy.install || fail "lock pattern: install runs the setup"
+pass "install stages the lock pattern's verifier, helper, CLI, PAM service and socket"
+python3 -B test/lock-pattern.py >/dev/null || { python3 -B test/lock-pattern.py | grep '^not ok' >&2; fail "lock pattern verifier"; }
+pass "the lock pattern's verifier, helper, CLI and setup (test/lock-pattern.py)"
 
 # Every patch file says what it is for, before its first diff
 for p in patches/*.patch; do
