@@ -1132,8 +1132,8 @@ The status bar (`omamobile.bar`) shows the call in progress as a green chip
 with its time beside the clock (a tap opens the Phone app's in-call screen),
 from `omamobile-call-watch --observe` (no wake, no name), and the mobile
 network from `omamobile-cell-watch`: ModemManager's API (omamobile-mmd on
-the Pixel 7 Pro), as bars and the network type ("LTE", "5G", "R" when
-roaming), "No SIM", "SIM locked", the airplane when the radio is off, and
+the Pixel 7 Pro), as bars and, with mobile data on, the network type ("LTE",
+"5G", "R" when roaming), "No SIM", "SIM locked", the airplane when the radio is off, and
 nothing without a modem. Signal strength shows as empty bars until the
 modem reports a reading (SIT signal strength is TELEPHONY-APPS-PLAN T8).
 The watcher re-reads every property from ModemManager's ObjectManager on any

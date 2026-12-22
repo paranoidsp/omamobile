@@ -14,7 +14,10 @@ state: "none" (no modem), "off", "no-sim", "locked" (SIM PIN), "searching",
 data: whether mobile data is on. Where the phone switches mobile data with
 omamobile-sit (omamobile-sit-data.service is installed), it is that unit
 running: the modem's own "connected" also counts the IMS bearer calls and
-texts keep up with mobile data off. Elsewhere it is state "connected".
+texts keep up with mobile data off. Elsewhere it is NetworkManager's mobile
+connection being active, as quick settings' tile reads it (the OnePlus 7T's
+VoLTE bearer also keeps the modem "connected"); without NetworkManager,
+state "connected".
 strength: 0-100 when the modem reports a recent signal quality, else -1.
 tech: "5G", "LTE", "H+", "H", "3G", "E", "G", "2G" or "".
 
@@ -33,6 +36,9 @@ OM = "org.freedesktop.DBus.ObjectManager"
 PROPS = "org.freedesktop.DBus.Properties"
 SYSTEMD = "org.freedesktop.systemd1"
 DATA_UNIT = "omamobile-sit-data.service"
+NM = "org.freedesktop.NetworkManager"
+NM_ACTIVE = NM + ".Connection.Active"
+NM_ACTIVATED = 2  # NM_ACTIVE_CONNECTION_STATE_ACTIVATED
 
 # MMModemState
 STATES = {-1: "failed", 0: "searching", 1: "searching", 2: "locked", 3: "off", 4: "off",
@@ -131,6 +137,24 @@ def main(argv):
         except dbus.DBusException:
             return None
 
+    def nm_data_active():
+        """True or False from NetworkManager's active connections, None without
+        NetworkManager."""
+        try:
+            if not bus.name_has_owner(NM):
+                return None
+            get = lambda path, iface, name: bus.get_object(NM, path, introspect=False).Get(
+                iface, name, dbus_interface=PROPS, timeout=5)
+            for path in get("/org/freedesktop/NetworkManager", NM, "ActiveConnections"):
+                try:
+                    if str(get(path, NM_ACTIVE, "Type")) == "gsm" and int(get(path, NM_ACTIVE, "State")) == NM_ACTIVATED:
+                        return True
+                except dbus.DBusException:
+                    continue  # it went away meanwhile
+            return False
+        except dbus.DBusException:
+            return None
+
     def emit():
         # Every trigger re-reads every property from GetManagedObjects, so
         # no signal's payload can leave a stale state behind. Nothing here
@@ -140,6 +164,8 @@ def main(argv):
             report = describe(*first_modem())
             if report["modem"]:
                 on = data_unit_active() if "--session" not in argv else None
+                if on is None and report["state"] == "connected":
+                    on = nm_data_active()
                 report["data"] = report["state"] == "connected" if on is None else on
             line = json.dumps(report, separators=(",", ":"))
         except Exception as e:  # noqa: BLE001 - keep watching whatever the service sent
@@ -182,6 +208,9 @@ def main(argv):
     bus.add_signal_receiver(reread, signal_name="PropertiesChanged", dbus_interface=PROPS, bus_name=MM)
     bus.add_signal_receiver(reread, signal_name="InterfacesAdded", dbus_interface=OM, bus_name=MM)
     bus.add_signal_receiver(reread, signal_name="InterfacesRemoved", dbus_interface=OM, bus_name=MM)
+    # Mobile data switched on or off while the VoLTE bearer keeps the modem's
+    # state as it is.
+    bus.add_signal_receiver(reread, signal_name="StateChanged", dbus_interface=NM_ACTIVE, bus_name=NM)
     bus.add_signal_receiver(owner_changed, signal_name="NameOwnerChanged", dbus_interface="org.freedesktop.DBus",
                             bus_name="org.freedesktop.DBus", arg0=MM)
     # The safety net: signal quality can change without a signal on some

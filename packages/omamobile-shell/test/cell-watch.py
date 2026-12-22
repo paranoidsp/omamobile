@@ -90,6 +90,10 @@ class Manager(dbus.service.Object):
             self.modem["SignalQuality"] = dbus.Struct((dbus.UInt32(64), True), signature="ub")
         elif what == "data":
             self.modem["State"] = dbus.Int32(11)
+        elif what in ("nm-on", "nm-off"):
+            # Only NetworkManager's connection changes: the VoLTE bearer keeps
+            # the modem "connected".
+            nm.on = what == "nm-on"; nm.active.StateChanged(2 if nm.on else 4, 0); return
         elif what == "remove":
             self.present = False
             self.InterfacesRemoved(dbus.ObjectPath(PATH), [MODEM, GPP]); return
@@ -105,9 +109,28 @@ class Manager(dbus.service.Object):
                           AccessTechnologies=dbus.UInt32(1 << 14),
                           SignalQuality=dbus.Struct((dbus.UInt32(strength), True), signature="ub"))
         self.gpp["RegistrationState"] = dbus.UInt32(1)
+NM = "org.freedesktop.NetworkManager"
+class Active(dbus.service.Object):
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+    def Get(self, i, p):
+        return {"Type": "gsm", "State": dbus.UInt32(2)}[p]
+    @dbus.service.signal(NM + ".Connection.Active", signature="uu")
+    def StateChanged(self, s, r): pass
+class Network(dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, "/org/freedesktop/NetworkManager")
+        self.on = True
+        self.active = Active(bus, "/org/freedesktop/NetworkManager/ActiveConnection/1")
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+    def Get(self, i, p):
+        paths = ["/org/freedesktop/NetworkManager/ActiveConnection/1"] if self.on else []
+        return dbus.Array([dbus.ObjectPath(x) for x in paths], signature="o")
 import sys
 mode = sys.argv[1] if len(sys.argv) > 1 else "nosim"
 bus = dbus.SessionBus()
+if mode == "volte":
+    nmname = dbus.service.BusName(NM, bus)
+    nm = Network(bus)
 name = dbus.service.BusName(MM, bus)
 m = Manager(bus)
 if mode == "offfix":
@@ -117,6 +140,8 @@ if mode == "offfix":
     GLib.timeout_add(1500, lambda: (m.registered(58), False)[1])
 elif mode == "lte":
     m.registered(80)
+elif mode == "volte":
+    m.registered(80); m.modem["State"] = dbus.Int32(11)
 print("ready", flush=True)
 GLib.MainLoop().run()
 '''
@@ -166,7 +191,8 @@ GLib.MainLoop().run()
             do("signal")
             check("on a bus: a signal reading", until(lambda v: v["strength"] == 64) is not None)
             do("data")
-            check("on a bus: mobile data", until(lambda v: v["state"] == "connected") is not None)
+            v = until(lambda v: v["state"] == "connected")
+            check("on a bus: mobile data, no NetworkManager to ask", v is not None and v["data"] is True, v)
             do("remove")
             check("on a bus: the modem goes away", until(lambda v: v["state"] == "none") is not None)
         finally:
@@ -181,6 +207,21 @@ GLib.MainLoop().run()
         finally:
             stop(mm)
         check("on a bus: the service stops", until(lambda v: v["state"] == "none") is not None)
+        # With NetworkManager and a VoLTE bearer: "connected" is not mobile data.
+        mm = start_mm("volte")
+        try:
+            v = until(lambda v: v["state"] == "connected")
+            check("on a bus: VoLTE and mobile data on", v is not None and v["data"] is True, v)
+            do("nm-off")
+            v = until(lambda v: v["modem"])
+            check("on a bus: mobile data off, VoLTE keeps the modem connected",
+                  v is not None and v["state"] == "connected" and v["data"] is False, v)
+            do("nm-on")
+            v = until(lambda v: v["modem"])
+            check("on a bus: mobile data on again", v is not None and v["data"] is True, v)
+        finally:
+            stop(mm)
+        check("on a bus: the service stops again", until(lambda v: v["state"] == "none") is not None)
         mm = start_mm("lte")
         try:
             v = until(lambda v: v["state"] == "registered")
