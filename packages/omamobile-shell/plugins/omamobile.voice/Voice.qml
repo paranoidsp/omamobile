@@ -102,7 +102,7 @@ Item {
     && VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)
   readonly property var choices: VoiceModel.destinations(appOnScreen, agentInFront)
 
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
   readonly property color foreground: Commons.Color.popups.text
   // Recording is the theme's urgent colour; the check before Ask its warning
@@ -1129,7 +1129,7 @@ Item {
     // The widest it may be (the caller's room); the label elides past it.
     property real maxWidth: 1000
     signal tapped()
-    readonly property int touchSize: Math.max(44, Style.space(48))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     height: chip.touchSize
     width: chipRow.implicitWidth + Style.spacing.controlPaddingX * 2
     radius: Style.cornerRadius
@@ -1282,7 +1282,7 @@ Item {
     property string badge: ""
     property bool chosen: false
     signal tapped()
-    readonly property int touchSize: Math.max(44, Style.space(56))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     height: modelItem.touchSize
     radius: Style.cornerRadius
     opacity: enabled || chosen ? 1 : 0.6
@@ -1405,7 +1405,7 @@ Item {
     property string glyph: ""
     property bool framed: false
     property color foreground: Commons.Color.popups.text
-    readonly property int touchSize: Math.max(44, Style.space(48))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     signal tapped()
     width: glyphItem.touchSize + (glyphItem.framed ? Style.space(8) : 0)
     height: glyphItem.touchSize
@@ -1439,7 +1439,7 @@ Item {
     property bool small: false
     property color tone: Commons.Color.accent
     property color foreground: Commons.Color.popups.text
-    readonly property int touchSize: Math.max(44, Style.space(48))
+    readonly property int touchSize: Math.max(56, Style.space(56))
     signal tapped()
     height: visible ? actionItem.touchSize : 0
     radius: Style.cornerRadius
