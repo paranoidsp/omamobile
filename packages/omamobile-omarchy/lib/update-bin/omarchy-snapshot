@@ -1,16 +1,35 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Omamobile (on PATH only during omamobile-update): no Snapper snapshot.
-# The phone's root is ext4 on userdata, without Snapper or Limine's snapshot
-# menu; its way back is slot A's Android and a reinstall. 127 is what
+# Omamobile (on PATH only during omamobile-update): the phone's own snapshot
+# instead of Snapper. When the device ships an update guard
+# (/usr/lib/omamobile/update-guard; on the SM8150 phones that is
+# omamobile-sm8150-update on a btrfs root), omamobile-update has it begin first
+# (and doesn't update when it can't); run on its own, `create` asks it to begin: a
+# baseline of the phone's health, a copy of the kernel slot and a read-only
+# snapshot of /. omamobile-update commits it after Omarchy's update; the next
+# boot checks the phone and keeps the update or goes back to the snapshot.
+# Without a guard (an ext4 root, no Snapper) there is no snapshot: 127 is what
 # omarchy-update takes for "Snapper is deliberately absent".
+guard=${OMAMOBILE_UPDATE_GUARD:-/usr/lib/omamobile/update-guard}
 case ${1:-} in
   create)
-    echo "No snapshot on the phone (ext4 root, no Snapper)."
+    if [[ ${OMAMOBILE_UPDATE_BEGUN:-} == 1 ]]; then   # omamobile-update began it before Omarchy's update
+      echo "Snapshot taken: after the restart the phone checks itself and goes back to it if the update broke something."
+      exit 0
+    fi
+    if [[ -x $guard ]]; then
+      if "${OMAMOBILE_SUDO:-/usr/bin/sudo}" -n "$guard" begin; then
+        echo "Snapshot taken: after the restart the phone checks itself and goes back to it if the update broke something."
+        exit 0
+      fi
+      echo "The phone's update snapshot could not be taken (see above): this update has no way back." >&2
+      exit 1
+    fi
+    echo "No snapshot on the phone (no update guard, no Snapper)."
     exit 127
     ;;
   restore)
-    echo "Snapshots aren't used on the phone." >&2
+    echo "Snapshots aren't restored by hand here: the phone goes back on its own when an update fails its check (omamobile-sm8150-update status)." >&2
     exit 1
     ;;
   *) exec "${OMAMOBILE_REAL_BIN:-/usr/bin}/omarchy-snapshot" "$@" ;;
