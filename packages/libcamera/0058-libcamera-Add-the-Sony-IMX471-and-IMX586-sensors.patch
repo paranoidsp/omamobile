@@ -1,0 +1,90 @@
+From 21804b8bf3fd1b5be9545db3177f9cfc97fcef6a Mon Sep 17 00:00:00 2001
+From: claude-camera <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 16:13:50 +0530
+Subject: [PATCH] libcamera: Add the Sony IMX471 and IMX586 sensors
+
+Sensor helpers (64-code pedestal at 10 bits, Sony analogue gain law
+1024 / (1024 - code)) and sensor properties for the OnePlus 7/7T front
+(IMX471) and rear main (IMX586) cameras. Without them the simple IPA
+cannot convert gain codes: the rear ran at gain code 992 and the front
+AE collapsed to 4 us exposure and gain 0, so front photos were black.
+
+Adapted from Robin Snyders' 0004/0007 in
+https://github.com/Sr-0w/hotdog-linux-bringup (aports/temp/libcamera,
+commit 4708750), on top of omamobile's 0001-0057.
+---
+ src/ipa/libipa/camera_sensor_helper.cpp       | 26 +++++++++++++++++++
+ .../sensor/camera_sensor_properties.cpp       | 20 ++++++++++++++
+ 2 files changed, 46 insertions(+)
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index aab98a19..53fe41a9 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -659,6 +659,32 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("imx477", CameraSensorHelperImx477)
+ 
++class CameraSensorHelperImx471 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx471()
++	{
++		/* The sensor reports a 64-code pedestal in its 10-bit samples. */
++		blackLevel_ = 4096;
++		/* Sony: gain = 1024 / (1024 - register code). */
++		gain_ = AnalogueGainLinear{ 0, 1024, -1, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx471", CameraSensorHelperImx471)
++
++class CameraSensorHelperImx586 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperImx586()
++	{
++		/* The sensor reports a 64-code pedestal in its 10-bit samples. */
++		blackLevel_ = 4096;
++		/* Sony: gain = 1024 / (1024 - register code). */
++		gain_ = AnalogueGainLinear{ 0, 1024, -1, 1024 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("imx586", CameraSensorHelperImx586)
++
+ class CameraSensorHelperImx678 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index a2502a2a..67d43100 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -297,6 +297,26 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "imx471", {
++			.unitCellSize = { 1000, 1000 },
++			.testPatternModes = {},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
++		{ "imx586", {
++			.unitCellSize = { 800, 800 },
++			.testPatternModes = {},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "imx477", {
+ 			.unitCellSize = { 1550, 1550 },
+ 			.testPatternModes = {},
+-- 
+2.56.1
+
