@@ -465,6 +465,35 @@ class CallAudioControl(unittest.TestCase):
         a.restore_gain()
         self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
 
+    def test_a_raised_gain_left_by_a_dead_daemon_does_not_add_up(self):
+        from unittest import mock
+        a = self.gain_audio('', '')
+        self.amps = {0x34: 7, 0x35: 4}                    # the last daemon died in a call at the loudest step
+        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '-1'),
+                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 6})):
+            x.start(); self.addCleanup(x.stop)
+        a.apply_gain()
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})   # 13 - 6, not 7 - 6
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 13, 0x35: 4})  # and the container's value comes back
+
+    def test_silent_call_fixes_need_an_open_voice_path(self):
+        from unittest import mock
+        a = self.audio()
+        done = []
+        with mock.patch.object(M.time, 'sleep'), mock.patch.object(a, 'close', side_effect=lambda: done.append('close')), \
+                mock.patch.object(a, 'open', side_effect=lambda: done.append(('open', a.speaker)) or True):
+            a.speaker = True
+            self.assertTrue(M.control_line(a, 'reopen 1'))
+            self.assertEqual(done, ['close', ('open', True)])   # the route is kept
+            n = len(self.amp)
+            self.assertTrue(M.control_line(a, 'restart-ear-amp 1') is not False)
+            self.assertEqual(self.amp[n:], [(0x34, True), (0x34, False)])
+            a.pcms = []
+            self.assertFalse(M.control_line(a, 'reopen 1'))
+            self.assertFalse(M.control_line(a, 'restart-ear-amp 1'))
+        self.assertEqual(len(done), 2)
+
     def test_no_gain_configured_writes_nothing(self):
         a = self.gain_audio('', '')
         a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
@@ -576,6 +605,17 @@ class CallVolume(unittest.TestCase):
             self.assertEqual(self.run_cmd(*bad)[0], 2, bad)
         self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})   # none of them changed anything
         self.assertEqual(self.run_cmd('set', '7', '--json')[0], 0)
+
+    def test_steps_stored_while_the_keys_did_nothing_do_not_count(self):
+        from unittest import mock
+        self.assertEqual(self.run_cmd('set', '10')[0], 0)               # direction unset: stored, not applied
+        with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
+            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
+            self.assertEqual(self.run_cmd('set', '7')[0], 0)
+            self.assertEqual(M.volume_load(), {'earpiece': 7, 'speaker': 6})
+        open(M.CALL_VOLUME_FILE, 'w').write('{"earpiece": 10, "speaker": 6}')   # the file of older versions
+        with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
+            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
 
     def test_no_call_path(self):
         import os
