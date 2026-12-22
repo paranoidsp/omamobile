@@ -22,7 +22,9 @@ Item {
         onRunningChanged: if (running) root.nowMs = Date.now()
     }
 
+    property bool passwordBusy: false      // the change is on its way: stay on its page for the answer
     function back() {
+        if (passwordBusy) return true
         if (enrol.opened) { enrol.close(); return true }
         if (sheet.opened) { sheet.close(); return true }
         if (query !== "") { search.clear(); query = ""; return true }
@@ -32,16 +34,18 @@ Item {
     function openCategory(name) { stack.push(categoryPage, { category: name }) }
     // --page and D-Bus Open() (Main.qml routes them here): back to the home page, then the category on top of it
     function home() {
+        if (passwordBusy) return
         if (enrol.opened) enrol.close()
         if (sheet.opened) sheet.close()
         if (query !== "") { search.clear(); query = "" }
         if (stack.depth > 1) stack.pop(null)
     }
-    function showCategory(name) { home(); openCategory(name) }
+    function showCategory(name) { if (passwordBusy) return; home(); openCategory(name) }
     // what the stack draws, for backend.shown: the category on top, "home", or another view
     readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
                                     : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
+    function openPassword() { stack.push(passwordPage) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
 
@@ -462,6 +466,22 @@ Item {
                     onClicked: enrol.open()
                 }
             }
+            Caption { visible: passwordCard.visible; text: qsTr("Password") }
+            Card {
+                id: passwordCard
+                visible: cp.category === "Lock & Security" && (store.revision, store.passwordChangeable)
+                spacing: 10
+                SettingsLabel {
+                    text: qsTr("Opens the lock screen, and is asked for changes to the system.")
+                    color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsButton {
+                    objectName: "changePassword"
+                    Layout.fillWidth: true; Layout.preferredHeight: 52
+                    text: qsTr("Change password…")
+                    onClicked: root.openPassword()
+                }
+            }
             Repeater {
                 model: cp.rows.length ? cp.sectionKey.split("\n") : []   // one section without a name is a section too
                 delegate: ColumnLayout {
@@ -714,6 +734,158 @@ Item {
         }
     }
 
+    // ---- change password --------------------------------------------------------------------------------------------
+    // The text never leaves the masked field: Qt then refuses to copy or select it, and the field keeps telling the
+    // on-screen keyboard that it is hidden and sensitive (no suggestions, no autocorrect, nothing learned). "Show"
+    // draws the characters over it.
+    component SecretField: SettingsTextField {
+        id: secret
+        property bool shown: false
+        Layout.fillWidth: true
+        echoMode: TextInput.Password
+        passwordCharacter: "\u2022"; passwordMaskDelay: 0
+        inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+        selectByMouse: false
+        maximumLength: 256
+        color: shown ? "transparent" : SettingsStyle.foreground
+        Accessible.name: placeholderText
+        Accessible.passwordEdit: true
+        Text {
+            objectName: "shownText"
+            visible: secret.shown
+            anchors { fill: parent; leftMargin: secret.leftPadding; rightMargin: secret.rightPadding }
+            text: secret.shown ? secret.text : ""
+            textFormat: Text.PlainText; font: secret.font; color: SettingsStyle.foreground
+            verticalAlignment: Text.AlignVCenter; elide: Text.ElideLeft
+        }
+    }
+    Component {
+        id: passwordPage
+        PageScroll {
+            id: pw
+            objectName: "passwordPage"
+            readonly property string scope: "category:Lock & Security"
+            property bool shown: false
+            property bool finished: false
+            property var result: ({})
+            property string problem: ""
+            readonly property bool working: root.passwordBusy
+            readonly property bool same: next.text === again.text
+            // everything on the English (US) layout is on the lock's keyboard; anything else may not be
+            readonly property bool odd: /[^\x20-\x7e]/.test(next.text)
+            readonly property bool spaced: next.text !== next.text.trim()
+            readonly property bool complete: next.text.length >= 4 && again.text !== "" && same
+            function clear() { current.text = ""; next.text = ""; again.text = ""; shown = false }
+            function submit() {
+                if (!complete || working) return
+                problem = ""; shown = false; root.passwordBusy = true
+                Qt.inputMethod.hide()
+                store.changePassword(current.text, next.text)
+            }
+            function reveal(item) {   // the keyboard covers the lower half: keep the field being typed in view
+                const y = item.mapToItem(contentItem, 0, 0).y
+                contentY = Math.max(0, Math.min(y - 60, contentHeight - height))
+            }
+            onHeightChanged: { const f = [current, next, again].find(x => x.activeFocus); if (f) reveal(f) }
+            Component.onCompleted: Qt.callLater(() => { if (store.shotFile === "") current.forceActiveFocus() })
+            Connections {
+                target: store
+                function onPasswordDone(r) {
+                    root.passwordBusy = false
+                    pw.result = r
+                    if (r.ok === true) { pw.clear(); pw.finished = true; pw.contentY = 0; return }
+                    pw.problem = r.error || qsTr("It did not work.")
+                    if (r.changed !== false) pw.clear()             // in doubt: nothing to send again by mistake
+                    else if (r.why === "current") { current.text = ""; current.forceActiveFocus() }
+                }
+            }
+            Connections { target: Qt.application; function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) pw.shown = false } }
+
+            PageHeader { title: qsTr("Change password") }
+
+            SettingsLabel {
+                visible: pw.problem !== ""
+                objectName: "passwordProblem"
+                text: pw.problem; color: SettingsStyle.error; wrapMode: Text.Wrap; Layout.fillWidth: true
+            }
+            ColumnLayout {
+                visible: !pw.finished
+                enabled: !pw.working
+                Layout.fillWidth: true; spacing: 12
+                SecretField { id: current; objectName: "currentPassword"; shown: pw.shown; placeholderText: qsTr("Current password or PIN")
+                              onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: next.forceActiveFocus()
+                              onTextEdited: if (pw.result.why === "current") pw.problem = "" }   // typed again: the "not right" is about the last try
+                SecretField { id: next; objectName: "newPassword"; shown: pw.shown; placeholderText: qsTr("New password")
+                              onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: again.forceActiveFocus() }
+                SecretField { id: again; objectName: "newPasswordAgain"; shown: pw.shown; placeholderText: qsTr("New password again")
+                              onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: pw.submit() }
+                SettingsLabel {
+                    objectName: "passwordHint"
+                    visible: text !== ""
+                    text: next.text !== "" && next.text.length < 4 ? qsTr("At least 4 characters.")
+                        : again.text !== "" && !pw.same ? qsTr("The two new passwords are not the same.")
+                        : pw.odd ? qsTr("It has a character that may not be on the lock screen's keyboard. You could lock yourself out: use plain letters, digits and signs.")
+                        : pw.spaced ? qsTr("It starts or ends with a space.") : ""
+                    color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 12
+                    SettingsButton {
+                        objectName: "showPassword"
+                        focusPolicy: Qt.NoFocus             // the keyboard stays up
+                        text: pw.shown ? qsTr("Hide") : qsTr("Show"); onClicked: pw.shown = !pw.shown
+                    }
+                    Item { Layout.fillWidth: true }
+                    BusyIndicator { visible: pw.working; running: visible; implicitWidth: 28; implicitHeight: 28 }
+                    SettingsButton {
+                        objectName: "submitPassword"
+                        Layout.preferredHeight: 52
+                        text: pw.working ? qsTr("Checking…") : pw.odd ? qsTr("Change anyway") : qsTr("Change password")
+                        highlighted: true; enabled: pw.complete && !pw.working
+                        onClicked: pw.submit()
+                    }
+                }
+                SettingsLabel {
+                    text: qsTr("The new password is tried once before it counts. If that fails, the old one stays. After 10 wrong tries the phone waits 2 minutes.")
+                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+            }
+            Card {
+                visible: pw.finished
+                objectName: "passwordFinished"
+                SettingsLabel { text: qsTr("Password changed"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(18); font.weight: Font.DemiBold }
+                SettingsLabel {
+                    visible: pw.result.synced === false
+                    objectName: "passwordUnsynced"
+                    text: qsTr("It works now, but it could not be written to disk for certain. Keep the phone on for a few minutes before you restart it; if it restarts before that, try the old password too.")
+                    color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    text: qsTr("It was tried and works.") + " "
+                        + (pw.result.letters ? qsTr("The lock screen now opens on letters.")
+                                             : qsTr("The lock screen may still open on the number pad: tap ABC there for letters."))
+                    color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    text: (pw.result.lock_on_start ? qsTr("After a restart the phone asks for this password.")
+                                                   : qsTr("After a restart the first unlock needs this password. The phone does not lock itself at start now: see \"Lock when the phone starts\"."))
+                        + (store.patternState !== "" && store.patternState !== "unset" ? " " + qsTr("Your pattern still works, once the password was used after the restart.") : "")
+                    color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    visible: pw.result.keyring === true
+                    text: qsTr("The saved-passwords keyring keeps the old password and may ask for it once.")
+                    color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    text: qsTr("Remember the old one too: if the phone ever goes back to an earlier snapshot, the password from that time applies.")
+                    color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsButton { text: qsTr("Done"); highlighted: true; Layout.fillWidth: true; Layout.preferredHeight: 52; onClicked: root.back() }
+            }
+        }
+    }
+
     // ---- profile switch --------------------------------------------------------------------------------------------
     Item {
         id: sheet
@@ -890,6 +1062,16 @@ Item {
             else if (r === "recent") root.openRecent()
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
+            else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done
+                root.openCategory("Lock & Security"); root.openPassword()
+                const page = stack.currentItem, find = (i, n) => { if (i.objectName === n) return i; for (const c of i.children) { const f = find(c, n); if (f) return f } return null }
+                if (arg === "done") { page.result = { ok: true, letters: true, lock_on_start: true }; page.finished = true }
+                else if (arg !== "") {   // CURRENT|NEW|AGAIN[|go]
+                    const w = arg.split("|"), names = ["currentPassword", "newPassword", "newPasswordAgain"]
+                    names.forEach((n, i) => { find(page.contentItem, n).text = w[i] })
+                    if (w[3] === "go") page.submit(); else page.shown = w[3] !== "masked"
+                }
+            }
             else if (r === "profile") sheet.open()
             else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching
             else if (r.startsWith("set:")) {   // review render: a change being saved (ID=VALUE)
