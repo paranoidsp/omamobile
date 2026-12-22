@@ -472,6 +472,15 @@ if command -v node >/dev/null; then
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
+  node test/bubble-model.js || fail "screen agent bubble model"
+  # 2026-12-20: a long press must not hide the bubble; dragging it onto the bottom X does
+  ! grep -q 'onLongPressed\|longPressThreshold' plugins/omamobile.bubble/Bubble.qml || fail "bubble: a long press must not dismiss"
+  grep -q 'dismissZone' plugins/omamobile.bubble/Bubble.qml && grep -q 'overDismiss' plugins/omamobile.bubble/Bubble.qml || fail "bubble: the drag-to-dismiss zone is missing"
+  node test/bubble-popup-model.js || fail "screen agent bubble v2 popup model (mic released, confirm steps)"
+  tuck=$(mktemp -d); rc=0; bash test/bubble-tuck "$tuck/shots" >"$tuck/out" 2>&1 || rc=$?
+  [[ $rc == 0 || $rc == 77 ]] || { cat "$tuck/out" >&2; fail "the bubble left alone covers no row (settings-bubble-covers-rows)"; }
+  rm -rf "$tuck"
+  if [[ -n ${OMAMOBILE_BUBBLE_RENDER:-} ]]; then bash test/bubble-render "$OMAMOBILE_BUBBLE_RENDER" >/dev/null || fail "bubble v2 popup render"; fi
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
   node test/switcher-model.js || fail "recent apps' app names"
   # Our OWL runtime's core: probes against the reference runtime's recorded
@@ -905,6 +914,8 @@ pass "user widgets"
 # per-launch Hyprland exec rule, or focuses the app's open window.
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-launch || fail "omamobile-launch parses"
 python3 -B test/launch.py || fail "omamobile-launch"
+python3 -B test/bubble-helper.py || fail "omamobile-bubble (start the agent without focus, swap, confirm risky steps)"
+python3 -B test/bubble-route.py || fail "omamobile-bubble-route (bubble v2: classify fixtures, contacts never ambiguous, phone tools in dry run, feedback pinned to paranoidsp/mobile-os and scrubbed)"
 # Nothing launches around it: not Omarchy's AppLibrary.launch, not Qt's
 # openUrlExternally (a link opened wherever the browser was), not a bare
 # gtk-launch or the agent prompt.
