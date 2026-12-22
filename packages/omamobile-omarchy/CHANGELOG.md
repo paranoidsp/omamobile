@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.17 (unreleased)
+
+- The phone no longer looks for updates by itself while on mobile data or a metered Wi-Fi. After each restart that loaded about 12 MB. Looking for updates by hand still works anywhere.
+
 ## 0.1.66-1.15 (unreleased)
 
 - A swipe pattern is still there after a restart. The settings used to turn it off again at every start.
