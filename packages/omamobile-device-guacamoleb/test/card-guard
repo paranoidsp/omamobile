@@ -18,6 +18,8 @@ echo "\$*" >>"$t/systemctl.log"
 M
 cat >"$t/bin/mmcli" <<M
 #!/bin/bash
+[[ -f "$t/mmdead" ]] && exit 1
+[[ \$1 == -L ]] && { echo "    /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }
 [[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"
 exit 0
 M
@@ -39,24 +41,16 @@ echo ran >>"$t/teardown.log"
 [[ -f "$t/teardown-fails" ]] && exit 1
 exit 0
 M
-# the shared helper is in omamobile-device-sm8150-oneplus; a package build has only this
-# directory, so fall back to a stand-in with the same contract
-shared=$PWD/../omamobile-device-sm8150-oneplus/libexec/guard-busy
-if [[ -x $shared ]]; then ln -s "$shared" "$t/bin/guard-busy"; else
-cat >"$t/bin/guard-busy" <<M
-#!/bin/bash
-[[ -f "$t/call" ]] && { echo "a call is active"; exit 0; }
-[[ -e "$t/db.lck" || -f "$t/pgrep" ]] && { echo "pacman"; exit 0; }
-grep -qx state=upgrading "$t/pending" 2>/dev/null && { echo "an update is in progress"; exit 0; }
-exit 1
-M
-fi
+# guard-lib and guard-busy are in omamobile-device-sm8150-oneplus; a package build has only
+# this directory, and then this test cannot run (that package's own tests cover them)
+SHARED=$PWD/../omamobile-device-sm8150-oneplus/libexec
+[[ -f $SHARED/guard-lib ]] || { echo "skip - card-guard: no omamobile-device-sm8150-oneplus beside this package"; exit 0; }
 chmod +x "$t/bin"/*
 run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says otherwise
   echo "${CG_UPTIME_S:-100}.00 1" >"$t/uptime"
   rm -f "$t/systemctl.log" "$t/teardown.log"
   PATH=$t/bin:$PATH CG_CARDS=$t/cards CG_STATE=$t/var/card-guard CG_OFF=$t/etc/off CG_COMPAT=$t/compat CG_UPTIME=$t/uptime \
-    CG_REMOTEPROC=$t/rp CG_BUSY=$t/bin/guard-busy GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending CG_KMSG=/dev/null CG_FORCE=$t/force CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
+    CG_REMOTEPROC=$t/rp CG_SHARED=$SHARED GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending CG_KMSG=/dev/null CG_FORCE=$t/force CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
     "$G" >"$t/out" 2>&1 || true
 }
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
@@ -90,12 +84,19 @@ reset; echo pacman >"$t/pgrep"; run
 
 reset; echo state=upgrading >"$t/pending"; run
 ! rebooted || fail "no reboot during an update"; rm "$t/pending"; pass "no reboot during an update (the updater's marker)"
+reset; rm -f "$t/teardown.log"; chmod 555 "$t/var"; run; chmod 755 "$t/var"
+! rebooted && [[ ! -e $t/teardown.log ]] && grep -q 'cannot be written' "$t/out" || fail "counter cannot be written: no teardown, no reboot"
+pass "counter cannot be written: no reboot"
+reset; touch "$t/mmdead"; run; ! rebooted || fail "call state unknown: wait"
+CG_UNKNOWN_MAX=0 run; rm "$t/mmdead"; rebooted || fail "a dead ModemManager does not block the reboot for ever"
+pass "call state unknown: waits, for a limited time"
+
 reset; touch "$t/input"; run
 ! rebooted || fail "no reboot with touch input just now"; pass "no reboot while there was touch/key input in the last 60 s"
 reset; touch -d '-5 minutes' "$t/input"; run
 rebooted || fail "old input: reboot"; pass "input older than 60 s does not block"
 reset; : >"$t/teardown-fails"; run
-! rebooted && [[ -z $(state) ]] || fail "teardown refusal: no reboot, counter untouched"; rm -f "$t/teardown-fails"; pass "camera teardown refused: no reboot"
+! rebooted && [[ $(state) == 0 ]] || fail "teardown refusal: no reboot, counter as before"; rm -f "$t/teardown-fails"; pass "camera teardown refused: no reboot"
 reset; run
 grep -qx ran "$t/teardown.log" || fail "teardown runs before the reboot"; pass "teardown runs before the reboot"
 

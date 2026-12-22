@@ -26,6 +26,9 @@
 # Opt out with /etc/omamobile/modem-guard-off. Settings: /etc/omamobile/modem-guard.conf
 # (MG_* lines). Log: journalctl -t omamobile-modem-guard, and the kernel log.
 set -u
+# shellcheck source=guard-lib
+HERE=$(dirname "$(readlink -f "$0")")
+. "${MG_LIB:-$HERE/guard-lib}" || { echo "modem-guard: no guard-lib: doing nothing"; exit 0; }
 # shellcheck source=/dev/null
 [[ -r ${MG_CONF:=/etc/omamobile/modem-guard.conf} ]] && . "$MG_CONF"
 STATE=${MG_STATE:-/var/lib/omamobile/modem-guard}
@@ -37,7 +40,8 @@ NET=${MG_NET:-/sys/class/net}
 UPTIME=${MG_UPTIME:-/proc/uptime}
 ATH10K=${MG_ATH10K:-/sys/bus/platform/drivers/ath10k_snoc}
 HELPERS=${MG_HELPERS:-/usr/lib/omamobile/sm8150-oneplus}
-BUSY=${MG_BUSY:-/usr/lib/omamobile/sm8150-oneplus/guard-busy}
+BUSY=${MG_BUSY:-$HERE/guard-busy}
+UNKNOWN_MAX=${MG_UNKNOWN_MAX:-180}  # longest wait for ModemManager to say whether there is a call
 LAST_INPUT=${MG_LAST_INPUT:-/run/omamobile-modem-guard-input}
 KMSG=${MG_KMSG:-/dev/kmsg}
 WINDOW=${MG_WINDOW:-600}            # a crash this soon after a restart means the restart failed
@@ -53,9 +57,7 @@ POLL=${MG_POLL:-1}
 
 log() { echo "modem-guard: $*"; [[ -w $KMSG ]] && echo "modem-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
 now() { cut -d. -f1 "$UPTIME"; }
-get() { local v; v=$(sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1); [[ $v =~ ^[0-9]+$ ]] && echo "$v" || echo 0; }
-# write FILE key=value...: replace the file, on disk before we go on (the phone may die next)
-write() { local f=$1; shift; mkdir -p "$(dirname "$f")" && printf '%s\n' "$@" "updated=$(date +%FT%T%z)" >"$f.tmp" && sync "$f.tmp" && mv -f "$f.tmp" "$f" && sync "$(dirname "$f")"; }
+get() { guard_count "$1" "$2"; }
 RP=
 find_modem() { local n; for n in "$RPGLOB"/*/name; do [[ -r $n ]] || continue; case $(<"$n") in modem | *mpss* | *4080000*) RP=${n%/name}; return 0 ;; esac; done; return 1; }
 state() { cat "$RP/state" 2>/dev/null || echo unknown; }
@@ -64,14 +66,12 @@ service() { timeout 5 qrtr-lookup 2>/dev/null | grep -qE "^ *$1 "; }  # a QMI se
 wifi_up() { [[ $(cat "$NET/wlan0/operstate" 2>/dev/null) == up ]]; }
 sctl() { timeout "${MG_SCTL_TIMEOUT:-150}" systemctl "$@"; }
 
-busy() { # prints the reason and returns 0 while a reboot is unsafe
-  local why age rc=0
-  why=$("$BUSY") || rc=$?
-  (( rc == 0 )) && { echo "$why"; return 0; }
-  (( rc == 1 )) || { echo "$BUSY failed (exit $rc)"; return 0; }
+busy() { # 0 while a reboot is unsafe, the reason in $WHY
+  local age
+  guard_unsafe && return 0
   if [[ -e $LAST_INPUT ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
-    (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
+    (( age < INPUT_IDLE )) && { WHY="touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
   fi
   return 1
 }
@@ -153,7 +153,7 @@ wifi_back() {
 }
 
 reboot_once() { # reboot_once WHY
-  local t0 why watcher
+  local t0 watcher
   if (( $(get "$STATE" reboots) >= 1 )); then
     log "$1, but the last guarded reboot has not led to an hour with a working modem: not rebooting again"; return
   fi
@@ -163,9 +163,9 @@ reboot_once() { # reboot_once WHY
   sctl --no-block try-restart ModemManager.service   # drops call objects of the dead modem
   sleep "${MG_INPUT_LISTEN:-10}"
   t0=$SECONDS
-  while why=$(busy); do
+  while busy; do
     if (( SECONDS - t0 >= MAX_DEFER )); then
-      log "$1, but still unsafe to reboot after ${MAX_DEFER}s ($why): not rebooting"
+      log "$1, but still unsafe to reboot after ${MAX_DEFER}s ($WHY): not rebooting"
       [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
       return
     fi
@@ -173,7 +173,7 @@ reboot_once() { # reboot_once WHY
   done
   [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
   [[ -e $OFF ]] && { log "disabled by $OFF"; return; }
-  write "$STATE" reboots=1 inflight=0 || { log "cannot write $STATE: not rebooting"; return; }
+  guard_save "$STATE" reboots=1 inflight=0 || { log "cannot write $STATE: not rebooting"; return; }
   log "$1: rebooting once"
   exec systemctl reboot
 }
@@ -188,14 +188,14 @@ handle() { # 0 = recovered; everything else is final for this run
   fi
   if (( n >= MAX_RESTARTS )); then reboot_once "modem crashed after $n restarts in this boot"; return 1; fi
   if (( n > 0 && t - last < WINDOW )); then reboot_once "modem crashed again $((t - last))s after a restart"; return 1; fi
-  write "$STATE" "reboots=$(get "$STATE" reboots)" inflight=1 || { log "cannot write $STATE: not restarting"; return 1; }
-  write "$RUN" "restarts=$((n + 1))" "last=$t"
+  guard_save "$RUN" "restarts=$((n + 1))" "last=$t" || { log "cannot write $RUN: not restarting"; return 1; }
+  guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=1 || { log "cannot write $STATE: not restarting"; return 1; }
   if restart_modem; then
-    write "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0
-    write "$RUN" "restarts=$((n + 1))" "last=$(now)"
+    guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0 || log "WARNING: cannot write $STATE: the next crash will not be handled"
+    guard_save "$RUN" "restarts=$((n + 1))" "last=$(now)"
     log "modem recovered in $(( $(now) - t ))s"
   else
-    write "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0
+    guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0
     reboot_once "modem restart failed"
     return 1
   fi
@@ -227,7 +227,7 @@ healthy)
     echo "modem-guard: modem '$(state)', last restart at uptime ${last}s: keeping the counters"; exit 0
   fi
   if (( $(get "$STATE" reboots) != 0 || $(get "$STATE" inflight) != 0 )); then
-    write "$STATE" reboots=0 inflight=0; log "modem healthy at uptime ${t}s: counters reset"
+    guard_save "$STATE" reboots=0 inflight=0 && log "modem healthy at uptime ${t}s: counters reset" || log "cannot reset $STATE"
   fi
   ;;
 status) for f in "$STATE" "$RUN"; do echo "$f:"; cat "$f" 2>/dev/null || echo "(none)"; done ;;

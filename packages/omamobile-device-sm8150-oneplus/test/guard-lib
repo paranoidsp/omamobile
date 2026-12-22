@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/guard-lib, and for bt-guard with a counter that does not stick
+# (review 2026-12-22, finding 2: it rebooted on every boot) or a dead ModemManager (7).
+set -uo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+fail() { printf 'not ok - guard-lib: %s\n' "$1" >&2; [[ -f $t/out ]] && sed 's/^/  | /' "$t/out" >&2; exit 1; }
+pass() { printf 'ok - guard-lib: %s\n' "$1"; }
+t=$(mktemp -d); trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/s" "$t/broken"
+. libexec/guard-lib
+
+[[ $(guard_count "$t/none" n) == 0 ]] || fail "no file: 0"
+guard_save "$t/s/c" n=3 m=4 && [[ $(guard_count "$t/s/c" n) == 3 && $(guard_count "$t/s/c" m) == 4 ]] || fail "save and count"
+: >"$t/s/empty"; [[ $(guard_count "$t/s/empty" n) == 1 ]] || fail "a file without the number counts as used"
+pass "counts: missing 0, unreadable 1"
+
+printf '#!/bin/bash\n[[ $1 == show ]] && { [[ $3 == Result ]] && echo exit-code || echo failed; exit 0; }\necho "$*" >>"%s/reboots"\n' "$t" >"$t/bin/systemctl"
+printf '#!/bin/bash\nexit ${MM_RC:-0}\n' >"$t/bin/mmcli"; printf '#!/bin/bash\nexit 1\n' | tee "$t/bin/btmgmt" >"$t/bin/pgrep"
+chmod +x "$t/bin"/*; echo 'Bluetooth: hci0: command 0xfc00 tx timeout' >"$t/klog"; echo '100.0 1' >"$t/up"
+boot() { # one boot with a wedged controller: does bt-guard reboot?
+  : >"$t/reboots"
+  PATH=$t/broken:$t/bin:$PATH BG_STATE=$t/s/bt BG_OFF=$t/no BG_UPTIME=$t/up GB_PACMAN_LOCK=$t/no GB_UPDATE_MARKER=$t/no BG_KMSG=/dev/null BG_KLOG=$t/klog \
+    BG_POLL=0.05 BG_MAX_DEFER=1 libexec/bt-guard >"$t/out" 2>&1
+  [[ -s $t/reboots ]]
+}
+boot || fail "control: a wedge reboots"; ! boot || fail "control: only once"
+pass "control: one reboot, then none"
+break_with() { rm -f "$t/broken"/* "$t/s/bt"; printf '#!/bin/bash\n%s\n' "$2" >"$t/broken/$1"; chmod +x "$t/broken/$1"; }
+break_with sync 'exit 1'; ! boot || fail "fsync fails (disk full): rebooted"
+break_with mv 'exit 1'; ! boot || fail "rename fails: rebooted"
+break_with mv 'exit 0'; ! boot || fail "the write is lost without an error: rebooted"
+rm -f "$t/broken"/* "$t/s/bt"; chmod 555 "$t/s"; ! boot || fail "read-only directory: rebooted"; chmod 755 "$t/s"
+pass "a counter that is not on disk and read back: no reboot"
+export MM_RC=1; ! boot || fail "ModemManager fails: rebooted at once"
+BG_UNKNOWN_MAX=0 boot || fail "ModemManager stays dead: blocked for ever"
+pass "call state unknown: waits, for a limited time"

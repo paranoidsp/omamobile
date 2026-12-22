@@ -260,6 +260,8 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/guard-lib || fail "guard-lib host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-lib ]] || fail "install stages guard-lib"
 bash test/guard-busy || fail "guard-busy host tests"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-busy ]] || fail "install stages guard-busy"
 grep -lE "pgrep -x .?omamobile" libexec/* && fail "pgrep -x never matches a name longer than 15 characters"

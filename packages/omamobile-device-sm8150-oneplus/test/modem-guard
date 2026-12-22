@@ -6,7 +6,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - modem-guard: %s\n' "$1" >&2; [[ -f ${t:-}/out ]] && sed 's/^/  | /' "$t/out" >&2; exit 1; }
 pass() { printf 'ok - modem-guard: %s\n' "$1"; }
-t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+t=$(mktemp -d); trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
 G=$PWD/libexec/modem-guard
 R=$t/rp/remoteproc1; EDGE="$R/4080000.remoteproc:glink-edge/power/wakeup"
 mkdir -p "$t/bin" "$t/var" "$t/run" "$t/etc" "$t/rp/remoteproc0" "$(dirname "$EDGE")" "$t/net/wlan0" "$t/ath/18800000.wifi"
@@ -19,6 +19,8 @@ echo "\$*" >>"$t/log"
 M
 mock mmcli <<M
 #!/bin/bash
+[[ -f "$t/mmdead" ]] && exit 1
+[[ \$1 == -L ]] && { echo "    /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }
 [[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"; exit 0
 M
 mock pgrep <<M
@@ -67,7 +69,7 @@ run() { # run ACTION
   kill $k 2>/dev/null; wait $k 2>/dev/null || true
 }
 reset() {
-  rm -f "$t"/{call,pending,db.lck,input,nowlfw,wlandown,log} "$t"/etc/* "$t"/var/* "$t"/run/* "$t"/ath/{un,}bind
+  rm -f "$t"/{mmdead,call,pending,db.lck,input,nowlfw,wlandown,log} "$t"/etc/* "$t"/var/* "$t"/run/* "$t"/ath/{un,}bind
   echo crashed >"$R/state"; echo disabled >"$R/recovery"; echo disabled >"$EDGE"; echo ok >"$t/behaviour"; echo running >"$t/sysstate"; echo up >"$t/net/wlan0/operstate"
 }
 rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
@@ -106,6 +108,18 @@ pass "failed restarts fall back to one reboot"
 reset; printf 'reboots=0\ninflight=1\n' >"$t/var/modem-guard"; run crash
 [[ $(recovers) == 0 ]] && ! rebooted || fail "a restart that took the phone down is not repeated"
 pass "an unfinished restart from an earlier boot stops the guard"
+
+for d in var run; do
+  reset; chmod 555 "$t/$d"; run crash; chmod 755 "$t/$d"
+  [[ $(recovers) == 0 ]] && ! rebooted && grep -q 'cannot write' "$t/out" || fail "unwritable counter in $d: no restart, no reboot"
+done
+reset; UP=1000 run crash; echo crashed >"$R/state"; chmod 555 "$t/var"; UP=1100 run crash; chmod 755 "$t/var"
+! rebooted && grep -q 'cannot write' "$t/out" || fail "the reboot counter cannot be written: no reboot"
+reset; echo garbage >"$t/var/modem-guard"; run crash; [[ $(recovers) == 0 ]] && ! rebooted || fail "an unreadable counter counts as used"
+pass "counters that cannot be written or read: no restart and no reboot"
+reset; echo dead >"$t/behaviour"; touch "$t/mmdead"; run crash; ! rebooted || fail "call state unknown: wait"
+reset; echo dead >"$t/behaviour"; touch "$t/mmdead"; MG_UNKNOWN_MAX=0 run crash; rebooted || fail "a dead ModemManager does not block the reboot for ever"
+pass "call state unknown: waits, for a limited time"
 
 for why in call db.lck input pending; do
   reset; echo dead >"$t/behaviour"; echo state=upgrading >"$t/$why"; run crash
