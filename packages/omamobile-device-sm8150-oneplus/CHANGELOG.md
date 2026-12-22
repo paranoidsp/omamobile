@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.2 (unreleased)
+
+- Airplane mode lasts over a restart: the phone starts without sending anything on the mobile network. Calls and texts work again up to a minute after you turn it off.
+- Mobile data that you switched off stays off after a restart. Before, it came back.
+
 ## 0.2.1 (unreleased)
 
 - New: Settings > System > Debug logging. On keeps the detailed system log (at most 2 GB); off goes back to a short log of 300 MB. It is on by default for now, because both phones are test phones.

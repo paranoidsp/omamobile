@@ -55,6 +55,7 @@ pass "call audio settings fragment"
 grep -c '^ExecStartPre=/usr/lib/omamobile/hotdogb/wait-mm-modem$' vendor/systemd/system/81voltd.service.d/*.conf >/dev/null \
   || fail "81voltd waits for the modem"
 [[ -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-hotdogb-ims-check.timer ]] || fail "IMS check timer is enabled"
+export IMS_SETTLE=0 IMS_READY=0
 mkdir -p "$tmp/bin"
 printf '#!/bin/sh\necho "systemctl $*" >> %s/calls\n' "$tmp" > "$tmp/bin/systemctl"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
@@ -82,6 +83,11 @@ printf '#!/bin/sh\ncase "$*" in *-K*) echo "modem.generic.sim                   
 printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
 PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null 2>&1 || true
 grep -c 'restart 81voltd' "$tmp/calls" >/dev/null || fail "ims-check still repairs when there is a SIM and no call"
+# started in airplane mode, then off: the modem looks failed until sim-watch has been, and the check waits for it
+rm -f "$tmp/calls"; export IMS_N=$tmp/n
+printf '#!/bin/bash\n[[ $* == *-K* ]] || exit 0\nn=$(cat "$IMS_N" 2>/dev/null || echo 0); echo $((n + 1)) >"$IMS_N"\n((n < 2)) && { echo "modem.generic.sim : --"; echo "modem.generic.state : failed"; exit; }\necho "modem.generic.sim : /SIM/0"; echo "modem.generic.state : registered"\n' > "$tmp/bin/mmcli"
+IMS_READY=60 PATH="$tmp/bin:$PATH" IMS_STATUS="$tmp/ims-no" OP7T_CALL_AUDIO_STATE="$tmp/none.json" libexec/ims-check >/dev/null 2>&1 || true
+grep -c 'restart 81voltd' "$tmp/calls" >/dev/null || fail "ims-check waits for a modem that is still coming back"
 rm -f "$tmp/calls" "$tmp/bin/sleep"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
 WAIT_MM_MODEM_TIMEOUT=0 PATH="$tmp/bin:$PATH" libexec/wait-mm-modem >/dev/null || fail "wait-mm-modem never fails its unit"

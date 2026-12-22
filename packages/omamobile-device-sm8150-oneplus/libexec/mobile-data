@@ -3,6 +3,8 @@
 # Bring up mobile data (NetworkManager profile $DATA_CONN, autoconnect=no; omamobile-sm8150-cellular makes it) only after omamobile-sm8150-cellular-prep has finished and
 # ModemManager reports the modem registered. NM autoconnect during boot (modem still 'enabling', prep running) left
 # the phone unreachable (pings, no SSH) on 2026-12-12 06:28; connecting after registration worked every time.
+#   mobile-data                  at boot, and when the modem is back
+#   mobile-data choice on|off    keep "Mobile data off" over restarts (the settings' root action mobile_data)
 set -u
 for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
 	# shellcheck source=/dev/null
@@ -10,12 +12,29 @@ for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-on
 done
 DATA_CONN=${DATA_CONN:-mobileos-cell}
 log() { logger -t omamobile-sm8150-mobile-data "$*" 2>/dev/null || true; echo "omamobile-sm8150-mobile-data: $*"; }
+# airplane mode, over restarts: NetworkManager keeps its mobile switch in this file (only root can read it)
+radio_off() { grep -qs '^WWANEnabled=false' "${NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"; }
+OFF=${DATA_OFF_FILE:-/var/lib/omamobile/mobile-data-off}
+if [ "${1:-}" = choice ]; then
+	case "${2:-}" in
+		off)
+			mkdir -p "${OFF%/*}" && : >"$OFF" || exit 1
+			timeout 20 nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect no >/dev/null 2>&1 || true ;;
+		on)
+			rm -f "$OFF" || exit 1
+			timeout 20 nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes >/dev/null 2>&1 || true ;;
+		*) echo "usage: mobile-data [choice on|off]" >&2; exit 2 ;;
+	esac
+	exit 0
+fi
+if [ -e "$OFF" ]; then log "mobile data is switched off: not connecting"; exit 0; fi
 ip link show rmnet_ipa0 >/dev/null 2>&1 || { log "no rmnet_ipa0 (no IPA): skipping"; exit 0; }
 # No SIM: ModemManager puts the modem in state 'failed' (sim-missing); give up at once instead of holding
 # multi-user.target for 120-200 s every boot (2026-12-15: delayed the session keys ~3 min).
 # Parse the key-value output (-K): ModemManager 1.24 colours its human output ("state: \e[31mfailed"), so
 # plain greps never matched and the no-SIM exit never fired (OnePlus 7, 2026-12-19: 120 s on every boot).
 i=0
+radio_off && i=120
 while [ "$i" -lt 120 ]; do
 	S=$(mmcli -m any -K 2>/dev/null || true)
 	state=$(printf '%s\n' "$S" | sed -n 's/^modem\.generic\.state *: *//p' | head -n1)
@@ -40,17 +59,20 @@ done
 # saved profile keeps autoconnect=no and the next boot again waits for registration. A user's "Mobile data off"
 # (nmcli connection down) still blocks NetworkManager's autoconnect until it is turned on again.
 keep() {
+	if [ -e "$OFF" ]; then log "mobile data was switched off meanwhile"; return; fi
 	if timeout 20 nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes >/dev/null 2>&1; then
 		log "autoconnect on until reboot (NetworkManager reconnects mobile data)"
 	else
 		log "could not turn autoconnect on for $DATA_CONN"
 	fi
 }
+if radio_off; then log "airplane mode: NetworkManager connects once it is off"; keep; exit 0; fi
 if [ "$i" -ge 120 ]; then
 	log "modem not registered yet (${logged_failed:+failed: $logged_failed, }waited ${i}+ s): NetworkManager connects once it registers"
 	keep
 	exit 0
 fi
+if [ -e "$OFF" ]; then log "mobile data was switched off meanwhile"; exit 0; fi
 if timeout 60 nmcli c up "$DATA_CONN" >/dev/null 2>&1; then
 	log "mobile data up"
 else

@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.8 (unreleased)
+
+- Airplane mode now also turns off the mobile radio on the OnePlus 7 and 7T. Before, the tile said "on" while calls, texts and data went on. During a call it can't be turned on. Wi-Fi or Bluetooth can be turned on again while it is on.
+
 ## 0.2.185-1.6 (unreleased)
 
 - New: a Battery page. It shows the level over the last 24 hours, 7 days, 30 days or the year, how long the battery will last (or, on the charger, when it is full or at your charge limit), and what used the power. Tap or drag on the graph to see just that stretch. Open it from the app list ("Battery"), by tapping the battery in quick settings, or in the system monitor.
