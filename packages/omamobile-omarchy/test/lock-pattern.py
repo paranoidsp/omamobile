@@ -258,6 +258,71 @@ s = open(f).read()
 ok("mobile-os-pattern-auth" not in s and "pam_unix.so" in s and "lock-pattern-pam password" in s
    and os.path.exists(f + ".mobile-os-pattern.bak"), "setup: mobile-os's earlier pattern stack is replaced by Omarchy's (%s)" % r.stdout.strip())
 
+# -- a restart: omamobile-set applies the settings again and must leave a drawn pattern alone. The real CLI (as root of a
+#    user namespace), verifier and omamobile-set, with an /etc, home and journal of their own.
+SET = os.path.join(PKG, "..", "omamobile-settings", "bin", "omamobile-set")
+if not os.path.exists(SET) or subprocess.run(["unshare", "-r", "true"], capture_output=True).returncode != 0:
+    print("ok - a restart leaves a drawn pattern alone # SKIP needs omamobile-settings beside this package and user namespaces")
+else:
+    d = os.path.join(t, "restart"); prefix = d + "/root"
+    os.makedirs(prefix + "/etc/pam.d"); os.makedirs(d + "/schema"); os.makedirs(d + "/home")
+    clock[0] = 1_900_000_000.0
+    se = {"PATH": "/usr/bin", "HOME": d + "/home", "USER": ME, "OMAMOBILE_SETTINGS_SCHEMA_DIRS": d + "/schema", "OMAMOBILE_SETTINGS_TEST": "1",
+          "OMAMOBILE_SETTINGS_TRUST_DIRS": d + "/schema", "OMAMOBILE_SETTINGS_REPO": d + "/repo", "OMAMOBILE_SETTINGS_STATE": d + "/state"}
+    pat, rec = d + "/omamobile-pattern", d + "/record"
+    pe = "OMAMOBILE_PATTERN_ROOT=%s OMAMOBILE_PATTERN_CHKPWD=%s OMAMOBILE_PATTERN_NOW=%s OMAMOBILE_PATTERN_ROOT_UID=0 OMAMOBILE_PATTERN_VERIFY=%s OMAMOBILE_PATTERN_RECORD=%s" % (prefix, chk, clock[0], VERIFY, rec)
+    open(pat, "w").write("#!/bin/sh\necho \"$*\" >> %s/calls\n[ \"$(id -u)\" = 0 ] || exec unshare -r \"$0\" \"$@\"\nexec env %s %s -I %s \"$@\"\n" % (d, pe, sys.executable, CLI))
+    open(rec, "w").write("#!/bin/sh\nexec env -i %s %s -B %s \"$@\"\n" % (" ".join("%s=%s" % kv for kv in se.items()), sys.executable, SET))
+    os.chmod(pat, 0o755); os.chmod(rec, 0o755)
+    toml = open(os.path.join(PKG, "settings.d", "50-lock.toml")).read()
+    open(d + "/schema/50-lock.toml", "w").write(toml.replace("/usr/bin/omamobile-pattern", pat))
+
+    def oset(*a):
+        return subprocess.run([sys.executable, "-B", SET] + list(a), capture_output=True, text=True, env=se, timeout=60)
+
+    def there():
+        return os.path.exists(prefix + "/etc/omamobile/lock-pattern") and json.loads(subprocess.run([pat, "settings", "get"], capture_output=True, text=True).stdout or "{}").get("pattern") is True
+
+    def works():
+        return v("PASSWORD", b"right-pw") == "OK" and v("CHECK " + TEST_PATTERN) == "OK"
+
+    def tag_phone():
+        ref = subprocess.run(["git", "-C", d + "/repo", "for-each-ref", "--format=%(refname:short)", "refs/heads"], capture_output=True, text=True).stdout.split()
+        return next(x for x in ref if x.startswith("phone/"))[6:] + "/20260101-000000"
+
+    def draw():
+        return subprocess.run([pat, "set", "--user", ME], input=TEST_PATTERN + "\n", capture_output=True, text=True)
+
+    r = oset("set", "lock.password_after_hours", "48")
+    before = json.loads(r.stdout or "{}").get("commit") or ""
+    ok(r.returncode == 0 and before, "restart: a setting from before the pattern (%s)" % (r.stdout + r.stderr).strip()[-200:])
+    r = draw()
+    ok(r.returncode == 0 and there() and "note:" not in r.stderr, "restart: a pattern is drawn (%s)" % (r.stdout + r.stderr).strip()[-300:])
+    ok(json.loads(oset("get", "lock.pattern", "--json").stdout or "{}").get("value") is True or "true" in oset("get", "lock.pattern").stdout, "restart: and the settings journal knows it")
+    v("PASSWORD", b"right-pw")
+    for i in (1, 2):
+        reboot()
+        r = oset("restore")
+        ok(r.returncode == 0 and there(), "restart %d: the pattern is still there (%s)" % (i, (r.stdout + r.stderr).strip()[-200:]))
+        ok(v("CHECK " + TEST_PATTERN).startswith("PASSWORD"), "restart %d: the password is asked first" % i)
+        ok(works(), "restart %d: then the pattern works" % i)
+    ok(json.loads(subprocess.run([pat, "settings", "get"], capture_output=True, text=True).stdout)["password_after_hours"] == 48, "restart: how often the password is asked stays as set")
+    oset("set", "lock.password_after_hours", "96")
+    for a in (["undo", "lock.pattern"], ["reset", "lock.pattern"], ["rollback", "--to", before]):
+        r = oset(*a)
+        if a[0] == "rollback":
+            ok(r.returncode == 0 and oset("get", "lock.password_after_hours").stdout.strip() == "48", "a rollback to before the pattern is made (%s)" % (r.stdout + r.stderr).strip()[-200:])
+        ok(there() and works(), "%s doesn't delete it (%s)" % (" ".join(a), (r.stdout + r.stderr).strip()[-160:]))
+    oset("set", "lock.password_after_hours", "96")
+    subprocess.run(["git", "-C", d + "/repo", "tag", "good/" + tag_phone(), before], check=True)
+    said = "".join(oset("restore").stderr for _ in range(3))
+    ok("rolling back" in said and oset("get", "lock.password_after_hours").stdout.strip() == "48", "three bad starts: back to the last good settings (%s)" % said.strip()[-200:])
+    ok(there() and works(), "and the pattern is still there and works")
+    r = oset("set", "lock.pattern", "false")
+    ok(r.returncode == 0 and not there() and v("STATE") == "UNSET", "an explicit off does (%s)" % (r.stdout + r.stderr).strip()[-160:])
+    ok(draw().returncode == 0 and oset("restore").returncode == 0 and there(), "drawn again after an off: a restart keeps it")
+    ok(TEST_PATTERN not in subprocess.run(["git", "-C", d + "/repo", "log", "--all", "-p"], capture_output=True, text=True).stdout + open(d + "/calls").read(), "the pattern itself is in no journal")
+
 shutil.rmtree(t)
 print("lock-pattern: %d failure(s)" % failures)
 sys.exit(1 if failures else 0)
