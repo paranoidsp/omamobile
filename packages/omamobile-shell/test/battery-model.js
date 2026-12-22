@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT
+// Node tests for plugins/omamobile.sysmon/BatteryModel.js. Run by test/all.
+"use strict"
+process.env.TZ = "Europe/Berlin"
+const assert = require("assert")
+const fs = require("fs")
+const path = require("path")
+const M = require(path.join(__dirname, "../plugins/omamobile.sysmon/BatteryModel.js"))
+const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", n + ".json"), "utf8")
+const day = M.parse(fx("battery-day")), week = M.parse(fx("battery-week")), charging = M.parse(fx("battery-charging"))
+const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "") + " " + a + " is not near " + b)
+const all = (t) => M.summary(t, t.from, t.to)
+// A phone that has been on battery at a steady `rate` (% an hour), or on a charger, for `hours`.
+const steady = (hours, mah, more) => {
+  const to = 1789659720, b = []
+  for (let t = to - hours * 3600; t < to; t += 900)
+    b.push(Object.assign({ t0: t, t1: t + 900, bat: 1, mAh: mah / 4, drop: 0, in: 0, on: 0, awake: 900, susp: 0 }, more))
+  return { schema: M.SCHEMA, from: to - 86400, to: to, capacity_mAh: 4000, now: {}, level: [], bands: {}, parts: [], apps: [], wakes: [], buckets: b }
+}
+const live = (level, ma, plugged) => ({ capacity: level, flow_ma: ma, plugged: plugged, volt_v: 4, temp_c: 30 })
+
+const tests = []
+const test = (name, fn) => tests.push([name, fn])
+
+test("only its own schema", () => {
+  assert.strictEqual(M.parse(""), null)
+  assert.strictEqual(M.parse("usage: ..."), null)
+  assert.strictEqual(M.parse('{"schema":"omamobile-battery-stats/1","buckets":[]}'), null)
+  assert.ok(day)
+  assert.deepStrictEqual(M.rangeArgv("month").slice(0, 2), ["omamobile-battery", "timeline"])
+})
+
+test("words: spans, rough times, shares", () => {
+  assert.deepStrictEqual([20, 60, 3540, 3600, 11100].map(M.span), ["0 min", "1 min", "59 min", "1 h", "3 h 5 min"])
+  assert.deepStrictEqual([60, 1500, 5000, 26000, 400000].map(M.roughly), ["5 min", "25 min", "1 h 30 min", "7 h", "5 days"])
+  assert.deepStrictEqual([0, 0.4, 0.99, 44.4, null].map(M.pct), ["0%", "<1%", "<1%", "44%", "-"])
+  assert.deepStrictEqual([44, 94.9, 95, 101, 161, 760].map(M.lost), ["44%", "95%", "1 charge", "1 charge", "1.6 charges", "7.6 charges"])
+  assert.strictEqual(M.dayWord(day.to - 86400 * 9, day.to), "8 Sep")
+})
+
+test("the parts and what is not explained add up to the loss", () => {
+  for (const t of [day, week, charging]) {
+    const s = all(t)
+    near(s.parts.reduce((n, p) => n + p.share, 0), 100, 1.5, "shares")
+    assert.ok(s.unexplained > 0 && s.parts[s.parts.length - 1].id === "unexplained")
+    near(s.apps.reduce((n, a) => n + a.share, 0), ["cpu", "gpu"].reduce((n, id) => n + s.parts.find((p) => p.id === id).share, 0), 1.5, "apps = processor + graphics")
+  }
+})
+
+test("a stretch counts only its own buckets, and two halves make the whole", () => {
+  const mid = day.buckets[60].t1, a = M.summary(day, day.from, mid - 1), b = M.summary(day, mid, day.to), s = all(day)
+  assert.strictEqual(a.buckets + b.buckets, s.buckets)
+  near(a.used + b.used, s.used, 0.01, "used")
+  near(a.onS + b.onS, s.onS, 1, "screen")
+})
+
+test("a model that claims too much is cut to fit, and says so", () => {
+  const t = steady(2, 40)
+  t.parts = ["cpu", "screen"]
+  t.buckets.forEach((b) => { b.p = [[0, 30, 1], [1, 10, 1]] })
+  const s = all(t)
+  assert.ok(s.scaled)
+  near(s.parts.reduce((n, p) => n + p.use, 0), s.used, 0.01)
+  near(s.parts[0].share, 75, 0.1)
+})
+
+test("time on the charger isn't use", () => {
+  const t = steady(2, 0, { bat: 0, in: 200 }), s = all(t)
+  assert.strictEqual(s.used, 0)
+  assert.strictEqual(s.rate, null)
+  assert.strictEqual(M.bars(t).list.length, 0)
+})
+
+test("a tap: from one plug to the next; a drag: whole buckets", () => {
+  const s = M.stretchAt(day, day.to - 60)
+  assert.strictEqual(s.to, day.to)
+  assert.strictEqual(M.clock(s.from), "07:20")
+  const c = M.stretchAt(day, s.from - 600)
+  assert.strictEqual(c.to, s.from)
+  const p = M.snap(day, day.to - 7200, day.to - 3600), q = M.snap(day, day.to - 3600, day.to - 7200)
+  assert.deepStrictEqual(p, q)
+  assert.ok(day.buckets.some((b) => b.t0 === p.from) && day.buckets.some((b) => b.t1 === p.to))
+  assert.strictEqual(M.stretchAt(day, day.from - 999999), null)
+})
+
+test("the level line starts at the range's edge, and breaks where the phone was off", () => {
+  const runs = M.levelRuns(day)
+  assert.ok(runs.every((r) => r.every((p) => p[0] >= day.from)), "nothing before the left edge")
+  assert.ok(runs[0][0][0] - day.from < 1000)
+  const t = JSON.parse(fx("battery-day"))
+  t.buckets.splice(40, 20)
+  const a = t.buckets[39].t1, b = t.buckets[40].t0
+  t.level = t.level.filter((p) => p[0] <= a || p[0] >= b)
+  assert.strictEqual(M.levelRuns(t).length, 2)
+})
+
+test("time left: recent use, and nothing before there is enough", () => {
+  const v = M.nowView(steady(5, 200), live(50, -900, false))      // 5 % an hour; this second's 900 mA doesn't count
+  assert.strictEqual(v.big, "About 10 h left")
+  assert.strictEqual(v.sub, "At the pace of the last 3 hours on battery")
+  assert.ok(!v.charging)
+  for (const t of [null, steady(0.25, 200), steady(3, 0)]) {
+    const n = M.nowView(t, live(50, -900, false))
+    assert.strictEqual(n.big, "Time left: not known yet")
+    assert.ok(!/\d+ (h|min) left|Infinity|NaN/.test(n.big + n.sub))
+  }
+  const t = steady(4, 40)                                           // 1 % an hour, then a busy hour at 20 %
+  t.buckets.slice(-4).forEach((b) => { b.mAh = 200 })
+  const d = M.drain(t).rate
+  assert.ok(d > 5 && d < 15, "the last hour counts most, not alone: " + d)
+})
+
+test("time to full: steady to 80, slower after, and to the limit", () => {
+  near(M.chargeSecs(30, 80, 4000, 2000) / 3600, 1, 0.01, "steady part, h")
+  const last = M.chargeSecs(80, 100, 4000, 2000), first = M.chargeSecs(60, 80, 4000, 2000)
+  assert.ok(last > 1.8 * first && last < 4 * first, "the last fifth: " + last / first)
+  // measured at 90 % the current is already low: the same battery, the same answer
+  near(M.chargeSecs(90, 100, 4000, 2000 * 0.55), M.chargeSecs(80, 100, 4000, 2000) - M.chargeSecs(80, 90, 4000, 2000), 60, "from 90 %")
+  assert.strictEqual(M.chargeSecs(80, 80, 4000, 2000), null)
+  const v = M.nowView(steady(0, 0), live(30, 2000, true))
+  assert.ok(/^Full in about \d/.test(v.big), v.big)
+  const t = steady(0, 0)
+  t.now = { limit: 80, can_limit: true }
+  assert.strictEqual(M.nowView(t, live(30, 2000, true)).big, "80% in about 1 h")
+  assert.ok(M.nowView(t, live(30, 2000, true)).canLimit)
+})
+
+test("on a cable: full, held at the limit, too weak, too slow", () => {
+  const t = steady(3, 200)
+  assert.strictEqual(M.nowView(t, live(100, 0, true)).big, "Full")
+  assert.strictEqual(M.nowView(t, live(55, -300, true)).big, "Draining on the cable")
+  assert.strictEqual(M.nowView(t, live(55, 0, true)).big, "Not charging")
+  assert.strictEqual(M.nowView(t, live(55, 40, true)).big, "Charging")
+  assert.strictEqual(M.nowView(steady(0, 0), live(0, 50, true)).big, "Charging")
+  t.now = { limit: 80 }
+  assert.strictEqual(M.nowView(t, live(80, 0, true)).big, "Held at 80%")
+  assert.strictEqual(M.nowView(t, live(81, -20, true)).big, "Held at 80%")
+  assert.ok(/left$/.test(M.nowView(t, live(81, -400, false)).big), "off the cable it is time left again")
+  assert.strictEqual(M.nowView(null, null).big, "")
+})
+
+test("the day before: only over a day, and only with a record", () => {
+  assert.ok(/the day before$/.test(M.compare(day, all(day)).text))
+  assert.strictEqual(M.compare(week, all(week)), null)
+  assert.strictEqual(M.compare(Object.assign({}, day, { before: [] }), all(day)), null)
+})
+
+test("apps by name, the system behind one row", () => {
+  const s = M.summary(day, day.from, day.to, (id) => id === "foot" ? "Terminal" : "")
+  const names = s.apps.map((a) => a.name)
+  assert.ok(names.includes("Claude") && names.includes("Terminal") && names.includes("System") && names.includes("music.youtube.com"))
+  assert.ok(s.system.items.length > 5 && !names.includes("Tailscale"))
+  near(s.system.items.reduce((n, a) => n + a.share, 0), s.system.share, 0.01)
+  assert.strictEqual(M.appFacts(s.apps[1], s)[0][0], "Processor time")
+})
+
+test("axis labels", () => {
+  assert.deepStrictEqual(M.ticks(day).map((t) => t.text), ["18:00", "00:00", "06:00", "12:00"])
+  assert.strictEqual(M.ticks(week).length, 7)
+  const m = M.ticks({ from: day.to - 30 * 86400, to: day.to }).map((t) => t.text)
+  assert.ok(m.length >= 4 && m.length <= 5 && m.every((x) => /^\d+ [A-Z][a-z]+$/.test(x)), m.join())
+})
+
+let failed = 0
+for (const [name, fn] of tests) {
+  try { fn(); console.log("ok - " + name) } catch (e) { failed++; console.log("not ok - " + name + "\n  " + e.message) }
+}
+process.exit(failed ? 1 : 0)

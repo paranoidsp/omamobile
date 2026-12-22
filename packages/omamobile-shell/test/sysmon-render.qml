@@ -92,7 +92,7 @@ ShellRoot {
   function capture() {
     var s = harness.shot
     var out = harness.describe(sysmon, { parts: {}, buttons: [] })
-    console.log("geometry " + s.name + " " + screen.width + "x" + screen.height + " " + JSON.stringify({ parts: out.parts, buttons: out.buttons, sample: s.sample }))
+    console.log("geometry " + s.name + " " + screen.width + "x" + screen.height + " " + JSON.stringify({ parts: out.parts, buttons: out.buttons, sample: s.sample, now: sysmon.batteryView && s.tab ? sysmon.batteryView.now.big : "" }))
     screen.grabToImage(function(result) {
       result.saveToFile(s.png)
       console.log("shot " + s.png)

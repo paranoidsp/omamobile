@@ -4,6 +4,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.182-1.26 (unreleased)
 
+- New: a Battery page. It shows the level over the last 24 hours, 7 days or 30 days, how long the battery will last (or, on the charger, when it is full or at your charge limit), and what used the power. Tap or drag on the graph to see just that stretch. Open it from the app list ("Battery"), by tapping the battery in quick settings, or in the system monitor.
+- The system monitor no longer says "Discharging" on the charger.
 - The phone goes back to sleep sooner after a background job woke it.
 - It doesn't fall asleep during an update, in the pause between two songs, or within 30 seconds of a remote (SSH) connection.
 - The bubble no longer sits on the edge of rows and switches: left alone, it shrinks to a thin pill at the edge of the screen. Tap or drag it as before. Settings > System > Tuck the bubble into the edge turns this off.

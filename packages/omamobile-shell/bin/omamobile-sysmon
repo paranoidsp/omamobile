@@ -9,8 +9,6 @@ when it closes.
   omamobile-sysmon watch [INTERVAL]   one JSON line per INTERVAL seconds
                                       (default 2, never under 0.5)
   omamobile-sysmon once               one sample, rates over ~0.4 s
-  omamobile-sysmon apps               omamobile-battery's apps since unplug,
-                                      or {"available": false}
   omamobile-sysmon kill PID           SIGTERM one process of the user's own
   omamobile-sysmon kill -9 PID        SIGKILL it
 
@@ -245,7 +243,18 @@ def thermal_sample():
 
 # ---------------------------------------------------------------- battery
 
+def on_cable():
+    for d in glob.glob(path("/sys/class/power_supply/*")):
+        rel = d[len(ROOT):] if ROOT else d
+        if (read(rel + "/type") or "").lower() != "battery" and read(rel + "/online") == "1":
+            return True
+    return False
+
+
 def battery_sample():
+    """flow_ma is signed, + = into the battery. Our kernels up to r17 give the wrong status when the charger's
+    own is unknown, so the cable and the current decide between Charging and Discharging, not the status.
+    omamobile-battery-stats notes a driver whose sign is the other way round."""
     for d in sorted(glob.glob(path("/sys/class/power_supply/*"))):
         rel = d[len(ROOT):] if ROOT else d
         if (read(rel + "/type") or "").lower() != "battery":
@@ -261,10 +270,19 @@ def battery_sample():
             "volt_v": None if uv is None else round(uv / 1e6, 3),
             "current_ma": None,
             "power_w": None,
+            "plugged": on_cable(),
+            "flow_ma": None,
         }
+        if not out["plugged"]:
+            out["status"] = "Discharging"
         if ua is not None:
             ma = abs(ua) / 1000.0
             out["current_ma"] = round(ma, 0)
+            sign = -1 if read("/var/lib/mobile-os/battery-stats/current-sign") == "-1" else 1
+            flow = sign * ua / 1000.0 if out["plugged"] else -ma
+            out["flow_ma"] = round(flow, 0)
+            if out["plugged"] and abs(flow) > 5 and status in ("Charging", "Discharging", "Unknown"):
+                out["status"] = "Charging" if flow > 0 else "Discharging"
             if uv is not None:
                 out["power_w"] = round(abs(ua) * uv / 1e12, 2)
         return out
@@ -425,29 +443,6 @@ def cmd_once():
     return 0
 
 
-def cmd_apps():
-    for exe in ("omamobile-battery", "/usr/bin/omamobile-battery"):
-        try:
-            r = subprocess.run([exe, "apps", "--json"], capture_output=True, text=True, timeout=20)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if r.returncode != 0:
-            continue
-        try:
-            data = json.loads(r.stdout)
-        except ValueError:
-            continue
-        apps = data.get("apps") if isinstance(data, dict) else data
-        if not isinstance(apps, list):
-            continue
-        keep = [{"label": a.get("label") or a.get("id"), "mAh": a.get("mAh"), "pct": a.get("pct"),
-                 "kind": a.get("kind")} for a in apps[:6] if isinstance(a, dict)]
-        print(json.dumps({"available": True, "apps": keep}))
-        return 0
-    print(json.dumps({"available": False}))
-    return 0
-
-
 def cmd_kill(args):
     sig = signal.SIGTERM
     if args and args[0] == "-9":
@@ -482,8 +477,6 @@ def main(argv):
             return 0
     if cmd == "once":
         return cmd_once()
-    if cmd == "apps":
-        return cmd_apps()
     if cmd == "kill":
         return cmd_kill(argv[1:])
     print("unknown command: " + cmd, file=sys.stderr)

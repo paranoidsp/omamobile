@@ -67,11 +67,12 @@ Item {
   // ---------------------------------------------------------------- host API
 
   function open(payloadJson) {
-    var ask = Model.parseJson(payloadJson)
+    // "battery" on its own too: a desktop entry can't quote JSON the same way for every launcher.
+    var ask = Model.parseJson(payloadJson), wanted = ask && ask.tab ? ask.tab : String(payloadJson || "")
     sample = null
     confirmPid = 0
     killMessage = ""
-    tab = ask && ask.tab === "battery" ? "battery" : "system"
+    tab = wanted === "battery" ? "battery" : "system"
     batteryLoader.fresh()
     opened = true
     if (tab === "battery") refreshBattery()
@@ -272,6 +273,7 @@ Item {
               range: root.batteryRange
               loading: batteryProc.running || root.timelines[root.batteryRange] === undefined
               onRangeAsked: function(range) { root.batteryRange = range; root.refreshBattery() }
+              onLimitAsked: { root.dismiss(); Quickshell.execDetached(["omamobile-settings", "--page", "battery"]) }
             }
           }
         }

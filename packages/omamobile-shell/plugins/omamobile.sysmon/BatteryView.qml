@@ -25,6 +25,7 @@ Item {
   property bool loading: false
   property string range: "day"
   signal rangeAsked(string range)
+  signal limitAsked()
 
   property string list: "parts"
   property string openRow: ""
@@ -33,7 +34,8 @@ Item {
   property real selTo: 0
   readonly property bool chosen: selTo > selFrom
 
-  readonly property int touchSize: Math.max(56, Style.space(56))
+  // Rows and switches are a little lower here than elsewhere (56), so the graph and the first sources share one screen.
+  readonly property int touchSize: Math.max(48, Style.space(48))
   readonly property color ink: Commons.Color.popups.text
   readonly property color faint: Util.alpha(ink, 0.62)
   readonly property var now: Model.nowView(timeline, live)
@@ -96,7 +98,7 @@ Item {
   Column {
     id: page
     width: parent.width
-    spacing: Style.spacing.huge
+    spacing: Style.spacing.xl
 
     // ---------- Now
     Item {
@@ -110,7 +112,7 @@ Item {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         text: view.now.level === null ? "" : Math.round(view.now.level) + "%"
-        font.pixelSize: Math.round(Style.font.title * 3.4)
+        font.pixelSize: Math.round(Style.font.title * 3.2)
         font.bold: true
         color: view.now.charging ? view.cCharge : view.now.level <= 15 ? Commons.Color.urgent : view.ink
       }
@@ -121,22 +123,22 @@ Item {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.spacing.xxs
-        Label { width: parent.width; text: view.now.big; font.pixelSize: Style.font.heading; font.bold: true; elide: Text.ElideRight }
+        Label { width: parent.width; text: view.now.big; font.pixelSize: Math.round(Style.font.heading * 1.25); fontSizeMode: Text.HorizontalFit; minimumPixelSize: Style.font.body; font.bold: true; elide: Text.ElideRight }
         Label { width: parent.width; text: view.now.sub; color: view.faint; wrapMode: Text.Wrap }
         Label { width: parent.width; text: view.now.facts.join("  \u00b7  "); color: view.faint; elide: Text.ElideRight }
       }
     }
 
-    // ---------- Day or week
+    // ---------- A day, a week or a month
     Row {
       width: parent.width
       spacing: Style.spacing.md
       Repeater {
-        model: [["day", "Last 24 hours"], ["week", "Last 7 days"]]
+        model: [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]]
         delegate: Choice {
           required property var modelData
           objectName: "range-" + modelData[0]
-          width: (page.width - Style.spacing.md) / 2
+          width: (page.width - Style.spacing.md * 2) / 3
           label: modelData[1]
           primary: view.range === modelData[0]
           onTapped: if (view.range !== modelData[0]) { view.clearChoice(); view.rangeAsked(modelData[0]) }
@@ -149,7 +151,8 @@ Item {
       objectName: "batteryEmpty"
       width: parent.width
       visible: !view.hasData
-      height: visible ? implicitHeight + Style.space(80) : 0
+      topPadding: Style.space(60)
+      bottomPadding: Style.space(60)
       verticalAlignment: Text.AlignVCenter
       horizontalAlignment: Text.AlignHCenter
       wrapMode: Text.Wrap
@@ -167,12 +170,12 @@ Item {
       visible: view.hasData
       height: visible ? levelH + gap + bandsH + gap + drainH + axisH : 0
 
-      readonly property real gap: Style.space(10)
+      readonly property real gap: Style.space(8)
       readonly property real levelH: Style.space(150)
       readonly property real bandH: Style.space(7)
       readonly property real bandsH: bandH * 3 + Style.space(3) * 2
-      readonly property real drainH: Style.space(56)
-      readonly property real axisH: Style.space(20)
+      readonly property real drainH: Style.space(48)
+      readonly property real axisH: Style.space(18)
       readonly property real floorY: levelH + gap + bandsH + gap + drainH
 
       Canvas {
@@ -238,6 +241,13 @@ Item {
             c.restore()
           }
 
+          // where charging stops
+          if (view.now.limit) {
+            c.strokeStyle = view.cCharge
+            c.lineWidth = 1
+            for (i = 0; i < w; i += 9) { c.beginPath(); c.moveTo(i, y(view.now.limit)); c.lineTo(Math.min(w, i + 5), y(view.now.limit)); c.stroke() }
+          }
+
           // the three bands
           var top = plot.levelH + plot.gap, step = plot.bandH + Style.space(3)
           var band = function(row, list, tint) {
@@ -271,6 +281,17 @@ Item {
 
       // Scale and hours, as text items so they stay crisp and themed.
       Label { x: 2; y: 2; text: "100%"; color: view.faint; font.pixelSize: Readable.px(Style.font.caption) }
+      Label {
+        objectName: "limitLabel"
+        visible: view.now.limit > 0
+        anchors.right: parent.right
+        y: plot.levelH * (1 - view.now.limit / 100) + 2
+        text: "Charge limit " + view.now.limit + "%"
+        color: view.faint
+        font.pixelSize: Readable.px(Style.font.caption)
+        // it lies over the line and the level
+        Rectangle { anchors.fill: parent; z: -1; color: Util.alpha(Commons.Color.popups.background, 0.75) }
+      }
       Label { x: 2; y: plot.levelH / 2 + 2; text: "50%"; color: view.faint; font.pixelSize: Readable.px(Style.font.caption) }
       Label {
         x: 2; y: plot.floorY - plot.drainH
@@ -281,7 +302,7 @@ Item {
         model: view.hasData ? Model.ticks(view.timeline) : []
         delegate: Label {
           required property var modelData
-          x: Math.max(0, Math.min(plot.width - width, Model.xOf(view.timeline, modelData.t, plot.width) - (view.range === "week" ? -4 : width / 2)))
+          x: Math.max(0, Math.min(plot.width - width, Model.xOf(view.timeline, modelData.t, plot.width) - (view.range === "day" ? width / 2 : -4)))
           y: plot.floorY + Style.space(4)
           text: modelData.text
           color: view.faint
@@ -303,26 +324,22 @@ Item {
         anchors.fill: parent
         anchors.bottomMargin: plot.axisH
         property real pressX: 0
-        property string mode: ""         // "" | "new" | "from" | "to"
+        property real pressY: 0
+        property string mode: ""         // "" (not decided) | "new" | "from" | "to" | "scroll"
         readonly property real grip: Style.space(26)
+        readonly property real slack: Style.space(8)
 
-        // A sideways move belongs to the graph from here on; anything else stays the page's scroll.
-        onPressed: function(mouse) {
-          pressX = mouse.x
-          mode = ""
-          preventStealing = false
-          if (view.chosen) {
-            var d0 = Math.abs(mouse.x - plot.x0), d1 = Math.abs(mouse.x - plot.x1)
-            if (Math.min(d0, d1) <= grip) {
-              mode = d0 < d1 ? "from" : "to"
-              preventStealing = true
-            }
-          }
-        }
+        // The first few pixels decide: sideways is the graph's, and stays so; up or down is the page's scroll,
+        // wherever it started, the handles included.
+        onPressed: function(mouse) { pressX = mouse.x; pressY = mouse.y; mode = ""; preventStealing = false }
         onPositionChanged: function(mouse) {
+          if (mode === "scroll") return
           if (mode === "") {
-            if (Math.abs(mouse.x - pressX) < Style.space(10)) return
-            mode = "new"
+            var dx = Math.abs(mouse.x - pressX), dy = Math.abs(mouse.y - pressY)
+            if (Math.max(dx, dy) < slack) return
+            if (dx <= dy) { mode = "scroll"; return }
+            var d0 = Math.abs(pressX - plot.x0), d1 = Math.abs(pressX - plot.x1)
+            mode = view.chosen && Math.min(d0, d1) <= grip ? (d0 < d1 ? "from" : "to") : "new"
             preventStealing = true
           }
           var at = Model.timeAt(view.timeline, mouse.x, plot.width)
@@ -331,7 +348,7 @@ Item {
           else view.choose(Model.snap(view.timeline, view.selFrom + 1, Math.max(at, view.selFrom + 60)))
         }
         onReleased: preventStealing = false
-        onCanceled: preventStealing = false
+        onCanceled: { preventStealing = false; mode = "scroll" }
         onClicked: function(mouse) {
           if (mode !== "") return
           var at = Model.timeAt(view.timeline, mouse.x, plot.width), s = Model.stretchAt(view.timeline, at)
@@ -358,7 +375,7 @@ Item {
     Column {
       width: parent.width
       visible: view.hasData
-      spacing: Style.spacing.xl
+      spacing: Style.spacing.lg
 
       Item {
         width: parent.width
@@ -372,7 +389,7 @@ Item {
             objectName: "stretchTitle"
             width: parent.width
             text: !view.timeline ? "" : view.chosen ? Model.rangeText(view.selFrom, view.selTo, view.timeline.to)
-              : view.range === "week" ? "All 7 days" : "All 24 hours"
+              : Model.RANGES[view.range].title
             font.pixelSize: Style.font.heading
             font.bold: true
             elide: Text.ElideRight
@@ -437,7 +454,7 @@ Item {
         id: stack
         objectName: "stack"
         width: parent.width
-        height: Style.space(18)
+        height: Style.space(16)
         visible: view.stretch !== null && view.stretch.used >= 0.5
         spacing: 2
         readonly property var shown: view.stretch ? view.stretch.parts.filter(function(p) { return p.share >= 1.5 }) : []
@@ -587,6 +604,15 @@ Item {
       }
     }
 
+    // ---------- The charge limit
+    Choice {
+      objectName: "limitButton"
+      visible: view.now.canLimit
+      width: parent.width
+      label: view.now.limit ? "Charge limit: " + view.now.limit + "%" : "Set a charge limit"
+      onTapped: view.limitAsked()
+    }
+
     // ---------- How far to trust it
     Label {
       width: parent.width
@@ -601,7 +627,7 @@ Item {
         : view.list === "apps" ? "Apps are charged for processor and graphics time only, " + Model.pct(view.stretch.appUse * 100 / view.stretch.used)
           + " of the use here. Screen, network and the unexplained part can't be split by app."
         : view.stretch.wakes.length ? "The phone went to sleep " + view.stretch.sleeps + " times"
-          + (view.stretch.sleepFails > 0 ? " and failed to " + view.stretch.sleepFails + " times" : "")
+          + (view.stretch.sleepFails > 0 ? " and couldn't " + view.stretch.sleepFails + " times" : "")
           + ". With the screen off it was awake for " + Model.span(view.stretch.awakeOffS) + "."
         : "Nothing woke the phone in this stretch. With the screen off it was awake for " + Model.span(view.stretch.awakeOffS) + "."
     }
@@ -655,7 +681,7 @@ Item {
     id: choice
     property string label: ""
     property bool primary: false
-    readonly property int touchSize: Math.max(56, Style.space(56))
+    readonly property int touchSize: Math.max(48, Style.space(48))
     signal tapped()
     height: choice.touchSize
     radius: Style.cornerRadius

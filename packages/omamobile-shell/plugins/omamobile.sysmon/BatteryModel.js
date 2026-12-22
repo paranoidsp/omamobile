@@ -10,10 +10,15 @@ var SCHEMA = "omamobile-battery-timeline/1"
 var HOUR = 3600
 var DAY = 86400
 
+// How much to ask for: the day as recorded with the day before for comparison, a week by the hour, a month in steps of 4 hours.
+var RANGES = {
+  day: { title: "All 24 hours", argv: ["-H", "24", "--before", "24"] },
+  week: { title: "All 7 days", argv: ["-H", "168", "--bucket", "3600"] },
+  month: { title: "All 30 days", argv: ["-H", "720", "--bucket", "14400"] }
+}
+
 function rangeArgv(range) {
-  return range === "week"
-    ? ["omamobile-battery", "timeline", "-H", "168", "--bucket", "3600", "--before", "168", "--json"]
-    : ["omamobile-battery", "timeline", "-H", "24", "--before", "24", "--json"]
+  return ["omamobile-battery", "timeline"].concat((RANGES[range] || RANGES.day).argv, ["--json"])
 }
 
 function parse(text) {
@@ -91,7 +96,10 @@ function pct(v) {
 }
 
 // How much the battery lost: per cent, or full batteries once that stops making sense.
-function lost(v) { return v > 120 ? (v / 100).toFixed(1) + " full" : pct(v) }
+function lost(v) {
+  if (v < 95) return pct(v)
+  return v <= 105 ? "1 charge" : (v / 100).toFixed(1) + " charges"
+}
 
 function bytes(n) {
   if (!(n > 0)) return "0"
@@ -102,13 +110,14 @@ function bytes(n) {
 
 function two(n) { return n < 10 ? "0" + n : String(n) }
 function clock(t) { var d = new Date(t * 1000); return two(d.getHours()) + ":" + two(d.getMinutes()) }
+var MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
 function dayWord(t, now) {
   var a = new Date(t * 1000), b = new Date(now * 1000)
   a.setHours(12, 0, 0, 0); b.setHours(12, 0, 0, 0)
   var d = Math.round((b - a) / 864e5)
-  return d === 0 ? "Today" : d === 1 ? "Yesterday" : WD[a.getDay()]
+  return d === 0 ? "Today" : d === 1 ? "Yesterday" : d < 7 ? WD[a.getDay()] : a.getDate() + " " + MO[a.getMonth()]
 }
 
 function rangeText(a, b, now) {
@@ -122,16 +131,16 @@ function rangeText(a, b, now) {
 function xOf(t, time, w) { return clamp((time - t.from) / Math.max(1, t.to - t.from), 0, 1) * w }
 function timeAt(t, x, w) { return t.from + clamp(x / Math.max(1, w), 0, 1) * (t.to - t.from) }
 
-// Axis labels at round local times: every 6 h over a day, each midnight over a week.
+// Axis labels at round local times: every 6 h over a day, each midnight over a week, Mondays over a month.
 function ticks(t) {
-  var out = [], d = new Date(t.from * 1000), week = t.to - t.from > 2 * DAY
+  var out = [], d = new Date(t.from * 1000), days = (t.to - t.from) / DAY
   d.setMinutes(0, 0, 0)
-  for (var i = 0; i < 400; i++) {
+  for (var i = 0; i < 1000; i++) {
     d.setHours(d.getHours() + 1)
-    var s = d.getTime() / 1000
+    var s = d.getTime() / 1000, h = d.getHours()
     if (s >= t.to) break
-    if (week ? d.getHours() === 0 : d.getHours() % 6 === 0)
-      out.push({ t: s, text: week ? WD[d.getDay()] : two(d.getHours()) + ":00" })
+    if (days <= 2 ? h % 6 === 0 : h === 0 && (days <= 10 || d.getDay() === 1))
+      out.push({ t: s, text: days <= 2 ? two(h) + ":00" : days <= 10 ? WD[d.getDay()] : d.getDate() + " " + MO[d.getMonth()] })
   }
   return out
 }
@@ -140,9 +149,14 @@ function ticks(t) {
 function levelRuns(t) {
   var holes = [], b = t.buckets, i
   for (i = 1; i < b.length; i++) if (b[i].t0 - b[i - 1].t1 > 1200) holes.push([b[i - 1].t1, b[i].t0])
-  var runs = [], cur = [], h = 0
+  var runs = [], cur = [], h = 0, last = null
   for (i = 0; i < t.level.length; i++) {
     var p = t.level[i]
+    // what lies before the range only gives the level at its left edge
+    if (p[0] < t.from) { last = p; continue }
+    if (last && p[0] > t.from && b.length && b[0].t0 <= t.from)
+      cur.push([t.from, last[1] + (p[1] - last[1]) * (t.from - last[0]) / Math.max(1, p[0] - last[0]), p[2]])
+    last = null
     while (h < holes.length && p[0] >= holes[h][1] - 1) {
       if (cur.length) runs.push(cur)
       cur = []
@@ -329,11 +343,10 @@ function summary(t, from, to, lookup) {
   return s
 }
 
-// The same hours one day (or one week) earlier, or null without enough of a record.
+// The same hours one day earlier, or null without enough of a record, or over a longer range.
 function compare(t, s) {
-  if (!t || !s || s.batS < 1800) return null
-  var back = t.to - t.from > 2 * DAY ? 7 * DAY : DAY
-  var a = s.from - back, b = s.to - back, cover = 0, drop = 0, mah = 0, i, r, mid
+  if (!t || !s || s.batS < 1800 || t.to - t.from > 2 * DAY) return null
+  var a = s.from - DAY, b = s.to - DAY, cover = 0, drop = 0, mah = 0, i, r, mid
   for (i = 0; i < (t.before || []).length; i++) {
     r = t.before[i]; mid = (r[0] + r[1]) / 2
     if (mid < a || mid > b) continue
@@ -350,13 +363,54 @@ function compare(t, s) {
   var rate = used * HOUR / cover
   if (rate <= 0) return null
   var d = (s.rate - rate) / rate
-  var what = back === DAY ? "the day before" : "the week before"
+  var what = "the day before"
   return { rate: rate, change: d,
            text: Math.abs(d) < 0.1 ? "About the same as at these times " + what
              : Math.round(Math.abs(d) * 100) + "% " + (d > 0 ? "faster" : "slower") + " than at these times " + what }
 }
 
 // ---------------------------------------------------------------- right now
+
+// The pace on battery: the last three hours of it, the newest counting most, so
+// neither one busy minute nor a long sleep decides alone. null when there is too
+// little to go on. Time on the charger in between is skipped.
+function drain(t) {
+  if (!t) return null
+  var use = 0, weight = 0, secs = 0
+  for (var i = t.buckets.length - 1; i >= 0 && secs < 3 * HOUR; i--) {
+    var b = t.buckets[i], dt = b.t1 - b.t0
+    if (t.to - b.t1 > 12 * HOUR) break
+    if (!(b.bat >= 0.5)) continue
+    var w = Math.exp(-secs / (1.5 * HOUR))
+    // the current over time: the level's whole per cents are too coarse for one step
+    var u = t.capacity_mAh > 0 && b.mAh > 0 ? b.mAh * 100 / t.capacity_mAh : b.drop
+    use += u * w; weight += dt * w; secs += dt
+  }
+  if (secs < 1200 || use <= 0) return null
+  return { rate: use * HOUR / weight, secs: secs }
+}
+
+// The mean charging current of the last quarter of an hour on the cable, or this second's.
+function chargeMa(t, ma) {
+  var mah = 0, secs = 0
+  for (var i = t ? t.buckets.length - 1 : -1; i >= 0 && secs < 900; i--) {
+    var b = t.buckets[i]
+    if (b.bat >= 0.5 || t.to - b.t1 > 600 || !(b["in"] > 0)) break
+    mah += b["in"]; secs += b.t1 - b.t0
+  }
+  return secs >= 300 ? (mah * HOUR / secs + ma) / 2 : ma
+}
+
+// Seconds from `level` to `goal`. A lithium cell takes a steady current to
+// about 80%, then less and less, to a tenth of it at the end. A current
+// measured above 80% is already a reduced one, so it is scaled back first.
+function chargeSecs(level, goal, cap, ma) {
+  var share = function(l) { return l <= 80 ? 1 : Math.max(0.1, 1 - (l - 80) / 20 * 0.9) }
+  if (!(ma > 0) || !(goal > level)) return null
+  var top = ma / share(level), secs = 0
+  for (var l = level; l < goal; l += 1) secs += Math.min(1, goal - l) / 100 * cap / (top * share(l + 0.5)) * HOUR
+  return secs
+}
 
 // `live` is the monitor's two-second sample of the battery (or null).
 function nowView(t, live) {
@@ -368,38 +422,37 @@ function nowView(t, live) {
   var temp = live && typeof live.temp_c === "number" ? live.temp_c : n.temp_C
   var full = level !== null && level >= 100 && plugged
   var charging = plugged && !full && ma !== null && ma > 5
-  var out = { level: level, charging: charging, plugged: plugged, full: full, big: "", sub: "", facts: [] }
-  var cap = t && t.capacity_mAh > 0 ? t.capacity_mAh : 0, i, b
-  var limit = typeof n.limit === "number" && n.limit > 0 && n.limit < 100 ? n.limit : 100
+  var cap = t && t.capacity_mAh > 0 ? t.capacity_mAh : 0
+  var limit = typeof n.limit === "number" && n.limit > 0 && n.limit < 100 ? n.limit : 0
+  // big: the one line to read at a glance; sub: what it assumes.
+  var out = { level: level, charging: charging, plugged: plugged, full: full, limit: limit, canLimit: n.can_limit === true,
+              big: "", sub: "", facts: [] }
+  if (level === null) return out
   if (full) {
     out.big = "Full"; out.sub = "Plugged in"
+  } else if (plugged && limit && level >= limit) {
+    out.big = "Held at " + limit + "%"; out.sub = "Your charge limit"
   } else if (charging) {
-    if (level >= limit) {
-      out.big = "At the charge limit"; out.sub = "Charging stops at " + limit + "%"
-    } else if (cap && level !== null) {
-      // The last fifth goes in at about half the speed.
-      var fast = Math.max(0, Math.min(80, limit) - level), slow = limit - Math.max(80, level)
-      if (limit <= 80) slow = 0
-      var secs = (fast + slow * 2) / 100 * cap / ma * HOUR
-      out.big = "about " + roughly(secs)
-      out.sub = (limit < 100 ? "to " + limit + "%" : "to full") + " at this speed"
+    var mean = chargeMa(t, ma), goal = limit || 100, secs = cap ? chargeSecs(level, goal, cap, mean) : null
+    if (secs === null || mean < 100) {
+      out.big = "Charging"
+      out.sub = secs === null ? "Time to full isn't known yet" : "Too slowly to say when it is full"
+    } else {
+      out.big = (limit ? limit + "%" : "Full") + " in about " + roughly(secs)
+      out.sub = goal > 80 ? "The last part goes in slower" : "Charging stops there"
     }
   } else if (plugged) {
-    out.big = "Plugged in"; out.sub = ma !== null && ma < -5 ? "but still draining: the cable gives too little" : "not charging"
-  } else if (level !== null) {
-    // The last hour on battery, not this second's reading: that jumps with every tap.
-    var use = 0, time = 0
-    for (i = t ? t.buckets.length - 1 : -1; i >= 0 && time < HOUR; i--) {
-      b = t.buckets[i]
-      if (!(b.bat >= 0.5) || t.to - b.t1 > 2 * HOUR) break
-      use += bucketUse(t, b); time += b.t1 - b.t0
-    }
-    if (time >= 900 && use >= 0.5) {
-      out.rate = use * HOUR / time
-      out.big = "about " + roughly(level / out.rate * HOUR) + " left"
-      out.sub = "if it goes on like the last " + (time >= 2700 ? "hour" : roughly(time))
+    var weak = ma !== null && ma < -5
+    out.big = weak ? "Draining on the cable" : "Not charging"
+    out.sub = weak ? "The phone uses more than the cable gives" : "Plugged in"
+  } else {
+    var d = drain(t)
+    if (d) {
+      out.rate = d.rate
+      out.big = "About " + roughly(level / d.rate * HOUR) + " left"
+      out.sub = "At the pace of the last " + (d.secs >= 5400 ? Math.round(d.secs / HOUR) + " hours" : d.secs >= 2700 ? "hour" : roughly(d.secs)) + " on battery"
     } else {
-      out.big = "On battery"; out.sub = "Time left shows after 15 minutes"
+      out.big = "Time left: not known yet"; out.sub = "It takes about 20 minutes on battery to tell"
     }
   }
   if (ma !== null) {
@@ -443,9 +496,9 @@ function appFacts(a, s) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { SCHEMA: SCHEMA, rangeArgv: rangeArgv, parse: parse, appName: appName, wakeName: wakeName, span: span,
+  module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, appName: appName, wakeName: wakeName, span: span,
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
                      timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
-                     snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView,
+                     snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,
                      partDetail: partDetail, appFacts: appFacts }
 }
