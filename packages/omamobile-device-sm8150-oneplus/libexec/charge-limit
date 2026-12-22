@@ -171,6 +171,11 @@ class Limiter:
                 return SETTLE
             self.release('the look for the cable failed')
             return self.charge_step(now)
+        if self.looking is None and now >= self.quiet and self.sys.online() is True:
+            # the input is on though nobody here switched it: the other program's stop hook, a moment after our "off"
+            if not self.switch(False, 'something else switched it on'):
+                self.release('the hold failed')
+                return self.charge_step(now)
         self.tell('holding', level, True)
         self.sys.stay_awake(False)
         return HOLD_TICK if self.look_at is None else min(HOLD_TICK, self.look_at - now)

@@ -184,6 +184,13 @@ class Sim(unittest.TestCase):
         self.run_for(60)
         self.assertFalse(self.p.input)
 
+    def test_switched_on_by_somebody_else(self):
+        self.holding()
+        self.run_for(60)
+        self.p.input = True
+        self.run_for_unruled(cl.HOLD_TICK + 1)
+        self.assertFalse(self.p.input)
+
     def test_level_unreadable(self):
         self.holding()
         self.p.dead_gauge = True
