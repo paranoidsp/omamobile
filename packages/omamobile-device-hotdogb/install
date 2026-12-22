@@ -1,0 +1,39 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-device-hotdogb into DESTDIR. Never activates anything by
+# itself: units are enabled by vendor wants links.
+#   ./install DESTDIR
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+destination=${1:?Usage: ./install DESTDIR}
+[[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+if [[ -d libexec ]]; then
+  for file in libexec/*; do install -Dm755 "$file" "$destination/usr/lib/omamobile/hotdogb/${file##*/}"; done
+fi
+while IFS= read -r -d '' file; do
+  install -Dm644 "$file" "$destination/usr/lib/${file#vendor/}"
+done < <(find vendor -type f -print0)
+while IFS= read -r -d '' file; do
+  install -d "$destination/usr/lib/$(dirname "${file#vendor/}")"
+  ln -sfn "$(readlink "$file")" "$destination/usr/lib/${file#vendor/}"
+done < <(find vendor -type l -print0)
+# ALSA use cases (the sm8150 machine driver's card, long name = DT model)
+while IFS= read -r -d '' file; do
+  install -Dm644 "$file" "$destination/usr/share/alsa/$file"
+done < <(find ucm2 -type f -print0)
+# feedbackd picks its theme by the DT's first compatible
+install -Dm644 "feedbackd/oneplus,hotdogb.json" "$destination/usr/share/feedbackd/themes/oneplus,hotdogb.json"
+# omamobile-set settings this package owns (call audio)
+for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
+# The shared OnePlus SM8150 scripts' per-phone settings
+install -Dm644 device.env "$destination/usr/share/omamobile/sm8150-oneplus/device.env"
+install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
+install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-hotdogb/LICENSE"
+install -Dm644 version "$destination/usr/share/omamobile/device-hotdogb/version"
+# Call handling's own commands (the program picks its mode by its name)
+for name in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
+  install -d "$destination/usr/bin"
+  ln -sfn /usr/lib/omamobile/hotdogb/op7t-call-audio "$destination/usr/bin/$name"
+done
+# The call/SMS outcome log
+ln -sfn /usr/lib/omamobile/hotdogb/tel-log "$destination/usr/bin/omamobile-tel-log"

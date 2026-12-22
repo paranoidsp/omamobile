@@ -1,0 +1,92 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/bt-guard: fake state/uptime/kernel-log paths, mock
+# systemctl/mmcli/pgrep/btmgmt on PATH. No phone, no real reboot.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - bt-guard: %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - bt-guard: %s\n' "$1"; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+G=$PWD/libexec/bt-guard
+mkdir -p "$t/bin" "$t/etc" "$t/var"
+# systemctl: `show -p X --value UNIT` answers from $t/unit (ActiveState=..., Result=...); anything else is logged
+cat >"$t/bin/systemctl" <<M
+#!/bin/bash
+if [[ \$1 == show ]]; then sed -n "s/^\$3=//p" "$t/unit"; exit 0; fi
+echo "\$*" >>"$t/systemctl.log"
+M
+cat >"$t/bin/mmcli" <<M
+#!/bin/bash
+[[ -f "$t/mmdead" ]] && exit 1
+[[ \$1 == -L ]] && { echo "    /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }
+[[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"
+exit 0
+M
+cat >"$t/bin/pgrep" <<M
+#!/bin/bash
+[[ -f "$t/pgrep" ]] && grep -qx "\${2:-}" "$t/pgrep"
+M
+cat >"$t/bin/btmgmt" <<M
+#!/bin/bash
+[[ -f "$t/powered" ]] && echo "	current settings: powered ssp br/edr le"
+exit 0
+M
+cat >"$t/bin/journalctl" <<M
+#!/bin/bash
+echo "journalctl must not be used in tests" >&2; exit 1
+M
+chmod +x "$t/bin"/*
+run() {
+  echo "${BG_UPTIME_S:-100}.00 1" >"$t/uptime"
+  rm -f "$t/systemctl.log"
+  PATH=$t/bin:$PATH BG_STATE=$t/var/bt-guard BG_OFF=$t/etc/off BG_UPTIME=$t/uptime GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending \
+    BG_KMSG=/dev/null BG_KLOG=$t/klog BG_POLL=0.05 BG_UNIT_WAIT=${BG_UNIT_WAIT:-240} BG_MAX_DEFER=${BG_MAX_DEFER:-1} \
+    timeout 20 "$G" >"$t/out" 2>&1 || true
+}
+rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
+state() { sed -n 's/^attempts=//p' "$t/var/bt-guard" 2>/dev/null; }
+reset() { rm -f "$t/call" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/bt-guard" "$t/powered" "$t/klog"; : >"$t/klog"; }
+ok_unit() { printf 'ActiveState=active\nResult=success\n' >"$t/unit"; }
+failed_unit() { printf 'ActiveState=failed\nResult=exit-code\n' >"$t/unit"; }
+wedge_log() { printf '%s\n' 'Bluetooth: hci0: setting up wcn399x' 'Bluetooth: hci0: QCA Downloading qca/crbtfw21.tlv' \
+  'Bluetooth: hci0: QCA TLV response size mismatch' 'Bluetooth: hci0: Retry BT power ON:0' >"$t/klog"; }
+
+reset; ok_unit; printf 'attempts=1\n' >"$t/var/bt-guard"; run
+! rebooted && [[ $(state) == 0 ]] || fail "bt-addr ok: no reboot, counter reset"
+pass "bt-addr ok: no reboot, counter reset to 0"
+
+reset; failed_unit; wedge_log; run
+rebooted && [[ $(state) == 1 ]] || fail "wedge: one reboot, attempts=1 ($(cat "$t/out"))"
+grep -q 'rebooting once' "$t/out" || fail "wedge reboot is logged"
+pass "bt-addr failed + TLV mismatch: reboots once, attempts=1, logged"
+
+reset; failed_unit; wedge_log; printf 'attempts=1\n' >"$t/var/bt-guard"; run
+! rebooted && [[ $(state) == 1 ]] || fail "second wedge in a row must not reboot"
+pass "wedged again after a retry: no reboot (can never loop)"
+
+reset; failed_unit; printf '%s\n' 'Bluetooth: hci0: setting up wcn399x' 'Bluetooth: hci0: QCA setup on UART is completed' >"$t/klog"; run
+! rebooted || fail "failed unit without a wedge signature must not reboot"
+pass "bt-addr failed for another reason (no wedge in the kernel log): no reboot"
+
+reset; failed_unit; printf '%s\n' 'Bluetooth: hci0: command 0xfc00 tx timeout' 'Bluetooth: hci0: Retry BT power ON:0' 'Bluetooth: hci0: QCA setup on UART is completed' >"$t/klog"; touch "$t/powered"; run
+! rebooted || fail "recovered + powered controller must not reboot"
+pass "kernel retry recovered the controller and it is powered: no reboot"
+
+reset; failed_unit; wedge_log; touch "$t/call"; run
+! rebooted && [[ -z $(state) ]] || fail "no reboot during a call"
+grep -q 'a call is active' "$t/out" || fail "call deferral is logged"
+pass "wedge during a call: no reboot, logged, counter untouched"
+
+reset; failed_unit; wedge_log; touch "$t/db.lck"; run
+! rebooted || fail "no reboot while pacman holds its lock"
+reset; failed_unit; wedge_log; echo pacman >"$t/pgrep"; run
+! rebooted || fail "no reboot while pacman runs"
+pass "wedge while pacman runs: no reboot (update tools: test/guard-busy)"
+
+reset; failed_unit; wedge_log; touch "$t/etc/off"; run
+! rebooted && grep -q disabled "$t/out" || fail "opt-out file disables the guard"
+pass "opt-out file: no reboot"
+
+reset; printf 'ActiveState=activating\nResult=success\n' >"$t/unit"; BG_UPTIME_S=300 run
+! rebooted && grep -q "still 'activating'" "$t/out" || fail "bt-addr never finishing must not reboot"
+pass "bt-addr still running past the wait: no reboot"

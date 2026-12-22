@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""omamobile-tel-log: the 7T's call/SMS/IMS/data outcome log ("calls/SMS work, failures logged
+rather than 20/20").
+
+  omamobile-tel-log run                  the daemon (omamobile-hotdogb-tel-log.service, root): follows ModemManager's
+                                         call and SMS signals and the default route, appends one JSON line per outcome
+  omamobile-tel-log failures [--days N] [--json]   the failures (default: last 7 days)
+  omamobile-tel-log summary [--json]     counts per kind/result for 24 h and 7 d, the last 5 failures, boot data timing
+  omamobile-tel-log show [--days N]      every record
+
+Log: /var/lib/omamobile/telephony/events.jsonl (OMAMOBILE_TEL_LOG), rotated to .1 at 512 KiB. A record:
+  {"ts": ISO time, "kind": call|sms|ims|data, "dir": in|out|-, "result": ok|fail|missed|unanswered|dropped|info,
+   "stage": dial|ring|ims|audio|active|send|deliver|receive|register|boot|route, "reason": text, ...}
+Never written: phone numbers, message text, contact names. Stdlib only; one bad signal never stops the daemon.
+
+What counts (ModemManager call states/reasons, MM 1.24):
+  outgoing, never active: reason error/audio-setup-failed, never ringing out, or the call object gone first -> fail
+                          (stage dial, or ims when IMS voice was not registered); refused-or-busy/terminated while
+                          ringing -> unanswered (the callee or the user hung up; MM cannot tell which)
+  incoming, never active: error -> fail; else missed (not a failure)
+  active, then ended with reason error/audio-setup-failed -> dropped; else ok (with the duration)
+  active but the call audio daemon's voice PCM not open 8 s later (/run/op7t-call/audio.json) -> fail stage audio
+  SMS out: not 'sent' within 120 s, or deleted before -> fail stage send; status report with a permanent error -> fail
+           stage deliver; delivered -> ok stage deliver. SMS in: ok stage receive.
+  IMS: voice/sms registration checked 4 min after boot and every 15 min after; changes are logged (lost -> fail).
+  data: seconds from boot to mobile data up (journal of omamobile-sm8150-mobile-data); default route lost/back, with
+        the gap in seconds (Wi-Fi <-> LTE handover).
+"""
+import datetime, json, os, re, selectors, subprocess, sys, time
+
+LOG = os.environ.get('OMAMOBILE_TEL_LOG', '/var/lib/omamobile/telephony/events.jsonl')
+ROTATE_AT = 512 * 1024
+IMS_STATUS = os.environ.get('IMS_STATUS', '/usr/lib/omamobile/hotdogb/ims-status')
+AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', '/run/op7t-call/audio.json')
+MM = 'org.freedesktop.ModemManager1'
+CALL_IF, VOICE_IF, MSG_IF, SMS_IF = MM + '.Call', MM + '.Modem.Voice', MM + '.Modem.Messaging', MM + '.Sms'
+# MMCallState / MMCallStateReason / MMCallDirection
+UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, HELD, WAITING, TERMINATED = range(8)
+STATE_NAMES = ['unknown', 'dialing', 'ringing-out', 'ringing-in', 'active', 'held', 'waiting', 'terminated']
+REASONS = ['unknown', 'outgoing-started', 'incoming-new', 'accepted', 'terminated', 'refused-or-busy', 'error',
+           'audio-setup-failed', 'transferred', 'deflected']
+DIRS = {0: '-', 1: 'in', 2: 'out'}
+# MMSmsState, MMSmsPduType
+SMS_SENT, PDU_STATUS_REPORT = 5, 3
+SMS_SEND_TIMEOUT = 120
+AUDIO_CHECK_AFTER = 8
+IMS_FIRST, IMS_EVERY = 240, 900
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def uptime():
+    try:
+        with open('/proc/uptime') as f:
+            return float(f.read().split()[0])
+    except OSError:
+        return 0.0
+
+
+def write(rec, path=None):
+    path = path or LOG
+    rec = dict({'ts': now_iso()}, **rec)
+    line = json.dumps(rec, sort_keys=True)
+    print('tel-log: ' + line, flush=True)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > ROTATE_AT:
+            os.replace(path, path + '.1')
+        with open(path, 'a') as f:
+            f.write(line + '\n')
+    except OSError as e:
+        print('tel-log: cannot write %s: %s' % (path, e), file=sys.stderr, flush=True)
+    return rec
+
+
+def reason_name(r):
+    return REASONS[r] if 0 <= r < len(REASONS) else 'reason-%d' % r
+
+
+def classify_call(c, ims_voice=None):
+    """c: {'dir': in|out|-, 'max': highest MM state seen before terminated, 'reason': last reason, 't0', 't_active',
+    't_end', 'deleted': bool}. -> record dict (no number). Pure: the tests drive it."""
+    d, mx, reason = c.get('dir', '-'), c.get('max', UNKNOWN), c.get('reason', 0)
+    rn = reason_name(reason)
+    rec = {'kind': 'call', 'dir': d, 'reached': STATE_NAMES[mx] if 0 <= mx < len(STATE_NAMES) else str(mx), 'reason': rn}
+    if c.get('t_active') is not None:
+        dur = round((c.get('t_end') or c['t_active']) - c['t_active'])
+        rec['duration_s'] = dur
+        if reason in (6, 7):   # error / audio-setup-failed (MM's QMI code ends ordinary hang-ups as 'terminated')
+            rec.update(result='dropped', stage='active')
+        else:
+            rec.update(result='ok', stage='active')
+        if c.get('audio_fail'):
+            rec.update(result='fail', stage='audio', audio=c['audio_fail'])
+        return rec
+    if d == 'in':
+        rec.update(result='fail' if reason in (6, 7) else 'missed', stage='ring')
+        return rec
+    # outgoing (or unknown direction) that never went active
+    if c.get('deleted') and mx <= DIALING and not c.get('terminated'):
+        rec.update(result='fail', stage='dial', reason='call removed before it dialled (Start failed?)')
+    elif reason in (6, 7) or mx < RINGING_OUT:
+        rec.update(result='fail', stage='dial' if mx < RINGING_OUT else 'ring')
+    else:
+        rec.update(result='unanswered', stage='ring')
+    if rec['result'] == 'fail' and rec['stage'] == 'dial' and ims_voice is False:
+        rec['stage'] = 'ims'
+        rec['reason'] += '; IMS voice not registered'
+    if ims_voice is not None:
+        rec['ims_voice'] = ims_voice
+    return rec
+
+
+def classify_status_report(delivery_state):
+    """MMSmsDeliveryState: 0x00-0x1f completed, 0x20-0x3f temporary error (network retries), 0x40+ permanent."""
+    if delivery_state is None:
+        return {'kind': 'sms', 'dir': 'out', 'stage': 'deliver', 'result': 'info', 'reason': 'status report (state unknown)'}
+    ds = int(delivery_state)
+    if ds < 0x20:
+        return {'kind': 'sms', 'dir': 'out', 'stage': 'deliver', 'result': 'ok', 'reason': 'delivered (0x%02x)' % ds}
+    if ds < 0x40:
+        return {'kind': 'sms', 'dir': 'out', 'stage': 'deliver', 'result': 'info', 'reason': 'temporary error 0x%02x' % ds}
+    return {'kind': 'sms', 'dir': 'out', 'stage': 'deliver', 'result': 'fail', 'reason': 'permanent error 0x%02x' % ds}
+
+
+class Sys:
+    def run(self, argv, timeout=15):
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            return p.returncode, p.stdout
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 255, str(e)
+
+    def prop(self, path, iface, name):
+        rc, out = self.run(['busctl', '--json=short', 'get-property', MM, path, iface, name], timeout=10)
+        if rc:
+            return None
+        try:
+            return json.loads(out).get('data')
+        except ValueError:
+            return None
+
+    def ims(self, what):
+        if not os.access(IMS_STATUS, os.X_OK):
+            return None
+        rc, _ = self.run([IMS_STATUS, '--check', what], timeout=20)
+        return rc == 0
+
+    def has_sim(self):
+        rc, out = self.run(['mmcli', '-m', 'any', '-K'], timeout=15)
+        if rc:
+            return False
+        m = re.search(r'^modem\.generic\.sim +: +(\S+)', out, re.M)
+        return bool(m) and m.group(1) != '--'
+
+    def audio_in_call(self):
+        try:
+            with open(AUDIO_STATE) as f:
+                return bool(json.load(f).get('in_call'))
+        except (OSError, ValueError):
+            return None
+
+    def default_routes(self):
+        rc, out = self.run(['ip', '-o', 'route', 'show', 'default'], timeout=5)
+        devs = set()
+        for line in out.splitlines() if rc == 0 else []:
+            m = re.search(r'\bdev (\S+)', line)
+            if m and not re.match(r'(tailscale|tun|wg|lo$|veth)', m.group(1)):
+                devs.add(m.group(1))
+        return devs
+
+    def data_up_s(self):
+        """seconds from boot to 'mobile data up' (journal monotonic stamp), or None"""
+        rc, out = self.run(['journalctl', '-b', '-t', 'omamobile-sm8150-mobile-data', '-o', 'json', '--no-pager'], timeout=20)
+        for line in out.splitlines() if rc == 0 else []:
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            msg = j.get('MESSAGE', '')
+            if isinstance(msg, str) and (msg.startswith('mobile data up') or 'failed' in msg or 'skipping' in msg):
+                return round(int(j['__MONOTONIC_TIMESTAMP']) / 1e6, 1), msg
+        return None, None
+
+
+def net_kind(dev):
+    if dev.startswith(('wlan', 'wlp', 'wifi')):
+        return 'wifi'
+    if dev.startswith(('usb', 'rndis', 'enp', 'eth')):
+        return 'usb'
+    return 'cell'
+
+
+class Logger:
+    def __init__(self, sysi=None, writer=None, clock=None, up=None):
+        self.up = up or uptime
+        self.s = sysi or Sys()
+        self.w = writer or write
+        self.clock = clock or time.monotonic
+        self.calls = {}      # path -> call dict
+        self.sms = {}        # path -> {'t0', 'state'}
+        self.routes = None
+        self.route_lost_at = None
+        self.ims_state = None
+        self.next_ims = None
+        self.boot_data_done = False
+
+    # ---- calls ----
+    def call(self, path):
+        c = self.calls.get(path)
+        if c is None:
+            d = self.s.prop(path, CALL_IF, 'Direction')
+            c = self.calls[path] = {'dir': DIRS.get(d, '-') if isinstance(d, int) else '-', 'max': UNKNOWN, 'reason': 0,
+                                    't0': self.clock(), 't_active': None, 'audio_due': None}
+        return c
+
+    def call_state(self, path, old, new, reason):
+        c = self.call(path)
+        c['reason'] = reason
+        if new != TERMINATED:
+            c['max'] = max(c['max'], new) if new != WAITING else c['max']
+            if new == ACTIVE and c['t_active'] is None:
+                c['t_active'] = self.clock()
+                c['audio_due'] = c['t_active'] + AUDIO_CHECK_AFTER
+            return None
+        c['terminated'] = True
+        return self.finish_call(path)
+
+    def finish_call(self, path, deleted=False):
+        c = self.calls.pop(path, None)
+        if c is None:
+            return None
+        c['t_end'] = self.clock()
+        c['deleted'] = deleted
+        ims = None
+        if c['t_active'] is None and c['dir'] != 'in':
+            ims = self.s.ims('voice')
+        return self.w(classify_call(c, ims))
+
+    def call_deleted(self, path):
+        if path in self.calls:
+            return self.finish_call(path, deleted=True)
+        return None
+
+    # ---- SMS ----
+    def sms_added(self, path, received):
+        if received:
+            pdu = self.s.prop(path, SMS_IF, 'PduType')
+            if pdu == PDU_STATUS_REPORT:
+                return self.w(classify_status_report(self.s.prop(path, SMS_IF, 'DeliveryState')))
+            return self.w({'kind': 'sms', 'dir': 'in', 'stage': 'receive', 'result': 'ok', 'reason': 'received'})
+        self.sms[path] = {'t0': self.clock(), 'state': self.s.prop(path, SMS_IF, 'State')}
+        if self.sms[path]['state'] == SMS_SENT:
+            return self.sms_sent(path)
+        return None
+
+    def sms_props(self, path, changed):
+        if path in self.sms and 'State' in changed:
+            st = changed['State']
+            st = st.get('data') if isinstance(st, dict) else st
+            self.sms[path]['state'] = st
+            if st == SMS_SENT:
+                return self.sms_sent(path)
+        return None
+
+    def sms_sent(self, path):
+        s = self.sms.pop(path)
+        return self.w({'kind': 'sms', 'dir': 'out', 'stage': 'send', 'result': 'ok', 'reason': 'sent',
+                       'send_s': round(self.clock() - s['t0'], 1)})
+
+    def sms_deleted(self, path):
+        if path in self.sms:
+            self.sms.pop(path)
+            return self.w({'kind': 'sms', 'dir': 'out', 'stage': 'send', 'result': 'fail',
+                           'reason': 'removed before it was sent (Send failed?)', 'ims_sms': self.s.ims('sms')})
+        return None
+
+    # ---- signals ----
+    def signal(self, m):
+        """one busctl --json=short message"""
+        if m.get('type') != 'signal':
+            return None
+        path, iface, member = m.get('path', ''), m.get('interface', ''), m.get('member', '')
+        data = (m.get('payload') or {}).get('data') or []
+        if iface == CALL_IF and member == 'StateChanged' and len(data) >= 3:
+            return self.call_state(path, data[0], data[1], data[2])
+        if iface == VOICE_IF and member == 'CallAdded' and data:
+            self.call(data[0])
+        elif iface == VOICE_IF and member == 'CallDeleted' and data:
+            return self.call_deleted(data[0])
+        elif iface == MSG_IF and member == 'Added' and len(data) >= 2:
+            return self.sms_added(data[0], bool(data[1]))
+        elif iface == MSG_IF and member == 'Deleted' and data:
+            return self.sms_deleted(data[0])
+        elif member == 'PropertiesChanged' and len(data) >= 2 and data[0] == SMS_IF:
+            return self.sms_props(path, data[1] or {})
+        return None
+
+    # ---- routes (Wi-Fi <-> LTE) ----
+    def route_change(self):
+        now = self.clock()
+        devs = self.s.default_routes()
+        if self.routes is None:
+            self.routes = devs
+            return None
+        old, self.routes = self.routes, devs
+        if devs == old:
+            return None
+        kinds_old = sorted({net_kind(d) for d in old})
+        kinds_new = sorted({net_kind(d) for d in devs})
+        if not devs:
+            self.route_lost_at = now
+            return self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'info',
+                           'reason': 'no default route (was %s)' % '+'.join(kinds_old)})
+        rec = None
+        if self.route_lost_at is not None:
+            gap = round(now - self.route_lost_at, 1)
+            self.route_lost_at = None
+            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'ok' if gap <= 15 else 'fail',
+                          'reason': 'default route back via %s after %.1f s' % ('+'.join(kinds_new), gap), 'gap_s': gap})
+        elif kinds_old != kinds_new:
+            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'info',
+                          'reason': 'default route %s -> %s' % ('+'.join(kinds_old) or 'none', '+'.join(kinds_new))})
+        if 'cell' in kinds_old and 'cell' not in kinds_new and self.s.has_sim():
+            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'fail',
+                          'reason': 'mobile data dropped (no cell default route)'})
+        return rec
+
+    # ---- timers ----
+    def tick(self):
+        now = self.clock()
+        out = []
+        for path, c in list(self.calls.items()):
+            if c.get('audio_due') and now >= c['audio_due']:
+                c['audio_due'] = None
+                if self.s.audio_in_call() is False:
+                    c['audio_fail'] = 'voice PCM not open %d s after the call went active' % AUDIO_CHECK_AFTER
+                    out.append(self.w({'kind': 'call', 'dir': c['dir'], 'stage': 'audio', 'result': 'fail',
+                                       'reason': c['audio_fail'], 'live': True}))
+        for path, s in list(self.sms.items()):
+            if now - s['t0'] > SMS_SEND_TIMEOUT:
+                self.sms.pop(path)
+                out.append(self.w({'kind': 'sms', 'dir': 'out', 'stage': 'send', 'result': 'fail',
+                                   'reason': 'not sent after %d s (state %s)' % (SMS_SEND_TIMEOUT, s.get('state')),
+                                   'ims_sms': self.s.ims('sms')}))
+        up = self.up()
+        if not self.boot_data_done and up > 200:
+            self.boot_data_done = True
+            if self.s.has_sim():
+                t, msg = self.s.data_up_s()
+                ok = t is not None and (msg or '').startswith('mobile data up') and t <= 60
+                out.append(self.w({'kind': 'data', 'dir': '-', 'stage': 'boot', 'result': 'ok' if ok else 'fail',
+                                   'reason': (msg or 'no mobile-data result in the journal') +
+                                   ('' if t is None else ' at %.1f s after boot' % t), 'up_s': t}))
+        if self.next_ims is None:
+            self.next_ims = now + max(0, IMS_FIRST - up)
+        if now >= self.next_ims:
+            self.next_ims = now + IMS_EVERY
+            if self.s.has_sim() and not self.calls:
+                st = (self.s.ims('voice'), self.s.ims('sms'))
+                if st != self.ims_state:
+                    first = self.ims_state is None
+                    self.ims_state = st
+                    ok = all(st)
+                    out.append(self.w({'kind': 'ims', 'dir': '-', 'stage': 'register',
+                                       'result': 'ok' if ok else 'fail',
+                                       'reason': '%s: voice %s, sms %s%s' % (
+                                           'after boot' if first else 'changed', 'yes' if st[0] else 'no',
+                                           'yes' if st[1] else 'no', ' (%.0f s after boot)' % up if first else '')}))
+        return out
+
+
+def run_daemon(stdin=False):
+    lg = Logger()
+    sel = selectors.DefaultSelector()
+    mon = rmon = None
+    if stdin:
+        sel.register(sys.stdin, selectors.EVENT_READ, 'mm')
+    lg.route_change()
+    print('tel-log: up, log %s' % LOG, flush=True)
+    while True:
+        if not stdin and (mon is None or mon.poll() is not None):
+            if mon:
+                sel.unregister(mon.stdout)
+            mon = subprocess.Popen(['busctl', 'monitor', '--json=short',
+                                    "--match=type='signal',sender='%s',path_namespace='/org/freedesktop/ModemManager1'" % MM],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            sel.register(mon.stdout, selectors.EVENT_READ, 'mm')
+        if not stdin and (rmon is None or rmon.poll() is not None):
+            if rmon:
+                sel.unregister(rmon.stdout)
+            rmon = subprocess.Popen(['ip', '-o', 'monitor', 'route'], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+            sel.register(rmon.stdout, selectors.EVENT_READ, 'route')
+        for key, _ in sel.select(timeout=5):
+            line = key.fileobj.readline()
+            if not line:
+                if stdin:
+                    return 0
+                time.sleep(2)
+                break
+            try:
+                if key.data == 'route':
+                    if 'default' in line:
+                        lg.route_change()
+                elif line.startswith('{'):
+                    lg.signal(json.loads(line))
+            except Exception as e:   # noqa: BLE001 - one bad message must not stop the log
+                print('tel-log: error %r on %s' % (e, line[:200]), file=sys.stderr, flush=True)
+        try:
+            lg.tick()
+        except Exception as e:   # noqa: BLE001
+            print('tel-log: tick error %r' % (e,), file=sys.stderr, flush=True)
+
+
+def load(days, path=None):
+    path = path or LOG
+    cut = datetime.datetime.now().astimezone() - datetime.timedelta(days=days)
+    out = []
+    for p in (path + '.1', path):
+        try:
+            with open(p) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        if datetime.datetime.fromisoformat(r['ts']) >= cut:
+                            out.append(r)
+                    except (ValueError, KeyError):
+                        continue
+        except OSError:
+            continue
+    return out
+
+
+def summary(path=None):
+    d = {}
+    for label, days in (('24h', 1), ('7d', 7)):
+        counts = {}
+        for r in load(days, path):
+            k = '%s.%s' % (r.get('kind'), r.get('result'))
+            counts[k] = counts.get(k, 0) + 1
+        d[label] = counts
+    week = load(7, path)
+    d['last_failures'] = [r for r in week if r.get('result') in ('fail', 'dropped')][-5:]
+    boots = [r for r in week if r.get('kind') == 'data' and r.get('stage') == 'boot']
+    d['last_boot_data'] = boots[-1] if boots else None
+    d['log'] = path or LOG
+    return d
+
+
+def fmt(r):
+    extra = ' '.join('%s=%s' % (k, r[k]) for k in ('duration_s', 'gap_s', 'up_s', 'send_s') if k in r)
+    return '%s %-4s %-3s %-10s %-8s %s %s' % (r.get('ts'), r.get('kind'), r.get('dir'), r.get('result'), r.get('stage'),
+                                             r.get('reason'), extra)
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else 'summary'
+    days = float(argv[argv.index('--days') + 1]) if '--days' in argv else 7
+    js = '--json' in argv
+    if cmd == 'run':
+        return run_daemon(stdin='--stdin' in argv)
+    if cmd in ('failures', 'show'):
+        rs = load(days)
+        if cmd == 'failures':
+            rs = [r for r in rs if r.get('result') in ('fail', 'dropped')]
+        if js:
+            print(json.dumps(rs, indent=1))
+        else:
+            for r in rs:
+                print(fmt(r))
+            if not rs:
+                print('no %s in the last %g days (%s)' % ('failures' if cmd == 'failures' else 'records', days, LOG))
+        return 0
+    if cmd == 'summary':
+        d = summary()
+        if js:
+            print(json.dumps(d, indent=1, sort_keys=True))
+        else:
+            for label in ('24h', '7d'):
+                print('%s: %s' % (label, ', '.join('%s %d' % kv for kv in sorted(d[label].items())) or 'nothing logged'))
+            b = d['last_boot_data']
+            print('last boot data: %s' % (fmt(b) if b else 'none logged'))
+            for r in d['last_failures']:
+                print('  ' + fmt(r))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

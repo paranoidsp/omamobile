@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# After an update that changes what only a boot picks up (units, udev rules,
+# modprobe/modules-load, firmware glue, environment), ask for a restart the way
+# Omarchy does: ~/.local/state/omarchy/reboot-required for each person on the
+# phone, which the update sheet's restart step reads. Nothing reboots here.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/systemd/system/*
+Target = usr/lib/systemd/user/*
+Target = usr/lib/udev/rules.d/*
+Target = usr/lib/modprobe.d/*
+Target = usr/lib/modules-load.d/*
+Target = usr/lib/environment.d/*
+Target = usr/lib/omamobile/shell-env.d/*
+Target = usr/lib/omamobile/sm8150-oneplus/*
+Target = usr/share/alsa/ucm2/*
+Target = usr/share/wireplumber/*
+
+[Action]
+Description = Asking for a restart (device files changed)...
+When = PostTransaction
+Exec = /usr/lib/omamobile/sm8150-oneplus/reboot-required

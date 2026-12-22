@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# The PM8150 RTC keeps counting while the phone is off but refuses writes
+# (RTC_SET_TIME: ENODEV), so the wall clock is the RTC plus an offset saved
+# at shutdown (/var/lib/rtc-offset). Read-only on the PMIC.
+[Unit]
+Description=Wall clock from the read-only PMIC RTC plus a saved offset
+DefaultDependencies=no
+After=local-fs.target
+Before=time-set.target sysinit.target systemd-timesyncd.service
+Wants=time-set.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/rtc-offset restore
+ExecStop=/usr/lib/omamobile/sm8150-oneplus/rtc-offset save
+
+[Install]
+WantedBy=sysinit.target

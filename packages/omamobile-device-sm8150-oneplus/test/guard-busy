@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/guard-busy, and for bt-guard using it. pgrep is the real one, run
+# against real processes: with a mock, `pgrep -x omamobile-sm8150-update` (which never
+# matches: names are cut at 15 characters) looked fine for as long as it was shipped.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - guard-busy: %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - guard-busy: %s\n' "$1"; }
+t=$(mktemp -d); p=; trap '[[ -n $p ]] && kill $p 2>/dev/null; rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/tools"
+printf '#!/bin/bash\n[[ -f "%s/mmdead" ]] && exit 1\n[[ $1 == -L ]] && { [[ -f "%s/nomodem" ]] && echo "No modems were found" || echo " /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }\n[[ -f "%s/call" ]] && echo "  /org/freedesktop/ModemManager1/Call/0"; exit 0\n' "$t" "$t" "$t" >"$t/bin/mmcli"
+printf '#!/bin/bash\n[[ $1 == show ]] && { [[ $3 == Result ]] && echo exit-code || echo failed; exit 0; }\necho "$*" >>"%s/systemctl.log"\n' "$t" >"$t/bin/systemctl"
+for n in omamobile-update omamobile-sm8150-update omamobile-sm8150-boot-update; do printf '#!/bin/bash\nread -r _ <"%s/fifo"\n' "$t" >"$t/tools/$n"; done
+# the real pgrep, but only this test's own processes: a pacman on the build machine must not count
+printf '#!/bin/bash\nexec "%s" -s 0 "$@"\n' "$(command -v pgrep)" >"$t/bin/pgrep"
+mkfifo "$t/fifo"; chmod +x "$t"/bin/* "$t"/tools/*
+export GB_UPDATE_MARKER=$t/pending GB_PACMAN_LOCK=$t/db.lck GB_WRITING_BOOT_B=$t/writing-boot_b
+busy() { PATH=$t/bin:$PATH libexec/guard-busy >"$t/why"; }
+start() { "$t/tools/$1" "${@:2}" & p=$!; for _ in {1..50}; do [[ $(tr '\0' ' ' <"/proc/$p/cmdline") == *"$1"* ]] && return; sleep 0.05; done; fail "$1 did not start"; }
+stop() { kill $p; wait $p 2>/dev/null || true; p=; }
+guard() { # bt-guard on a wedged controller: would it reboot?
+  rm -f "$t/systemctl.log" "$t/state"; echo 'Bluetooth: hci0: QCA TLV response size mismatch' >"$t/klog"; echo '100.00 1' >"$t/uptime"
+  PATH=$t/bin:$PATH BG_BUSY=${1:-$PWD/libexec/guard-busy} BG_STATE=$t/state BG_OFF=$t/off BG_UPTIME=$t/uptime BG_PACMAN_LOCK=$t/db.lck BG_KMSG=/dev/null \
+    BG_KLOG=$t/klog BG_POLL=0.05 BG_MAX_DEFER=1 timeout 20 libexec/bt-guard >"$t/out" 2>&1 || true
+  grep -qx reboot "$t/systemctl.log" 2>/dev/null
+}
+
+! busy || fail "not busy when nothing runs ($(<"$t/why"))"
+guard || fail "bt-guard reboots when nothing is running"
+pass "idle: not busy, and the guard reboots"
+
+for s in "omamobile-sm8150-update run --syu" "omamobile-sm8150-update begin" "omamobile-sm8150-update boot-previous" "omamobile-sm8150-boot-update write --force" "omamobile-update"; do
+  # shellcheck disable=SC2086
+  start $s; busy || fail "'$s' running is busy"; ! guard || fail "bt-guard rebooted while '$s' was running"; stop
+done
+pass "a running update tool: busy, no reboot"
+
+start omamobile-sm8150-update verify; ! busy || fail "the boot check is not an update ($(<"$t/why"))"; stop
+pass "the updater's boot check does not hold a guard back"
+
+printf 'id=u\nstate=upgrading\n' >"$t/pending"; busy || fail "marker: upgrading is busy"
+! guard || fail "bt-guard rebooted between an update's begin and commit"
+for s in pending-reboot checking failed-changed rolled-back; do printf 'state=%s\n' "$s" >"$t/pending"; ! busy || fail "marker: $s is not busy"; done
+rm -f "$t/pending"; pass "the updater's marker: busy only while upgrading"
+
+touch "$t/writing-boot_b"; busy || fail "a half-written boot_b is busy"; ! guard || fail "bt-guard rebooted onto a half-written boot_b"
+printf 'state=checking\n' >"$t/pending"; busy || fail "half-written boot_b while the boot check runs"; rm "$t/writing-boot_b"
+printf 'state=boot-b-failed\n' >"$t/pending"; busy || fail "marker: boot-b-failed is busy"; ! guard || fail "bt-guard rebooted onto a boot_b that failed its check"
+rm -f "$t/pending"; ! busy || fail "busy after boot_b is good again"; pass "a boot_b that is half written or failed its check: no reboot"
+
+touch "$t/db.lck"; busy || fail "pacman lock"; rm "$t/db.lck"; touch "$t/call"; busy || fail "call"; rm "$t/call"
+touch "$t/nomodem" "$t/call"; ! busy || fail "no modem means no call"; rm "$t/nomodem" "$t/call"
+touch "$t/mmdead"; rc=0; busy || rc=$?; [[ $rc == 2 ]] || fail "a ModemManager that fails is unknown (2), got $rc"; rm "$t/mmdead"
+pass "pacman lock, calls, and unknown when ModemManager fails"
+! guard "$t/missing" || fail "bt-guard rebooted although guard-busy could not run"
+pass "a guard that cannot run the helper does not reboot"

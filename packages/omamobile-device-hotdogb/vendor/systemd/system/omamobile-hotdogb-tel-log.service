@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7T call/SMS/IMS/data outcome log: follows ModemManager's call
+# and SMS signals and the default route, appends one JSON line per outcome to
+# /var/lib/omamobile/telephony/events.jsonl (no numbers, no message text).
+# `omamobile-tel-log failures` reads it; the fleet collects it. Idle, it blocks on
+# busctl monitor and ip monitor (no polling but a 15-min IMS check).
+[Unit]
+Description=OnePlus 7T call and SMS outcome log
+After=ModemManager.service NetworkManager.service
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Service]
+ExecStart=/usr/lib/omamobile/hotdogb/tel-log run
+Restart=on-failure
+RestartSec=10
+StateDirectory=omamobile/telephony
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
