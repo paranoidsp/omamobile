@@ -29,9 +29,9 @@ get() {
   local l state note heat paused=''; l=$(limit)
   # the 7T's temperature guard has the last word on the charger: its note comes first
   heat=$(sed -n 's/.*"note": "\([^"\\]*\)".*/\1/p' "$HEAT" 2>/dev/null || true)
-  if [[ -z $heat && -e $HEAT ]]; then paused="Charging pauses when the battery is hot; that's normal."; fi
+  if [[ -z $heat && -e $HEAT ]]; then paused="Pauses when hot, that's normal."; fi   # a row shows about 40 characters
   if ((l == 100)); then
-    [[ -n $heat || -z $paused ]] || heat="80 % is easier on the battery. 100 % means no limit. $paused"
+    [[ -n $heat || -z $paused ]] || heat="$paused 80 % is easier on the battery, 100 % means no limit."
     printf '{"available":true,"limit":100,"state":"off","once":false,"note":"%s"}\n' "$heat"; return
   fi
   state=$(field state); note=$(field note)
