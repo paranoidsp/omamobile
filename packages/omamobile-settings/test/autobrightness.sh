@@ -33,7 +33,9 @@ ok "a manual brightness change becomes the new bias (Android-style)"
 printf 'on=1\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 0 >"$d/lux"; sleep 1; echo 6 >"$d/out"; sleep 0.6
 [[ $(sed -n 's/^bias=//p' "$XDG_CONFIG_HOME/omamobile/autobrightness.conf") == 0 ]] || no "a change down at the floor taught a bias"
 ok "no bias is learned at the floor"
-echo 0 >"$d/lit"; sleep 0.3; grep -q '"enabled": true' "$d/state.json" && grep -q '"screen_off": true' "$d/state.json" || no "state: enabled but screen off"
+# up to 10 s, not a fixed 0.3 s: at load 20 the file is late, or caught half written (2026-12-22)
+echo 0 >"$d/lit"; for _ in $(seq 100); do grep -q '"enabled": true' "$d/state.json" && grep -q '"screen_off": true' "$d/state.json" && break; sleep 0.1; done
+grep -q '"enabled": true' "$d/state.json" && grep -q '"screen_off": true' "$d/state.json" || no "state: enabled but screen off"
 echo 1 >"$d/lit"; ok "the state file tells screen-off from disabled"
 printf 'on=0\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 30 >"$d/out"; sleep 0.5
 [[ $(cat "$d/out") == 30 && $(cat "$d/claimed") == 0 ]] || no "off: idle and released"; ok "off: the daemon idles and releases the sensor"
