@@ -366,7 +366,7 @@ void SettingsStore::changePassword(const QString &current, const QString &next) 
         auto r = QJsonDocument::fromJson(out).object().toVariantMap();
         if (!r.contains("ok")) r = {{"ok", false}, {"error", tr("No answer from the system. The change may or may not have worked: try the new password first.")}};
         emit passwordDone(r);
-    }, m_passwordCli, current.toUtf8() + '\0' + next.toUtf8() + '\0', 170000);
+    }, m_passwordCli, current.toUtf8() + '\0' + next.toUtf8() + '\0', 240000);
 }
 
 void SettingsStore::loadBuild(const QJsonObject &doc) {
