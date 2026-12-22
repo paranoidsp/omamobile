@@ -26,9 +26,10 @@ the phone stays awake while it charges (the screen may be off), because asleep n
 may sleep; an alarm wakes it every 10 min.
 
 State for people and tests: /run/omamobile-charge-heat/state.json. For a test, a number (C) or "bad" in
-/run/omamobile-charge-heat/simulate replaces the reading until the file is gone.
+/run/omamobile-charge-heat/simulate replaces the reading until the file is gone or an
+hour old.
 """
-import ctypes, errno, fcntl, glob, json, os, select, signal, socket, subprocess, sys, time
+import ctypes, errno, fcntl, glob, json, os, pwd, select, signal, socket, subprocess, sys, time
 
 HOT, HOT_OK, COLD, COLD_OK = 45.0, 42.0, 0.0, 2.0
 WARM, WARM_OK = 43.0, 41.0
@@ -117,7 +118,9 @@ class Guard:
             self.sys.stay_awake(False)
             self.tell(idle=True)
             if not on or not ok:
-                self.sys.guard(True, False)
+                # a refused "on" also reads as "no cable": stay awake and wake up again until it is on
+                self.sys.guard(True, not on)
+                self.sys.stay_awake(not on)
                 return RETRY
             return SETTLE_TICK if now < self.settle else TICK if online is None else None
         self.sys.guard(True, self.off())    # before anything that can hang
@@ -153,7 +156,7 @@ class Guard:
             return
         self.bad, self.good, self.temp = 0, self.good + 1, temp
         self.last = (temp, now)
-        if temp >= WARM:
+        if temp >= WARM and self.mode != 'rest':
             self.failed_at = None      # a sensor lost after this gets its own 30 minutes
         text = '%.1f C' % temp
         if temp >= HOT:
@@ -357,6 +360,8 @@ class System:
         """(raw, C), or (why not, None)."""
         try:
             with open(RUN + '/simulate') as f:
+                if time.time() - os.fstat(f.fileno()).st_mtime > 3600:
+                    raise OSError(errno.ESTALE, 'forgotten by a test')
                 text = f.read(16).strip()
             try:
                 return 'simulated ' + text, float(text)
@@ -437,10 +442,10 @@ class System:
             if uid < 1000:
                 continue
             try:
-                r = subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % os.stat(bus).st_gid, '--clear-groups', 'env',
+                r = subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % pwd.getpwuid(uid).pw_gid, '--clear-groups', 'env',
                                     'DBUS_SESSION_BUS_ADDRESS=unix:path=' + bus, 'notify-send', '-u', 'critical', '-a',
                                     'Battery', 'Battery', text], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
+            except (OSError, KeyError, subprocess.TimeoutExpired):
                 continue
             if r.returncode == 0:
                 return True
