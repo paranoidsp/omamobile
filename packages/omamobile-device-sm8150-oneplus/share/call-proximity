@@ -1,0 +1,2 @@
+# The screen goes off at the ear in calls (omamobile-shell, omamobile-call-proximity).
+# Both phones have a proximity sensor in iio-sensor-proxy. This file turns it on.
