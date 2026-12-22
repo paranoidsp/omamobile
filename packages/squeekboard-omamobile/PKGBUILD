@@ -41,7 +41,7 @@
 pkgname=squeekboard-omamobile
 _pkgname=squeekboard
 pkgver=1.43.1
-pkgrel=7
+pkgrel=8
 pkgdesc='On-screen keyboard for Wayland, with autocorrect and word suggestions (omamobile)'
 arch=(aarch64 x86_64)
 url='https://gitlab.gnome.org/World/Phosh/squeekboard'
@@ -67,6 +67,7 @@ source=("$_pkgname-v$pkgver.tar.gz::https://gitlab.gnome.org/World/Phosh/squeekb
         0011-autocorrect-adopt-the-app-s-text-when-it-disagrees.patch
         0012-autocorrect-never-correct-common-chat-words.patch
         0013-autocorrect-send-a-strip-pick-s-held-commit.patch
+        0014-autocorrect-space-correction-waits-for-every-backspace.patch
         45-squeekboard.toml)
 sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             '58c6bfce82b94669dfef20e0747b18e3c82cdb0a4105fc04b424255504188da6'
@@ -82,6 +83,7 @@ sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             '92049a3f89b4964b2e58d35e69e0081161f2e54e4e98daf32c71beaf1df0dd2b'
             '011e5e57368b3c89b0f82fe8121965171cb6dc095504854dd8f788850102302e'
             '716126bd1b17f6e1c48755f9a63bd70a1a17fd34a7ee69c3613b6b65fc064c7e'
+            'f08fbb51b0f2ad2a39a1eae355a9729d45a4407c89998fbc38d64c1131c44ebf'
             'b4f741a9de82da29142b0ff7f9027477a6721cf3ac4d073a2bc462c623f78086')
 
 prepare() {
