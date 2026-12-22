@@ -6,6 +6,8 @@ The kernel has no temperature limit for this battery: the gauge it uses always s
 gauge chip (address 0x55 on i2c@a80000, BQ27411 register layout), which this only reads.
 
   hot      45.0 C or more: USB input off, on again at 42.0 or less
+  warm     43.0 C or more: at most 500 mA, back to normal at 41.0 or less. A wall charger's own heat then rarely takes it
+           to 45, and a phone used in the heat still charges a little. On a computer's port nothing changes: 500 mA anyway
   cold     below 0 C: off, on again at 2.0 or more
   failed   3 bad readings in a row, or a value that stands still while the level rises 5 % (or for 2 h with the input
            off): at most 500 mA, with a notice. If the last good reading was 43 C or more: off for 30 min first
@@ -29,7 +31,8 @@ State for people and tests: /run/omamobile-charge-heat/state.json. For a test, a
 import ctypes, errno, fcntl, glob, json, os, select, signal, socket, subprocess, sys, time
 
 HOT, HOT_OK, COLD, COLD_OK = 45.0, 42.0, 0.0, 2.0
-WARM, REST = 43.0, 1800        # a sensor lost at WARM or more: off for REST first
+WARM, WARM_OK = 43.0, 41.0
+REST = 1800                    # a sensor lost at WARM or more: off this long first
 SLOW = 500_000                 # uA
 GOOD, BAD = 3, 3               # readings in a row
 TICK, RETRY, SETTLE, SETTLE_TICK = 30, 5, 10, 2
@@ -47,6 +50,7 @@ NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limit
 
 NOTES = {
     'hot': 'Not charging: the battery is hot (%s). It charges again at 42 °C.',
+    'warm': 'Charging slowly: the battery is warm (%s).',
     'cold': 'Not charging: the battery is too cold (%s). It charges again at 2 °C.',
     'rest': "Not charging for up to 30 minutes: the battery was warm and its temperature can't be read any more.",
     'failed': "Charging slowly: the battery's temperature can't be read.",
@@ -62,7 +66,7 @@ class Guard:
 
     def __init__(self, sys):
         self.sys = sys
-        self.mode = 'start'        # start, normal, hot, cold, failed, rest
+        self.mode = 'start'        # start, normal, warm, hot, cold, failed, rest
         self.good = self.bad = 0
         self.settle = 0            # look every 2 s until then
         self.raised = True         # the driver's own current is back (after a slow phase)
@@ -81,7 +85,7 @@ class Guard:
         return self.mode in ('hot', 'cold', 'rest')
 
     def slow(self):
-        return self.mode in ('start', 'failed')
+        return self.mode in ('start', 'failed', 'warm')
 
     def set_mode(self, mode, why):
         if mode != self.mode:
@@ -89,7 +93,7 @@ class Guard:
             if self.slow():
                 self.raised = False
             self.mode = mode
-            if mode in NOTES:
+            if mode in NOTES and mode != 'warm':       # warm is ordinary: only shown in the state
                 self.pending = mode
 
     def step(self, charger_event=False):
@@ -158,10 +162,9 @@ class Guard:
             self.set_mode('cold', text)
         elif self.mode == 'hot' and temp > HOT_OK or self.mode == 'cold' and temp < COLD_OK:
             pass
-        elif self.mode in ('hot', 'cold'):
-            self.set_mode('normal', text)
-        elif self.mode != 'normal' and self.good >= GOOD:
-            self.set_mode('normal', '%d good readings, %s' % (GOOD, text))
+        elif self.mode in ('normal', 'warm', 'hot', 'cold') or self.good >= GOOD:
+            slow = temp >= WARM or temp > WARM_OK and self.mode in ('warm', 'hot')
+            self.set_mode('warm' if slow else 'normal', text)
         if self.good >= GOOD:
             self.failed_at = None
         self.sys.save({'last': self.last, 'failed_at': self.failed_at})
