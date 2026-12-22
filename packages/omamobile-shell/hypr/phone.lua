@@ -75,6 +75,13 @@ hl.window_rule({
 -- canvas gets the screen and fits the image to it.
 hl.window_rule({ match = { class = "^dev.tensaku.Tensaku$" }, float = false, maximize = true })
 
+-- Android (Waydroid) draws at the size its windows are given, one size for all of
+-- them. As tiles behind each other a hidden one was told half the screen, and
+-- the app in front was then drawn in the top half (OnePlus 7, 2026-12-23). On a
+-- workspace of their own in the monocle layout each always gets all of it.
+hl.workspace_rule({ workspace = "name:android", layout = "monocle" })
+hl.window_rule({ match = { class = "^([Ww]aydroid|waydroid\\..+)$" }, workspace = "name:android" })
+
 -- Picture-in-picture (TOUCH-PLAN 3.5): Omarchy floats it, pinned, at 600x338,
 -- wider than the screen, and the maximize rule above made it fill the
 -- screen. A small window in the top-right corner, below the bar, instead.

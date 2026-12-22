@@ -50,7 +50,8 @@ SKIP_CLASSES = {"org.omarchy.screensaver"}
 # Launchers in a desktop entry's Exec that say nothing about the window class.
 WRAPPERS = {"env", "sh", "bash", "setsid", "nohup", "uwsm-app", "uwsm", "systemd-run", "gtk-launch",
             "python", "python3", "flatpak", "xdg-terminal-exec", "omarchy-launch-tui",
-            "omarchy-launch-or-focus", "omarchy-launch-or-focus-tui", "omarchy-launch-webapp"}
+            "omarchy-launch-or-focus", "omarchy-launch-or-focus-tui", "omarchy-launch-webapp",
+            "waydroid"}  # every Android app: its class is waydroid.<package>, "Waydroid" is the whole Android
 # Last parts of reverse-DNS ids too generic to stand for an app's window class.
 GENERIC = {"desktop", "app", "application", "client", "gui", "main", "launcher"}
 
