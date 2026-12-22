@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.1.66-1.15 (unreleased)
 
+- The phone no longer looks for updates by itself while on mobile data or a metered Wi-Fi. After each restart that loaded about 12 MB. Looking for updates by hand still works anywhere.
 - A swipe pattern is still there after a restart. The settings used to turn it off again at every start.
 - A password can be changed from Settings. The new one is tried through the lock screen's own check before it counts; if that fails, the old one is put back.
 - The update sheet no longer says "Updated", or asks for a restart, when the new kernel could not be checked. It doesn't start an update when it can't take a snapshot first.

@@ -563,6 +563,12 @@ ok "run-migration takes migration names only" '[[ $rc == 2 ]]'
 python3 -I "$U" notify-check >/dev/null
 ok "notify-check: up to date, no toast" '! grep -c "^notify" "$calls" >/dev/null'
 echo "omarchy 4.0.4-2 -> 4.0.5-1" >"$t/available"
+for answer in 's "gsm"\nu 3' 's "802-11-wireless"\nu 1' 's "802-11-wireless"\nu 3'; do
+  printf '#!/bin/bash\nprintf %%b %q\n' "$answer" >"$fake/busctl"; chmod +x "$fake/busctl"
+  ok "notify-check: nothing loaded on mobile data or a metered Wi-Fi ($answer)" \
+    '[[ $(OMAMOBILE_BUSCTL=$fake/busctl python3 -I "$U" notify-check) == "not checked on mobile data" ]] && ! grep -c "^notify" "$calls" >/dev/null'
+done
+printf '#!/bin/bash\nprintf %%b %q\n' 's "802-11-wireless"\nu 4' >"$fake/busctl"; export OMAMOBILE_BUSCTL=$fake/busctl
 python3 -I "$U" notify-check >/dev/null; python3 -I "$U" notify-check >/dev/null
 ok "notify-check: one toast per release, opening the sheet" '[[ $(grep -c "^notify" "$calls") == 1 ]] && grep -c "summon omamobile.update" "$calls" >/dev/null'
 
