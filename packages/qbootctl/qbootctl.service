@@ -1,0 +1,16 @@
+[Unit]
+Description=Qualcomm boot slot control: mark the booted A/B slot successful
+After=systemd-udev-settle.service local-fs.target
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# qbootctl needs /dev/disk/by-partlabel/boot_a and boot_b; without them it
+# exits with an error and the slot is never marked successful (the bootloader
+# then falls back to the other slot after its retry count).
+ExecStartPre=/bin/sh -c 'for i in $(seq 30); do [ -e /dev/disk/by-partlabel/boot_a ] && [ -e /dev/disk/by-partlabel/boot_b ] && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/bin/qbootctl -m
+
+[Install]
+WantedBy=multi-user.target
