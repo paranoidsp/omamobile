@@ -1,0 +1,84 @@
+Subject: [PATCH] MMS: keep subjects, message links and numbers out of the log
+
+At the default log level mmsd-tng wrote each new message's subject and
+its download address (whoever has it may be able to fetch the message),
+message ids, the phone's own number, and the proxy setting, which can
+hold a login. A user service's output goes to the journal, so none of
+these belong there. Message sizes, dates and states stay.
+
+--- a/plugins/modemmanager.c
++++ b/plugins/modemmanager.c
+@@ -259,9 +259,7 @@
+       if ((g_strcmp0 (val_str, service_modem_number) != 0) &&
+           (service_modem_number != NULL))
+         {
+-           g_warning ("New Modem Number '%s' is different than current modem number '%s'",
+-                      val_str, service_modem_number);
+-           g_warning ("Now using number '%s'", val_str);
++           g_warning ("The new modem number differs from the current one; using the new one");
+         }
+       g_clear_pointer (&modem->modem_number, g_free);
+       modem->modem_number = g_strdup (val_str);
+@@ -1742,9 +1740,7 @@
+             {
+               if (modem->modem_number)
+                 {
+-                   g_warning ("mmsd-tng was provided a number '%s' but modem manager found a number '%s'",
+-                              modem->modem_number, number);
+-                   g_warning ("mmsd-tng is deleting the provided number '%s'", modem->modem_number);
++                   g_warning ("ModemManager found the modem's number; deleting the configured one");
+                    g_key_file_remove_key (modem->modemsettings, SETTINGS_GROUP,
+                                           "ModemNumber", NULL);
+                    mms_settings_sync (IDENTIFIER, SETTINGS_STORE, modem->modemsettings);
+--- a/src/service.c
++++ b/src/service.c
+@@ -1434,7 +1434,7 @@
+   uri = g_uri_parse (request_uri, SOUP_HTTP_URI_FLAGS, NULL);
+   if (uri == NULL)
+     {
+-      g_warning ("Unable to init new uri: %s\n", request_uri);
++      g_warning ("Unable to parse the request's address");
+       return NULL;
+     }
+   host = g_uri_get_host (uri);
+@@ -2108,7 +2108,6 @@
+   formatted_to = phone_utils_format_number_e164 (msg->di.to,
+                                                  service->country_code,
+                                                  TRUE);
+-  g_message ("Msg ID: %s\n", msg->di.msgid);
+   //g_message("To: %s\n", formatted_to);
+ 
+   switch (msg->di.dr_status)
+@@ -4102,7 +4101,6 @@
+ 
+   g_message ("MMS version: %u.%u\n", (msg->version & 0x70) >> 4,
+              msg->version & 0x0f);
+-  g_message ("Msg ID: %s\n", msg->di.msgid);
+   mms_address_to_string (msg->di.to);
+   //g_message("To: %s\n", msg->di.to);
+   g_message ("Date: %s\n", buf);
+@@ -4117,15 +4115,12 @@
+   strftime (buf, 127, "%Y-%m-%dT%H:%M:%S%z", localtime (&msg->ni.expiry));
+   buf[127] = '\0';
+ 
+-  g_message ("MMS transaction id: %s\n", msg->transaction_id);
+   g_message ("MMS version: %u.%u\n", (msg->version & 0x70) >> 4,
+              msg->version & 0x0f);
+   //g_message("From: %s\n", msg->ni.from);
+-  g_message ("Subject: %s\n", msg->ni.subject);
+   g_message ("Class: %s\n", msg->ni.cls);
+   g_message ("Size: %d\n", msg->ni.size);
+   g_message ("Expiry: %s\n", buf);
+-  g_message ("Location: %s\n", msg->ni.location);
+ }
+ 
+ static gboolean
+@@ -4429,7 +4424,7 @@
+       proxy_uri = g_uri_parse (new_uri, SOUP_HTTP_URI_FLAGS, NULL);
+       if (!proxy_uri)
+         {
+-          g_critical ("unable to set proxy: %s", new_uri);
++          g_critical ("unable to set the proxy");
+           goto interface_down;
+         }
+ 

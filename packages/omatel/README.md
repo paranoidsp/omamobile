@@ -23,6 +23,13 @@ package builds a pinned release from it.
   activation starts it when Phone or Messages opens. 0.2.4-2 changes only
   the install message, which used to tell users to enable it.
 
+- **MMS** (0.2.4-5) goes through [mmsd-tng](../mmsd-tng), which nothing
+  pulls in. The first start of 0.2.4-5 moves `messages.db` to schema 2,
+  with or without mmsd-tng, and keeps a copy as `messages.db.schema1`. An
+  older agent refuses schema 2, so before going back to 0.2.4-4 or older:
+  `systemctl --user stop omatel-agent`, then `omatel-agent
+  --downgrade-store 1` (every message stays), then install the old package.
+
 **Emergency calls are not supported.** The agent refuses emergency numbers
 until the plan's §3.3 tests pass.
 
