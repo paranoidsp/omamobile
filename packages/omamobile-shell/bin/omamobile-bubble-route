@@ -956,12 +956,14 @@ def file_issue(d):
 def alarm_argv(when, label):
     if shutil.which("mobile-os"):
         return ["mobile-os", "alarm", "add", when, label]
-    # A user timer that wakes the phone (WakeSystem) and rings through feedbackd, with a notification.
+    # A user timer that wakes the phone (WakeSystem) and rings through feedbackd, with a notification. The screen lights
+    # as for a call: a dark phone would go back to sleep 5 s later, in the middle of the ringing.
     m = re.fullmatch(r"\+(\d+)\s*([smh])", when.replace(" ", ""))
     timing = (["--on-active=%s%s" % (m.group(1), {"s": "s", "m": "min", "h": "h"}[m.group(2)])] if m
               else ["--on-calendar=" + when])
     return ["systemd-run", "--user", "--collect", "--unit=omamobile-alarm-%d" % int(time.time()),
             "--timer-property=WakeSystem=true", *timing, "--", "sh", "-c",
+            '[ "$(omarchy-shell lock wake 2>/dev/null)" = ok ] || omarchy-brightness-display on >/dev/null 2>&1; '
             'notify-send -u critical -a Alarm "$1"; command -v fbcli >/dev/null && fbcli -E alarm-clock-elapsed',
             "alarm", label]
 
