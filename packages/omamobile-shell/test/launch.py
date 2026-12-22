@@ -83,6 +83,7 @@ class Sandbox:
             "PATH": self.bin + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
             "XDG_DATA_HOME": os.path.join(self.root, "data"),
             "XDG_DATA_DIRS": os.path.join(self.root, "none"),
+            "XDG_RUNTIME_DIR": self.root,
         })
         return self
 
@@ -457,6 +458,28 @@ def own_screen_for_a_window_already_alone_only_focuses_it():
     with Sandbox([client("0xa", "foot", workspace=2), client("0xb", "x", workspace=5)]) as s:
         assert s.run("own-screen", "0xa").returncode == 0
         assert s.actions() == [("dispatch", 'hl.dsp.focus({ window = "address:0xa" })')], s.actions()
+
+
+@test
+def a_second_tap_while_the_app_starts_does_not_start_it_again():
+    with Sandbox() as s:
+        s.desktop("claude", Exec="claude-desktop")
+        s.desktop("other", Exec="other")
+        s.desktop("term", Exec="foot", Categories="TerminalEmulator;")
+        launches = lambda: len([a for a in s.actions() if a[0] == "eval"])
+        assert s.run("app", "claude").returncode == 0 and launches() == 1
+        assert s.run("app", "claude").returncode == 0 and launches() == 1, s.actions()
+        s.run("app", "other"); assert launches() == 2, "another app is not held back"
+        s.run("app", "--new", "claude"); assert launches() == 3, "--new always starts one"
+        s.run("app", "term"); s.run("app", "term"); assert launches() == 5, "terminals always start one"
+        marker = os.path.join(s.root, "omamobile-launch", "claude")
+        with open(marker) as f:
+            then = float(f.read())
+        for value in ("%f" % (then - mod.AGAIN_S - 60), "%f" % (then + 9999), "junk"):
+            with open(marker, "w") as f:
+                f.write(value)
+            n = launches()
+            s.run("app", "claude"); assert launches() == n + 1, value
 
 
 def main():
