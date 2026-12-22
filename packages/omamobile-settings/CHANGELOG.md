@@ -8,6 +8,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Settings > Lock & Security > Change password: asks for the current password and the new one twice, on the full keyboard, with Show and Hide. The lock screen then opens on letters instead of the number pad. A swipe pattern keeps working.
 - Fonts are picked from a preview, and a new font also reaches GTK apps.
 - A row that can't be read says so instead of showing the default.
+- Power & Battery has one charge limit instead of two: "Stop charging at". While the phone holds the charge on purpose, the row says so.
 
 ## 0.2.0-24 (test build)
 

@@ -414,6 +414,7 @@ void SettingsStore::loadLive(const QJsonObject &line) {
         auto s = v.toMap();
         if (s.value("id").toString() != id) continue;
         if (known.isBool()) s["available"] = known.toBool();
+        if (line.contains("note")) s["note"] = line.value("note").toString();
         if (line.contains("live")) { s["live"] = line.value("live").toVariant(); if (m_justSet == id) m_justSet.clear(); }
         v = s;
     }

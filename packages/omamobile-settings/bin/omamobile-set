@@ -137,7 +137,7 @@ def now_iso():
 
 # ---------- schema ----------
 
-BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
+BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
                 "choices_from", "enforce", "user_data")
 PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
 SCHEMA_ERRORS = []
@@ -1532,6 +1532,12 @@ def probe_one(pr, s, layer, emit):
         if rc != 0 or '"available":false' in out.replace(" ", ""):
             emit(dict(d, available=False, ms=round(1000 * (time.monotonic() - t0))))
             return
+    if "note_path" in s and "get" in s:   # also when the journal's value counts; a missing note is no error
+        rc, out, err = pr.run(s["get"])
+        try:
+            d["note"] = str(json_get(out, s["note_path"]) or "")[:200] if rc == 0 else ""
+        except Fail:
+            d["note"] = ""
     if wants_live(s, layer):
         try:
             if "toggle" in s:
