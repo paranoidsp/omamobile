@@ -57,9 +57,8 @@ TFA_MANMUTE = {0x74: (0x00, 1 << 3, False), 0x94: (0x12, 1 << 5, True)}
 # wcd9340 RX/EAR volumes are not in that path. The only stage left is the TFA9874's TDMSPKG field (register 0x61 bits
 # 6..9, "total gain depending on INPLEV", internal name ctrl_att_spkr). The stock container (tfa98xx.cnt sha256 6326d292)
 # sets 4 in the 'speaker' profile both amps run now (music and calls), and 0xd with INPLEV=1 (-6 dB input) and the DC-DC
-# boost off in the top amp's 'receiver' profile. Which direction is louder and the dB per step are measured by
-# `op7t-call-audio amp-gain` + a measurement before a default is set; empty = the container's
-# value (no change). No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
+# boost off in the top amp's 'receiver' profile. A lower field is louder (see the call volume below);
+# empty = the volume step decides. No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
 # range around the amp's own value, and the original value is put back when the call ends or the route changes.
 EAR_AMP = os.environ.get('OP7T_CALL_EAR_AMP', '0x34')            # top amp = earpiece
 EAR_GAIN = os.environ.get('OP7T_CALL_EAR_GAIN', '')              # TDMSPKG for the top amp in earpiece calls
@@ -67,20 +66,36 @@ SPK_GAIN = os.environ.get('OP7T_CALL_SPK_GAIN', '')              # TDMSPKG for b
 SPK_AMPS = ('0x34', '0x35')
 TFA_SPKG = (0x61, 6, 4)                                          # register, shift, width
 TFA_SPKG_RANGE = range(0, 16)                                    # the 4-bit field
+# The hard limit, checked where the field is written, so for the steps, OP7T_CALL_EAR_GAIN / _SPK_GAIN, `amp-gain` and
+# every put-back alike. A lower field is louder: earpiece at most 6 steps (about 6 dB) above its own 13, loudspeaker
+# never above its own 4.
+TFA_SPKG_LOUDEST = {0x34: 7, 0x35: 4}
 # Call volume (omamobile-call-volume get|set STEP [--json]; settings and the volume keys call it, docs/decisions/
 # 2026-12-20-separate-volumes.md). Steps 0..CALL_STEPS per route, persisted in CALL_VOLUME_FILE. A step is an offset
 # in TDMSPKG steps from the amp's own value when the call starts (measured 2026-12-20: top amp 13 = the container's
 # 'receiver' profile, bottom amp 4 = 'speaker'; the driver does not rewrite it per stream, so the value read is the
 # base, not a constant): offset = step - CALL_STEP_ZERO, held to the route's
-# [min, max] (earpiece -4..+6, speaker -6..+4: no speaker protection runs, so at most +6 above music on the small top
-# unit and +4 on both). Which TDMSPKG direction is louder is set by OP7T_CALL_GAIN_DIRECTION (+1 or -1) once
-# tools/op7t-amp-gain-probe.sh has measured it; until then (empty) steps are stored but the amps are left alone.
+# [min, max]: earpiece -4..+6, so never more than field 7 (OnePlus's own 'speaker' profile runs the same amp at 4);
+# loudspeaker -6..0, so never louder than without the steps: no speaker protection runs, and it isn't measured there.
+# A LOWER field is louder, about 1 dB a step: measured on the top amp 2026-12-22 with three tones and the phone's own
+# microphone, field 9 against 13 = +3.5, +4.0 and +4.0 dB. OP7T_CALL_GAIN_DIRECTION (-1 or +1) sets the direction;
+# 'off' stores steps and leaves the amps alone.
 # OP7T_CALL_EAR_GAIN / OP7T_CALL_SPK_GAIN (raw TDMSPKG) override the steps for measurements.
+# Low power mode of the earpiece amp in calls (register 0x64 bits 14..15, LPM1MODE). In its 'receiver' profile the top amp
+# runs 0 (it may drop into low power mode 1 at a low level and reports itself there: LP1 set, its own sensors stopped,
+# 2026-12-22); the 'speaker' profile both by OnePlus and here uses 2, which the bottom amp runs and which never shows
+# that state. 2 = keep the earpiece amp out of it for the length of a call; empty = leave it alone. It doesn't change how
+# loud a steady tone is (at most 0.3 dB, 2026-12-22): the amp plays in that mode too.
+EAR_LPM = os.environ.get('OP7T_CALL_EAR_LPM', '')
+TFA_LPM = (0x64, 14, 2)
 CALL_STEPS = 10
 CELLULAR_FLAG = os.environ.get('OP7T_CALL_CELLULAR_FLAG', '/etc/omamobile/sm8150-cellular')   # the service's condition
 CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the container's level (offset 0)
-CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
-GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
+CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 0)}
+# The base of the steps: each amp's own setting from the container, not what the register holds. After a daemon that died
+# in a call the register can still hold a raised value, and steps counted from there would add up past the limit.
+CONTAINER_GAIN = {0x34: 13, 0x35: 4}
+GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '-1')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
 AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
                                                                     'audio.json'))
@@ -104,6 +119,8 @@ LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
 STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
 # In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
 # talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
+# For tests during a call: 'reopen 1' (new voice session), 'restart-ear-amp 1' (the earpiece amp's output stage),
+# 'ear-low-power 0' (keep that amp out of its low power mode; 1 = its own setting back).
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
 # the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
 DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
@@ -548,6 +565,7 @@ class Controller:
 def run_daemon():
     ctl = Controller(Sys(), VoicePcmAudio(), notify=notify_user)
     log('call handling daemon up (policy %s)' % POLICY)
+    amps_own_gain()
     ctl.recover_on_start()
     mon = None
     sel = selectors.DefaultSelector()
@@ -892,20 +910,17 @@ def tfa_set_mute(addr, on, dev=None):
         return False
 
 
-def tfa_spkg(addr, value=None, dev=None):
-    """Read (value None) or set the TDMSPKG gain field of one TFA9874. Returns (old, now) or None on failure.
-    Refuses other TFA revisions and values outside TFA_SPKG_RANGE."""
+def tfa_field(addr, field, value=None, dev=None, name='field'):
+    """Read (value None) or set one field (register, shift, width) of one TFA9874. Returns (old, now) or None on
+    failure. Refuses other TFA revisions."""
     import fcntl
     I2C_SLAVE_FORCE = 0x0706
-    reg, shift, width = TFA_SPKG
+    reg, shift, width = field
     mask = ((1 << width) - 1) << shift
-    if value is not None and value not in TFA_SPKG_RANGE:
-        log('amp 0x%x gain %r refused (allowed %d..%d)' % (addr, value, TFA_SPKG_RANGE[0], TFA_SPKG_RANGE[-1]))
-        return None
     if dev is None:
         bus = tfa_find_bus(addr)
         if bus is None:
-            log('gain amp 0x%x: not found' % addr)
+            log('amp 0x%x: not found' % addr)
             return None
         dev = '/dev/i2c-%d' % bus
     try:
@@ -917,7 +932,7 @@ def tfa_spkg(addr, value=None, dev=None):
                 return tfa_regs(addr, (r,), dev)[0]
             rev = rd(TFA_REG_REV) & 0xff
             if rev != 0x74:
-                log('gain amp 0x%x: TDMSPKG is only known on the TFA9874, revision 0x%02x' % (addr, rev))
+                log('amp 0x%x: %s is only known on the TFA9874, revision 0x%02x' % (addr, name, rev))
                 return None
             v = rd(reg)
             old = (v & mask) >> shift
@@ -926,13 +941,33 @@ def tfa_spkg(addr, value=None, dev=None):
             nv = (v & ~mask) | (value << shift)
             os.write(fd, bytes([reg, nv >> 8, nv & 0xff]))
             now = (rd(reg) & mask) >> shift
-            log('amp 0x%x gain TDMSPKG %d -> %d (reads %d)' % (addr, old, value, now))
+            log('amp 0x%x %s %d -> %d (reads %d)' % (addr, name, old, value, now))
             return old, now
         finally:
             os.close(fd)
     except (OSError, ValueError) as e:
-        log('gain amp 0x%x failed: %s' % (addr, e))
+        log('amp 0x%x %s failed: %s' % (addr, name, e))
         return None
+
+
+def tfa_spkg(addr, value=None, dev=None):
+    """Read or set the TDMSPKG gain field of one TFA9874; refuses values outside TFA_SPKG_RANGE"""
+    if value is not None and value not in TFA_SPKG_RANGE:
+        log('amp 0x%x gain %r refused (allowed %d..%d)' % (addr, value, TFA_SPKG_RANGE[0], TFA_SPKG_RANGE[-1]))
+        return None
+    if value is not None and value < TFA_SPKG_LOUDEST.get(addr, 0):
+        log('amp 0x%x gain %d is louder than the limit: %d instead' % (addr, value, TFA_SPKG_LOUDEST[addr]))
+        value = TFA_SPKG_LOUDEST[addr]
+    return tfa_field(addr, TFA_SPKG, value, dev, 'gain TDMSPKG')
+
+
+def amps_own_gain():
+    """At daemon start: put back a gain that a daemon or a test killed during a call left raised"""
+    for addr, own in CONTAINER_GAIN.items():
+        r = tfa_spkg(addr)
+        if r is not None and r[1] < own:
+            log('amp 0x%x: gain was left at %d, back to %d' % (addr, r[1], own))
+            tfa_spkg(addr, own)
 
 
 def tfa_regs(addr, regs, dev=None):
@@ -1056,6 +1091,10 @@ def volume_load(path=None):
     try:
         with open(path or CALL_VOLUME_FILE) as f:
             d = json.load(f)
+        # Steps chosen while the keys did nothing say nothing about loudness (the user pressed "louder" five times in a silent
+        # call, which stored the loudest step), so they don't count once the steps work, nor after a direction change.
+        if d.get('direction', '') != GAIN_DIRECTION:
+            return v
         for r in v:
             if isinstance(d.get(r), int) and 0 <= d[r] <= CALL_STEPS:
                 v[r] = d[r]
@@ -1069,7 +1108,7 @@ def volume_save(v, path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.new'
     with open(tmp, 'w') as f:
-        json.dump(v, f)
+        json.dump(dict(v, direction=GAIN_DIRECTION), f)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
@@ -1179,11 +1218,7 @@ class VoicePcmAudio(VoicePcm):
             if fixed:
                 g = gain_value(fixed)
             else:
-                base = self.gain_saved.get(addr)
-                if base is None:
-                    r = tfa_spkg(addr)
-                    base = r[0] if r else None
-                g = None if base is None else step_spkg(route, vol[route], base)
+                g = step_spkg(route, vol[route], CONTAINER_GAIN[addr])
             if g is not None:
                 want[addr] = g
         for addr in [a for a in self.gain_saved if a not in want]:
@@ -1191,12 +1226,28 @@ class VoicePcmAudio(VoicePcm):
         for addr, g in want.items():
             r = tfa_spkg(addr, g)
             if r is not None and addr not in self.gain_saved:
-                self.gain_saved[addr] = r[0]
+                self.gain_saved[addr] = r[0] if fixed else CONTAINER_GAIN[addr]
 
     def restore_gain(self):
         for addr, g in list(self.gain_saved.items()):
-            tfa_spkg(addr, g)
+            if (tfa_spkg(addr, g) or (None, None))[1] != g:
+                tfa_spkg(addr, g)                         # once more: the bus was busy (the next daemon start checks too)
         self.gain_saved = {}
+
+    lpm_saved = None
+
+    def ear_low_power(self, mode):
+        """LPM1MODE of the earpiece amp for this call: 0..3, or None to put its own value back"""
+        addr = int(EAR_AMP, 0)
+        if mode is None:
+            if self.lpm_saved is not None:
+                tfa_field(addr, TFA_LPM, self.lpm_saved, name='low power mode')
+                self.lpm_saved = None
+            return True
+        r = tfa_field(addr, TFA_LPM, mode, name='low power mode')
+        if r and self.lpm_saved is None:
+            self.lpm_saved = r[0]
+        return bool(r) and r[1] == mode
 
     mic_vol_saved = None
     trace_id = 0
@@ -1237,12 +1288,15 @@ class VoicePcmAudio(VoicePcm):
                 if not (MUTE_AMP and not self.speaker):
                     time.sleep(0.5)  # same warm start wait: the driver writes the container's gain when the amps start
                 self.apply_gain()
+            if EAR_LPM in ('0', '1', '2', '3'):
+                self.ear_low_power(int(EAR_LPM))
             self.trace('voice path open')
         return ok
 
     def close(self):
         if self.is_open:
             audio_state_write(False, 'earpiece')
+            self.ear_low_power(None)
             self.restore_gain()   # media gets the container's gain back (the driver also rewrites it at the next start)
         if MUTE_AMP and self.is_open and not self.speaker:
             tfa_set_mute(int(MUTE_AMP, 0), False)  # never leave the speaker muted for media
@@ -1261,6 +1315,30 @@ class VoicePcmAudio(VoicePcm):
             self.trace('speaker on' if on else 'speaker off')
         log('speaker %s' % ('on' if on else 'off (earpiece)'))
         return True
+
+    def reopen(self):
+        """Test of a silent call: end the ADSP voice session and start a new one (both PCMs, both amps) in the same call.
+        The far end hears a gap of about a second."""
+        if not self.is_open:
+            log('reopen ignored: no voice path')
+            return False
+        speaker = self.speaker
+        self.close()
+        time.sleep(0.3)
+        self.speaker = speaker
+        ok = self.open()   # on failure the call loop tries again by itself
+        log('voice path reopened' if ok else 'voice path reopen failed')
+        return ok
+
+    def restart_ear_amp(self):
+        """Test of a silent call: only the earpiece amp's output stage off and on again; the voice path stays up"""
+        if not self.is_open:
+            log('ear amp restart ignored: no voice path')
+            return False
+        addr = int(EAR_AMP, 0)
+        tfa_set_mute(addr, True)
+        time.sleep(0.2)
+        return tfa_set_mute(addr, False)
 
     def set_mute(self, on):
         if not self.call_up():   # review F5: AMIC MUX0 ZERO between calls kills the shared HiFi mic
@@ -1284,6 +1362,12 @@ def control_line(audio, line):
         return audio.set_mute(on)
     if parts[0] == 'mode':
         return True   # call mode follows ModemManager's calls here
+    if parts[0] == 'reopen':
+        return on and audio.reopen()
+    if parts[0] == 'ear-low-power':   # 0 = keep the earpiece amp awake, 1 = its own setting back
+        return audio.is_open and audio.ear_low_power(None if on else 2)
+    if parts[0] == 'restart-ear-amp':
+        return on and audio.restart_ear_amp()
     if parts[0] == 'volume':
         if audio.is_open:
             audio.apply_gain()   # omamobile-call-volume saved a new step: apply it to the running call
