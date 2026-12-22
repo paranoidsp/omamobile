@@ -1,0 +1,78 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The real Bubble.qml offscreen over a drawing of Settings' rows (cards from 20 px in): in full at first, then
+# tucked clear of the cards on either edge.
+#   bash test/bubble-tuck OUTDIR     (exit 77: no quickshell or Omarchy shell here)
+set -euo pipefail
+out=${1:?Usage: bubble-tuck OUTDIR}
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell=/omarchy-shell; [[ -d $shell ]] || shell=/usr/share/omarchy/shell
+[[ -d $shell ]] && command -v quickshell >/dev/null || exit 77
+mkdir -p "$out"; h=$(mktemp -d "${TMPDIR:-/tmp}/bubble-tuck.XXXXXX"); trap 'rm -rf "$h"' EXIT
+export HOME=$h XDG_RUNTIME_DIR=$h/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY
+mkdir -p "$XDG_RUNTIME_DIR"
+for m in Commons Ui services; do cp -r "$shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -q '^import qs.Commons as Commons' "$f" || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+mkdir "$h/b"; cp "$here"/../plugins/omamobile.bubble/BubbleModel.js "$h/b/"
+printf 'import QtQuick\nItem { property bool agentOpen; signal haptic(); signal openAgent(); property int taps: 0; function toggle() { taps++; console.log("tapped"); return "ok" } }\n' >"$h/b/VoicePopup.qml"
+python3 -B - "$here/../plugins/omamobile.bubble/Bubble.qml" "$h/b/Bubble.qml" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s = re.sub(r"(?m)^import Quickshell\.(Hyprland|Wayland)\n", "", s)
+s = s.replace("Model.agentOpen(ToplevelManager.toplevels.values)", "false")
+a, b = s.index("  Connections {\n    target: Hyprland"), s.index("  Timer { id: hyprRefresh")
+s = s[:a] + s[b:]
+s = re.sub(r"(?m)^  Timer \{ id: hypr(Refresh|Settle).*\n", "", s)
+s = re.sub(r"readonly property bool fullscreenOnScreen: \{.*?\n  \}\n", "readonly property bool fullscreenOnScreen: false\n", s, flags=re.S)
+s = s.replace("  Variants {\n    model: Quickshell.screens\n\n    PanelWindow {", "  Item {\n    anchors.fill: parent\n\n    Item {", 1)
+s = re.sub(r"(?m)^\s*(required property var modelData|screen: modelData|exclusionMode:.*|color: \"transparent\"|WlrLayershell\..*|mask: .*)\n", "", s, count=8)
+s = s.replace("anchors { top: true; bottom: true; left: true; right: true }", "anchors.fill: parent")
+open(sys.argv[2], "w").write(s)
+PY
+cat >"$h/shell.qml" <<'Q'
+import QtQuick
+import Quickshell
+import qs.Commons as Commons
+import "b" as B
+ShellRoot {
+  id: t
+  FloatingWindow {
+    implicitWidth: 480; implicitHeight: 1000; color: "black"
+    Item { id: view; width: 480; height: 1000
+      Rectangle { anchors.fill: parent; color: Commons.Color.background }
+      Repeater { model: 11; Rectangle { required property int index; x: 20; y: 20 + index * 84; width: 440; height: 72; color: "transparent"; border.color: Commons.Color.foreground } }
+      B.Bubble { id: b; anchors.fill: parent } } }
+  function find(i, n) { if (i.objectName === n) return i; for (var k = 0; k < i.children.length; k++) { var r = find(i.children[k], n); if (r) return r } return null }
+  function note(n) { var i = find(b, "bubble"); console.log("geo " + n + " " + JSON.stringify({ x: i.x, w: i.width, y: i.y, tucked: b.tucked }))
+    view.grabToImage(function(r) { r.saveToFile(Quickshell.env("OUT") + "/bubble-" + n + ".png") }) }
+  property var steps: [
+    [600, () => note("out")], [2800, () => note("tucked-right")],
+    [50, () => { b.place = { edge: "left", y: 0.5 } }], [500, () => note("tucked-left")],
+    [50, () => { b.comeOut() }], [500, () => note("out-left")],
+    [50, () => { b.tuck = false }], [3000, () => note("tuck-off")], [600, () => Qt.quit()]]
+  property int at: -1
+  Timer { id: tm; onTriggered: { t.steps[t.at][1](); t.next() } }
+  function next() { at++; if (at < steps.length) { tm.interval = steps[at][0]; tm.start() } }
+  Component.onCompleted: next()
+}
+Q
+OUT=$out timeout 60 quickshell -p "$h/shell.qml" >"$out/bubble-tuck.log" 2>&1 || true
+python3 -B - "$out/bubble-tuck.log" <<'PY'
+import json, re, sys
+text = open(sys.argv[1]).read()
+g = {n: json.loads(j) for n, j in re.findall(r"geo (\S+) (\{.*?\})", text)}
+bad = [l for l in text.splitlines() if re.search(r"TypeError|ReferenceError|is not a type|Cannot assign|Unable to assign|Binding loop", l) and "Bubble" in l]
+def ok(c, m):
+    print(("ok - " if c else "not ok - ") + m); return c
+r = [ok(len(g) == 5 and not bad, "Bubble.qml runs: %s %s" % (sorted(g), bad[:3]))]
+if len(g) == 5:
+    r += [ok(not g["out"]["tucked"] and g["out"]["w"] > 50, "in full at first"),
+          ok(g["tucked-right"]["x"] >= 460 and g["tucked-right"]["x"] + g["tucked-right"]["w"] == 480, "right edge: clear of the cards (%s)" % g["tucked-right"]),
+          ok(g["tucked-left"]["x"] == 0 and g["tucked-left"]["w"] <= 20, "left edge: clear of the cards (%s)" % g["tucked-left"]),
+          ok(g["out-left"]["w"] > 50 and g["out-left"]["x"] == 6, "comes out in full"),
+          ok(g["tuck-off"]["w"] > 50 and not g["tuck-off"]["tucked"], "tuck off: stays in full")]
+sys.exit(0 if all(r) else 1)
+PY
