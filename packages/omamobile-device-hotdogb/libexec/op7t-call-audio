@@ -90,6 +90,10 @@ CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
 # no register, route or PCM difference in the log): for this many seconds after the voice path opens and after each
 # route change, one log line a second says what each amp reports. Read-only, no audio is recorded. 0 = off.
 AMP_TRACE = float(os.environ.get('OP7T_CALL_AMP_TRACE', '30'))
+# Seconds between a call going active and opening the voice path (0 = at once, as always). For the silent start above:
+# on the OnePlus 8 Pro (darknagel/oneplus-instantnoodlep-nura-unofficial, modem/README.md) a voice session opened before
+# the modem has set up its own stays silent in one direction. Untested here, so off by default.
+OPEN_DELAY = float(os.environ.get('OP7T_CALL_OPEN_DELAY', '0'))
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -378,6 +382,7 @@ class Controller:
         self.routed = False
         self.t_routed = 0.0
         self.last_try = 0.0
+        self.t_active = None
         self.idle_since = sysi.now()
         self.in_cs = False          # we switched to CS and have not switched back
         self.switch_failed = 0
@@ -452,13 +457,18 @@ class Controller:
         live = [c for c in calls if c['state'] in LIVE]
         # audio: route on dialing/ringing, open the voice PCM once ringing-out/active (unchanged r19 behaviour)
         st = [c['state'] for c in live if c['state'] in (DIALING, RINGING_OUT, RINGING_IN, ACTIVE)]
+        if ACTIVE not in st:
+            self.t_active = None
+        elif self.t_active is None:
+            self.t_active = now
+        settled = RINGING_OUT in st or (self.t_active is not None and now - self.t_active >= OPEN_DELAY)
         if st:
             self.idle_since = now
             self.had_call = True
             if not self.routed:
                 self.audio.route(); self.routed = True; self.t_routed = now
                 log('earpiece + mic routed (%s)' % st)
-            if not self.audio.is_open and any(x in (RINGING_OUT, ACTIVE) for x in st) and now - self.t_routed > 2.5 \
+            if not self.audio.is_open and settled and now - self.t_routed > 2.5 \
                     and now - self.last_try > 5:
                 self.last_try = now
                 self.audio.open()
