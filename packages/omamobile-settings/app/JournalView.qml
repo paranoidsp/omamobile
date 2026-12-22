@@ -16,10 +16,9 @@ Item {
     property double nowMs: Date.now()
     Timer {
         interval: 1000; repeat: true; running: store.pending.length > 0
-        onTriggered: {
-            root.nowMs = Date.now()
-            if (store.pending.some(p => p.deadline && p.deadline <= root.nowMs - 1500)) store.reload()   // it went back
-        }
+        // (it used to call store.reload() every second once a deadline had passed: each one a full live probe, 9-15 s
+        // on the OP7, so they piled up and the banner stayed 30-90 s; the store now looks at the pending list itself)
+        onTriggered: root.nowMs = Date.now()
         onRunningChanged: if (running) root.nowMs = Date.now()
     }
 
