@@ -120,6 +120,10 @@ function resultView(r) {
     tone = "bad"
     body = "Nothing was changed."
     break
+  case "boot-unverified":
+    title = "Do not restart the phone"
+    tone = "bad"
+    break
   case "refused":
     title = "Not updated"
     tone = "warn"
