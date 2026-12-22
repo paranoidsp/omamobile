@@ -137,7 +137,7 @@ at() { local d; d=$(date -d "-$1 min" --iso-8601=seconds); shift; GIT_AUTHOR_DAT
 at 4300 reapply --actor boot
 at 4200 set display.brightness 75 --actor ui
 at 2950 set haptics.keypress.strength 60 --actor ui --reason "taps felt weak"
-at 1500 set power.charge_limit 80 --actor fleet --reason "bench phone lives on USB"
+at 1500 set battery.charge_limit 80 --actor fleet --reason "bench phone lives on USB"
 at 1400 set haptics.notification.strength 85 --actor agent --reason "missed two notifications in a pocket"
 at 620 set accessibility.text_size 14 --actor ui
 at 480 set display.scale 2.5 --actor ui --no-confirm

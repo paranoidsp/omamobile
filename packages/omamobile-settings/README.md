@@ -19,7 +19,9 @@ limit off; turning it back on starts from 80 %). It does this only
 on a phone whose device package declares one in
 `/usr/share/omamobile/charge-limit.conf` (a line `supply=NAME`;
 omamobile-device-husky ships it for `max77759-charger`) and only while that
-supply has `charge_control_end_threshold`. Everywhere else the Battery row is
+supply has `charge_control_end_threshold`. A phone whose own
+command keeps the limit names it there instead (`command=/usr/bin/NAME`;
+omamobile-device-sm8150-oneplus). Everywhere else the Battery row is
 hidden (the catalog row's `"requires": "charge"`: Settings runs
 `backends/charge.sh get` at start and shows the row only on
 `{"available":true}`), and the backend and the helper write nothing. The row
