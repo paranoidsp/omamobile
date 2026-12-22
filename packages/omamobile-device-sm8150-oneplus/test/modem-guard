@@ -178,13 +178,22 @@ newboot; UP=900 default crash; ! rebooted || fail "second crash after 15 minutes
 UP=1800 default healthy; ! rebooted && grep -q waiting "$t/out" || fail "the timer waits for the hour"
 UP=3700 default healthy; rebooted && [[ $(st reboots) == 1 && $(times) == *,* ]] || fail "still crashed after an hour: one more reboot, counted"
 again; UP=3700 default crash; rebooted || fail "a second crash later than an hour: reboot at once"
-again; UP=3700 default healthy; ! rebooted || fail "no crash reported in this boot (kernel before r18): the timer does nothing"
-again; : >"$t/run/modem-guard-crash"; touch "$t/etc/off"; UP=3700 default healthy; ! rebooted || fail "opt-out holds for the timer"
-again; : >"$t/run/modem-guard-crash"; touch "$t/call"; UP=3700 default healthy; ! rebooted && [[ -z $(times) ]] || fail "the retry waits for a call"
+again; touch "$t/etc/off"; UP=3700 default healthy; ! rebooted || fail "opt-out holds for the timer"
+again; touch "$t/call"; UP=3700 default healthy; ! rebooted && [[ -z $(times) ]] || fail "the retry waits for a call"
 rm "$t/call"; UP=4600 default healthy; rebooted || fail "and is tried again by the next timer run"
-again; : >"$t/run/modem-guard-crash"; chmod 555 "$t/var"; UP=3700 default healthy; chmod 755 "$t/var"; ! rebooted || fail "retry: counter cannot be written: no reboot"
-again; : >"$t/run/modem-guard-crash"; (flock 9; sleep 3) 9>"$t/run/modem-guard.lock" & sleep 0.3; UP=3700 default healthy; ! rebooted || fail "the timer leaves a crash that is being handled alone"; wait $! || true
+again; chmod 555 "$t/var"; UP=3700 default healthy; chmod 755 "$t/var"; ! rebooted || fail "retry: counter cannot be written: no reboot"
+again; (flock 9; sleep 3) 9>"$t/run/modem-guard.lock" & sleep 0.3; UP=3700 default healthy; ! rebooted || fail "the timer leaves a crash that is being handled alone"; wait $! || true
 pass "a second crash: one more reboot after an hour, at a quiet moment"
+
+# Kernels before r18 send no crash uevent: only the timer runs there
+reset; UP=600 run healthy; rebooted && [[ $(recovers) == 0 && $(st reboots) == 1 && $(times) =~ ^[0-9]+$ ]] || fail "no uevent: the timer reboots once, and never restarts the modem (MG_RESTART=1 set here)"
+newboot; UP=900 run healthy; ! rebooted || fail "no uevent: not again before the hour"
+UP=3700 run healthy; rebooted || fail "no uevent: again after the hour"
+for why in call db.lck input pending; do reset; echo state=upgrading >"$t/$why"; UP=600 run healthy; ! rebooted || fail "no uevent: no reboot with $why"; done
+for s in running offline; do reset; echo $s >"$R/state"; UP=600 run healthy; ! rebooted || fail "no uevent: nothing to do when the modem is $s"; done
+n=0; reset; for _ in 1 2 3 4 5 6; do newboot; UP=600 run healthy; if rebooted; then n=$((n + 1)); fi; UP=3700 run healthy; if rebooted; then n=$((n + 1)); fi; done
+[[ $n == 4 ]] || fail "no uevent: the daily limit holds (got $n)"
+pass "without a crash uevent (r16, r17): the timer alone does it, with the same limits"
 
 again; ago 3700 7400 11100 14800; UP=3700 default crash; ! rebooted && grep -q 'limit 4' "$t/out" || fail "daily limit, crash"
 UP=3800 default healthy; ! rebooted || fail "daily limit, timer"

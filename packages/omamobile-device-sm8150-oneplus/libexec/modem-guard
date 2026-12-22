@@ -15,13 +15,14 @@
 #                        udev on the kernel's REMOTEPROC_EVENT=crash uevent)
 #   modem-guard healthy  every 15 minutes (omamobile-sm8150-modem-guard-ok.timer): forget the
 #                        last failure once the modem has been fine for an hour; reboot if it
-#                        is still crashed and a reboot is allowed again
+#                        is crashed and the limits allow it. Works on every kernel
 #   modem-guard status   print both counter files
 #   modem-guard reset    clear them (tests)
 #
 # remoteproc recovery stays "disabled": the guard writes "recover", which restarts the
 # modem once and changes no setting, so the kernel can never loop by itself. A kernel
-# without that uevent also lacks the ath10k restart fixes; there the guard never runs.
+# without that uevent (before r18) also lacks the ath10k restart fixes; there only the timer
+# finds the crash, and it only ever reboots.
 #
 # Limits:
 #   - this boot ($RUN): a crash less than MG_WINDOW seconds after the previous restart, or
@@ -46,7 +47,6 @@ HERE=$(dirname "$(readlink -f "$0")")
 STATE=${MG_STATE:-/var/lib/omamobile/modem-guard}
 TIMES=$STATE-times                  # when the guard rebooted the phone (epoch seconds)
 RUN=${MG_RUN:-/run/omamobile-modem-guard}
-SEEN=$RUN-crash                     # a crash was reported in this boot (never on kernels before r18)
 OFF=${MG_OFF:-/etc/omamobile/modem-guard-off}
 CELLULAR=${MG_CELLULAR:-/etc/omamobile/sm8150-cellular}
 RPGLOB=${MG_REMOTEPROC:-/sys/class/remoteproc}
@@ -288,7 +288,6 @@ crash)
   [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] && { log "system stopping: nothing to do"; exit 0; }
   find_modem || { log "no modem remoteproc"; exit 0; }
   [[ $(state) == crashed ]] || { log "modem is '$(state)', not crashed: nothing to do"; exit 0; }
-  { : >"$SEEN"; } 2>/dev/null
   one_at_a_time -w 10 || { log "this crash is already being handled"; exit 0; }
   stay_awake
   # a crash during the last steps sent its uevent to this already running service: look
@@ -300,12 +299,14 @@ healthy)
   find_modem || exit 0
   one_at_a_time -n || { echo "modem-guard: a crash is being handled"; exit 0; }
   t=$(now); last=$(get "$RUN" last)
-  if [[ $(state) == crashed && -e $SEEN && ! -e $OFF ]]; then
+  if [[ $(state) == crashed && ! -e $OFF ]]; then
+    # Also the only way a crash is noticed on kernels before r18, which send no crash uevent.
+    # Only ever a reboot here, never a modem restart: those kernels lack the fixes for it.
     # only a line for the journal while it waits, not the kernel log every 15 minutes
     not_yet && { echo "modem-guard: modem still crashed, waiting: $WHY"; exit 0; }
     [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] && exit 0
     stay_awake
-    reboot_once "modem still crashed at uptime ${t}s"
+    reboot_once "modem crashed (found at uptime ${t}s)"
     exit 0
   fi
   if (( t < HEALTHY )) || [[ $(state) != running ]] || (( $(get "$RUN" restarts) > 0 && t - last < HEALTHY )); then
