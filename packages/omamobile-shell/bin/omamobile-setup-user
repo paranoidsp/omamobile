@@ -556,6 +556,11 @@ fi
 if omarchy-done ensure omamobile-sysmon-plugin; then
   add_plugin omamobile.sysmon
 fi
+# The screen agent bubble (omamobile.bubble): a floating button that starts
+# Claude Code in a background window and swaps to it. Off from Settings >
+# Screen agent (~/.config/omamobile/bubble.json). Once.
+if omarchy-done ensure omamobile-bubble-plugin; then
+  add_plugin omamobile.bubble
 fi
 # Setup > Keyboard in Omarchy's menu: which on-screen keyboard, the standard
 # one (squeekboard) or Tactus, with a tick on the one in use. Shown only where
