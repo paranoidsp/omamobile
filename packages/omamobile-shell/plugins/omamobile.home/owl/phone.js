@@ -226,11 +226,21 @@ function approvalMatches(record, program) {
 
 // ---------------------------------------------------------------- host calls
 
-var TORCH = "white:torch"
+// The torch's LEDs, one name per line, as the quick settings tile picks
+// them (TilesModel.pickTorch): white:torch (leds-lm3644) alone when it
+// exists, else the LEDs named for a torch, else every flash LED (a
+// Qualcomm PMIC's white and amber ones, lit together).
+var TORCH_LEDS = "brightnessctl --class=leds --list --machine-readable 2>/dev/null | awk -F, '$2 == \"leds\" { n[++c] = $1 } " +
+  "END { for (p = 1; p <= 3; p++) { f = 0; for (i = 1; i <= c; i++) " +
+  "if ((p == 1 && n[i] == \"white:torch\") || (p == 2 && n[i] ~ /torch/) || (p == 3 && n[i] ~ /flash/)) { print n[i]; f = 1 } " +
+  "if (f) exit } }'"
+// The torch's brightness for android.modes: the highest of its LEDs, empty
+// without one.
+var TORCH_GET = "m=; for d in $(" + TORCH_LEDS + "); do b=$(brightnessctl --device=\"$d\" get); [ \"${m:-0}\" -ge \"$b\" ] || m=$b; done; echo $m"
 
 // The argv a phone action runs (never through a shell unless shown), or
 // null when the action isn't a plain command. The torch is the quick
-// settings tile's LED (leds-lm3644), the haptic a feedbackd event, so the
+// settings tile's LEDs, the haptic a feedbackd event, so the
 // user's feedback profile (silent, quiet) applies.
 function actionArgv(name, args) {
   var a = args || []
@@ -239,10 +249,11 @@ function actionArgv(name, args) {
   case "haptic": return ["fbcli", "-E", "button-pressed"]
   case "torch": {
     var v = a[0]
-    if (v === true || s(0) === "on" || s(0) === "true") return ["brightnessctl", "--device=" + TORCH, "--quiet", "set", "100%"]
-    if (v === false || s(0) === "off" || s(0) === "false") return ["brightnessctl", "--device=" + TORCH, "--quiet", "set", "0"]
-    return ["sh", "-c", "if [ \"$(brightnessctl --device=" + TORCH + " get)\" -gt 0 ]; then brightnessctl --device=" + TORCH + " --quiet set 0; " +
-            "else brightnessctl --device=" + TORCH + " --quiet set 100%; fi"]
+    var set = "for d in $(" + TORCH_LEDS + "); do brightnessctl --device=\"$d\" --quiet set \"$1\"; done"
+    if (v === true || s(0) === "on" || s(0) === "true") return ["sh", "-c", set, "torch", "100%"]
+    if (v === false || s(0) === "off" || s(0) === "false") return ["sh", "-c", set, "torch", "0"]
+    return ["sh", "-c", "if [ \"$(" + TORCH_GET + ")\" -gt 0 ] 2>/dev/null; then v=0; else v=100%; fi; " +
+            "for d in $(" + TORCH_LEDS + "); do brightnessctl --device=\"$d\" --quiet set \"$v\"; done"]
   }
   case "notify": return ["notify-send", s(0), s(1)]
   case "copy": return ["wl-copy", "--", s(0)]
@@ -389,7 +400,7 @@ if (typeof module !== "undefined") {
     capabilities: capabilities, capabilityList: capabilityList, approvalMatches: approvalMatches,
     sourceLimits: sourceLimits, LIMITS: LIMITS, hostOf: hostOf, OWL_CELL_DP: OWL_CELL_DP,
     actionArgv: actionArgv, volumeFrom: volumeFrom, mediaFrom: mediaFrom, MEDIA_FORMAT: MEDIA_FORMAT,
-    modesFrom: modesFrom, systemFrom: systemFrom, storageFrom: storageFrom,
+    modesFrom: modesFrom, TORCH_LEDS: TORCH_LEDS, TORCH_GET: TORCH_GET, systemFrom: systemFrom, storageFrom: storageFrom,
     batteryFrom: batteryFrom, BATTERY_COMMAND: BATTERY_COMMAND, panelOff: panelOff, DEVICE_ACTIONS: DEVICE_ACTIONS,
     boardFrom: boardFrom, DEVICE_COMMAND: DEVICE_COMMAND, BOARDS: BOARDS,
     CLOCK: CLOCK, frameInterval: frameInterval, frameSlow: frameSlow, frameSkipped: frameSkipped, tickDelay: tickDelay
