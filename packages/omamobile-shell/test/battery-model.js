@@ -94,6 +94,13 @@ test("the level line starts at the range's edge, and breaks where the phone was 
   assert.strictEqual(M.levelRuns(t).length, 2)
 })
 
+test("a month's level is thinned to the pixels, and a charge draws only its own points", () => {
+  const run = Array.from({ length: 5000 }, (_x, i) => [i * 500, i % 100, 1]), thin = M.thinned(run, 6000)
+  assert.ok(thin.length <= 418 && thin[0] === run[0] && thin[thin.length - 1] === run[4999])
+  assert.deepStrictEqual(M.pointsIn(run, 1100, 2100).map((p) => p[0]), [1000, 1500, 2000, 2500])
+  assert.deepStrictEqual(M.pointsIn(run, 1000, 2000).map((p) => p[0]), [1000, 1500, 2000])
+})
+
 test("time left: recent use, and nothing before there is enough", () => {
   const v = M.nowView(steady(5, 200), live(50, -900, false))      // 5 % an hour; this second's 900 mA doesn't count
   assert.strictEqual(v.big, "About 10 h left")

@@ -206,13 +206,14 @@ Item {
           for (i = 0; i < tk.length; i++) { c.beginPath(); c.moveTo(x(tk[i].t), 0); c.lineTo(x(tk[i].t), plot.floorY); c.stroke() }
 
           // the level: a filled area, green where it charged
-          var runs = Model.levelRuns(t)
-          var area = function(tint) {
+          var runs = Model.levelRuns(t).map(function(p) { return Model.thinned(p, (t.to - t.from) / Math.max(1, w)) })
+          var area = function(tint, from, to) {
             var fill = c.createLinearGradient(0, 0, 0, plot.levelH)
             fill.addColorStop(0, Util.alpha(tint, 0.42))
             fill.addColorStop(1, Util.alpha(tint, 0.06))
             for (var r = 0; r < runs.length; r++) {
-              var p = runs[r]
+              // only the points in reach: a month has thousands, and dozens of charges
+              var p = from === undefined ? runs[r] : Model.pointsIn(runs[r], from, to)
               if (p.length < 2) continue
               c.beginPath()
               c.moveTo(x(p[0][0]), plot.levelH)
@@ -237,7 +238,7 @@ Item {
             c.save()
             c.beginPath(); c.rect(a, 0, b - a, plot.levelH); c.clip()
             c.clearRect(a, 0, b - a, plot.levelH)
-            area(view.cCharge)
+            area(view.cCharge, ch[i][0], ch[i][1])
             c.restore()
           }
 

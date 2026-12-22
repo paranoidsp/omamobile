@@ -168,6 +168,22 @@ function levelRuns(t) {
   return runs
 }
 
+// The points between two times, with one more on each side.
+function pointsIn(run, from, to) {
+  var a = 0, b = run.length
+  while (a + 1 < run.length && run[a + 1][0] <= from) a++
+  while (b - 2 >= 0 && run[b - 2][0] >= to) b--
+  return run.slice(a, b)
+}
+
+// At most one point per `step` seconds (a pixel), the last one always.
+function thinned(run, step) {
+  var out = []
+  for (var i = 0; i < run.length; i++)
+    if (!out.length || i === run.length - 1 || run[i][0] - out[out.length - 1][0] >= step) out.push(run[i])
+  return out
+}
+
 function levelAt(t, time) {
   var l = t.level, v = null
   for (var i = 0; i < l.length; i++) {
@@ -498,7 +514,7 @@ function appFacts(a, s) {
 if (typeof module !== "undefined") {
   module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, appName: appName, wakeName: wakeName, span: span,
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
-                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
+                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
                      snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,
                      partDetail: partDetail, appFacts: appFacts }
 }
