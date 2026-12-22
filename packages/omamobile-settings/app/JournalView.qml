@@ -408,6 +408,7 @@ Item {
                     contentItem: RowLayout {
                         spacing: 14
                         Icon { name: "system" }
+                        SettingsLabel { text: qsTr("About phone"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
                         SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
                     }
                 }
