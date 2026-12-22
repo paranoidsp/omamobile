@@ -16,11 +16,11 @@ backends. The repo's `settings/schema/*.toml` and `~/.config/omamobile/settings.
 add a journal-only id. An entry:
 
 ```
-["power.charge_limit"]
-title = "Charge limit"; page = "Power"; type = "enum"; choices = ["off", "80", "90"]; default = "off"
-per_device = true; risk = "safe"
-set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-charge-limit", "set", "{value}"]
-get = ["/usr/bin/omamobile-sm8150-charge-limit", "get"]; get_path = "limit"
+["battery.charge_limit"]
+title = "Stop charging at"; page = "Power & Battery"; type = "int"; min = 50; max = 100; step = 5; default = 100
+per_device = true; note_path = "note"   # a sentence about right now, shown in place of the summary
+set = ["/usr/lib/omamobile-settings/backends/charge.sh", "set", "limit", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]; get_path = "limit"
 ```
 
 ## Fleet changes from the hub (daresso)

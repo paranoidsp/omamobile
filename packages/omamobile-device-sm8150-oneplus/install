@@ -38,5 +38,6 @@ install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 # auto-sleep-default is per phone (omamobile-device-guacamoleb ships it for the
 # OP7): KV, 2026-12-20, "Not yet" for auto-sleep on the 7T.
 install -Dm644 share/autobrightness.default "$destination/usr/share/omamobile/autobrightness.default"
+install -Dm644 charge-limit.conf "$destination/usr/share/omamobile/charge-limit.conf"
 for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done
 for file in settings-root.d/*.conf; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings-root.d/${file##*/}"; done

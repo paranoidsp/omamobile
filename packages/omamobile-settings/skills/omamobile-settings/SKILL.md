@@ -39,8 +39,8 @@ lost. Editing a settings file by hand bypasses all of that, and the next login's
 | Current value | `omamobile-set get haptics.keypress.strength` (`--live` asks the hardware) |
 | Change | `omamobile-set set haptics.keypress.strength 60 --actor agent --reason "KV: taps too weak"` |
 | Back to the default | `omamobile-set reset display.scale --actor agent --reason "..."` |
-| Who changed what | `omamobile-set history` or `omamobile-set history power.charge_limit -n 5` |
-| Undo the last change, or of one setting | `omamobile-set undo` / `omamobile-set undo power.charge_limit --actor agent --reason "..."` |
+| Who changed what | `omamobile-set history` or `omamobile-set history battery.charge_limit -n 5` |
+| Undo the last change, or of one setting | `omamobile-set undo` / `omamobile-set undo battery.charge_limit --actor agent --reason "..."` |
 | Undo one older change | `omamobile-set revert <commit> --actor agent --reason "..."` |
 | Everything back to a time or tag | `omamobile-set rollback --to "today 18:00" --actor agent --reason "..."` (`--scope common` for one layer) |
 | Last known good states | `omamobile-set good` (then `rollback --to good/<phone>/<time>`) |

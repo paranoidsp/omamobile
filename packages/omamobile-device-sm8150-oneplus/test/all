@@ -76,14 +76,9 @@ OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" 7 >/dev/null 2>&1 && f
 OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == lab ]] || fail "heartbeat get reads lab"
 OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" off >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == off ]] || fail "heartbeat get reads off"
 [[ $(OMAMOBILE_ETC=$tmp/hb0 "$r/usr/bin/omamobile-sm8150-heartbeat" get) == carry ]] || fail "heartbeat get: nothing written is carry"
-cl=$tmp/cl
-[[ $(OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" get) == '{"available":true,"limit":"off"}' ]] || fail "charge limit off by default"
-OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 80 >/dev/null && [[ $(cat "$cl/omamobile/charge-limit") == 80 ]] || fail "charge limit set 80"
-OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 81 >/dev/null 2>&1 && fail "charge limit refuses 81"
-OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set off >/dev/null && [[ ! -e $cl/omamobile/charge-limit ]] || fail "charge limit off removes the file"
 [[ -f $r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml ]] || fail "install stages the settings fragment"
-python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","power.charge_limit"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
-pass "heartbeat get, charge-limit setting backend, settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","battery.charge_once"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
+pass "heartbeat get, settings fragment"
 command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
 grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "heartbeat hold defaults to 30 s"
 # heartbeat-hold retries while logind refuses inhibitors right after a resume (OperationInProgress)
@@ -103,16 +98,16 @@ PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/d
 [[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
 grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
 pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
-# charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
-cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
-CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
-# poll (up to 15 s) instead of a fixed 0.6 s: under qemu at load 20 the first tick came later (device -28 build, 2026-12-21)
-cl_status() { local i; for ((i = 0; i < 150; i++)); do [[ $(cat "$cl/pm8150b-charger/status" 2>/dev/null) == "$1" ]] && return 0; sleep 0.1; done; return 1; }
-cl_status Unknown || fail "charge-limit suspends the input at the limit"
-echo 74 > "$cl/qcom-battery/capacity"; cl_status Charging || fail "charge-limit charges below limit-5"
-echo 90 > "$cl/qcom-battery/capacity"; cl_status Unknown || fail "charge-limit suspends again above the limit"; kill $clp; wait $clp 2>/dev/null
-[[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit restores charging when stopped"
-grep -c '^ConditionPathExists=/etc/omamobile/charge-limit$' "$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service" >/dev/null || fail "charge-limit is opt-in"
+# charge limit: never a phone that doesn't charge (simulated charger and battery, then the program killed in every way)
+python3 test/charge-limit.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit.py)"; }
+u=$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service
+for l in ConditionPathExists=/etc/omamobile/charge-limit Restart=on-failure WatchdogSignal=SIGKILL Type=notify; do
+  grep -qxF "$l" "$u" || fail "charge-limit unit: $l"
+done
+grep -q '^ExecStopPost=.*echo Charging > /sys/class/power_supply/pm8150b-charger/status' "$u" || fail "charge-limit: charging back on after every end"
+[[ ! -e $r/etc/omamobile/charge-limit ]] || fail "no limit until the owner sets one"
+grep -qx 'command=/usr/bin/omamobile-sm8150-charge-limit' "$r/usr/share/omamobile/charge-limit.conf" && [[ -x $r/usr/bin/omamobile-sm8150-charge-limit ]] || fail "Settings finds the charge limit"
+pass "charge limit: holds, resumes, and charges whenever in doubt; off until set"
 grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
 grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
 grep -c 'nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data leaves NetworkManager reconnecting (in memory only)"
