@@ -110,5 +110,9 @@ private:
     QTimer m_outside;
     QStringList m_watchFiles, m_watchDirs;
     bool m_wasInactive = false;
+    // a risky change that was not kept goes back without a commit (nothing for the watcher to see): look again
+    // after its deadline, then once a second until it is gone, and reload the values (settings-revert-banner-stuck)
+    QTimer m_pendingPoll;
+    int m_pendingPolls = 0;
     void rewatch();
 };

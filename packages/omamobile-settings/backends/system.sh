@@ -31,8 +31,11 @@ case "$verb $key" in
   "set update_channel") "$root_sh" update_channel "$value" ;;
   "get hotspot") v=$(tile hotspot); [[ $v == on || $v == off ]] || fail "no hotspot here"; echo "$v" ;;
   "set hotspot") onoff "$value"; sh "$tiles/tile-action.sh" hotspot "$value" >/dev/null 2>&1 || fail "the hotspot did not switch $value" ;;
-  "get mobile_data") v=$(tile data); [[ $v == on || $v == off ]] || fail "no mobile data here"; echo "$v" ;;
-  "set mobile_data") onoff "$value"; sh "$tiles/tile-action.sh" mobile-data "$value" >/dev/null 2>&1 || fail "mobile data did not switch $value" ;;
+  # no SIM (the tile's data_status "No SIM"): not available, rather than an off switch that fails when tapped
+  # (OP7 2026-12-22: "the backend refused on: mobile data did not switch on")
+  "get mobile_data") [[ $(tile data_status) == "No SIM" ]] && fail "no SIM in this phone"
+    v=$(tile data); [[ $v == on || $v == off ]] || fail "no mobile data here"; echo "$v" ;;
+  "set mobile_data") onoff "$value"; sh "$tiles/tile-action.sh" mobile-data "$value" >/dev/null 2>&1 || { st=$(tile data_status); fail "mobile data did not switch $value${st:+ ($st)}"; } ;;
   "get airplane") v=$(tile airplane); [[ $v == on || $v == off ]] || fail "no radios here"; echo "$v" ;;
   "set airplane") onoff "$value"; sh "$tiles/tile-action.sh" airplane "$value" >/dev/null 2>&1 || fail "airplane mode did not switch $value" ;;
   *) fail "usage: system.sh get|set|choices KEY [VALUE]" ;;

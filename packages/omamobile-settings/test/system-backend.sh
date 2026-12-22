@@ -9,6 +9,7 @@ f=$t/fake; mkdir -p "$f" "$t/s"
 export SYSTEM_SH_FAKE=$f S=$t/s
 cat >"$f/tile-state.sh" <<'F'
 for k in hotspot data airplane; do echo "$k=$(cat $S/$k 2>/dev/null || echo off)"; done
+if [ -f $S/data_status ]; then echo "data_status=$(cat $S/data_status)"; fi
 F
 cat >"$f/tile-action.sh" <<'F'
 k=$1; [ "$k" = mobile-data ] && k=data; echo "$2" > $S/$k
@@ -27,6 +28,9 @@ for k in hotspot mobile_data airplane wifi_powersave; do
   "$b" set $k off >/dev/null; [[ $("$b" get $k) == off ]] || no "$k off"
 done
 ok "hotspot, mobile data, airplane and Wi-Fi power saving round-trip"
+echo "No SIM" > $S/data_status
+o=$("$b" get mobile_data || true); [[ $o == *'"no SIM in this phone"'* ]] || no "no SIM: mobile data not available ($o)"
+rm -f $S/data_status; ok "no SIM: mobile data is not available"
 "$b" set timezone Europe/Berlin; [[ $("$b" get timezone) == Europe/Berlin ]] || no tz; ok "time zone"
 [[ $("$b" choices timezone | wc -l) == 3 ]] || no "tz choices"; ok "time zone choices are timedatectl's list"
 [[ $("$b" get update_channel) == stable ]] || no channel; ok "update channel reads omamobile-update's"

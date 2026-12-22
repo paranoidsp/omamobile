@@ -61,6 +61,8 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     connect(&m_watch, &QFileSystemWatcher::fileChanged, this, [this] { m_outside.start(); });
     connect(&m_watch, &QFileSystemWatcher::directoryChanged, this, [this] { m_outside.start(); });
     rewatch();
+    m_pendingPoll.setSingleShot(true);
+    connect(&m_pendingPoll, &QTimer::timeout, this, [this] { ++m_pendingPolls; fetchPending(); });
     // and when the window comes back after being away (a change made while we were in the background)
     if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
         connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
@@ -143,6 +145,7 @@ void SettingsStore::refresh(bool probe) {
 void SettingsStore::fetchPending() {
     run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
         if (c != 0) return;
+        const bool hadPending = !m_pending.isEmpty();
         m_pending.clear();
         // "ID OLD -> NEW, reverts in N s"
         static const QRegularExpression re(QStringLiteral("^(\\S+) (.*) -> (.*), reverts in (\\d+) s$"));
@@ -175,7 +178,15 @@ void SettingsStore::fetchPending() {
                 .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
         }
         if (!m_pending.isEmpty()) rebuildCategories();
+        qint64 next = -1;   // ms until the earliest deadline
+        for (const auto &v : std::as_const(m_pending)) {
+            const auto d = v.toMap().value("deadline");
+            if (d.isValid()) { const auto left = d.toLongLong() - QDateTime::currentMSecsSinceEpoch(); next = next < 0 ? left : qMin(next, left); }
+        }
+        if (next >= 0 && m_pendingPolls < 60) m_pendingPoll.start(int(qMax<qint64>(next + 700, 1000)));
+        else if (m_pending.isEmpty()) { m_pendingPoll.stop(); m_pendingPolls = 0; }
         emit changed();
+        if (hadPending && m_pending.isEmpty()) refresh(false);   // kept or gone back: show what the phone runs now
     });
 }
 

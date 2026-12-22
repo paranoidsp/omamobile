@@ -2,6 +2,7 @@
 // The open app follows changes made elsewhere: a profile switch from the fleet (current.json replaced by rename)
 // and a set from a shell (the repo's branch head moves). Regression settings-profile-stale (claude-persona, #41).
 #include "settingsstore.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -90,6 +91,35 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
         }
         qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
+    }
+    // A risky change that is not kept goes back without a commit, so nothing moves the branch head: the banner has
+    // to look again after its deadline (regression settings-revert-banner-stuck, OP7 2026-12-22: "Going back to On..."
+    // stayed 10 s to over a minute after Wi-Fi was back on).
+    void pendingBannerClearsAfterDeadline() {
+        const auto flag = m_dir.path() + "/pending-until";
+        const auto wrap = m_dir.path() + "/set-wrap.sh";
+        {
+            QFile f(wrap);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QStringLiteral("#!/bin/sh\nif [ \"$1\" = pending ]; then\n  [ -f '%1' ] && [ \"$(date +%s)\" -lt \"$(cat '%1')\" ] && echo 'test.knob off -> on, reverts in 2 s'\n  exit 0\nfi\nexec '%2' \"$@\"\n")
+                    .arg(flag, QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8());
+            f.close();
+            f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        }
+        {
+            QFile f(flag);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray::number(QDateTime::currentSecsSinceEpoch() + 3));
+        }
+        const auto cli = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        qputenv("OMAMOBILE_SETTINGS_CLI", wrap.toUtf8());
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(!store.pending().isEmpty(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(store.pending().isEmpty(), 8000);   // without a commit or a file change
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        }
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli);
     }
     void switchErrorsArePlainWords() {
         QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
