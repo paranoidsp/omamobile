@@ -235,7 +235,7 @@ Item {
   }
 
   readonly property color foreground: Commons.Color.menu.text
-  readonly property int touch: Math.max(44, Style.space(44))
+  readonly property int touch: Math.max(56, Style.space(56))
 
   PanelWindow {
     id: overlay

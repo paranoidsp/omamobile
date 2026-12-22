@@ -23,7 +23,7 @@ Item {
   readonly property string which: home ? home.sheet : ""
   readonly property color fg: home ? home.foreground : "white"
   readonly property color dim: home ? home.dimForeground : "white"
-  readonly property int touch: Math.max(44, Style.space(44))
+  readonly property int touch: Math.max(56, Style.space(56))
 
   visible: which !== ""
 

@@ -20,7 +20,7 @@ Item {
   signal released(real value)
   signal iconClicked()
 
-  readonly property int touchSize: Math.max(44, Style.space(44))
+  readonly property int touchSize: Math.max(56, Style.space(56))
 
   implicitHeight: touchSize
   opacity: available ? 1 : 0.45
