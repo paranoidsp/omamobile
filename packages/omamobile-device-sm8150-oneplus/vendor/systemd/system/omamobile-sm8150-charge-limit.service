@@ -1,15 +1,28 @@
 # SPDX-License-Identifier: MIT
-# Opt-in: runs only when /etc/omamobile/charge-limit exists (a number, 50-100).
+# Runs only while a charge limit is set (Settings > Power & Battery > Stop charging at).
 [Unit]
-Description=Charge limit for a phone kept on USB (omamobile-sm8150 charge-limit)
+Description=Stop charging at the limit set in Settings (omamobile-sm8150 charge-limit)
 ConditionPathExists=/etc/omamobile/charge-limit
+# after five failures in ten minutes it stays off, and the phone charges to 100 %
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
+Type=notify
+NotifyAccess=main
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/charge-limit
-ExecStopPost=/bin/sh -c 'echo Charging > /sys/class/power_supply/pm8150b-charger/status'
+# Whatever ended it, a kill included: the charger's input goes back on. Plain sh, so a broken python can't stop it.
+# Not while the 7T's temperature guard holds it off (its lock is taken: flock says 75); the guard switches it on itself.
+ExecStopPost=/bin/sh -c 'for i in 1 2 3 4 5; do flock -n -E 75 /run/omamobile-charge/heat true; [ $$? = 75 ] && exit 0; echo Charging > /sys/class/power_supply/pm8150b-charger/status && exit 0; sleep 1; done; exit 1'
+RuntimeDirectory=omamobile-charge-limit
 Restart=on-failure
 RestartSec=30
-Nice=19
+TimeoutStartSec=30
+TimeoutStopSec=10
+# the service sets a watchdog itself while it holds the charge
+WatchdogSignal=SIGKILL
+LimitCORE=0
+Nice=5
 
 [Install]
 WantedBy=multi-user.target

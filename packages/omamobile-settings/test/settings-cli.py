@@ -521,7 +521,7 @@ slow) sleep 0.7; echo on ;;
 gone) echo '{"available": false}' ;;
 broken) echo boom >&2; exit 2 ;;
 list) sleep 0.3; echo aa; echo bb ;;
-pair) echo '{"a": 3, "b": 4}' ;;
+pair) echo '{"a": 3, "b": 4, "why": "Holding on purpose"}' ;;
 *) echo off ;;
 esac
 """)
@@ -533,7 +533,7 @@ def sfrag(sid, get, page="Display", **kw):
 open(os.path.join(sb, "10.toml"), "w").write(
     sfrag("s.quick", "quick", glance="true") + sfrag("s.slow", "slow") + sfrag("s.hung", "hang") + sfrag("s.hung2", "hang")
     + sfrag("s.gone", "gone", requires=f'["{pb}", "gone"]') + sfrag("s.broken", "broken")
-    + sfrag("s.a", "pair", type="int", default=1, get_path='"a"') + sfrag("s.b", "pair", type="int", default=1, get_path='"b"')
+    + sfrag("s.a", "pair", type="int", default=1, get_path='"a"', note_path='"why"') + sfrag("s.b", "pair", type="int", default=1, get_path='"b"', note_path='"nope"')
     + sfrag("s.list", "quick", page="Sound", type="enum", default='"aa"', choices_from=f'["{pb}", "list"]')
     + sfrag("s.odd", "quick", page="Nowhere") + '["s.note"]\ntype = "bool"\npage = "Display"\ndefault = true\n')
 SENV = dict(ENV, OMAMOBILE_SETTINGS_SCHEMA_DIRS=sb, OMAMOBILE_SETTINGS_TRUST_DIRS=sb, OMAMOBILE_SETTINGS_PROBE_S="2")
@@ -563,6 +563,8 @@ ok(row["s.quick"].get("probing") and not row["s.list"].get("probing") and "s.lis
    "stream: only the asked page is probed")
 ok(at["s.quick"][1].get("live") is False and at["s.slow"][1].get("live") is True and at["s.a"][1]["live"] == 3 and at["s.b"][1]["live"] == 4,
    "stream: live values, not defaults", str(at))
+ok(at["s.a"][1].get("note") == "Holding on purpose" and at["s.b"][1].get("note") == "" and "note" not in at["s.quick"][1]
+   and "error" not in at["s.b"][1], "stream: a backend's note about right now comes along; a missing one is no error", str(at["s.b"]))
 ok(at["s.hung"][0] - base_t > 1.5 and at["s.quick"][0] - base_t < 1.5 and at["s.slow"][0] - base_t < 1.9 and at["s.slow"][0] < at["s.hung"][0],
    "stream: a hung command does not hold the others", str({k: round(v[0] - base_t, 2) for k, v in at.items()}))
 ok("live" not in at["s.hung"][1] and "no answer" in at["s.hung"][1]["error"] and "error" in at["s.hung2"][1]
