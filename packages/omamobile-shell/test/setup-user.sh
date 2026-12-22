@@ -87,7 +87,21 @@ run() {
     bash bin/omamobile-setup-user "$@" >"$t/out" 2>&1 || { cat "$t/out"; fail "omamobile-setup-user runs"; }
 }
 run
+ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
+# System > Boot previous snapshot: one row, gated on the device's tool
+bp=$(python3 -I - "$ext" <<'PY3'
+import json, re, sys
+text = open(sys.argv[1]).read()
+text = re.sub(r'^\s*//.*$', '', text, flags=re.M)
+text = re.sub(r',(\s*[}\]])', r'\1', text)
+r = json.loads(text)["system.boot-previous"]
+print(r["label"], r["action"], r["when"], sep="|")
+PY3
+) || fail "the Boot previous snapshot row parses"
 [[ $bp == "Previous snapshot|omamobile-boot-previous|command -v omamobile-boot-previous >/dev/null && omamobile-boot-previous available" ]] ||
+  fail "the Boot previous snapshot row runs omamobile-boot-previous, shown when it has a snapshot ($bp)"
+[[ $(grep -c '"system.boot-previous"' "$ext") == 1 ]] || fail "the Boot previous snapshot row is added once"
+pass "System > Boot previous snapshot"
 # Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
 when='grep -qsx Relogin=true '"$t"'/sddm/*.conf'
