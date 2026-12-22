@@ -16,6 +16,11 @@
 # It keeps, in /usr/lib/modules:
 #   - releases listed one per line in /usr/lib/modules/.omamobile-pinned;
 #   - the running release (uname -r);
+#   - the release of the kernel in the boot_b partition, read from the image:
+#     what the next ordinary boot starts. While a kernel booted over USB runs
+#     it is not the running one, and its tree was removed (OnePlus 7,
+#     2026-12-22: no Wi-Fi after the restart). When it can't be read, nothing
+#     is removed;
 #   - every tree that arrived during this boot: its marker's mtime, or the
 #     tree's mtime or ctime (a rename sets it), is after the boot time
 #     (/proc/stat btime): that is the next boot's kernel (ctime counts only
@@ -40,6 +45,7 @@
 #   OMAMOBILE_MODULES_CLEANUP_DRY_RUN=1   the same as --dry-run
 #   OMAMOBILE_MODULES_ROOT                the module root (/usr/lib/modules)
 #   OMAMOBILE_MODULES_KEEP                rollback trees kept (2)
+#   OMAMOBILE_BOOT_IMAGE                  where that image is (boot_b; tests)
 #   OMAMOBILE_PROC_STAT                   where btime is read (/proc/stat; tests)
 set -euo pipefail
 
@@ -60,6 +66,26 @@ if [[ ! -d $root || -L $root ]]; then
   exit 0
 fi
 running=$(uname -r)
+# The release name inside an Android boot image: header (kernel size at 8, page size at 36), then the gzip kernel
+boot_release() {
+  python3 -I - "$1" <<'PY'
+import re, struct, sys, zlib
+with open(sys.argv[1], "rb") as f:
+    h = f.read(4096)
+    size, page = struct.unpack_from("<I", h, 8)[0], struct.unpack_from("<I", h, 36)[0]
+    if h[:8] != b"ANDROID!" or page not in (2048, 4096, 8192, 16384) or not 0 < size < 1 << 28:
+        sys.exit("no boot image this can read")
+    f.seek(page)
+    kernel = zlib.decompressobj(31).decompress(f.read(size))
+m = re.search(rb"Linux version ([0-9][0-9A-Za-z._+-]*) ", kernel)
+sys.exit("no release name in the kernel") if not m else print(m[1].decode())
+PY
+}
+boot_image=${OMAMOBILE_BOOT_IMAGE:-/dev/disk/by-partlabel/boot_b}
+if ! installed=$(boot_release "$boot_image" 2>/dev/null) || [[ -z $installed ]]; then
+  log "can't read which kernel is in $boot_image; nothing removed"
+  exit 0   # not a failed unit: an update's health check would undo the update for it
+fi
 # modules-push names the release it pushed; a stamp before 2026 is a reset clock
 next=""
 if [[ -f $root/.omamobile-next && ! -L $root/.omamobile-next ]]; then
@@ -116,6 +142,10 @@ for tree in "$root"/[0-9]*; do
   fi
   if [[ $name == "$running" ]]; then
     log "keep $name: running"
+    continue
+  fi
+  if [[ $name == "$installed" ]]; then
+    log "keep $name: the kernel in boot_b"
     continue
   fi
   if [[ -n $next && $name == "$next" ]]; then

@@ -30,6 +30,18 @@ cp "$t/bin/pacman" "$t/pacman.good"
 
 boot=$(( $(date +%s) - 3600 ))   # the trees' times count back from here
 
+# bootimg RELEASE FILE: a boot image as the phones' are, header, then a gzip kernel with its version string
+bootimg() {
+  python3 - "$1" "$2" <<'PY'
+import gzip, struct, sys
+k = gzip.compress(b"\0" * 64 + f"Linux version {sys.argv[1]} (x@y) #1".encode() + b"\0" * 3000) + b"\xd0\x0d\xfe\xed dtb"
+h = bytearray(4096); h[:8] = b"ANDROID!"
+struct.pack_into("<I", h, 8, len(k)); struct.pack_into("<I", h, 36, 4096)
+open(sys.argv[2], "wb").write(bytes(h) + k + b"ramdisk")
+PY
+}
+bootimg 7.3.0-running "$t/boot.img"
+
 # tree NAME AGE_BEFORE_BOOT_SECONDS [marker]: a tree whose files and marker
 # carry that time.
 tree() {
@@ -61,7 +73,7 @@ run() {
   local b=$(( $(date +%s) + 1 ))
   if [[ -e $t/root/7.3.0-pushed ]]; then touch -d "@$(( b + 600 ))" "$t/root/7.3.0-pushed/.omamobile-tarball"; fi
   printf 'cpu 1 2 3\nbtime %s\nprocesses 1\n' "$b" > "$t/stat"
-  PATH=$t/bin:$PATH OMAMOBILE_MODULES_ROOT=$t/root OMAMOBILE_PROC_STAT=$t/stat "$tool" "$@"
+  PATH=$t/bin:$PATH OMAMOBILE_MODULES_ROOT=$t/root OMAMOBILE_PROC_STAT=$t/stat OMAMOBILE_BOOT_IMAGE=$t/boot.img "$tool" "$@"
 }
 left() { (cd "$t/root" && ls -A | LC_ALL=C sort | tr '\n' ' '); }
 
@@ -91,6 +103,30 @@ pass "keeps running, pushed-this-boot, owned and the two newest; removes the res
 [[ -L $t/root/6.8.0-link && -f $t/outside/6.8.0-target/kernel/b.ko ]] || fail "a symlinked tree and its target untouched"
 grep -qxF 'modules-cleanup: skip 6.8.0-link: not a directory' <<<"$out" || fail "logs the skipped symlink"
 pass "dot-directories, symlinks and what they point to are left alone"
+
+# 2026-12-22, OnePlus 7: a kernel booted over USB ran, and boot_b's tree was older than the two newest others
+setup
+bootimg 7.0.0-old2 "$t/boot.img"
+out=$(run) || fail "cleanup with another kernel in boot_b: $out"
+[[ -d $t/root/7.0.0-old2 && ! -e $t/root/7.1.0-old1 ]] || fail "keeps boot_b's tree: $(left)"
+grep -qxF 'modules-cleanup: keep 7.0.0-old2: the kernel in boot_b' <<<"$out" || fail "logs boot_b's tree"
+pass "the tree of the kernel in boot_b stays, whatever is running"
+
+for bad in missing garbage cut nameless; do
+  setup
+  case $bad in
+    missing) rm -f "$t/boot.img" ;;
+    garbage) head -c 9000 /dev/zero > "$t/boot.img" ;;
+    cut) bootimg 7.0.0-old2 "$t/full.img"; head -c 4110 "$t/full.img" > "$t/boot.img" ;;
+    nameless) bootimg '' "$t/boot.img" ;;
+  esac
+  before=$(left)
+  out=$(run) || fail "$bad boot_b must not fail the unit"
+  [[ $(left) == "$before" ]] || fail "nothing removed with $bad boot_b: $(left)"
+  grep -q "can't read which kernel is in .*nothing removed" <<<"$out" || fail "says so with $bad boot_b: $out"
+done
+bootimg 7.3.0-running "$t/boot.img"
+pass "nothing is removed when boot_b can't be read"
 
 # A removed tree's symlink out of the root is not followed
 setup
