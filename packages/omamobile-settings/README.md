@@ -96,6 +96,17 @@ neutral data through DeviceInfoController's preview constructor. The D-Bus
 registration and repeat-launch paths stay unchanged. Tests do not read real
 hardware/model paths or run the host's package query.
 
+## About phone and `omamobile-version`
+
+`omamobile-version` (in the core package, no root, no network) answers "what am I running?": a headline such as
+`omamobile on OnePlus 7T (hotdogb): device 0.1.0-22 · shell 0.2.182-1.15 · kernel r8`, then the kernel, the update
+channel (the first active `Server` line of `omamobile-sm8150-mirrorlist` / `omamobile-mirrorlist`: testing or stable),
+the last completed transaction in `/var/log/pacman.log`, the pending updates from the local sync db (`pacman -Qu`, never
+`-Sy`; "unknown" if pacman fails) and every `omamobile-*`, `squeekboard-omamobile` and `linux-omamobile` package.
+`--json` prints the same plus a `text` field. The Settings app's "About phone" page runs `--json` and shows it, with a
+"Copy for bug report" button. Tests: `test/version.sh` (fake pacman, log, mirrorlists) and the page-model test in
+`tests/deviceinfo_lifetime_tests.cpp`.
+
 ## Journaled settings: `omamobile-set` (0.2.0)
 
 `omamobile-set` is the single writer for settings. It validates a change against a TOML schema, applies it through a

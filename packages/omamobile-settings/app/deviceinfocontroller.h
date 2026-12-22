@@ -3,6 +3,7 @@
 #pragma once
 #include <QObject>
 #include <QVariantMap>
+#include <QByteArray>
 #include <QProcess>
 #include <QTimer>
 
@@ -17,6 +18,8 @@ public:
     bool busy() const { return m_query.state()!=QProcess::NotRunning; }
     Q_INVOKABLE void refresh();
     static QString formatBytes(quint64 bytes);
+    // Fold `omamobile-version --json` into the About page model (headline, channel, updated, pending, packages, report).
+    static void applyVersionJson(QVariantMap &info, const QByteArray &json);
 signals:
     void changed();
 private:

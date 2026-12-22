@@ -26,15 +26,15 @@
       },
       {
         "id": "about",
-        "title": "About this device",
-        "detail": "System, software and storage",
+        "title": "About phone",
+        "detail": "Version, updates and storage",
         "icon": "system",
         "page": "about"
       }
     ]
   },
   "about": {
-    "title": "About this device",
+    "title": "About phone",
     "rows": [
       {
         "id": "credits",
