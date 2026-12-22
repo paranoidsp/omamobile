@@ -1,0 +1,21 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The Battery tab's graph under touch, offscreen in qmltestrunner: BatteryView.qml
+# itself in a page that scrolls, with a made-up day (fixtures/battery-day.json).
+# No compositor, no Quickshell. Exits 77 without qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$here/../plugins/omamobile.sysmon
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "battery-touch: no qmltestrunner" >&2; exit 77; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/sysmon"
+cp "$plugin/BatteryView.qml" "$plugin/BatteryModel.js" "$plugin/Readable.js" "$work/sysmon/"
+cp "$here/battery-touch.qml" "$work/tst_battery_touch.qml"
+{ echo ".pragma library"; printf 'var DAY = '; cat "$here/fixtures/battery-day.json"; } > "$work/fixture.js"
+
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 TZ=Europe/Berlin
+unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS
+exec "$runner" -import "$here/qml-stubs" -input "$work/tst_battery_touch.qml"

@@ -4,7 +4,6 @@
 // through the module.exports below.
 
 var WATCH_ARGV = ["omamobile-sysmon", "watch", "2"]
-var APPS_ARGV = ["omamobile-sysmon", "apps"]
 var INTERVAL_S = 2
 
 function parseJson(text) {
@@ -171,19 +170,6 @@ function batteryView(s) {
   }
 }
 
-// Top apps by energy since unplug, from omamobile-battery (apps view: null
-// when it isn't installed or has nothing yet).
-function appRows(a) {
-  if (!a || a.available !== true || !a.apps || !a.apps.length) return null
-  var out = []
-  for (var i = 0; i < a.apps.length && i < 5; i++) {
-    var r = a.apps[i]
-    out.push({ label: String(r.label || "?"), text: (typeof r.mAh === "number" ? r.mAh.toFixed(1) + " mAh" : "") +
-               (typeof r.pct === "number" ? "  " + r.pct.toFixed(0) + "%" : ""), pct: r.pct })
-  }
-  return out
-}
-
 function netRows(s) {
   var n = s && s.net ? s.net : []
   var out = []
@@ -218,10 +204,10 @@ function snapshot(opened, s) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { WATCH_ARGV: WATCH_ARGV, APPS_ARGV: APPS_ARGV, INTERVAL_S: INTERVAL_S, parseJson: parseJson,
+  module.exports = { WATCH_ARGV: WATCH_ARGV, INTERVAL_S: INTERVAL_S, parseJson: parseJson,
                      killArgv: killArgv, fill: fill, pctText: pctText, level: level, tempLevel: tempLevel,
                      kbText: kbText, khzText: khzText, hzText: hzText, rateText: rateText, tempText: tempText,
                      cpuRows: cpuRows, cpuTotal: cpuTotal, loadText: loadText, memRows: memRows, gpuView: gpuView,
-                     thermalRows: thermalRows, batteryView: batteryView, appRows: appRows, netRows: netRows,
+                     thermalRows: thermalRows, batteryView: batteryView, netRows: netRows,
                      procRows: procRows, killPrompt: killPrompt, snapshot: snapshot }
 }

@@ -1459,6 +1459,22 @@ python3 -c 'import json; assert {"id": "omamobile.sysmon"} in json.load(open("pr
 grep -c 'add_plugin omamobile.sysmon' bin/omamobile-setup-user >/dev/null || fail "existing users get the system monitor"
 grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
   fail "the System monitor tile opens the monitor"
+# The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
+if command -v node >/dev/null; then
+  node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+fi
+rc=0; out=$(bash test/battery-touch 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "the battery graph under touch # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "the battery graph under touch (test/battery-touch)"
+else
+  pass "the battery graph under touch: a tap takes a stretch, a sideways drag chooses, handles adjust, up and down scrolls"
+fi
+awk '/objectName: "batteryTap"/,/^              }$/' plugins/omamobile.quicksettings/QuickSettings.qml | grep -cF '"omamobile.sysmon", "battery"' >/dev/null ||
+  fail "a tap on the battery in quick settings opens the Battery tab"
+grep -c '^Exec=omarchy-shell shell summon omamobile.sysmon battery$' applications/omamobile-battery.desktop >/dev/null || fail "the Battery entry opens the Battery tab"
+grep -c 'running: root.opened && root.tab === "battery"$' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the battery history is read only while its tab is open"
 # Nothing samples while the page is closed.
 grep -c 'running: root.opened$' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the sampler runs only while the page is open"
 if grep -nE 'execDetached\(\[.*omamobile-sysmon' plugins/omamobile.sysmon/Sysmon.qml; then fail "the monitor never leaves a sampler running"; fi
@@ -1471,7 +1487,7 @@ tool = importlib.util.module_from_spec(spec)
 loader.exec_module(tool)
 if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
     sys.exit(0)
-lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/Sysmon.qml")])
+lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView")])
 noise = ("is not creatable", "QProcess::ExitStatus")
 bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
 for line in bad:
@@ -1506,8 +1522,10 @@ u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
 [[ -f $u ]] && grep -c '^Exec=omarchy-shell shell summon omamobile.sysmon "{}"$' "$u" >/dev/null &&
   [[ -x $tmp/root/usr/bin/omamobile-sysmon && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.sysmon/Sysmon.qml ]] ||
   fail "install stages the System monitor entry, its sampler and plugin"
+[[ -f $tmp/root/usr/share/applications/omamobile-battery.desktop ]] || fail "install stages the Battery entry"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "System monitor desktop entry validates"
+  desktop-file-validate "$tmp/root/usr/share/applications/omamobile-battery.desktop" || fail "Battery desktop entry validates"
 fi
 # The app drawer's Updates entry opens the update sheet (omamobile.update)
 u=$tmp/root/usr/share/applications/omamobile-update.desktop

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -86,11 +87,11 @@ class Sysmon(unittest.TestCase):
     def two(self):
         s = self.mod.Sampler()
         s.sample()
-        s.t -= 2.0  # as if two seconds passed
         phone(self.root, busy=(150, 150, 150, 150, 200, 200, 200, 1100), idle=1000)
         put(self.root, '/sys/class/devfreq/2c00000.gpu/device/power/runtime_active_time', '2000\n')
         put(self.root, '/proc/net/dev', Path(self.root, 'proc/net/dev').read_text().replace('wlan0: 1000', 'wlan0: 201000'))
         self.proc(100, 'chromium (tab)', 700, 2000)
+        s.t = time.monotonic() - 2.0  # as if two seconds passed, however busy this machine is
         return s.sample()
 
     def test_clusters(self):
@@ -125,6 +126,10 @@ class Sysmon(unittest.TestCase):
         self.assertIn('Battery', names)
         self.assertNotIn('weird-thing', [t['zone'] for t in out['thermal']])
         self.assertNotIn('dead-zone', [t['zone'] for t in out['thermal']])
+
+    def test_the_7t_battery_temperature_is_not_shown(self):
+        put(self.tmp.name, '/proc/device-tree/compatible', 'oneplus,hotdogb\0qcom,sm8150\0')
+        self.assertIsNone(self.two()['battery']['temp_c'])
 
     def test_network(self):
         net = {n['name']: n for n in self.two()['net']}
@@ -173,10 +178,18 @@ class Sysmon(unittest.TestCase):
         r = subprocess.run([sys.executable, str(TOOL), 'kill', '4194000'], capture_output=True, text=True, env=real)
         self.assertEqual(r.returncode, 1)
 
-    def test_apps_without_battery_stats(self):
-        r = subprocess.run([sys.executable, str(TOOL), 'apps'], capture_output=True, text=True,
-                           env=dict(os.environ, PATH='/nonexistent'))
-        self.assertIn('"available": false', r.stdout.replace('":false', '": false'))
+    def test_battery_direction_with_right_and_wrong_status(self):
+        b = '/sys/class/power_supply/qcom-battery/'
+        # (status, current, cable) -> (shown status, signed mA). Kernels up to r17 swap the status when the charger's is unknown.
+        for status, ua, cable, want in (('Discharging', -400000, 0, ('Discharging', -400)), ('Charging', -400000, 0, ('Discharging', -400)),
+                                        ('Charging', 1500000, 1, ('Charging', 1500)), ('Discharging', 1500000, 1, ('Charging', 1500)),
+                                        ('Charging', -134000, 1, ('Discharging', -134)), ('Full', 0, 1, ('Full', 0))):
+            put(self.root, b + 'status', status + '\n')
+            put(self.root, b + 'current_now', '%d\n' % ua)
+            put(self.root, '/sys/class/power_supply/usb/online', '%d\n' % cable)
+            got = self.two()['battery']
+            self.assertEqual((got['status'], got['flow_ma']), want)
+            self.assertEqual(got['plugged'], bool(cable))
 
 
 if __name__ == '__main__':
