@@ -52,8 +52,15 @@ add_mirror_fallbacks() {
   sed -i '0,/^Server = http:\/\/mirror.archlinuxarm.org\/\$arch\/\$repo.*/s//&\n# omamobile: fallback mirrors (tried in order when the one above fails)\nServer = http:\/\/de.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/fl.us.mirror.archlinuxarm.org\/$arch\/$repo\nServer = http:\/\/de3.mirror.archlinuxarm.org\/$arch\/$repo/' "$ml"
 }
 
+# The journal grew to 3.1 GB at systemd debug level (before 0.1.0-36); trim it to
+# the new SystemMaxUse (journald itself applies the cap from its next start).
+vacuum_journal() {
+  journalctl --vacuum-size=300M >/dev/null 2>&1 || true
+}
+
 post_install() {
   mask_rmtfs
+  vacuum_journal
   preset_user_units
   systemd-sysusers >/dev/null 2>&1 || true
   tune_pacman_downloads
@@ -64,6 +71,7 @@ post_install() {
 
 post_upgrade() {
   mask_rmtfs
+  vacuum_journal
   preset_user_units
   tune_pacman_downloads
   add_mirror_fallbacks
