@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""How long Settings takes to show live values, on an imitation of the phone (offscreen, no phone, nothing changed here).
+
+  test/startup-bench [--app BINARY] [--cli OLDER/omamobile-set] [--json FILE] [--max S] [--hang WORDS] [--sim]
+
+The world is the packages' real schema fragments with every backend replaced by a stand-in that sleeps, then prints a
+plausible value; backends/system.sh is the real one, over a slow quick settings script. COST is each command's time
+as measured on a PC (2026-12-22), scaled so that reading everything one by one, as 0.2.0-23 did, takes
+SEQUENTIAL_S: what the OP7 took. So the total is the phone's, but the split between commands is an estimate, and
+sleeping stand-ins do not compete for the CPU as real ones do.
+Prints one line per page: when the journal's rows and the last live value came, and any row that took no answer.
+--hang WORDS: commands containing WORDS never answer. --sim: the phone has a SIM. --max: exit 1 if a page takes longer.
+--app: also start the app (cold, then again with the rows of the first start) and print its own timing lines.
+An older omamobile-set, without build --stream, is timed with build --probe.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PKG = os.path.dirname(HERE)
+SEQUENTIAL_S = 9.5
+CLI_START_S = 0.1   # added to every omamobile-set start: Python is slower to load there
+TILE = 1.0
+# (words in the command, seconds, what it prints)
+COST = [
+    ("display.sh get", .26, '{"brightness":40,"refresh":60}'), ("monitor scaling", .23, "2"), ("choices scale", .15, "2\n2.5"),
+    ("accessibility.sh get", .09, '{"text":{"size":12},"animations":{"on":true}}'), ("charge.sh get", .06, '{"available":false}'),
+    ("hyprland corners", .11, "theme"), ("window transparency", .11, "opaque"), ("haptics.py get profile", .2, "ring"),
+    ("haptics.py get", .2, "40"), ("toggle idle", .09, '{"enabled":true}'), ("get theme", .025, "tokyo-night"),
+    ("choices theme", .04, "tokyo-night\nflexoki-light"), ("get font", .23, "Iosevka"), ("choices font", .23, "Iosevka\nHack"),
+    ("get nightlight", .16, "off"), ("get dnd", .12, "off"), ("get wifi_band", .5, "auto"), ("get wifi", .5, "on"),
+    ("get bluetooth", .26, "on"), ("get power_profile", .9, "balanced"), ("choices power_profile", .9, "balanced\nperformance"),
+    ("workspace layout", .11, "scrolling"), ("get wifi_powersave", .04, "off"), ("get timezone", .045, "UTC"),
+    ("choices timezone", .08, "UTC\nAsia/Kolkata"), ("get update_channel", .3, "stable"), ("get layout", .25, "us"),
+    ("choices layout", .25, "us\nde"), ("get location", .25, "off"), ("get rotation", .01, "on"), ("autobrightness.sh get on", .015, "off"),
+    ("autobrightness --probe", .25, ""), ("autobrightness.sh get bias", .015, "0"), ("omamobile-pattern", .06, '{"pattern":false,"password_after_hours":72}'),
+    ("heartbeat", .05, "lab"), ("charge-limit", .05, '{"limit":"80"}'), ("dock get enabled", .1, "off"), ("dock get internal", .1, "keep"),
+    ("dock get scale", .1, "1"), ("dock get debounce", .1, "2"), ("bubble", .12, "on"), ("omamobile-volume", .12, "50"),
+    ("call-volume", .12, "50"), ("test -", .005, ""),
+]
+TILE_LINES = [(.03, "airplane=off"), (.10, "hotspot=off"), (.45, "powerprofile=balanced"), (.60, "nightlight=off"), (.95, "data=on")]
+TILE_KEYS = ("airplane", "hotspot", "mobile_data")
+PAGES = ["Display", "Sound & Haptics", "Power & Battery", "Connectivity", "Lock & Security", "Desktop mode", "System"]
+
+
+# what this version's own backends made quicker, against the same commands before
+QUICKER = {"get power_profile": .06}   # asks the daemon, not powerprofilesctl
+
+
+def cost(cmd, now=False):
+    for words, s, out in COST:
+        if now and words in QUICKER and words in cmd:
+            return QUICKER[words], out
+        if words in cmd:
+            return s, out
+    raise SystemExit(f"startup-bench: no cost for: {cmd} (add it to COST)")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--app")
+    ap.add_argument("--cli")
+    ap.add_argument("--json")
+    ap.add_argument("--max", type=float)
+    ap.add_argument("--hang", default="")
+    ap.add_argument("--sim", action="store_true")
+    a = ap.parse_args()
+    d = tempfile.mkdtemp(prefix="settings-bench.")
+    try:
+        return bench(a, d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def entries():
+    out = {}
+
+    def walk(t, p):
+        for k, v in t.items():
+            if isinstance(v, dict):
+                sid = f"{p}.{k}" if p else k
+                if isinstance(v.get("type"), str):
+                    out[sid] = v
+                else:
+                    walk(v, sid)
+    for pkg in ("settings", "device-sm8150-oneplus", "omarchy", "shell", "volume"):
+        sd = os.path.join(PKG, "..", f"omamobile-{pkg}", "settings.d")
+        for f in sorted(os.listdir(sd)):
+            if f.endswith(".toml"):
+                with open(os.path.join(sd, f), "rb") as fh:
+                    walk(tomllib.load(fh), "")
+    return out
+
+
+def toml(v):
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{json.dumps(k)} = {toml(x)}" for k, x in v.items()) + " }"
+    if isinstance(v, list):
+        return "[" + ", ".join(toml(x) for x in v) + "]"
+    return json.dumps(v)
+
+
+def bench(a, d):
+    for x in ("schema", "fake", "home", "state", "run", "repo"):
+        os.makedirs(os.path.join(d, x))
+    os.chmod(os.path.join(d, "run"), 0o700)
+    ent = entries()
+    streams = True
+    if a.cli:
+        with open(a.cli) as f:
+            streams = "--stream" in f.read()
+    else:   # as it is installed: with its bytecode
+        stage = os.path.join(d, "stage")
+        subprocess.run([os.path.join(PKG, "install"), stage, "core"], check=True)
+        a.cli = os.path.join(d, "fake", "launch")
+        with open(os.path.join(stage, "usr/bin/omamobile-set")) as f, open(a.cli, "w") as g:
+            g.write(f.read().replace("/usr/lib/", stage + "/usr/lib/"))
+
+    # what 0.2.0-23 ran, one after another (nothing journaled), to scale the costs by
+    raw = 0
+    for e in ent.values():
+        for k in ("requires", "choices_from", "get"):
+            if k in e:
+                n = 0
+                if e[k][-1] in TILE_KEYS and "system.sh" in e[k][0]:
+                    n = 2 if e[k][-1] == "mobile_data" and a.sim else 1
+                    if e[k][-1] == "mobile_data" and not a.sim and k == "get":
+                        n = 0   # no SIM: requires already failed
+                raw += n * TILE if e[k][-1] in TILE_KEYS and "system.sh" in e[k][0] else cost(" ".join(e[k]))[0]
+    scale = SEQUENTIAL_S / raw
+    print(f"imitation: {len(ent)} settings, commands sum to {raw:.1f} s, scaled by {scale:.2f} to {SEQUENTIAL_S} s")
+
+    stub = os.path.join(d, "fake", "stub")
+    with open(stub, "w") as f:
+        f.write('#!/bin/sh\n# stub SECONDS OUTPUT the real command\nsleep "$1"\n[ -z "$2" ] || printf "%s\\n" "$2"\n')
+    with open(os.path.join(d, "fake", "tile-state.sh"), "w") as f:
+        at = 0
+        for part, line in TILE_LINES:
+            f.write(f"sleep {(part - at) * TILE * scale:.3f}\necho {line}\n")
+            at = part
+        f.write(f"echo 'data_status={'Operator LTE' if a.sim else 'No SIM'}'\n")
+    os.chmod(stub, 0o755)
+    with open(os.path.join(d, "schema", "10-phone.toml"), "w") as f:
+        for sid, e in ent.items():
+            e = dict(e, verify=False)
+            for k in ("requires", "choices_from", "get"):
+                if k not in e:
+                    continue
+                cmd = " ".join(e[k])
+                if a.hang and a.hang in cmd:
+                    e[k] = [stub, "600", "", cmd]
+                elif "system.sh" in e[k][0] and e[k][-1] in TILE_KEYS:
+                    e[k] = [os.path.join(PKG, "backends", "system.sh"), *e[k][1:]]
+                else:
+                    s, out = cost(cmd, streams)
+                    e[k] = [stub, f"{s * scale:.3f}", out, cmd]
+            f.write(f"[{json.dumps(sid)}]\n" + "".join(f"{k} = {toml(v)}\n" for k, v in e.items()) + "\n")
+    cli = os.path.join(d, "fake", "omamobile-set")
+    with open(cli, "w") as f:
+        f.write(f'#!/bin/sh\nsleep {CLI_START_S}\npython3 "{os.path.abspath(a.cli)}" "$@" &\np=$!\n'
+                'trap "kill $p" TERM\nwait $p\nrc=$?\n'
+                f'echo "$(date +%s.%N) $*" >>"{d}/calls"\nexit $rc\n')
+    os.chmod(cli, 0o755)
+    env = dict(os.environ, HOME=os.path.join(d, "home"), XDG_RUNTIME_DIR=os.path.join(d, "run"), OMAMOBILE_SETTINGS_TEST="1",
+               OMAMOBILE_SETTINGS_SCHEMA_DIRS=os.path.join(d, "schema"), OMAMOBILE_SETTINGS_TRUST_DIRS=os.path.join(d, "schema"),
+               OMAMOBILE_SETTINGS_STATE=os.path.join(d, "state"), OMAMOBILE_SETTINGS_REPO=os.path.join(d, "repo"),
+               OMAMOBILE_USER_PHONE="op7", OMAMOBILE_PROFILE="lab", OMAMOBILE_SETTINGS_NO_HOOKS="1", GIT_CONFIG_GLOBAL="/dev/null",
+               SYSTEM_SH_FAKE=os.path.join(d, "fake"), OMAMOBILE_SETTINGS_CLI=cli, OMAMOBILE_PROFILE_TOOL="/nonexistent",
+               OMAMOBILE_PATTERN_CLI="/nonexistent", QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+               QT_QPA_PLATFORMTHEME="", GSETTINGS_BACKEND="memory", NO_AT_BRIDGE="1", OMAMOBILE_SETTINGS_TIMING="1")
+    for k in ("XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY"):
+        env.pop(k, None)
+    res = {"scale": round(scale, 3), "pages": {}}
+    worst = 0
+
+    def stream(name, *args):
+        nonlocal worst
+        t0 = time.monotonic()
+        p = subprocess.Popen([cli, "build", "--stream", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        r = {"journal_s": None, "live_s": None, "n": 0, "unanswered": [], "slowest": []}
+        for line in p.stdout:
+            t, x = time.monotonic() - t0, json.loads(line)
+            if x["type"] == "build":
+                r["journal_s"] = round(t, 2)
+            elif x["type"] == "live":
+                r["n"] += 1
+                if "error" in x:
+                    r["unanswered"].append(x["id"])
+                else:
+                    r["live_s"] = round(t, 2)
+                    r["slowest"].append((x["ms"], x["id"]))
+        p.wait()
+        r["end_s"] = round(time.monotonic() - t0, 2)
+        r["slowest"] = [f"{i} {ms} ms" for ms, i in sorted(r["slowest"], reverse=True)[:2]]
+        worst = max(worst, r["live_s"] or 0)
+        res["pages"][name] = r
+        print(f"{name:16} rows {r['journal_s']:5.2f} s  live {r['live_s'] or 0:5.2f} s  ({r['n']} settings; slowest: {', '.join(r['slowest'])})"
+              + (f"  NO ANSWER by {r['end_s']} s: {', '.join(r['unanswered'])}" if r["unanswered"] else ""))
+    if streams:
+        stream("home", "--glance")
+        for pg in PAGES:
+            stream(pg, "--page", pg)
+        stream("all", "--all")
+        worst = max(r["live_s"] or 0 for n, r in res["pages"].items() if n != "all")
+    else:
+        t0 = time.monotonic()
+        subprocess.run([cli, "build", "--probe", "--out", "-"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        worst = time.monotonic() - t0
+        res["probe_s"] = round(worst, 2)
+        print(f"every page: rows and live values {worst:5.2f} s (build --probe)")
+    if a.app:
+        for run in ("cold", "again"):
+            res["app_" + run] = app_run(a.app, env, d, streams)
+            print(f"app, {run}: " + "; ".join(res["app_" + run]))
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(res, f, indent=1)
+    if a.max and worst > a.max:
+        print(f"FAIL: a page took {worst:.2f} s, over {a.max} s")
+        return 1
+    return 0
+
+
+def app_run(app, env, d, streams):
+    calls = os.path.join(d, "calls")
+    open(calls, "w").close()
+    t0, wall = time.monotonic(), time.time()
+    p = subprocess.Popen([os.path.abspath(app), "--preview"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    out = []
+    try:
+        if streams:
+            for line in p.stderr:
+                if line.startswith("timing:"):
+                    out.append(" ".join(line.split()[1:]))
+                    if "page " in line:
+                        break
+        else:
+            while time.monotonic() - t0 < 60 and not out:
+                time.sleep(.02)
+                out = [f"{(float(x.split()[0]) - wall) * 1000:.0f} ms rows and live values" for x in open(calls) if "--probe" in x]
+        time.sleep(1.5)   # let it write its rows and its other readers end
+    finally:
+        p.terminate()
+        p.wait()
+    return out
+
+
+if __name__ == "__main__":
+    sys.exit(main())

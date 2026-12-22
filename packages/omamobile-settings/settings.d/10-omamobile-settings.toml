@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: MIT
+# Settings the omamobile-settings package knows how to change. Read by omamobile-set; installed in
+# /usr/share/omamobile/settings.d. Device packages add their own files (e.g. 50-<device>.toml) and the user can add
+# entries in ~/.config/omamobile/settings.d. A table with `type` is a setting; its dotted name is the id.
+#
+# Keys: title, page, summary, type (int|float|bool|enum|string), min, max, step, choices, unit, default,
+#   set / get (argv lists, "{value}" substituted, never a shell), get_path (JSON path into get's one-line output),
+#   toggle (an Omarchy flag in ~/.local/state/omarchy/toggles), toggle_inverted, after (argv run after a toggle),
+#   requires (argv: available if it exits 0 and does not print "available":false), verify (default true),
+#   risk (safe|lockout|hardware: lockout asks to confirm and reverts after confirm_seconds), apply (live|session|reboot),
+#   scope (user|system), per_device (only ever set for this phone), advanced, secret (never journaled).
+
+# ---- Display: the Settings app's display.sh backend ----
+["display.brightness"]
+title = "Brightness"
+short = "brightness"
+glance = true
+page = "Display"
+section = "Screen"
+order = 10
+type = "int"
+min = 5
+max = 100
+step = 1
+unit = "%"
+set = ["/usr/lib/omamobile-settings/backends/display.sh", "set", "brightness", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/display.sh", "get"]
+get_path = "brightness"
+apply = "live"
+per_device = true
+
+["display.refresh"]
+title = "Refresh rate"
+page = "Display"
+section = "Screen"
+order = 30
+type = "int"
+min = 30
+max = 144
+unit = "Hz"
+set = ["/usr/lib/omamobile-settings/backends/display.sh", "set", "refresh", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/display.sh", "get"]
+get_path = "refresh"
+apply = "session"
+per_device = true
+advanced = true
+
+["display.scale"]
+title = "Display scale"
+short = "scale"
+glance = true
+page = "Display"
+section = "Screen"
+order = 20
+summary = "Size of everything on screen. Asks you to keep it, and goes back by itself if you don't."
+type = "float"
+min = 1.0
+max = 4.0
+widget = "choice"   # discrete steps the panel shows exactly; a slider applied in-between values Hyprland then snapped
+choices_from = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "choices", "scale"]
+set = ["omarchy", "hyprland", "monitor", "scaling", "{value}"]
+get = ["omarchy", "hyprland", "monitor", "scaling"]
+requires = ["omarchy", "hyprland", "monitor", "scaling"]
+risk = "lockout"
+confirm_seconds = 15
+apply = "live"
+per_device = true
+
+# ---- Accessibility: accessibility.sh (Omarchy's own commands underneath) ----
+["accessibility.text_size"]
+title = "Text size"
+page = "Display"
+section = "Text and motion"
+order = 40
+type = "enum"
+choices = ["12", "14", "16", "18"]
+default = "12"
+set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "text", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
+get_path = "text.size"
+
+["accessibility.animations"]
+title = "Animations"
+page = "Display"
+section = "Text and motion"
+order = 50
+summary = "Window animations, blur and shadows"
+type = "bool"
+default = true
+set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "animations", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
+get_path = "animations.on"
+
+# ---- Battery: charge.sh, only where the device declares a charge limit ----
+["battery.charge_limit"]
+title = "Stop charging at"
+page = "Power & Battery"
+section = "Charging"
+type = "int"
+min = 50
+max = 100
+step = 5
+unit = "%"
+default = 100
+scope = "system"
+set = ["/usr/lib/omamobile-settings/backends/charge.sh", "set", "limit", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
+get_path = "limit"
+requires = ["/usr/lib/omamobile-settings/backends/charge.sh", "get"]
+per_device = true
+
+# ---- Look: Omarchy "show or set" commands ----
+["look.corners"]
+title = "Window corners"
+page = "Display"
+section = "Look"
+order = 60
+type = "enum"
+choices = ["theme", "sharp", "rounded"]
+default = "theme"
+set = ["omarchy", "hyprland", "corners", "{value}"]
+get = ["omarchy", "hyprland", "corners"]
+requires = ["omarchy", "hyprland", "corners"]
+
+["look.transparency"]
+title = "Window transparency"
+page = "Display"
+section = "Look"
+order = 70
+type = "enum"
+choices = ["opaque", "transparent", "glassy"]
+set = ["omarchy", "hyprland", "window", "transparency", "{value}"]
+get = ["omarchy", "hyprland", "window", "transparency"]
+requires = ["omarchy", "hyprland", "window", "transparency"]
+
+# ---- Haptics: journal-only until the feedbackd backend lands (S5); consumers read `omamobile-set get` ----
+["haptics.keypress.strength"]
+title = "Keyboard tap strength"
+short = "taps"
+glance = true
+page = "Sound & Haptics"
+section = "Vibration"
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 40
+per_device = true
+apply = "live"
+summary = "The tap you feel on keyboard keys and buttons. 0 turns it off."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keypress", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keypress"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+
+["haptics.notification.strength"]
+title = "Notification buzz strength"
+short = "buzz"
+glance = true
+page = "Sound & Haptics"
+section = "Vibration"
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 70
+per_device = true
+summary = "How hard notifications and messages buzz. 0: no buzz, the sound and banner still come."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+# ---- Power: Omarchy's idle toggle and omamobile-sleepd's flag ----
+["power.stay_awake"]
+title = "Stay awake"
+short = "stay awake"
+page = "Power & Battery"
+section = "Sleep"
+summary = "Keep the screen from locking and dimming (Omarchy's idle toggle)"
+type = "bool"
+default = false
+set = ["omarchy", "toggle", "idle", "{value}"]
+map = { on = "stay-awake", off = "allow-idle" }
+get = ["omarchy", "toggle", "idle", "status"]
+get_path = "enabled"
+requires = ["omarchy", "toggle", "idle", "status"]
+
+["power.auto_sleep"]
+title = "Sleep when the screen is off"
+short = "sleep"
+glance = true
+page = "Power & Battery"
+section = "Sleep"
+summary = "Suspend (s2idle) after the screen turns off behind the lock (omamobile-sleepd)"
+type = "bool"
+default = false
+toggle = "omamobile-sleep"
+requires = ["test", "-x", "/usr/bin/omamobile-sleepd"]
+
+# ---- Lock: Omarchy's lock-on-start flag (omamobile-shell's phone.lua honours it) ----
+["lock.lock_on_start"]
+title = "Lock when the phone starts"
+short = "lock at start"
+glance = true
+page = "Lock & Security"
+section = "Lock screen"
+summary = "Start the session behind the lock. Profiles set it (carry on, lab off); no default, so nothing changes until one does."
+type = "bool"
+toggle = "lock-on-start"
+risk = "safe"
+
+["haptics.max"]
+title = "Vibration limit"
+summary = "A cap over every vibration, whatever an app or event asks for."
+page = "Sound & Haptics"
+section = "Vibration"
+order = 30
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "max", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "max"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+advanced = true
+
+["sound.mode"]
+enforce = false
+title = "Sound mode"
+short = ""
+glance = true
+summary = "Ring, vibrate only, or silent (LEDs only). The alert slider moves this too."
+page = "Sound & Haptics"
+section = "Mode"
+order = 1
+type = "enum"
+choices = ["ring", "vibrate", "silent"]
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "profile", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "profile"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"

@@ -1,0 +1,21 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Link the agent skills Omamobile packages ship (/usr/share/omamobile/skills/*) into each agent harness's skill
+# directory, as omarchy-agent-skills-link does for Omarchy's. A folder or link of the user's own with the same
+# name wins; our links whose skill is gone are removed. Run at session start by omamobile-settings-restore.service.
+set -euo pipefail
+skills=${OMAMOBILE_SKILLS_DIR:-/usr/share/omamobile/skills}
+[[ -d $skills ]] || exit 0
+for dir in ~/.agents/skills ~/.claude/skills ~/.codex/skills; do
+  mkdir -p "$dir"
+  for link in "$dir"/*; do
+    [[ -L $link ]] || continue
+    t=$(readlink "$link")
+    [[ $t == "$skills"/* && ! -d $t ]] && rm -f "$link"
+  done
+  for skill in "$skills"/*/; do
+    skill=${skill%/}; link="$dir/${skill##*/}"
+    if [[ -e $link || -L $link ]] && ! [[ -L $link && $(readlink "$link") == "$skills"/* ]]; then continue; fi
+    ln -sfn "$skill" "$link"
+  done
+done

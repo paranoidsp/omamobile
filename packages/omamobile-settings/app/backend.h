@@ -23,6 +23,11 @@ class Backend : public QObject {
     Q_PROPERTY(QColor accent READ accent NOTIFY themeChanged)
     Q_PROPERTY(QColor muted READ muted NOTIFY themeChanged)
     Q_PROPERTY(int radius READ radius NOTIFY themeChanged)
+    // What the window draws, as Main.qml reports it: "journal:<category>" / "journal:home" (the schema-driven
+    // Settings), "about", "classic:<page>", or "loading". --page and Open() name a catalogue page; this says
+    // whether that page is what's on screen (the journal covered the
+    // catalogue, so --page changed only the window title).
+    Q_PROPERTY(QString shown READ shown WRITE setShown NOTIFY shownChanged)
 public:
     explicit Backend(QObject *parent = nullptr);
     ~Backend() override;
@@ -37,6 +42,8 @@ public:
     QColor muted() const { return m_muted; }
     int radius() const { return m_radius; }
     Q_INVOKABLE bool navigate(const QString &page);
+    QString resolvePage(const QString &page) const;   // catalog key for a name, ignoring case; empty if none
+    QStringList pageNames() const { return m_catalog.keys(); }
     Q_INVOKABLE void search(const QString &query);
     Q_INVOKABLE void activate(const QString &id);
     // Back, as the shell's edge swipe sends it (Escape): out of a search,
@@ -58,12 +65,16 @@ public:
     // install. The probe starts from the event loop, so set this right after construction.
     void setBackendDir(const QString &dir) { m_backendDir = dir; }
     Q_SCRIPTABLE bool Open(const QString &page);
+    Q_SCRIPTABLE QString Shown() const { return m_shown; }
+    QString shown() const { return m_shown; }
+    void setShown(const QString &shown) { if (shown != m_shown) { m_shown = shown; emit shownChanged(); } }
 signals:
     void rowsChanged();
     void pageChanged();
     void themeChanged();
     void homeRequested();
     void raiseRequested();
+    void shownChanged();
 private:
     void rebuild();
     bool shown(const QJsonObject &row) const;
@@ -72,6 +83,7 @@ private:
     QJsonObject m_catalog;
     QVariantList m_rows;
     QString m_page = "root", m_query, m_themeFile;
+    QString m_shown;
     QStringList m_history;
     QStringList m_homeCommand{"omamobile-home"};
     QFileSystemWatcher m_watcher;

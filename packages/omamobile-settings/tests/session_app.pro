@@ -5,7 +5,7 @@ TEMPLATE = app
 TARGET = settings-session-test-app
 INCLUDEPATH += ../app
 DEFINES += OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
-HEADERS += ../app/backend.h ../app/deviceinfocontroller.h ../app/actionrunner.h
-SOURCES += home_guard.cpp ../app/main.cpp ../app/backend.cpp ../app/deviceinfocontroller.cpp ../app/actionrunner.cpp
+HEADERS += ../app/backend.h ../app/deviceinfocontroller.h ../app/actionrunner.h ../app/settingsstore.h
+SOURCES += home_guard.cpp ../app/main.cpp ../app/backend.cpp ../app/deviceinfocontroller.cpp ../app/actionrunner.cpp ../app/settingsstore.cpp
 RESOURCES += ../app/resources.qrc
 include(../version.pri)

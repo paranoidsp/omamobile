@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# One root change for the settings (S4): %I is ACTION:VALUE, which /usr/lib/omamobile-settings/root-helper checks
+# against its allowlist before it does anything. The polkit rule 50-omamobile-settings-root.rules lets the active
+# local user start these instances and nothing else. Not enabled.
+[Unit]
+Description=Settings: %I
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-settings/root-helper %I
+TimeoutStartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes

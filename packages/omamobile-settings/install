@@ -6,13 +6,55 @@ dest=${1:?Usage: install ABSOLUTE_DESTDIR}
 case "$dest" in /*) ;; *) echo 'Use an absolute staging directory.' >&2; exit 2 ;; esac
 [ "$(realpath -m -- "$dest")" != / ] || { echo 'Refusing to stage into the running system.' >&2; exit 1; }
 build_dir=${OMAMOBILE_SETTINGS_BUILD_DIR:-"$source_dir/build"}
+# part: core (omamobile-settings, headless), app (omamobile-settings-app, the Qt app), or all (tests, local stages)
+part=${2:-all}
+case "$part" in core|app|all) ;; *) echo "part must be core, app or all" >&2; exit 2 ;; esac
+if [ "$part" != core ]; then
 install -Dm755 "$build_dir/omamobile-settings" "$dest/usr/bin/omamobile-settings"
 install -Dm644 "$source_dir/org.omamobile.Settings.desktop" "$dest/usr/share/applications/org.omamobile.Settings.desktop"
 install -Dm644 "$source_dir/org.omamobile.Settings.svg" "$dest/usr/share/icons/hicolor/scalable/apps/org.omamobile.Settings.svg"
+install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-settings-app/LICENSE"
+fi
+[ "$part" != app ] || exit 0
 install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-settings/LICENSE"
 install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settings/backends/display.sh"
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
+install -Dm755 "$source_dir/backends/omarchy.sh" "$dest/usr/lib/omamobile-settings/backends/omarchy.sh"
+install -Dm755 "$source_dir/backends/system.sh" "$dest/usr/lib/omamobile-settings/backends/system.sh"
+install -Dm755 "$source_dir/backends/haptics.py" "$dest/usr/lib/omamobile-settings/backends/haptics.py"
+install -Dm755 "$source_dir/backends/gsettings.sh" "$dest/usr/lib/omamobile-settings/backends/gsettings.sh"
+install -Dm755 "$source_dir/backends/input.sh" "$dest/usr/lib/omamobile-settings/backends/input.sh"
+install -Dm755 "$source_dir/backends/root.sh" "$dest/usr/lib/omamobile-settings/backends/root.sh"
+install -Dm755 "$source_dir/libexec/root-helper" "$dest/usr/lib/omamobile-settings/root-helper"
+install -Dm644 "$source_dir/vendor/systemd/system/omamobile-settings-root@.service" "$dest/usr/lib/systemd/system/omamobile-settings-root@.service"
+install -Dm644 "$source_dir/vendor/polkit/50-omamobile-settings-root.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-settings-root.rules"
+install -d "$dest/usr/share/omamobile/settings-root.d"
 install -Dm755 "$source_dir/libexec/charge-limit" "$dest/usr/lib/omamobile-settings/charge-limit"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-charge-limit@.service" "$dest/usr/lib/systemd/system/omamobile-charge-limit@.service"
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-charge-limit.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-charge-limit.rules"
+# omamobile-set is a module with its bytecode beside it and a three-line command: Python compiles a script it is given
+# anew at every start (70 ms on a PC, more on a phone), and Settings starts it several times
+pydir=$dest/usr/lib/omamobile-settings/python
+install -Dm644 "$source_dir/bin/omamobile-set" "$pydir/omamobile_set.py"
+python3 -m compileall -q -s "$dest" -p / --invalidation-mode unchecked-hash "$pydir"
+install -d "$dest/usr/bin"
+cat >"$dest/usr/bin/omamobile-set" <<'EOF'
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import sys
+sys.path.insert(0, "/usr/lib/omamobile-settings/python")
+import omamobile_set
+sys.exit(omamobile_set.main(sys.argv[1:]))
+EOF
+chmod 755 "$dest/usr/bin/omamobile-set"
+install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
+for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
+  install -Dm644 "$source_dir/vendor/systemd/user/$u" "$dest/usr/lib/systemd/user/$u"
+done
+install -d "$dest/usr/lib/systemd/user/graphical-session.target.wants"
+install -Dm644 "$source_dir/vendor/systemd/user-preset/50-omamobile-settings.preset" "$dest/usr/lib/systemd/user-preset/50-omamobile-settings.preset"
+ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-restore.service"
+ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
+install -Dm755 "$source_dir/bin/omamobile-skills-link" "$dest/usr/bin/omamobile-skills-link"
+for f in "$source_dir"/skills/omamobile-settings/*; do install -Dm644 "$f" "$dest/usr/share/omamobile/skills/omamobile-settings/${f##*/}"; done
