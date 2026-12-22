@@ -1,0 +1,260 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Fit Claude Desktop (claude-desktop) to a phone-width screen.
+
+Claude Desktop clamps its main window's minimum size to {width:600,height:400},
+or to the screen's work area when that is smaller (450 pt on a 1080 px screen
+at scale 2.4). Chromium then adds its window-shadow insets on Wayland, so the
+window asks for xdg_toplevel.set_min_size(470, 420) or more, wider than the
+screen, and Hyprland cuts its right edge off (the send and close buttons).
+
+This makes a same-length edit of resources/app.asar: the minimum becomes
+{width:300,...} for the main window and the third-party-inference setup
+window, which fits a phone with the insets. Nothing else changes. The asar
+header's integrity hashes for the edited file are updated too, so the edit
+stays valid if Electron ever checks them on Linux.
+
+  omamobile-claude-fit apply [--hook]   edit the asar (idempotent)
+  omamobile-claude-fit check            report: patched, unpatched or unknown
+  omamobile-claude-fit revert           undo the edit (or reinstall claude-desktop)
+
+Safety: each edit must match exactly once (found by shape, not by minified
+names, which change between releases); if any rule matches 0 or >1 times, or
+the match isn't inside one packed file of the asar, nothing is written and
+the log says why. The file is replaced atomically (copy, edit, fsync,
+rename). The sha256 of the original and patched asar is kept in
+/var/lib/omamobile/claude-fit/state. A pacman hook runs `apply --hook` after
+every claude-desktop install or upgrade; with --hook a refusal never fails
+the pacman transaction.
+
+OMAMOBILE_CLAUDE_ASAR and OMAMOBILE_CLAUDE_FIT_STATE override the asar and
+state paths (for tests).
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+import tempfile
+
+ASAR = os.environ.get("OMAMOBILE_CLAUDE_ASAR", "/usr/lib/claude-desktop/resources/app.asar")
+STATE = os.environ.get("OMAMOBILE_CLAUDE_FIT_STATE", "/var/lib/omamobile/claude-fit")
+TAG = "omamobile-claude-fit"
+
+ID = rb"[A-Za-z_$][\w$]{0,5}"
+# (name, pattern for the unpatched code, the same pattern patched, old, new).
+# old/new are the bytes swapped inside the match; the same length, so every
+# offset in the asar stays put.
+RULES = [
+    ("main-window minimum (F6i={width:600,height:400}; I6i(){return tLe(F6i)})",
+     rb"(?<![\w$])(" + ID + rb")=\{width:%s,height:400\};function (" + ID + rb")\(\)\{return (" + ID + rb")\(\1\)\}",
+     b"600", b"300"),
+    ("setup-window minimum (...tLe({width:720,height:560}))",
+     rb"\.\.\.(" + ID + rb")\(\{width:%s,height:560\}\)",
+     b"720", b"300"),
+]
+
+
+def log(msg):
+    line = f"{TAG}: {msg}"
+    print(line, file=sys.stderr)
+    if os.geteuid() == 0 and "OMAMOBILE_CLAUDE_ASAR" not in os.environ:
+        try:
+            with open("/var/log/omamobile-claude-fit.log", "a") as f:
+                f.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {msg}\n")
+        except OSError:
+            pass
+
+
+class Refuse(Exception):
+    pass
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_header(data):
+    """Electron asar: pickle(uint32 4, uint32 header_pickle_size), then
+    pickle(uint32 payload_size, uint32 json_len, json). Returns
+    (json_offset, json_len, header dict, file-data base offset)."""
+    if len(data) < 16:
+        raise Refuse("not an asar (too short)")
+    one, hdr_size = struct.unpack_from("<II", data, 0)
+    _payload, json_len = struct.unpack_from("<II", data, 8)
+    if one != 4 or json_len > hdr_size:
+        raise Refuse("not an asar (header layout changed)")
+    try:
+        header = json.loads(data[16:16 + json_len])
+    except ValueError as e:
+        raise Refuse(f"asar header is not JSON: {e}")
+    return 16, json_len, header, 8 + hdr_size
+
+
+def files(node, prefix=""):
+    for name, v in node.get("files", {}).items():
+        if "files" in v:
+            yield from files(v, prefix + "/" + name)
+        else:
+            yield prefix + "/" + name, v
+
+
+def owner(header, base, pos):
+    for path, v in files(header):
+        if "offset" in v and not v.get("unpacked"):
+            start = base + int(v["offset"])
+            if start <= pos < start + int(v["size"]):
+                return path, v, start
+    return None, None, None
+
+
+def plan(data, direction):
+    """Find each rule's single match. direction 'apply' swaps old->new,
+    'revert' new->old. Returns [(name, pos, frm, to)] for the edits still to
+    make, and how many rules are already in the target state."""
+    edits, done = [], 0
+    for name, pat, old, new in RULES:
+        frm, to = (old, new) if direction == "apply" else (new, old)
+        src = list(re.finditer(pat % frm, data))
+        dst = list(re.finditer(pat % to, data))
+        if len(src) == 0 and len(dst) == 1:
+            done += 1
+            continue
+        if len(src) != 1 or len(dst) != 0:
+            raise Refuse(f"{name}: found {len(src)} to change and {len(dst)} already changed "
+                         f"(want 1 and 0): the asar layout changed, leaving it alone")
+        m = src[0]
+        pos = m.start() + m.group(0).index(b"{width:" + frm) + len(b"{width:")
+        edits.append((name, pos, frm, to))
+    return edits, done
+
+
+def state_of(data):
+    try:
+        edits, done = plan(data, "apply")
+    except Refuse as e:
+        return "unknown", str(e)
+    if not edits:
+        return "patched", ""
+    if done == 0:
+        return "unpatched", ""
+    return "unknown", "partly patched"
+
+
+def rehash(data, header, json_off, json_len, base, touched):
+    """Update the integrity hashes of the edited files in the header, in
+    place (hex digests are a fixed length, so the header keeps its size)."""
+    hdr = bytes(data[json_off:json_off + json_len])
+    for path, v, start in touched:
+        integ = v.get("integrity")
+        if not integ:
+            continue
+        if integ.get("algorithm", "SHA256") != "SHA256":
+            raise Refuse(f"{path}: integrity algorithm {integ.get('algorithm')} not handled")
+        size = int(v["size"])
+        body = bytes(data[start:start + size])
+        pairs = [(integ["hash"], sha256(body))]
+        bs = int(integ.get("blockSize", 4 * 1024 * 1024))
+        for i, old in enumerate(integ.get("blocks", [])):
+            pairs.append((old, sha256(body[i * bs:(i + 1) * bs])))
+        for old, new in pairs:
+            if old == new:
+                continue
+            n = hdr.count(old.encode())
+            if n != 1:
+                raise Refuse(f"{path}: integrity hash {old[:12]} found {n} times in the header")
+            hdr = hdr.replace(old.encode(), new.encode())
+    data[json_off:json_off + json_len] = hdr
+
+
+def write_state(orig_sha, new_sha, direction):
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "state"), "w") as f:
+            f.write(f"asar={ASAR}\n{'orig' if direction == 'apply' else 'patched'}_sha256={orig_sha}\n"
+                    f"{'patched' if direction == 'apply' else 'orig'}_sha256={new_sha}\n"
+                    f"action={direction}\nat={datetime.datetime.now().isoformat(timespec='seconds')}\n")
+    except OSError as e:
+        log(f"could not record state in {STATE}: {e}")
+
+
+def change(direction):
+    if not os.path.isfile(ASAR):
+        log(f"{ASAR} not found (claude-desktop not installed): nothing to do")
+        return 0
+    with open(ASAR, "rb") as f:
+        data = bytearray(f.read())
+    orig_sha = sha256(data)
+    json_off, json_len, header, base = read_header(data)
+    edits, _done = plan(data, direction)
+    if not edits:
+        log(f"already {'fitted' if direction == 'apply' else 'original'} ({orig_sha[:8]}): nothing to do")
+        return 0
+    touched = {}
+    for name, pos, frm, to in edits:
+        path, v, start = owner(header, base, pos)
+        if path is None:
+            raise Refuse(f"{name}: match at {pos} is not inside a packed file of the asar")
+        if data[pos:pos + len(frm)] != frm:
+            raise Refuse(f"{name}: bytes at {pos} are not {frm!r}")
+        data[pos:pos + len(frm)] = to
+        touched[path] = (path, v, start)
+        log(f"{direction}: {name} in {path}: {frm.decode()} -> {to.decode()}")
+    rehash(data, header, json_off, json_len, base, touched.values())
+    # Check the result before it replaces anything.
+    want = "patched" if direction == "apply" else "unpatched"
+    got, why = state_of(bytes(data))
+    if got != want:
+        raise Refuse(f"self-check failed after {direction}: {got} {why}")
+    new_sha = sha256(data)
+    d = os.path.dirname(ASAR)
+    st = os.stat(ASAR)
+    fd, tmp = tempfile.mkstemp(prefix=".app.asar.", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, st.st_mode & 0o7777)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except PermissionError:
+            pass
+        os.replace(tmp, ASAR)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    write_state(orig_sha, new_sha, direction)
+    log(f"{direction} done: {orig_sha[:8]} -> {new_sha[:8]}; restart Claude Desktop to use it")
+    return 0
+
+
+def main(argv):
+    args = [a for a in argv if a != "--hook"]
+    hook = "--hook" in argv
+    cmd = args[0] if args else "apply"
+    try:
+        if cmd == "apply":
+            return change("apply")
+        if cmd == "revert":
+            return change("revert")
+        if cmd == "check":
+            if not os.path.isfile(ASAR):
+                print("not-installed")
+                return 0
+            with open(ASAR, "rb") as f:
+                st, why = state_of(f.read())
+            print(st + (f" ({why})" if why else ""))
+            return 0 if st == "patched" else 1
+        print(__doc__, file=sys.stderr)
+        return 2
+    except Refuse as e:
+        log(f"REFUSED {cmd}: {e}")
+        return 0 if hook else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

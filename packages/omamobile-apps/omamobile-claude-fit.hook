@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Claude Desktop's window minimum is wider than a phone screen (450 pt at
+# scale 2.4), so its right edge was cut off. Re-fit it after every
+# claude-desktop install or upgrade (which overwrites app.asar), and when
+# this package arrives. A refusal (the app's code changed shape) is logged in
+# /var/log/omamobile-claude-fit.log and never fails the transaction.
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = claude-desktop
+Target = omamobile-apps
+
+[Action]
+Description = Fitting Claude Desktop to the phone's screen...
+When = PostTransaction
+Exec = /usr/bin/omamobile-claude-fit apply --hook
