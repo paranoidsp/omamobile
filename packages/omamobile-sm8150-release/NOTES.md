@@ -1,80 +1,124 @@
-# v0.5.5
+# v0.5.6
 
-Status: released. Created 2026-12-21T13:41:25+05:30.
+Status: released. Created 2026-12-22T12:55:53+05:30.
 Reference: op7t: saved pacman -Q (op7t.pacman-q).
 
-## What changed
+Cut from the **7T** with the OP7's own packages merged. Both phones passed their selftest with 0 FAIL on this set (2026-12-22).
 
-Cut from the **7T** with the OP7's own packages merged (per-phone sets, as in v0.5.4).
+- **Sleep and the modem (7T):**
+  - ModemManager no longer crashes when the phone goes to sleep, and VoLTE stays registered across sleep.
+  - The modem no longer wakes the phone every few seconds. In a short test the 7T was asleep 53-55% of the time, up from 12-17%.
+  - An incoming text, an incoming call and the power key each woke the sleeping 7T in a live test with KV. Auto-sleep is still off by default.
+- **Bluetooth:** if Bluetooth hangs at boot, the phone reboots once by itself.
+- **Keyboard:**
+  - Autocorrect no longer uses a word the app has already cleared, and leaves "ok", "lol", "btw" and similar words alone.
+  - Picking a suggestion works in Chromium. Corrected words no longer run together in Qt apps.
+  - The suggestion strip stays empty on the lock screen.
+- **Settings:** the "Going back..." banner clears when a change is undone, the switch shows the real state, `--page` opens the right page, and mobile data is hidden without a SIM.
+- **Bubble:** Ask Claude shows progress, has a Stop button and gives up after 90 s. Dictated text offers a choice of what to do with it. Dragging the bubble to the bottom dismisses it; a long press doesn't.
+- **Updates:**
+  - Full updates work again: aquamarine and mesa are rebuilt for the new display library.
+  - An update that loses the GPU driver is rolled back.
+  - Downloads stop waiting on signature files that don't exist.
+- **Logs:** the journal is capped at 300 MB and systemd logs at its normal level. Debug logging comes back with one file; both phones get it by default in the next release.
+- **Wi-Fi:** a MAC address that stays the same across reboots, unless the network profile sets its own.
 
-- **Mobile data comes back by itself (7T, M2.8 #7):**
-  - device-sm8150-oneplus 0.1.0-29 turns NetworkManager autoconnect on for the mobile-data connection after the boot connect.
-  - A modem that is briefly "failed" no longer leaves the phone without data for the whole boot. mobile-data gives up only when there is no SIM; otherwise it hands over to autoconnect after 20 s.
-- **Telephony outcome log (7T, M2.8 #4):**
-  - omamobile-device-hotdogb 0.1.0-14 adds omamobile-tel-log. It records call, SMS, IMS and data outcomes in `/var/lib/omamobile/telephony/events.jsonl` and runs while cellular is on.
-  - omamobile-fleet-agent 0.4.5 summarises the log in `omamobile-health`.
-- **No password hashes in the journal (M3.0 carry):**
-  - The bootloader puts systemd at debug log level, so userdbd, logind and user-runtime-dir logged whole user records, hashes included.
-  - device-sm8150-oneplus 0.1.0-30 filters those lines per unit (LogFilterPatterns). Debug logging is otherwise kept.
-- **Boot the previous snapshot from the phone (M2.7, R13a):**
-  - omamobile-sm8150-update 0.3.0 adds `previous` and `boot-previous`.
-  - The power menu gets System > "Previous snapshot" (omamobile-shell 0.2.182-1.22). It asks for the password through polkit, goes back to the snapshot taken before the last change, and restarts.
-- **Updates from the update sheet are guarded (M2.7):**
-  - omamobile-omarchy 0.1.66-1.9+ runs the sheet's update inside omamobile-sm8150-update's `begin`/`commit` (0.2.0+).
-  - So a sheet update is checked after its reboot and rolled back if the phone isn't healthy, the same as `omamobile-sm8150-update run`.
-- **Rollback fix:** omamobile-sm8150-snapshot 0.1.0-2 removes the stale pacman lock left in a snapshot taken mid-transaction. Before, pacman refused everything after a rollback.
-- **Lock screen keyboard:** omamobile-omarchy 0.1.66-1.11 (patch 0055) shows the on-screen keyboard every time the password field comes up, not only the first time (lock-no-keyboard). 1.11 also fixes the 7T, where the keyboard came up only 1 time in 3 after wake on 1.10.
-  - Known: the keyboard's suggestion strip still shows typed characters on the lock (osk-lock-password-strip, open).
-- **Old battery tracker retired (M2.6 #2):** omamobile-sm8150-battery.service no longer starts at boot. omamobile-battery-stats replaces it, and the `omamobile-sm8150-battery` CLI stays.
-- **Kernels as found on the phones:** the OP7 runs r11, the unified kernel with the rmem DTB. The 7T runs r14. Both are recorded here but not shipped as packages.
+Kernels as found on the phones: the OP7 runs r17 and the 7T runs r16, both written by hand with the phone's Bluetooth address filled in. The packaged kernel is r15, which gives the 7T its sound card on every boot (20 of 20). r16 and later fix the 7T's mic going silent after a USB-C plug.
 
-Known in this release: the OP7's Wi-Fi firmware can assert, which takes the modem remoteproc down and leaves Wi-Fi dead until a reboot (op7-wlan-fw-assert-modem-crash, open). The fallback ALARM mirrors come in device -31, in the next release.
+Known in this release: with a full or read-only disk, the Bluetooth guard can reboot more than once; if an update's rollback can't restore the boot partition, it reboots anyway (both found in review, fixed next); at the start of a call the earpiece can stay silent until the loudspeaker is switched on once; the other side can hear an echo; a modem crash still needs a reboot; if the router changes its 2.4 GHz channel, the modem can crash.
 
-## Changes since v0.5.4
+## Changes since v0.5.5
 
-- omamobile-device-hotdogb 0.1.0-13 -> 0.1.0-14  (fork CI sm8150-packages (ci-sm8150) of paranoidsp/omamobile 58865394 (omamobile-tel-log, M)
-- omamobile-device-sm8150-oneplus 0.1.0-28 -> 0.1.0-30  (fork CI sm8150-packages (ci-sm8150) of paranoidsp/omamobile 25cbebee (LogFilterPatterns: n)
-- omamobile-fleet-agent 0.4.4-1 -> 0.4.5-1  (makepkg --nodeps on daresso from omamobile-fleet-agent 9e1fd48 (omamobile-health telephony)
-- omamobile-omarchy 0.1.66-1.8 -> 0.1.66-1.11  (makepkg --nodeps on daresso from paranoidsp/omamobile c471f8ae (0055 without the !displayD)
-- omamobile-shell 0.2.182-1.20 -> 0.2.182-1.22  (makepkg --nodeps --nocheck on daresso from paranoidsp/omamobile f24520d2 (System > Previou)
-- omamobile-sm8150-snapshot 0.1.0-1 -> 0.1.0-2  (makepkg --nodeps on daresso from omamobile-sm8150-repo b0e4b49 (rollback drops stale pacma)
-- omamobile-sm8150-update 0.1.0-4 -> 0.3.0-1  (makepkg --nodeps on daresso from omamobile-sm8150-repo b70b1e0 (R13a boot-previous/previou)
-- kernel op7: 7.0.0-sm8150 -> 7.0.0-sm8150-omamobile-r11
-- kernel op7t: 7.0.0-sm8150-omamobile-r11 -> 7.0.0-sm8150-omamobile-r14
+- added aquamarine 0.16.0-2.1
+- added libmm-glib 1.24.2-2.3
+- linux-omamobile-sm8150 7.0.0.r11-1 -> 7.0.0.r15-1  (LINUX_STAGE="~/mobile-os-artifacts/kernel/omamobile-7.0.0-15/build boot-op7-om15-wdt.img(1)
+- mesa 1:26.3.2-1 -> 1:26.3.2-1.2 [ours-name/other -> ours]  (tools/op7-native-build.sh --minutes 150 --jobs 6 ~/locker/src/omamobile-wt-mesa/packages/m)
+- added modemmanager 1.24.2-2.3
+- omamobile-device-sm8150-oneplus 0.1.0-30 -> 0.1.0-36  (tools/op7-native-build.sh --no-refresh <fork main 9f9ec6b9>/packages/omamobile-device-sm81)
+- omamobile-settings 0.2.0-14 -> 0.2.0-23  (tools/op7-native-build.sh --nocheck from paranoidsp/omamobile settings-revert-ui 527d488b )
+- omamobile-settings-app 0.2.0-14 -> 0.2.0-23  (same build as omamobile-settings-0.2.0-23)
+- omamobile-shell 0.2.182-1.22 -> 0.2.182-1.25  (tools/op7-native-build.sh --nodeps --nocheck from paranoidsp/omamobile main 9c0a896c (bubb)
+- omamobile-sm8150-update 0.3.0-1 -> 0.3.2-1  (makepkg --nodeps on daresso from omamobile-sm8150-repo 642b7fc (gate fails fast: GPU right)
+- squeekboard-omamobile 1.43.1-4 -> 1.43.1-9  (fork tango/squeekboard-stale-word a9488058 (-8 + 0015 = squeekboard cad7bdd: read a Chromi)
+- added vulkan-freedreno 1:26.3.2-1.2
+- added vulkan-mesa-implicit-layers 1:26.3.2-1.2
+- kernel op7: 7.0.0-sm8150-omamobile-r11 -> 7.0.0-sm8150-omamobile-r17
+- kernel op7t: 7.0.0-sm8150-omamobile-r14 -> 7.0.0-sm8150-omamobile-r16
 
 ## Fork commits
 
-### omamobile-device-hotdogb 0.1.0-13 -> 0.1.0-14
+### linux-omamobile-sm8150 7.0.0.r11-1 -> 7.0.0.r15-1
 
-- 58865394 device-sm8150-oneplus 0.1.0-29 (tel-log mobile-data autoconnect + transient handover; the old battery tracker no longer starts at boot: vendor wants link dropped, M2.6 #2), hotdogb 0.1.0-14 (omamobile-tel-log)
-- b5968a7c hotdogb: omamobile-tel-log, the call/SMS/IMS/data outcome log (M2.8 #4)
+- 2dc89ab7 linux-omamobile-sm8150 test: cp -R (SC2336)
+- 7c2a9d75 linux-omamobile-sm8150 test: no pipe into grep -q (tests/grep-q-pipes; main checks red since 8b1301dc)
 
-### omamobile-device-sm8150-oneplus 0.1.0-28 -> 0.1.0-30
+### omamobile-device-sm8150-oneplus 0.1.0-30 -> 0.1.0-36
 
-- 25cbebee device-sm8150-oneplus 0.1.0-30: no password hashes in the journal (LogFilterPatterns drop-ins)
-- 57cb34a1 device-sm8150-oneplus: drop password-hash lines from the debug journal per unit (userdbd, logind, user-runtime-dir@, homed, user@) with LogFilterPatterns; debug logging otherwise kept
-- 58865394 device-sm8150-oneplus 0.1.0-29 (tel-log mobile-data autoconnect + transient handover; the old battery tracker no longer starts at boot: vendor wants link dropped, M2.6 #2), hotdogb 0.1.0-14 (omamobile-tel-log)
-- 87735ded device-sm8150-oneplus: mobile-data gives up only without a SIM; a transient modem failure hands over to NM autoconnect after 20 s
-- 9d7fe2b0 device-sm8150-oneplus: mobile data reconnects by itself after boot (M2.8 #7)
+- 9f9ec6b9 omamobile-device-sm8150-oneplus 0.1.0-36: systemd log level info by default (the bootloader appends debug: 3.1 GB journal, ~130 lines/s); debug opt-in file; journald SystemMaxUse=300M + vacuum on install/upgrade
+- 101dd011 device-sm8150-oneplus 0.1.0-35: NetworkManager default wifi.cloned-mac-address=stable (ath10k_snoc has no DT/NV MAC and makes up a random one each boot; reboot loops used up the router DHCP pool); test parses it with NetworkManager --print-config
+- 7d632391 device-sm8150-oneplus 0.1.0-34: bt-guard (reboot once when the WCN3998 wedges at boot: bt-addr failed + TLV mismatch/fc00 timeout in the kernel log; never during a call or pacman/update; counter file so it never loops; opt-out file), host tests
+- fa72e690 modemmanager 1.24.2-2.2 + device-sm8150-oneplus 0.1.0-33: keep the modem managed across s2idle (mm-abort-on-suspend)
+- 7a5a48f3 device-sm8150-oneplus 0.1.0-32: add_mirror_fallbacks runs from post_install/post_upgrade, not inside tune_pacman_downloads (CI's check() reached the real /etc/pacman.d/mirrorlist; -31/-32 never built)
+- b9506a26 device-sm8150-oneplus 0.1.0-32: -31 (mirror fallbacks) + pacman-fetch in one version (CI may have built a -31 from 7936ade5 without pacman-fetch; never reuse a version)
+- d276f86f device-sm8150-oneplus 0.1.0-31: pacman-fetch XferCommand (no retry on HTTP errors: ALARM's absent .db.sig files cost ~14 s each per mirror with --retry-all-errors); replaces our old curl line
+- 7936ade5 device-sm8150-oneplus 0.1.0-31: fallback ALARM mirrors after the geo-redirector (OP7 checkupdates timed out through it while direct mirrors answered)
 
-### omamobile-omarchy 0.1.66-1.8 -> 0.1.66-1.11
+### omamobile-settings 0.2.0-14 -> 0.2.0-23
 
-- d86ce5b3 omamobile-omarchy 1.11: lock keyboard comes up after wake on the 7T too
-- f24520d2 omamobile-omarchy 0.1.66-1.10 (0055 lock OSK), omamobile-shell 0.2.182-1.22 (menu label)
-- c070b8e8 omamobile-omarchy 0055: lock password field shows the OSK each time and hides its text from the IM; shell menu label 'Previous snapshot'
-- da4193c6 omamobile-omarchy 0.1.66-1.9: the update sheet's update runs inside the device's update guard
-- f36be94c omamobile-omarchy test: no pipe into grep -q under pipefail (tests/grep-q-pipes failed checks since the pattern-lock merge); test only, package unchanged
+- 527d488b omamobile-settings 0.2.0-23: drop the banner's reload-every-second after a deadline (a pile of full probes that held the banner 30-90 s); the store polls the pending list itself
+- e7e6c9a6 omamobile-settings 0.2.0-22: keep banner counts from when pending was asked (it ran ~2 s behind the real revert on the OP7)
+- ce7d7960 omamobile-settings 0.2.0-21: when a waiting change leaves the pending list, ask the backend for its live value (went back or kept, from anywhere) instead of assuming the old one
+- 3d08de6c omamobile-settings 0.2.0-20: after a change goes back, the quick reload keeps the restored live value (m_justSet dropped it: Wi-Fi Off and missing from the summary until the next probe, OP7 0.2.0-19)
+- 273a4461 omamobile-settings 0.2.0-19: a change that went back shows its old value at once (the quick reload kept the last probe's live state, taken while it waited: Wi-Fi showed Off ~20 s after it was back on)
+- 204483ff omamobile-settings 0.2.0-18: keep banner clears when an unkept change goes back (poll pending after its deadline: the revert makes no commit, so the watcher never fired; OP7 Wi-Fi off: 'Going back to On...' stayed 10-90 s after Wi-Fi was on); mobile data with no SIM is 'not available' instead of an off switch that fails when tapped
+- 9f710473 omamobile-settings 0.2.0-17: --page and Open() open the page in the journal view (Display/Battery category, About; Accessibility on the classic page); D-Bus Shown() reports what is drawn and single-instance.py checks it in a journal world
+- 188c021d omamobile-settings 0.2.0-16: --page names match case-insensitively and an unknown page says so on stderr (was a silent exit 2)
+- 4e6ee9b5 omamobile-settings 0.2.0-15: a change that waits to be kept shows its new value and keep banner at once
 
-### omamobile-shell 0.2.182-1.20 -> 0.2.182-1.22
+### omamobile-settings-app 0.2.0-14 -> 0.2.0-23
 
-- f24520d2 omamobile-omarchy 0.1.66-1.10 (0055 lock OSK), omamobile-shell 0.2.182-1.22 (menu label)
-- c070b8e8 omamobile-omarchy 0055: lock password field shows the OSK each time and hides its text from the IM; shell menu label 'Previous snapshot'
-- 23032ad3 omamobile-shell 0.2.182-1.21: Boot previous snapshot row (R13a)
-- f43d97f5 omamobile-shell: System > Boot previous snapshot (R13a) menu row
+- 527d488b omamobile-settings 0.2.0-23: drop the banner's reload-every-second after a deadline (a pile of full probes that held the banner 30-90 s); the store polls the pending list itself
+- e7e6c9a6 omamobile-settings 0.2.0-22: keep banner counts from when pending was asked (it ran ~2 s behind the real revert on the OP7)
+- ce7d7960 omamobile-settings 0.2.0-21: when a waiting change leaves the pending list, ask the backend for its live value (went back or kept, from anywhere) instead of assuming the old one
+- 3d08de6c omamobile-settings 0.2.0-20: after a change goes back, the quick reload keeps the restored live value (m_justSet dropped it: Wi-Fi Off and missing from the summary until the next probe, OP7 0.2.0-19)
+- 273a4461 omamobile-settings 0.2.0-19: a change that went back shows its old value at once (the quick reload kept the last probe's live state, taken while it waited: Wi-Fi showed Off ~20 s after it was back on)
+- 204483ff omamobile-settings 0.2.0-18: keep banner clears when an unkept change goes back (poll pending after its deadline: the revert makes no commit, so the watcher never fired; OP7 Wi-Fi off: 'Going back to On...' stayed 10-90 s after Wi-Fi was on); mobile data with no SIM is 'not available' instead of an off switch that fails when tapped
+- 9c0a896c omamobile-shell 0.2.182-1.25: bubble-ask (Ask Claude never hangs, what-to-do chooser, answer shown) + bubble-dismiss (drag to the X) + radio-wake-count-2 (sleepd wakeup_active_count); bubble caption text through Readable.px (test/all lint)
+- 14e00a88 mesa 1:26.3.2-1.2: rebuild against libdisplay-info 0.4.0 (so=4); Vulkan splits depend on libdisplay-info.so so a soname bump blocks instead of breaking Turnip at load time
+- d0c4e7b9 modemmanager 1.24.2-2.3: 0009 only enable the WDS data call status event report (7T woke from s2idle every 5-11 s on WDS dormancy/bearer-tech indications)
+- 9f710473 omamobile-settings 0.2.0-17: --page and Open() open the page in the journal view (Display/Battery category, About; Accessibility on the classic page); D-Bus Shown() reports what is drawn and single-instance.py checks it in a journal world
+- d8524433 aquamarine 0.16.0-2.1: Arch's 0.16.0-2 recipe, rebuilt against libdisplay-info 0.4.0 (so=4); [omamobile]/[omarchy] builds need so=3 and block every pacman -Syu
+- bd679779 omamobile-shell 0.2.182-1.24: sleepd detects a radio wake by the glink edge's wakeup_active_count, not wakeup_count
+- 2a251c2e omamobile-shell: bubble shows Ask Claude's answer; every recording starts on Phone command
+- 6fb170dd omamobile-shell: bubble popupGeometry IPC (visible buttons/chip/rows in window px) for on-phone touch tests
+- 1bf1c34f omamobile-shell: bubble Ask Claude never hangs (counter, Stop, 90 s limit, process-group kill) + squeekboard-like what-to-do chooser
+
+### omamobile-shell 0.2.182-1.22 -> 0.2.182-1.25
+
+- 9c0a896c omamobile-shell 0.2.182-1.25: bubble-ask (Ask Claude never hangs, what-to-do chooser, answer shown) + bubble-dismiss (drag to the X) + radio-wake-count-2 (sleepd wakeup_active_count); bubble caption text through Readable.px (test/all lint)
+- bd679779 omamobile-shell 0.2.182-1.24: sleepd detects a radio wake by the glink edge's wakeup_active_count, not wakeup_count
+- 2a251c2e omamobile-shell: bubble shows Ask Claude's answer; every recording starts on Phone command
+- 6fb170dd omamobile-shell: bubble popupGeometry IPC (visible buttons/chip/rows in window px) for on-phone touch tests
+- 1bf1c34f omamobile-shell: bubble Ask Claude never hangs (counter, Stop, 90 s limit, process-group kill) + squeekboard-like what-to-do chooser
+- 4da826c0 omamobile-shell: bubble drag-to-dismiss (X zone at the bottom edge while dragging); long press no longer hides it (KV 2026-12-21)
+- 17c69586 omamobile-shell 0.2.182-1.23: callwake (modem wake hold 30 s, call-watch inhibitor retry)
+- b1c69149 omamobile-shell: a modem wake holds 30 s; call-watch retries a refused sleep inhibitor
+- 97f6eb30 omamobile-shell test: power-overlap takes the short lock-status path on a loaded host (load > CPUs/2), as under qemu; was flaky 2/3 at load 18 (test only, no pkgrel)
+
+### squeekboard-omamobile 1.43.1-4 -> 1.43.1-9
+
+- a9488058 squeekboard-omamobile 1.43.1-9: + 0015 read a Chromium report as one commit behind when it disagrees (a page-side clear left a stray letter: 'Ewierd'); squeekboard cad7bdd. The empty-commit nudge for Qt6's held commit was measured and left out (no cut: 234/238 ms vs 240/259 ms)
+- 7989df8a squeekboard-omamobile 1.43.1-8: + 0014 a Space correction's held commit waits until the app shows every BackSpace applied (cap 250 ms, next key flushes), also used by strip picks (qt6-autocorrect-strays); squeekboard feade0e
+- e5680ab5 squeekboard-omamobile 1.43.1-7: + 0013 send a strip pick's held commit once the app shows the word gone, or after 50 ms (osk-autocorrect-chromium-delete); squeekboard 9eab741
+- 49a6f2e9 squeekboard-omamobile 1.43.1-7 (not built; Oscar batches): 0012 never correct common chat words (ok, lol, idk, btw, ...): 'ok' -> 'oi' (osk-autocorrect-ok-to-oi); squeekboard 5e13531, test chat_words_are_known + corpus
+- 7d26f427 squeekboard-omamobile 1.43.1-6: 0011 reworked (squeekboard eb60154): adopt the app's text when it shows our last commit but not our word; the serial-count rule broke capitalise-after-stop on the 7T and missed GTK3's unreported set_text
+- f06f7866 squeekboard-omamobile 1.43.1-6: 0011 autocorrect adopts the app's text when it disagrees with the tracker after our commit has arrived (osk-autocorrect-stale-word: 'hi,' -> 'Who,' after an app cleared the field; first-word 'teh'/'wnat' not corrected); squeekboard 936a71c, unit tests
+- 62a34de6 squeekboard-omamobile 1.43.1-5: sha256sums for 0009/0010 were swapped (the aarch64 build's validity check failed)
+- e285e416 squeekboard-omamobile 1.43.1-5: 0010 keeps a private content type across an activation (osk-lock-password-strip)
 
 ## Kernels
 
-- op7: 7.0.0-sm8150-omamobile-r11 (boot_b unverified)
-- op7t: 7.0.0-sm8150-omamobile-r14 (boot_b unverified)
+- op7: 7.0.0-sm8150-omamobile-r17 (boot_b unverified)
+- op7t: 7.0.0-sm8150-omamobile-r16 (boot_b unverified)
 
 Regression status per release: `tools/regressions.py list` (runs labelled with this version).
