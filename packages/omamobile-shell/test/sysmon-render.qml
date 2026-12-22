@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "sysmon" as S
+import "sysmon/BatteryModel.js" as B
 
 // Offscreen review shots of the system monitor (test/sysmon-render): the real
 // Sysmon.qml at the phone's 480x1040 logical px and on its side at 1040x480,
@@ -62,18 +63,36 @@ ShellRoot {
     var s = harness.shot
     sysmon.opened = true
     sysmon.sample = harness.job[s.sample]
-    sysmon.apps = s.apps ? harness.job.apps : null
+    var t = {}
+    t[s.range || "day"] = s.timeline ? harness.job[s.timeline] : null
+    sysmon.batteryRange = s.range || "day"
+    sysmon.timelines = t
+    sysmon.tab = s.tab || "system"
+    var v = sysmon.batteryView
+    if (v) {
+      v.clearChoice()
+      v.list = s.list || "parts"
+      v.openRow = s.open || ""
+      if (s.tap) v.choose(B.stretchAt(v.timeline, v.timeline.from + s.tap * (v.timeline.to - v.timeline.from)))
+      if (s.drag) v.choose(B.snap(v.timeline, v.timeline.from + s.drag[0] * 86400, v.timeline.from + s.drag[1] * 86400))
+    }
     sysmon.sortBy = s.sort || "cpu"
     sysmon.confirmPid = s.confirm || 0
     settle.restart()
   }
 
-  Timer { id: settle; interval: 1500; onTriggered: harness.capture() }
+  Timer { id: settle; interval: 1500; onTriggered: { harness.scrollTo(sysmon, harness.shot.scroll ? 1 : 0); shoot.restart() } }
+  Timer { id: shoot; interval: 300; onTriggered: harness.capture() }
+
+  function scrollTo(item, end) {
+    if (item.objectName === "batteryPage") item.contentY = end * Math.max(0, item.contentHeight - item.height)
+    for (var i = 0; i < item.children.length; i++) harness.scrollTo(item.children[i], end)
+  }
 
   function capture() {
     var s = harness.shot
     var out = harness.describe(sysmon, { parts: {}, buttons: [] })
-    console.log("geometry " + s.name + " " + screen.width + "x" + screen.height + " " + JSON.stringify({ parts: out.parts, buttons: out.buttons, sample: s.sample }))
+    console.log("geometry " + s.name + " " + screen.width + "x" + screen.height + " " + JSON.stringify({ parts: out.parts, buttons: out.buttons, sample: s.sample, now: sysmon.batteryView && s.tab ? sysmon.batteryView.now.big : "" }))
     screen.grabToImage(function(result) {
       result.saveToFile(s.png)
       console.log("shot " + s.png)
