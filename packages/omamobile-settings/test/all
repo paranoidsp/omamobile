@@ -15,6 +15,7 @@ python3 "$source_dir/test/pattern-model-sync.py"
 "$source_dir/test/haptics-backend.sh"
 "$source_dir/test/input-backend.sh"
 "$source_dir/test/gsettings-backend.sh"
+"$source_dir/test/autobrightness.sh"
 "$source_dir/test/accessibility-backend.sh"
 "$source_dir/test/user-preset.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure
