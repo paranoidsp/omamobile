@@ -18,7 +18,8 @@ optdepends=('alsa-utils: amixer for the device packages call audio')
 # the ModemManager quick suspend drop-in (60-omamobile-sm8150-suspend.conf) needs
 # the multiplexed-bearer cleanup fix (modemmanager 1.24.2-2.2, upstream MR !1401)
 conflicts=('modemmanager<1.24.2-2.2')
-backup=(etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf)
+backup=(etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf
+        etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf)
 install=omamobile-device-sm8150-oneplus.install
 
 check() {
