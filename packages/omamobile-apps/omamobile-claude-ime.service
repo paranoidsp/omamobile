@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Claude Desktop's Wayland IME flags (omamobile-claude-ime): checked at every session start, so a new user,
+# a reset config or a fresh install gets them without a pacman hook writing into home directories.
+[Unit]
+Description=Claude Desktop takes the on-screen keyboard (Wayland IME flags)
+ConditionPathExists=/usr/bin/claude-desktop
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-claude-ime
+
+[Install]
+WantedBy=graphical-session.target
