@@ -469,9 +469,9 @@ Item {
     onTriggered: { root.optimistic = ({}); root.refreshProbe() }
   }
 
-  // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together.
-  // The modem's own radio (omamobile-sit radio) is not touched: turning it
-  // back on needs a reboot today.
+  // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together, and
+  // the radio of a modem that ModemManager drives. The radio behind
+  // omamobile-sit is not touched: turning it back on needs a reboot today.
   QtObject {
     id: airplane
     readonly property bool available: root.probedHas("airplane")

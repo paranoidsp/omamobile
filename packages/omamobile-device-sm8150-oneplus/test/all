@@ -445,6 +445,8 @@ exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/om
 rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
 
+test/airplane || fail "airplane mode and mobile data off over a restart"
+
 # Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
 t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
 [[ $("$dl" get) == on ]] || fail "debug logging is on by default"
