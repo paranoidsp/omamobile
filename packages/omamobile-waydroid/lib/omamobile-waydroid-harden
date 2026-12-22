@@ -50,12 +50,12 @@ CUTS = [
 ]
 
 # (file, exact text, what goes there instead, what it does, what is wrong without it). Waydroid kills Android; this lets Android's init end its
-# apps and services and write to disk first (SIGTERM, lxc.signal.halt in lxc-omamobile.conf), and kills it only after 15 s.
+# apps and services and write to disk first (SIGTERM, lxc.signal.halt in lxc-omamobile.conf), and kills it only after 12 s.
 # A frozen Android wouldn't hear it.
 SWAPS = [
     (LXC_PY, '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-k"]\n',
      '    if status(args) == "FROZEN":  # omamobile-waydroid\n        unfreeze(args)\n'
-     '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-t", "15"]\n',
+     '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-t", "12"]\n',
      "the kill, a clean stop instead", "Android would be killed, not stopped cleanly"),
     # A sound server of its own that only plays: on the phone's an app could record, and open network connections
     # (omamobile-android-sound.socket). Without that socket the container doesn't start.
