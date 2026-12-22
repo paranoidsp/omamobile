@@ -113,6 +113,8 @@ SUDO = os.environ.get("OMAMOBILE_SUDO", "/usr/bin/sudo")
 # The device's update guard (omamobile-sm8150-update on the SM8150 phones): the omarchy-snapshot stand-in
 # begins it, guard_commit() below commits it; the next boot keeps the update or rolls it back.
 GUARD = os.environ.get("OMAMOBILE_UPDATE_GUARD", "/usr/lib/omamobile/update-guard")
+BOOT_UNVERIFIED = ("Do not restart the phone: its boot partition could not be written back, so it may not start. "
+                   "Use System > Boot previous snapshot to try again, or connect it to the computer.")
 SCRIPT = os.environ.get("OMAMOBILE_SCRIPT", "script")
 SYSTEMD_RUN = os.environ.get("OMAMOBILE_SYSTEMD_RUN", "systemd-run")
 SYSTEMCTL = os.environ.get("OMAMOBILE_SYSTEMCTL", "systemctl")
@@ -703,7 +705,7 @@ def run(args):
         f.write("running\n")
     with open(os.path.join(RUNTIME, "pid"), "w") as f:
         f.write("%d\n" % os.getpid())
-    for leftover in ("restart.json", "held", "channel-empty"):
+    for leftover in ("restart.json", "held", "channel-empty", "boot-unverified"):
         try:
             os.unlink(os.path.join(RUNTIME, leftover))
         except OSError:
@@ -729,6 +731,8 @@ def run(args):
             result["result"] = "patches-failed"
             result["message"] = ("Updated, but the phone's Omarchy patches could not be re-applied: the lock "
                                  "screen's PIN pad may be missing. See %s" % result["patches"]["log"])
+        if os.path.exists(os.path.join(RUNTIME, "boot-unverified")):
+            result.update(result="boot-unverified", message=BOOT_UNVERIFIED, needs_reboot=False, reasons=[])
         if os.path.exists(OMARCHY_LOG):
             try:
                 shutil.copyfile(OMARCHY_LOG, os.path.join(STATE, "omarchy-update.log"))
@@ -860,11 +864,60 @@ def inner(args):
         env.setdefault("OMARCHY_PATH", OMARCHY_PATH)
         env.update(PATH=SHIMS + ":" + env.get("PATH", "/usr/bin"), OMARCHY_UPDATE_LOGGED="1", OMAMOBILE_UPDATE="1",
                    OMAMOBILE_UPDATE_DIR=RUNTIME, OMAMOBILE_SUDO=SUDO, OMAMOBILE_UPDATE_STARTED=str(int(time.time())))
+        refusal = guard_begin(env)
+        if refusal:
+            print(refusal, flush=True)
+            with open(os.path.join(RUNTIME, "refused"), "w") as f:
+                f.write(refusal + "\n")
+            return 5
         code = subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
         guard_commit(code)
         return code
     finally:
         stop.set()
+
+
+def guard_status():
+    try:
+        st = subprocess.run([GUARD, "status", "--json"], capture_output=True, text=True, timeout=30)
+        d = json.loads(st.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def boot_unverified(status):
+    """The boot partition may hold half an image: nothing may restart the phone or update it."""
+    return bool(status.get("boot_b_unverified")) or (status.get("pending") or {}).get("state") == "boot-b-failed"
+
+
+def guard_begin(env):
+    """Let the guard take its snapshot before Omarchy's update starts; the omarchy-snapshot stand-in then only
+    says so. Returns why the update must not run: with a guard there is always a way back, or no update."""
+    if not os.access(GUARD, os.X_OK):
+        return ""
+    status = guard_status()
+    pending = status.get("pending") or {}
+    if boot_unverified(status):
+        return BOOT_UNVERIFIED
+    if pending.get("state") in ("pending-reboot", "failed-changed"):
+        return "The last update isn't finished: restart the phone first. It checks itself then."
+    if pending.get("state") in ("checking", "rolled-back"):
+        return "The phone is still checking the last update. Try again in a few minutes."
+    if pending.get("state") == "upgrading":
+        return ("Another update is running, or was cut short. If none is running, restart the phone: "
+                "it goes back to before it.")
+    # a rollback of / that failed is never finished by itself: start anew from the system as it is
+    force = ["--force"] if pending.get("state") == "rollback-failed" else []
+    r = subprocess.run([SUDO, "-n", GUARD, "begin"] + force, capture_output=True, text=True)
+    out = [l.replace("omamobile-sm8150-update: ", "") for l in (r.stdout + r.stderr).splitlines() if l.strip()]
+    for line in out:
+        print(line, flush=True)
+    if r.returncode:
+        return "No snapshot could be taken, so this update would have no way back%s" % (
+            ": " + re.sub(r"^error: ", "", out[-1]) if out else ". Not updating.")
+    env["OMAMOBILE_UPDATE_BEGUN"] = "1"
+    return ""
 
 
 def guard_commit(code):
@@ -876,11 +929,13 @@ def guard_commit(code):
     r = subprocess.run([SUDO, "-n", GUARD, "commit", "--rc", str(code)], capture_output=True, text=True)
     for line in (r.stdout + r.stderr).splitlines():
         print(line.replace("omamobile-sm8150-update: ", ""), flush=True)
-    st = subprocess.run([GUARD, "status", "--json"], capture_output=True, text=True)
-    try:
-        pending = (json.loads(st.stdout) or {}).get("pending") or {}
-    except ValueError:
-        pending = {}
+    status = guard_status()
+    if boot_unverified(status):
+        # finish() turns this into the result: no "Updated", and no restart whatever else asked for one
+        open(os.path.join(RUNTIME, "boot-unverified"), "w").close()
+        print(BOOT_UNVERIFIED, flush=True)
+        return
+    pending = status.get("pending") or {}
     if pending.get("mode") != "external" or pending.get("state") not in ("pending-reboot", "failed-changed"):
         return
     reason = ("the update stopped after changing packages: the restart takes the phone back to before it"

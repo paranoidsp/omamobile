@@ -112,6 +112,11 @@ rc, so, se, lg = bubble("act", "key", "F12")
 check("keys outside the list are refused", rc == 2 and "wtype" not in lg, se)
 
 # Settings.
+bubble("setting", "set", "tuck", "off")
+rc, so, se, lg = bubble("setting", "get", "tuck")
+rc2, so2, se2, lg2 = bubble("setting", "get", "enabled")
+check("the tuck setting is its own", so.strip() == "off" and so2.strip() == "on", so + so2)
+bubble("setting", "set", "tuck", "on")
 rc, so, se, lg = bubble("setting", "get", "enabled")
 check("enabled by default", so.strip() == "on", so)
 bubble("setting", "set", "enabled", "off")

@@ -610,7 +610,23 @@ printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 pyt
 ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'
 : >"$calls"; : >"$t/guard-state"; touch "$t/guard-begin-fail"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
-ok "guard: begin refused -> Omarchy warns (rc 1, not 127), the update goes on, nothing to commit" 'grep -c "^snapshot rc 1$" "$calls" >/dev/null && grep -c "^pacman -Syu" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert not any(\"checks the update\" in r for r in d[\"reasons\"]), d"'
+ok "guard: begin refused -> no update (it would have no way back), and it says why" '! grep -q "^pacman -Syu\|^guard commit" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"refused\" and \"no way back\" in d[\"message\"] and \"is pending\" in d[\"message\"] and not d[\"needs_reboot\"], d"'
 rm -f "$t/guard-begin-fail"
+: >"$calls"; echo external >"$t/guard-mode"; echo pending-reboot >"$t/guard-state"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: an unfinished update -> restart first, no update" '! grep -q "^pacman -Syu\|^guard begin" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"refused\" and \"restart the phone first\" in d[\"message\"], d"'
+: >"$calls"; echo boot-b-failed >"$t/guard-state"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: boot_b not verified -> no update, says not to restart" '! grep -q "^pacman -Syu\|^guard begin" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"refused\" and \"Do not restart\" in d[\"message\"], d"'
+: >"$calls"; echo rollback-failed >"$t/guard-state"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: a rollback that failed does not block updates for ever" 'grep -q "^guard begin --force$" "$calls" && grep -q "^pacman -Syu" "$calls"'
+# boot_b could not be put back during this very update (commit exits 1), and Omarchy wanted a restart
+cp "$fake/update-guard" "$fake/update-guard.ok"
+sed -i "s/echo pending-reboot >/echo boot-b-failed >/; s/; restart the phone\"/; DO NOT RESTART THE PHONE\"; exit 1/" "$fake/update-guard"
+: >"$calls"; : >"$t/guard-state"; mkdir -p "$HOME/.local/state/omarchy"; touch "$HOME/.local/state/omarchy/reboot-required"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: boot_b not restored -> not Updated, and no restart is asked for" 'grep -q "^pacman -Syu" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"boot-unverified\" and not d[\"needs_reboot\"] and not d[\"reasons\"], d"'
+rm -f "$HOME/.local/state/omarchy/reboot-required"; mv "$fake/update-guard.ok" "$fake/update-guard"
 
 exit $((failures > 0))

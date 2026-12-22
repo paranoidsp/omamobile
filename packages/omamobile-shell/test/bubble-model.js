@@ -64,6 +64,18 @@ test("dropping the bubble on the bottom X dismisses it; anywhere else it snaps",
   assert.strictEqual(M.overDismiss(242, 876, 56, 0, 0, 6), false)      // no area yet
 })
 
+test("left alone it tucks into the margin apps keep at the edge", () => {
+  const w = M.tuckedWidth(20, 56)
+  assert.strictEqual(w, 20)
+  assert.strictEqual(M.restX("left", true, 56, w, 480, 6), 0)
+  assert.strictEqual(M.restX("right", true, 56, w, 480, 6), 460)
+  assert.strictEqual(M.restX("left", false, 56, w, 480, 6), 6)
+  assert.strictEqual(M.restX("right", false, 56, w, 480, 6), 418)
+  assert.strictEqual(M.readConfig("").tuck, true)
+  assert.strictEqual(M.readConfig('{"tuck":false}').tuck, false)
+  assert.strictEqual(M.readConfig('{"tuck":"no"}').tuck, true)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - " + name) } catch (e) { failed++; console.log("not ok - " + name + "\n  " + e.message) }

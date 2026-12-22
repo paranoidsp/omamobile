@@ -174,6 +174,11 @@ pcall(hl.config, { quirks = { skip_non_kms_dmabuf_formats = false } })
 -- and the lock's PIN pad keeps clear of the sensor (patches/omarchy/0003).
 hl.layer_rule({ match = { namespace = "^omamobile-fingerprint$" }, above_lock = 1, no_anim = true })
 
+-- The back gesture's edge strips under the other overlay surfaces (a higher
+-- order is further down, for drawing and for touch): the screen agent bubble
+-- tucks into the same edge, and a tap there is for the bubble.
+hl.layer_rule({ match = { namespace = "^omamobile-back$" }, order = 1 })
+
 -- The on-screen keyboard (squeekboard, namespace "osk") above the lock screen
 -- too, taking touches (2): a password user's lock opens on the text field
 -- (patches/omarchy/0011), and a session lock otherwise hides every other

@@ -532,8 +532,27 @@ Item {
                         SettingsLabel { text: store.display(slider.to, dp.settingId); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12) }
                     }
                 }
+                // fonts: a row each, written in the font itself
+                Repeater {
+                    model: dp.s.preview === "font" ? root.split((dp.s.choices || []).join("\n")) : []
+                    delegate: SettingsItemDelegate {
+                        id: fontRow
+                        required property var modelData
+                        readonly property bool current: String(dp.s.value) === modelData
+                        Layout.fillWidth: true; implicitHeight: Math.max(64, fontCol.implicitHeight + 20)
+                        highlighted: current
+                        enabled: !dp.checking && !dp.locked && dp.s.saving !== true
+                        onClicked: if (!current) store.set(dp.settingId, modelData)
+                        contentItem: ColumnLayout {
+                            id: fontCol
+                            spacing: 4
+                            SettingsLabel { text: fontRow.modelData; font.family: fontRow.modelData; color: fontRow.current ? root.accent : root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            SettingsLabel { text: "The quick brown fox 0O 1lI {} => 42"; font.family: fontRow.modelData; color: root.soft; font.pixelSize: SettingsStyle.fontPx(13); elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                    }
+                }
                 Flow {
-                    visible: dp.s.widget === "choice"; Layout.fillWidth: true; spacing: 8
+                    visible: dp.s.widget === "choice" && dp.s.preview !== "font"; Layout.fillWidth: true; spacing: 8
                     Repeater {
                         model: dp.s.choices || []
                         delegate: SettingsButton {

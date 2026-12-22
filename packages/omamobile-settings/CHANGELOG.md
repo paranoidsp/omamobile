@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.0-25 (unreleased)
 
 - Based on omamobile-settings 0.1.8: a switch for the long press that opens the context menu in Chromium browsers.
+- Fonts are picked from a preview, and a new font also reaches GTK apps.
 
 ## 0.2.0-24 (test build)
 
