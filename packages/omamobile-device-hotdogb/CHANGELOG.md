@@ -8,6 +8,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 - The volume keys now change the earpiece volume during a call, up to about 6 dB louder than before. On the loudspeaker
   they can only make a call quieter for now.
 - New version numbering.
+- New: the phone watches the battery's temperature while it charges. From 43 °C it charges slowly, at 45 °C it stops until 42 °C, and it doesn't charge a battery below 0 °C. If the temperature can't be read, it charges slowly (500 mA) and says so. While a cable is in and it charges, the phone doesn't go to sleep; the screen still turns off.
 
 ## 0.1.0-14 (2026-12-21)
 
