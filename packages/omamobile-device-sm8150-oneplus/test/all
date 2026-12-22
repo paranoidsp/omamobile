@@ -418,3 +418,15 @@ exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/om
 [[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
 rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
+
+# Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
+t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
+[[ $("$dl" get) == on ]] || fail "debug logging is on by default"
+"$dl" set off; [[ $("$dl" get) == off ]] || fail "debug logging off"
+marker=$(sed -n 's/^ConditionPathExists=//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
+grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' "$t$marker" >/dev/null || fail "off writes the file the log-level unit waits for ($marker)"
+grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.conf" >/dev/null || fail "off lowers the journal's cap"
+"$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
+"$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
+unset DEBUG_LOG_ROOT; rm -rf "$t"
+pass "debug logging switch"
