@@ -1,0 +1,103 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# What can an Android app reach, and who can reach Android? Real traffic through a private network, with the shipped
+# firewall table: android -> waydroid0 -> phone -> tailscale0 | usb0 | wlan0 | qmapmux0.1 | something new.
+# Also after systemd-networkd restarted or usb0 was made anew (the phones run networkd for usb0, and it removes every
+# routing rule it didn't make), after another program emptied the firewall, and after the fence's process was killed.
+# Skips without subuids, networkd or ping, and in a sandbox.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+if [[ ${1:-} != inside ]]; then
+  for c in nft ping ip python3 /usr/lib/systemd/systemd-networkd; do command -v $c >/dev/null || { echo "skip - fence: no $c"; exit 0; }; done
+  unshare --map-auto --map-root-user -nm sh -c 'mount -t sysfs -o ro s /sys && chown systemd-network "$(mktemp)"' 2>/dev/null \
+    || { echo "skip - fence: needs subuids and a private /sys, run test/fence outside a sandbox"; exit 0; }
+  exec unshare --map-auto --map-root-user -nmpf --mount-proc --kill-child bash test/fence inside
+fi
+unset NOTIFY_SOCKET; export OMAMOBILE_WAYDROID_CONF=$PWD/etc/omamobile/waydroid.conf; bad=0
+F=(python3 -I "$PWD/lib/omamobile-waydroid-fence")
+mount -t sysfs -o ro s /sys; mount -t tmpfs t /run
+mkdir -p /run/systemd/network /run/systemd/netif; chown -R systemd-network /run/systemd/netif
+cat >/run/systemd/network/20-usb-gadget.network <<'N'
+[Match]
+Name=usb0
+[Network]
+Address=172.16.42.1/24
+ConfigureWithoutCarrier=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+N
+ip netns add android; ip netns add far
+link() { ip link add "$1" type veth peer name "f-${1%.*}" netns far; ip -n far link set "f-${1%.*}" up; ip link set "$1" up; }
+ip link set lo up; ip -n far link set lo up
+ip link add waydroid0 type bridge; ip addr add 192.168.240.1/24 dev waydroid0; ip addr add fd00:240::1/64 dev waydroid0 nodad; ip link set waydroid0 up
+ip link add va type veth peer name eth0 netns android; ip link set va master waydroid0 up
+ip -n android addr add 192.168.240.112/24 dev eth0; ip -n android addr add fd00:240::112/64 dev eth0 nodad; ip -n android link set eth0 up
+ip -n android route add default via 192.168.240.1; ip -n android -6 route add default via fd00:240::1
+# far: a tailnet machine, a public address, and the computer on the home Wi-Fi (10.9.0.2, fd00:9::2)
+for a in 100.90.1.1/32 1.1.1.1/32 9.9.9.9/32; do ip -n far addr add $a dev lo; done
+for a in fd7a:115c:a1e0::9/128 2001:db8::9/128; do ip -n far addr add $a dev lo nodad; done
+usb() { link usb0; ip addr replace 172.16.42.1/24 dev usb0; ip -n far addr add 172.16.42.2/24 dev f-usb0; }
+tail_() { ip route replace 100.64.0.0/10 dev tailscale0 table 52; ip -6 route replace fd7a:115c:a1e0::/48 dev tailscale0 table 52
+  for f in -4 -6; do ip $f rule del priority 5270 2>/dev/null || :; ip $f rule add priority 5270 lookup 52; done; }  # tailscaled puts its rules back by itself
+link tailscale0; link wlan0; link qmapmux0.1; link new0; usb
+n=9; for l in wlan0 qmapmux0.1 new0; do
+  ip addr add 10.$n.0.1/24 dev $l; ip addr add fd00:$n::1/64 dev $l nodad
+  ip -n far addr add 10.$n.0.2/24 dev "f-${l%.*}"; ip -n far addr add fd00:$n::2/64 dev "f-${l%.*}" nodad; n=$((n + 1)); done
+out() { ip route replace default via 10.$1.0.2; ip -6 route replace default via fd00:$1::2; }
+out 9
+ip addr add 100.100.1.1/32 dev tailscale0; ip addr add fd7a:115c:a1e0::1/128 dev tailscale0 nodad
+ip -n far route add 100.100.1.1/32 dev f-tailscale0; ip -n far -6 route add fd7a:115c:a1e0::1/128 dev f-tailscale0
+ip -n far -6 route add fd00:240::/64 via fd00:9::1; ip -n far route add 192.168.240.0/24 via 10.9.0.1
+a=$(ip -n far -br link show f-tailscale0 | awk '{print $3}') b=$(ip -br link show tailscale0 | awk '{print $3}')
+for x in 100.90.1.1 fd7a:115c:a1e0::9; do ip neigh add $x lladdr "$a" dev tailscale0; done
+for x in 100.100.1.1 fd7a:115c:a1e0::1; do ip -n far neigh add $x lladdr "$b" dev f-tailscale0; done
+nat='table ip lxc { chain post { type nat hook postrouting priority 100; ip saddr 192.168.240.0/24 ip daddr != 192.168.240.0/24 masquerade; }; }'   # as waydroid-net.sh
+nft "$nat"
+echo 1 >/proc/sys/net/ipv4/ip_forward; echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+# listeners that say hello: on the phone sshd (22), DNS (53) and another (8080); one in Android
+cat >/run/hello.py <<'P'
+import socket, sys, threading, time
+def serve(s):
+    while True:
+        c = s.accept()[0]; c.sendall(b'hello'); c.close()
+for port in map(int, sys.argv[1:]):
+    s = socket.create_server(('::', port), family=socket.AF_INET6, dualstack_ipv6=True)
+    threading.Thread(target=serve, args=(s,), daemon=True).start()
+time.sleep(1e6)
+P
+python3 -I /run/hello.py 22 53 8080 & ip netns exec android python3 -I /run/hello.py 5555 & ip netns exec far python3 -I /run/hello.py 22 443 &
+sleep 1
+say() { if [[ $2 == "$3" ]]; then echo "ok - $1"; else echo "not ok - $1: got '$2', want '$3'"; bad=1; fi; }
+p() { ip netns exec android ping -c 1 -W 1 "$1" >/dev/null 2>&1 && echo -n "yes " || echo -n "no "; }
+t() { ip netns exec "$1" python3 -I -c 'import socket, sys
+try: print(end="yes " if socket.create_connection((sys.argv[1], int(sys.argv[2])), 1).recv(9) else "no ")
+except OSError: print(end="no ")' "$2" "$3"; }
+# tailnet v4 v6, USB, home computer v4 v6, internet
+look() { tail_; say "$1" "$(p 100.90.1.1)$(p fd7a:115c:a1e0::9)$(p 172.16.42.2)$(p 10.9.0.2)$(p fd00:9::2)$(t android 1.1.1.1 443)" "$2"; }
+nd() { SYSTEMD_LOG_LEVEL=err /usr/lib/systemd/systemd-networkd >/dev/null 2>&1 & pid=$!; sleep 3; }
+hold() { rm -f /run/omamobile-waydroid-fence/table; "${F[@]}" hold & h=$!; for _ in {1..50}; do [[ -s /run/omamobile-waydroid-fence/table ]] && return; sleep .1; done; }
+check() { "${F[@]}" check 2>/dev/null && echo set || echo missing; }
+shut="no no no no no yes "
+echo "# Android reaches: tailnet, tailnet IPv6, USB, the computer at home, the same by IPv6, the internet"
+nd; look "no fence: the test network works" "yes yes yes yes yes yes "
+say "no fence: Android may not start" "$(check)" missing
+hold; say "fence set" "$(check)" set; look "with the fence" "$shut"
+say "the phone itself: sshd and 8080 on waydroid0, its tailnet, Wi-Fi and USB address, IPv6" \
+  "$(for x in 192.168.240.1 100.100.1.1 10.9.0.1 172.16.42.1 fd00:240::1 fd7a:115c:a1e0::1 fd00:9::1; do t android $x 22; done; t android 192.168.240.1 8080)" "no no no no no no no no "
+say "DNS on the phone, only on waydroid0" "$(t android 192.168.240.1 53)$(t android 10.9.0.1 53)" "yes no "
+say "Android's port from the home network" "$(t far 192.168.240.112 5555)" "no "
+say "Android's port from the phone (adb)" "$(python3 -I -c 'import socket; print(socket.create_connection(("192.168.240.112", 5555), 2).recv(9).decode())')" hello
+out 10; say "mobile data: the internet, not the network's private addresses" "$(t android 1.1.1.1 443)$(p 10.10.0.2)" "yes no "
+out 11; say "an interface that turned up later" "$(t android 1.1.1.1 443)" "no "; say "  the phone itself uses it" "$(ping -c1 -W1 1.1.1.1 >/dev/null && echo yes)" yes; out 9
+ip route add 9.9.9.9 dev tailscale0 via 100.90.1.1 onlink; say "a public address through Tailscale (exit node)" "$(p 9.9.9.9)" "no "; ip route del 9.9.9.9
+kill $pid; wait $pid || :; nd; look "systemd-networkd restarted" "$shut"
+ip link del usb0; sleep 1; usb; sleep 3; look "usb0 made anew" "$shut"
+nft flush ruleset; say "another program empties the firewall" "$(check)" set; nft "$nat"; look "  afterwards" "$shut"
+say "another program can't delete the table" "$(nft delete table inet omamobile_waydroid 2>/dev/null && echo deleted || echo refused)" refused
+say "nor Android's root from inside" "$(ip netns exec android nft 'destroy table inet omamobile_waydroid' 2>/dev/null; check)" set
+kill -9 $h; wait $h 2>/dev/null || :; say "the fence's process killed" "$(check)" set; look "  afterwards" "$shut"
+nft add rule inet omamobile_waydroid out accept; say "the table changed: Android may not start" "$(check)" missing
+hold; say "set again" "$(check)" set; look "  afterwards" "$shut"
+say "the phone itself still reaches the tailnet, USB and the home network" "$(for x in 100.90.1.1 172.16.42.2 10.9.0.2 fd00:9::2; do ping -c1 -W1 $x >/dev/null && echo -n "yes "; done)" "yes yes yes yes "
+kill $h; wait $h || :; say "the service stopped: the table stays" "$(check)" set
+exit $bad
