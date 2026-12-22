@@ -13,10 +13,12 @@
 # It also keeps a keyboard running: Hyprland's autostart starts omamobile-osk
 # once and nothing restarted it, so a keyboard that was killed (a package
 # upgrade's pkill, a crash) left the phone without one until the next login
-# (osk-restart, 2026-12-20). When neither squeekboard nor tactus has run for
-# two checks in a row (OMAMOBILE_OSK_POLL seconds apart, 1) and no
-# keyboard change is under way, it starts omamobile-osk the way the autostart
-# does.
+# (osk-restart, 2026-12-20). It sleeps until the running keyboard's process
+# ends (waitpid, util-linux: no wake-ups; looking with pgrep every second,
+# day and night, was the old way and is the fallback). When neither
+# squeekboard nor tactus has run for two checks in a row (OMAMOBILE_OSK_POLL
+# seconds apart, 1) and no keyboard change is under way, it starts
+# omamobile-osk the way the autostart does.
 #
 #   omamobile-osk-guard          watch (omamobile-osk-guard.service)
 #   omamobile-osk-guard --once   check once and exit
@@ -51,6 +53,13 @@ kbd_running() {
   pgrep -u "$(id -u)" -x squeekboard >/dev/null || pgrep -u "$(id -u)" -x tactus >/dev/null
 }
 
+# Returns when a running keyboard's process has ended; at once if none runs.
+wait_kbd_end() {
+  local pid
+  pid=$(pgrep -o -u "$(id -u)" -x squeekboard || pgrep -o -u "$(id -u)" -x tactus) || return 0
+  waitpid "$pid" 2>/dev/null
+}
+
 switching_now() {
   [[ -e $switching ]] && (($(date +%s) - $(stat -c %Y "$switching" 2>/dev/null || echo 0) < 15))
 }
@@ -82,7 +91,9 @@ revive_once() {
 }
 
 revive_loop() {
-  while sleep "$poll"; do
+  local wait=:
+  command -v waitpid >/dev/null && wait=wait_kbd_end
+  while $wait; sleep "$poll"; do
     revive_once || true
     # Give the new keyboard time to appear before judging it
     kbd_running || sleep 2

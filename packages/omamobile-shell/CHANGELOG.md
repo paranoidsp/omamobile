@@ -6,6 +6,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 - The phone goes back to sleep sooner after a background job woke it.
 - It doesn't fall asleep during an update, in the pause between two songs, or within 30 seconds of a remote (SSH) connection.
+- The bubble tucks into the edge of the screen, so it covers less of what's under it.
+- One tap opens an app once.
+- The keyboard's watchdog no longer wakes up every second, which used battery with the screen off.
 
 ## 0.2.182-1.25 (2026-12-21)
 

@@ -55,3 +55,28 @@ touch "$t/kbd"; revive
 rm -f "$t/kbd"; touch "$t/run/omamobile-osk-switching"; revive
 [[ ! -s $t/hypr ]] || fail "a keyboard change under way is left alone"
 pass "a keyboard that died is started again, a running or switching one is not"
+
+# The watch loop: while a keyboard runs nothing is started, however long; when
+# its process ends a new one is started. A stand-in keyboard, real waitpid.
+if command -v waitpid >/dev/null; then
+  W=$t/wfakes; mkdir -p "$W"
+  # execs: one line per process the guard starts
+  printf '#!/bin/bash\necho pgrep >>"$T/execs"\n[[ $* == *squeekboard* ]] && kill -0 "$(cat "$T/kbdpid")" 2>/dev/null && cat "$T/kbdpid"\n' >"$W/pgrep"
+  printf '#!/bin/bash\necho sleep >>"$T/execs"\nexec /usr/bin/sleep 0.05\n' >"$W/sleep"
+  printf '#!/bin/bash\necho "$*" >>"$T/hypr"\n/usr/bin/sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$T/kbdpid"\n' >"$W/hyprctl"
+  printf '#!/bin/bash\n[[ $1 == monitor ]] && exec /usr/bin/sleep 60\necho true\n' >"$W/gsettings"
+  chmod +x "$W"/*
+  rm -f "$t/run/omamobile-osk-switching"; : >"$t/hypr"; : >"$t/execs"
+  /usr/bin/sleep 60 & kbd=$!; echo "$kbd" >"$t/kbdpid"
+  env T="$t" XDG_RUNTIME_DIR="$t/run" HYPRLAND_INSTANCE_SIGNATURE=x PATH="$W:/usr/bin:/bin" \
+    setsid bash bin/omamobile-osk-guard >/dev/null 2>&1 & guardpid=$!
+  /usr/bin/sleep 1.5
+  n=$(wc -l <"$t/execs"); [[ ! -s $t/hypr ]] || fail "a running keyboard is left alone by the loop"
+  ((n <= 3)) || fail "the guard starts processes while a keyboard runs ($n in 1.5 s)"
+  kill "$kbd"; wait "$kbd" 2>/dev/null || true
+  for _ in $(seq 60); do [[ -s $t/hypr ]] && break; /usr/bin/sleep 0.1; done
+  /usr/bin/sleep 0.6
+  new=$(cat "$t/kbdpid"); kill -- -"$guardpid" 2>/dev/null || true; kill "$new" 2>/dev/null || true
+  [[ $(grep -c omamobile-osk "$t/hypr") == 1 ]] || fail "a keyboard that ends is started again, once ($(cat "$t/hypr"))"
+  pass "the guard sleeps while a keyboard runs and starts one when it ends"
+fi

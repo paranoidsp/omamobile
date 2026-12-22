@@ -53,6 +53,20 @@ function xFor(edge, size, width, margin) {
   return edge === "left" ? margin : Math.max(margin, width - size - margin)
 }
 
+// Left alone, the bubble tucks into its edge: a pill no wider than the empty
+// margin apps keep there (Settings' cards start 20 px in), so it covers no
+// control. It stays the full height, and a tap on it is a tap on the bubble.
+function tuckedWidth(margin20, size) {
+  return Math.max(12, Math.min(margin20, size))
+}
+
+// Where the bubble is drawn and touched: tucked at the very edge, or resting
+// `margin` in from it.
+function restX(edge, tucked, size, tuckWidth, width, margin) {
+  if (!tucked) return xFor(edge, size, width, margin)
+  return edge === "left" ? 0 : Math.max(0, width - tuckWidth)
+}
+
 // The saved place: {"edge": "left"|"right", "y": 0..1}. Default: right
 // edge, a little below the middle (in the thumb's reach).
 function readPlace(text) {
@@ -69,12 +83,14 @@ function readPlace(text) {
 // (Settings > Screen agent).
 // {"tap": "agent"}: the alpha's tap (start or swap to the agent) instead of
 // the voice popup (bubble v2, the default).
+// {"tuck": false}: the whole bubble stays in view when left alone.
 function readConfig(text) {
-  var c = { enabled: true, tap: "voice" }
+  var c = { enabled: true, tap: "voice", tuck: true }
   try {
     var o = JSON.parse(String(text || ""))
     if (o && o.enabled === false) c.enabled = false
     if (o && o.tap === "agent") c.tap = "agent"
+    if (o && o.tuck === false) c.tuck = false
   } catch (e) { }
   return c
 }
@@ -89,6 +105,6 @@ function agentOpen(toplevels) {
 if (typeof module !== "undefined") {
   module.exports = {
     TOGGLE_ARGV: TOGGLE_ARGV, AGENT_APP_ID: AGENT_APP_ID, edgeOf: edgeOf, dismissZone: dismissZone, overDismiss: overDismiss, clamp: clamp, yFrac: yFrac,
-    yFor: yFor, xFor: xFor, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen
+    yFor: yFor, xFor: xFor, tuckedWidth: tuckedWidth, restX: restX, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen
   }
 }
