@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omamobile.sysmon",
+  "name": "System monitor",
+  "version": "0.1.0",
+  "author": "Omamobile",
+  "license": "MIT",
+  "description": "A touch-friendly system monitor, in the spirit of Omarchy's btop: CPU load and frequency per cluster, memory and zram, the GPU, thermals, the battery, network rates and the busiest processes, with a confirmed tap to end one. Samples every two seconds only while it is open, through omamobile-sysmon; values the hardware lacks are hidden.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Sysmon.qml"
+  }
+}

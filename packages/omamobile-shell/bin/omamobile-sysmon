@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""The system monitor's sampler (omamobile.sysmon).
+
+Reads /proc and /sys directly, stdlib only, and prints JSON. Nothing runs in
+the background: the monitor starts `watch` when its page opens and stops it
+when it closes.
+
+  omamobile-sysmon watch [INTERVAL]   one JSON line per INTERVAL seconds
+                                      (default 2, never under 0.5)
+  omamobile-sysmon once               one sample, rates over ~0.4 s
+  omamobile-sysmon apps               omamobile-battery's apps since unplug,
+                                      or {"available": false}
+  omamobile-sysmon kill PID           SIGTERM one process of the user's own
+  omamobile-sysmon kill -9 PID        SIGKILL it
+
+Values the hardware lacks are null or absent, and the page hides them.
+OMAMOBILE_SYSMON_ROOT=DIR reads DIR/proc and DIR/sys instead (the tests).
+"""
+import glob
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = os.environ.get("OMAMOBILE_SYSMON_ROOT", "")
+TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+TOP = 8
+
+
+def path(p):
+    return ROOT + p if ROOT else p
+
+
+def read(p, default=None):
+    try:
+        with open(path(p), "rb") as f:
+            return f.read().decode("utf-8", "replace").strip()
+    except OSError:
+        return default
+
+
+def num(p, default=None):
+    v = read(p)
+    if v is None:
+        return default
+    try:
+        return int(v.split()[0])
+    except (ValueError, IndexError):
+        try:
+            return float(v.split()[0])
+        except (ValueError, IndexError):
+            return default
+
+
+# ---------------------------------------------------------------- cpu
+
+def cpu_stat():
+    """{cpu index: (busy ticks, total ticks)} from /proc/stat."""
+    out = {}
+    for line in (read("/proc/stat") or "").splitlines():
+        m = re.match(r"cpu(\d+)\s+(.*)", line)
+        if not m:
+            continue
+        v = [int(x) for x in m.group(2).split()]
+        v += [0] * (8 - len(v))
+        idle = v[3] + v[4]
+        total = sum(v[:8])
+        out[int(m.group(1))] = (total - idle, total)
+    return out
+
+
+def policies():
+    """[(first cpu, [cpus], policy dir)] sorted by first cpu."""
+    found = []
+    for d in glob.glob(path("/sys/devices/system/cpu/cpufreq/policy*")):
+        rel = d[len(ROOT):] if ROOT else d
+        cpus = []
+        for tok in (read(rel + "/related_cpus") or "").split():
+            if tok.isdigit():
+                cpus.append(int(tok))
+        if cpus:
+            found.append((min(cpus), sorted(cpus), rel))
+    found.sort()
+    return found
+
+
+def cluster_name(i, n, cpus):
+    if n > 3 and len(cpus) == 1:
+        return "CPU %d" % cpus[0]
+    if n == 1:
+        return "CPU"
+    if n == 2:
+        return ["Little", "Big"][i]
+    if n == 3:
+        return ["Little", "Big", "Prime"][i]
+    return "Cluster %d" % i
+
+
+def cpu_sample(prev):
+    now = cpu_stat()
+    pols = policies()
+    if not pols:  # no cpufreq: one cluster of every cpu
+        pols = [(0, sorted(now), None)]
+    clusters = []
+    for i, (_, cpus, d) in enumerate(pols):
+        busy = tot = 0
+        cores = []
+        for c in cpus:
+            if c in now and c in prev:
+                b = now[c][0] - prev[c][0]
+                t = now[c][1] - prev[c][1]
+                busy += b
+                tot += t
+                pct = 100.0 * b / t if t > 0 else 0.0
+            else:
+                pct = None
+            khz = num("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq" % c) if d else None
+            cores.append({"cpu": c, "pct": None if pct is None else round(pct, 1), "khz": khz})
+        clusters.append({
+            "name": cluster_name(i, len(pols), cpus),
+            "cpus": cpus,
+            "pct": round(100.0 * busy / tot, 1) if tot > 0 else None,
+            "khz": num(d + "/scaling_cur_freq") if d else None,
+            "max_khz": num(d + "/cpuinfo_max_freq") if d else None,
+            "cores": cores,
+        })
+    return clusters, now
+
+
+# ---------------------------------------------------------------- memory
+
+def meminfo():
+    m = {}
+    for line in (read("/proc/meminfo") or "").splitlines():
+        k, _, v = line.partition(":")
+        try:
+            m[k] = int(v.split()[0])
+        except (ValueError, IndexError):
+            pass
+    return m
+
+
+def mem_sample():
+    m = meminfo()
+    if not m:
+        return None
+    total = m.get("MemTotal", 0)
+    avail = m.get("MemAvailable", m.get("MemFree", 0))
+    out = {
+        "total_kb": total,
+        "used_kb": max(0, total - avail),
+        "avail_kb": avail,
+        "cached_kb": m.get("Cached", 0),
+        "swap_total_kb": m.get("SwapTotal", 0),
+        "swap_used_kb": max(0, m.get("SwapTotal", 0) - m.get("SwapFree", 0)),
+    }
+    orig = comp = used = 0
+    zdisk = 0
+    for z in glob.glob(path("/sys/block/zram*")):
+        rel = z[len(ROOT):] if ROOT else z
+        mm = (read(rel + "/mm_stat") or "").split()
+        if len(mm) >= 3:
+            orig += int(mm[0])
+            comp += int(mm[1])
+            used += int(mm[2])
+        zdisk += (num(rel + "/disksize", 0) or 0)
+    if zdisk:
+        out["zram"] = {"disk_kb": zdisk // 1024, "orig_kb": orig // 1024,
+                       "compr_kb": comp // 1024, "used_kb": used // 1024}
+    return out
+
+
+# ---------------------------------------------------------------- gpu
+
+def gpu_dev():
+    for d in sorted(glob.glob(path("/sys/class/devfreq/*"))):
+        rel = d[len(ROOT):] if ROOT else d
+        if "gpu" in os.path.basename(d).lower() or "gpu" in (read(rel + "/name") or "").lower() \
+                or "kgsl" in os.path.basename(d).lower():
+            return rel
+    return None
+
+
+def gpu_sample(prev, dt):
+    """Busy is the share of the interval the GPU was powered (runtime PM
+    active time): the msm driver on mainline has no utilisation counter, and
+    the GPU is only powered while a client has work. The frequency is the
+    devfreq step."""
+    d = gpu_dev()
+    if not d:
+        return None, None
+    active = num(d + "/device/power/runtime_active_time")
+    busy = None
+    if active is not None and prev is not None and dt > 0:
+        # runtime_active_time is in ms
+        busy = round(min(100.0, max(0.0, (active - prev) / (dt * 10.0))), 1)
+    cur = num(d + "/cur_freq")
+    return {
+        "name": (read(d + "/name") or "GPU"),
+        "busy_pct": busy,
+        "hz": cur,
+        "max_hz": num(d + "/max_freq"),
+    }, active
+
+
+# ---------------------------------------------------------------- thermal
+
+GROUPS = [
+    ("CPU", re.compile(r"^(cpu|cluster|cpuss|big|little|silver|gold|prime)", re.I)),
+    ("GPU", re.compile(r"gpu|kgsl", re.I)),
+    ("Modem", re.compile(r"modem|mdm|nsp|q6|wlan|wifi", re.I)),
+    ("Battery", re.compile(r"batt", re.I)),
+    ("PMIC", re.compile(r"^pm\d|pmic|pmk|pmi\d", re.I)),
+    ("Skin", re.compile(r"skin|quiet|xo-therm|case", re.I)),
+    ("Memory", re.compile(r"^mem|ddr", re.I)),
+    ("SoC", re.compile(r"aoss|soc|compute|video|camera|ncc|tsens", re.I)),
+]
+
+
+def thermal_sample():
+    groups = {}
+    for z in glob.glob(path("/sys/class/thermal/thermal_zone*")):
+        rel = z[len(ROOT):] if ROOT else z
+        typ = read(rel + "/type") or ""
+        t = num(rel + "/temp")
+        if t is None or t <= -100000:
+            continue
+        c = t / 1000.0
+        if c < -40 or c > 150:
+            continue
+        for name, rx in GROUPS:
+            if rx.search(typ):
+                g = groups.get(name)
+                if g is None or c > g["c"]:
+                    groups[name] = {"name": name, "c": round(c, 1), "zone": typ}
+                break
+    order = [n for n, _ in GROUPS]
+    return sorted(groups.values(), key=lambda g: order.index(g["name"]))
+
+
+# ---------------------------------------------------------------- battery
+
+def battery_sample():
+    for d in sorted(glob.glob(path("/sys/class/power_supply/*"))):
+        rel = d[len(ROOT):] if ROOT else d
+        if (read(rel + "/type") or "").lower() != "battery":
+            continue
+        status = read(rel + "/status") or "Unknown"
+        ua = num(rel + "/current_now")
+        uv = num(rel + "/voltage_now")
+        t = num(rel + "/temp")
+        out = {
+            "capacity": num(rel + "/capacity"),
+            "status": status,
+            "temp_c": None if t is None else round(t / 10.0, 1),
+            "volt_v": None if uv is None else round(uv / 1e6, 3),
+            "current_ma": None,
+            "power_w": None,
+        }
+        if ua is not None:
+            ma = abs(ua) / 1000.0
+            out["current_ma"] = round(ma, 0)
+            if uv is not None:
+                out["power_w"] = round(abs(ua) * uv / 1e12, 2)
+        return out
+    return None
+
+
+# ---------------------------------------------------------------- network
+
+SKIP_IF = re.compile(r"^(lo|tailscale|docker|veth|br-|virbr|rmnet_ipa|dummy|sit|ip6|bond)")
+
+
+def if_kind(name):
+    if name.startswith(("wlan", "wl")):
+        return "wifi"
+    if name.startswith(("qmapmux", "rmnet", "wwan", "ccmni")):
+        return "cell"
+    if name.startswith(("usb", "rndis")):
+        return "usb"
+    if name.startswith(("eth", "en")):
+        return "eth"
+    return None
+
+
+def net_counters():
+    out = {}
+    for line in (read("/proc/net/dev") or "").splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        name = name.strip()
+        f = rest.split()
+        if len(f) < 9 or SKIP_IF.match(name):
+            continue
+        kind = if_kind(name.split("@")[0])
+        if not kind:
+            continue
+        out[name] = (int(f[0]), int(f[8]), kind)
+    return out
+
+
+# ---------------------------------------------------------------- processes
+
+def proc_scan():
+    """{pid: (name, ticks, rss_kb, uid)} for processes with memory (no
+    kernel threads)."""
+    out = {}
+    for p in glob.glob(path("/proc/[0-9]*")):
+        pid = os.path.basename(p)
+        try:
+            with open(p + "/stat", "rb") as f:
+                raw = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        lp, rp = raw.find("("), raw.rfind(")")
+        if lp < 0 or rp < 0:
+            continue
+        comm = raw[lp + 1:rp]
+        f = raw[rp + 2:].split()
+        try:
+            ppid = int(f[1])
+            ticks = int(f[11]) + int(f[12])
+            rss = int(f[21]) * PAGE // 1024
+        except (IndexError, ValueError):
+            continue
+        if rss == 0 or ppid == 2 or int(pid) == 2:
+            continue
+        try:
+            uid = os.stat(p).st_uid
+        except OSError:
+            uid = -1
+        out[int(pid)] = (comm, ticks, rss, uid)
+    return out
+
+
+def proc_sample(prev, dt):
+    now = proc_scan()
+    rows = []
+    me = os.getpid()
+    uid = os.getuid()
+    for pid, (name, ticks, rss, puid) in now.items():
+        cpu = 0.0
+        if pid in prev and dt > 0:
+            cpu = max(0.0, 100.0 * (ticks - prev[pid][1]) / (TICK * dt))
+        rows.append({"pid": pid, "name": name, "cpu_pct": round(cpu, 1), "rss_kb": rss,
+                     "killable": pid > 1 and pid != me and (puid == uid or uid == 0)})
+    by_cpu = sorted(rows, key=lambda r: (-r["cpu_pct"], -r["rss_kb"]))[:TOP]
+    by_rss = sorted(rows, key=lambda r: -r["rss_kb"])[:TOP]
+    seen = set()
+    merged = []
+    for r in by_cpu + by_rss:
+        if r["pid"] not in seen:
+            seen.add(r["pid"])
+            merged.append(r)
+    return merged, now
+
+
+# ---------------------------------------------------------------- the sample
+
+class Sampler:
+    def __init__(self):
+        self.t = None
+        self.cpu = {}
+        self.net = {}
+        self.proc = {}
+        self.gpu = None
+
+    def sample(self):
+        t = time.monotonic()
+        dt = 0.0 if self.t is None else t - self.t
+        clusters, cpu_now = cpu_sample(self.cpu)
+        gpu, gpu_active = gpu_sample(self.gpu, dt)
+        procs, proc_now = proc_sample(self.proc, dt)
+        net = []
+        net_now = net_counters()
+        for name, (rx, tx, kind) in sorted(net_now.items()):
+            p = self.net.get(name)
+            net.append({
+                "name": name, "kind": kind,
+                "rx_bps": round((rx - p[0]) / dt) if p and dt > 0 and rx >= p[0] else None,
+                "tx_bps": round((tx - p[1]) / dt) if p and dt > 0 and tx >= p[1] else None,
+                "rx_bytes": rx, "tx_bytes": tx,
+            })
+        load = (read("/proc/loadavg") or "").split()
+        out = {
+            "schema": "omamobile-sysmon/1",
+            "dt": round(dt, 2),
+            "cpu": {"clusters": clusters,
+                    "load": [float(x) for x in load[:3]] if len(load) >= 3 else None},
+            "mem": mem_sample(),
+            "gpu": gpu,
+            "thermal": thermal_sample(),
+            "battery": battery_sample(),
+            "net": net,
+            "procs": procs,
+            "nproc": len(proc_now),
+        }
+        self.t, self.cpu, self.net, self.proc, self.gpu = \
+            t, cpu_now, {n: v for n, v in net_now.items()}, proc_now, gpu_active
+        return out
+
+
+def cmd_watch(interval):
+    s = Sampler()
+    interval = max(0.5, interval)
+    s.sample()
+    time.sleep(min(interval, 0.4))
+    while True:
+        try:
+            print(json.dumps(s.sample(), separators=(",", ":")), flush=True)
+        except BrokenPipeError:
+            return 0
+        time.sleep(interval)
+
+
+def cmd_once():
+    s = Sampler()
+    s.sample()
+    time.sleep(0.4)
+    print(json.dumps(s.sample(), indent=1))
+    return 0
+
+
+def cmd_apps():
+    for exe in ("omamobile-battery", "/usr/bin/omamobile-battery"):
+        try:
+            r = subprocess.run([exe, "apps", "--json"], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode != 0:
+            continue
+        try:
+            data = json.loads(r.stdout)
+        except ValueError:
+            continue
+        apps = data.get("apps") if isinstance(data, dict) else data
+        if not isinstance(apps, list):
+            continue
+        keep = [{"label": a.get("label") or a.get("id"), "mAh": a.get("mAh"), "pct": a.get("pct"),
+                 "kind": a.get("kind")} for a in apps[:6] if isinstance(a, dict)]
+        print(json.dumps({"available": True, "apps": keep}))
+        return 0
+    print(json.dumps({"available": False}))
+    return 0
+
+
+def cmd_kill(args):
+    sig = signal.SIGTERM
+    if args and args[0] == "-9":
+        sig, args = signal.SIGKILL, args[1:]
+    if len(args) != 1 or not args[0].isdigit():
+        print("usage: omamobile-sysmon kill [-9] PID", file=sys.stderr)
+        return 2
+    pid = int(args[0])
+    if pid <= 1 or pid == os.getpid():
+        print("refusing pid %d" % pid, file=sys.stderr)
+        return 2
+    cur = proc_scan().get(pid)
+    if cur is None:
+        print("no such process (or a kernel thread)", file=sys.stderr)
+        return 1
+    if cur[3] != os.getuid() and os.getuid() != 0:
+        print("not your process", file=sys.stderr)
+        return 1
+    os.kill(pid, sig)
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    cmd = argv[0]
+    if cmd == "watch":
+        try:
+            return cmd_watch(float(argv[1]) if len(argv) > 1 else 2.0) or 0
+        except KeyboardInterrupt:
+            return 0
+    if cmd == "once":
+        return cmd_once()
+    if cmd == "apps":
+        return cmd_apps()
+    if cmd == "kill":
+        return cmd_kill(argv[1:])
+    print("unknown command: " + cmd, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
