@@ -8,6 +8,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 - New version numbering.
 - When Wi-Fi drops out for a moment, or moves to another access point, apps use mobile data at once and don't hang until Wi-Fi is back.
 - A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five), and mobile data takes over until it works again. The check uses a few MB of mobile data a day.
+- When Wi-Fi has no internet for a while, the phone moves to another saved network in range that has it. It stays away from the bad one for 10 minutes or more, and doesn't jump back and forth. Mobile data carries on meanwhile.
 - When you turn Wi-Fi off or change networks, apps reconnect right away and don't wait on the old connection. What an app is doing over mobile data goes on when Wi-Fi comes back.
 
 ## 0.1.0-36 (2026-12-22)

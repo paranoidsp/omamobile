@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Leave a Wi-Fi that has no internet for another saved one that has.
+
+NetworkManager stays on a connected Wi-Fi whatever happens behind it. Its internet check only moves traffic to mobile data
+(92-omamobile-sm8150-connectivity.conf). This follows that check, and does nothing at all while Wi-Fi works:
+- No internet for 45 s (3 min if it had none since it connected): look for other saved networks in range, strongest first.
+  Join one, and stay if it has internet within 40 s. Otherwise try the next, three at most.
+- None works: go back to the first and leave it alone for 10 minutes, then 20, 40, at most 60. Mobile data goes on meanwhile.
+- A network without internet isn't tried again for 10 minutes, doubling up to an hour each time it fails again soon.
+- It never moves away from a Wi-Fi that works, so two networks can't pull the phone back and forth.
+Left alone: a network that asks you to sign in, one with autoconnect off (joined only by hand), our own hotspot, and
+whatever someone picks while it is looking. WIFI_LEAVE_NO_INTERNET=0 in /etc/omamobile/sm8150-oneplus.conf turns it off.
+The log names no networks.
+"""
+import json, os, re, select, subprocess, sys, time
+
+HAD, NEVER_HAD = 45, 180                # seconds without internet before it looks elsewhere
+SETTLE = 40                             # for a new network to show internet
+AT_MOST = 3                             # networks tried in one round
+HOLD, HOLD_MAX = 600, 3600
+MIN_SIGNAL = 40                         # percent; about -80 dBm
+PORTAL, FULL = 2, 4                     # NMConnectivityState
+NM_DEV = 'org.freedesktop.NetworkManager.Device'
+
+
+def log(text):
+    print('wifi-no-internet: ' + text, flush=True)
+
+
+def fields(line, n):
+    """an nmcli -t line: n fields, ':' and '\\' in them escaped"""
+    return [re.sub(r'\\(.)', r'\1', x) for x in re.split(r'(?<!\\):', line, maxsplit=n - 1)]
+
+
+class System:
+    def __init__(self):
+        self.buf = b''
+        self.mon = subprocess.Popen(
+            ['busctl', '--system', '--json=short', 'monitor', '--match',
+             "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='%s'" % NM_DEV],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def now(self):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def nmcli(self, *argv, timeout=20):
+        try:
+            p = subprocess.run(('nmcli',) + argv, capture_output=True, text=True, timeout=timeout)
+            return p.returncode, p.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ''
+
+    def wait(self, seconds):
+        """until a device's state or internet check changed, or for that long (None: for good)"""
+        end = None if seconds is None else time.monotonic() + seconds
+        while True:
+            left = None if end is None else max(0, end - time.monotonic())
+            if not select.select([self.mon.stdout], [], [], left)[0]:
+                return
+            data = os.read(self.mon.stdout.fileno(), 65536)
+            if not data:
+                sys.exit('wifi-no-internet: lost the bus monitor')      # systemd starts it again
+            *lines, self.buf = (self.buf + data).split(b'\n')
+            if any(matters(x) for x in lines):
+                return
+
+
+def matters(line):
+    try:
+        changed = json.loads(line)['payload']['data'][1]
+        return bool({'Ip4Connectivity', 'Ip6Connectivity', 'State'} & set(changed))
+    except (ValueError, KeyError, IndexError, TypeError):
+        return False
+
+
+class Watch:
+    def __init__(self, s):
+        self.s = s
+        self.uuid = None                # the Wi-Fi connection being watched
+        self.had = False                # it had internet since it connected
+        self.lost = None                # since when it has none
+        self.bad = {}                   # uuid: (not before, how long the last time)
+        self.hold_until, self.hold = 0, HOLD
+
+    def wifi(self):
+        """(uuid, 'ok' | 'portal' | 'none') of the connected Wi-Fi, or (None, None)"""
+        rc, out = self.s.nmcli('-t', '-f', 'GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.IP4-CONNECTIVITY,'
+                               'GENERAL.IP6-CONNECTIVITY', 'device', 'show')
+        for block in out.split('\n\n') if rc == 0 else []:
+            f = dict(x.split(':', 1) for x in block.splitlines() if ':' in x)
+            if f.get('GENERAL.TYPE') == 'wifi' and f.get('GENERAL.STATE', '').startswith('100'):
+                got = {int((f.get('GENERAL.IP%d-CONNECTIVITY' % v) or '0').split()[0] or 0) for v in (4, 6)}
+                return f.get('GENERAL.CON-UUID'), 'ok' if FULL in got else 'portal' if PORTAL in got else 'none'
+        return None, None
+
+    def saved(self):
+        """{uuid: (ssid, priority)} of the networks NetworkManager may join by itself and has joined before"""
+        out = {}
+        for line in self.s.nmcli('-t', '-f', 'UUID,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY,TIMESTAMP', 'connection', 'show')[1].splitlines():
+            uuid, kind, auto, priority, stamp = (fields(line, 5) + [''] * 5)[:5]
+            if kind != '802-11-wireless' or auto != 'yes' or stamp in ('', '0'):
+                continue
+            v = self.s.nmcli('-g', '802-11-wireless.ssid,802-11-wireless.mode', 'connection', 'show', 'uuid', uuid)[1].splitlines()
+            if v and (len(v) < 2 or v[1] in ('', 'infrastructure')):
+                out[uuid] = (fields(v[0], 1)[0], int(priority or 0))
+        return out
+
+    def candidates(self, here):
+        saved = self.saved()
+        if here not in saved:           # autoconnect off, or a hotspot: someone wants exactly this one
+            return None
+        signal = {}
+        for line in self.s.nmcli('-t', '-f', 'SIGNAL,SSID', 'device', 'wifi', 'list', '--rescan', 'yes', timeout=40)[1].splitlines():
+            pct, ssid = (fields(line, 2) + [''])[:2]
+            if ssid and pct.isdigit():
+                signal[ssid] = max(int(pct), signal.get(ssid, 0))
+        now, good = self.s.now(), []
+        for uuid, (ssid, priority) in saved.items():
+            if uuid != here and ssid != saved[here][0] and signal.get(ssid, 0) >= MIN_SIGNAL and self.bad.get(uuid, (0, 0))[0] <= now:
+                good.append((-priority, -signal[ssid], uuid))
+        return [u for _, _, u in sorted(good)][:AT_MOST]
+
+    def mark(self, uuid):
+        until, last = self.bad.get(uuid, (0, 0))
+        span = min(last * 2, HOLD_MAX) if last and self.s.now() - until < HOLD_MAX else HOLD
+        self.bad[uuid] = (self.s.now() + span, span)
+
+    def join(self, uuid):
+        """'ok', 'none', or 'other' when someone picked another network meanwhile"""
+        rc, _ = self.s.nmcli('--wait', '30', 'connection', 'up', 'uuid', uuid, timeout=45)
+        end = self.s.now() + SETTLE
+        while True:
+            on, net = self.wifi()
+            if on not in (None, uuid):
+                return 'other'
+            if rc != 0:
+                return 'none'
+            if on == uuid and net == 'ok':
+                return 'ok'
+            left = end - self.s.now()
+            if left <= 0:
+                return 'none'
+            self.s.wait(left)
+
+    def look(self, here):
+        """leave `here` for a network that works; True if it did"""
+        found = self.candidates(here)
+        if found is None:
+            self.hold_until = self.s.now() + HOLD_MAX
+            return
+        if not found:
+            log('no internet on this Wi-Fi, and no other saved one in range')
+        self.mark(here)
+        before = here
+        for n, uuid in enumerate(found):
+            if self.wifi()[0] not in (None, before):
+                log('another network was picked: leaving it at that')
+                return
+            before = uuid
+            log('no internet on this Wi-Fi: trying another saved one (%d of %d)' % (n + 1, len(found)))
+            got = self.join(uuid)
+            if got == 'other':
+                log('another network was picked: leaving it at that')
+                return
+            if got == 'ok':
+                log('this one has internet')
+                self.hold = HOLD
+                return
+            self.mark(uuid)
+        if found:
+            log('none of them has internet: back to the first')
+            self.s.nmcli('--wait', '30', 'connection', 'up', 'uuid', here, timeout=45)
+        self.hold_until, self.hold = self.s.now() + self.hold, min(self.hold * 2, HOLD_MAX)
+
+    def step(self):
+        """look at the state once; returns how long to wait for the next change (None: for good)"""
+        on, net = self.wifi()
+        now = self.s.now()
+        if on != self.uuid:
+            self.uuid, self.had, self.lost = on, False, None
+        if on is None or net == 'portal':
+            self.lost = None
+            return None
+        if net == 'ok':
+            self.had, self.lost, self.hold, self.hold_until = True, None, HOLD, 0
+            return None
+        if self.lost is None:
+            self.lost = now
+        due = max(self.lost + (HAD if self.had else NEVER_HAD), self.hold_until)
+        if now < due:
+            return due - now
+        self.look(on)
+        return 0
+
+
+def main():
+    conf = {}
+    try:
+        for line in open('/etc/omamobile/sm8150-oneplus.conf'):
+            k, eq, v = line.strip().partition('=')
+            conf[k] = v.strip('\'"') if eq else ''
+    except OSError:
+        pass
+    if conf.get('WIFI_LEAVE_NO_INTERNET') == '0':
+        log('turned off in the configuration')
+        return
+    w = Watch(System())
+    while True:
+        w.s.wait(w.step())
+
+
+if __name__ == '__main__':
+    main()
