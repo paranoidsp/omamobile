@@ -80,6 +80,9 @@ CALL_STEPS = 10
 CELLULAR_FLAG = os.environ.get('OP7T_CALL_CELLULAR_FLAG', '/etc/omamobile/sm8150-cellular')   # the service's condition
 CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the container's level (offset 0)
 CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
+# The base of the steps: each amp's own setting from the container, not what the register holds. After a daemon that died
+# in a call the register can still hold a raised value, and steps counted from there would add up past the limit.
+CONTAINER_GAIN = {0x34: 13, 0x35: 4}
 GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
 AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
@@ -104,6 +107,7 @@ LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
 STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
 # In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
 # talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
+# For tests during a call: 'reopen 1' (new voice session), 'restart-ear-amp 1' (the earpiece amp's output stage).
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
 # the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
 DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
@@ -1060,6 +1064,10 @@ def volume_load(path=None):
     try:
         with open(path or CALL_VOLUME_FILE) as f:
             d = json.load(f)
+        # Steps chosen while the keys did nothing say nothing about loudness (KV pressed "louder" five times in a silent
+        # call, which stored the loudest step), so they don't count once the steps work, nor after a direction change.
+        if d.get('direction', '') != GAIN_DIRECTION:
+            return v
         for r in v:
             if isinstance(d.get(r), int) and 0 <= d[r] <= CALL_STEPS:
                 v[r] = d[r]
@@ -1073,7 +1081,7 @@ def volume_save(v, path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.new'
     with open(tmp, 'w') as f:
-        json.dump(v, f)
+        json.dump(dict(v, direction=GAIN_DIRECTION), f)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
@@ -1183,11 +1191,7 @@ class VoicePcmAudio(VoicePcm):
             if fixed:
                 g = gain_value(fixed)
             else:
-                base = self.gain_saved.get(addr)
-                if base is None:
-                    r = tfa_spkg(addr)
-                    base = r[0] if r else None
-                g = None if base is None else step_spkg(route, vol[route], base)
+                g = step_spkg(route, vol[route], CONTAINER_GAIN[addr])
             if g is not None:
                 want[addr] = g
         for addr in [a for a in self.gain_saved if a not in want]:
@@ -1195,7 +1199,7 @@ class VoicePcmAudio(VoicePcm):
         for addr, g in want.items():
             r = tfa_spkg(addr, g)
             if r is not None and addr not in self.gain_saved:
-                self.gain_saved[addr] = r[0]
+                self.gain_saved[addr] = r[0] if fixed else CONTAINER_GAIN[addr]
 
     def restore_gain(self):
         for addr, g in list(self.gain_saved.items()):
@@ -1266,6 +1270,30 @@ class VoicePcmAudio(VoicePcm):
         log('speaker %s' % ('on' if on else 'off (earpiece)'))
         return True
 
+    def reopen(self):
+        """Test of a silent call: end the ADSP voice session and start a new one (both PCMs, both amps) in the same call.
+        The far end hears a gap of about a second."""
+        if not self.is_open:
+            log('reopen ignored: no voice path')
+            return False
+        speaker = self.speaker
+        self.close()
+        time.sleep(0.3)
+        self.speaker = speaker
+        ok = self.open()   # on failure the call loop tries again by itself
+        log('voice path reopened' if ok else 'voice path reopen failed')
+        return ok
+
+    def restart_ear_amp(self):
+        """Test of a silent call: only the earpiece amp's output stage off and on again; the voice path stays up"""
+        if not self.is_open:
+            log('ear amp restart ignored: no voice path')
+            return False
+        addr = int(EAR_AMP, 0)
+        tfa_set_mute(addr, True)
+        time.sleep(0.2)
+        return tfa_set_mute(addr, False)
+
     def set_mute(self, on):
         if not self.call_up():   # review F5: AMIC MUX0 ZERO between calls kills the shared HiFi mic
             log('mic %s ignored: no call' % ('muted' if on else 'unmuted'))
@@ -1288,6 +1316,10 @@ def control_line(audio, line):
         return audio.set_mute(on)
     if parts[0] == 'mode':
         return True   # call mode follows ModemManager's calls here
+    if parts[0] == 'reopen':
+        return on and audio.reopen()
+    if parts[0] == 'restart-ear-amp':
+        return on and audio.restart_ear_amp()
     if parts[0] == 'volume':
         if audio.is_open:
             audio.apply_gain()   # omamobile-call-volume saved a new step: apply it to the running call
