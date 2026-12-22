@@ -346,6 +346,9 @@ pass "the bar's items open their cards, Omarchy's own where Omarchy has one"
 # at its root, the shade reads the directories Omarchy's service writes, and
 # the bar hears the shade's mark on the IPC target it serves.
 qs=plugins/omamobile.quicksettings/QuickSettings.qml
+grep -c 'Component.onCompleted: { refreshProbe(); torch.refresh() }' "$qs" >/dev/null || fail "quick settings probes its tiles (and the torch) at load"
+awk '/function tiles\(\)/,/return JSON/' "$qs" | grep -c 'if (!opened) { refreshProbe(); torch.refresh() }' >/dev/null || fail "the tiles call starts a new probe while the sheet is closed"
+pass "tile state is probed at load, a minute later and on each tiles call, not only when the sheet opens"
 grep -cF '"else qs ipc -p \"$1\" call notifications dismissAll; qs ipc -p \"$1\" call notifications clear; fi; exit 0"' "$qs" >/dev/null || fail "Clear all dismisses the toasts, then clears the history"
 grep -cF 'Quickshell.execDetached(["omarchy-menu", "summon", "root"])' "$qs" >/dev/null || fail "the gear opens Omarchy's root menu"
 grep -cF '"/.local/state/omarchy/notifications"' "$qs" >/dev/null || fail "the shade reads Omarchy's notification files"
