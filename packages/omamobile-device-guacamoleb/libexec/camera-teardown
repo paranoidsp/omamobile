@@ -1,27 +1,39 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Teardown before a reboot, the same as tools/phone-reboot.sh does on the OP7: stop each user's wireplumber/pipewire,
-# check nothing holds a camera device, then unload the camera modules (an open subdev does not pin its module, and
-# closing it later runs on freed driver memory: oops at shutdown). Exit 1 and unload nothing if a camera is still held.
-mods="imx471 imx586 imx481 qcom_camss camcc_sm8150 i2c_qcom_cci"
+# Before card-guard's reboot: stop each user's wireplumber/pipewire, check that nothing holds a camera device and the
+# camera is powered off, then unload the sensors and qcom_camss (an open subdev does not pin its module, and closing it
+# later runs on freed driver memory: oops at shutdown). Exit 1 and unload nothing if the camera is in use.
+#
+# The camera clock controller (camcc_sm8150) and the CCI I2C controller stay loaded. Unloading camcc leaves the kernel
+# with pointers into the freed module (gdsc_unregister(), CVE-2026-93145; two oopses on the OnePlus 7, 2026-12-22;
+# fixed in kernel r18). 32 of 32 unload cycles were clean with both left alone.
+# CT_* variables override the paths (tests).
+PROC=${CT_PROC:-/proc} SYS=${CT_SYS:-/sys}
+loaded() { lsmod | awk '$1 ~ /^imx[0-9]+$/ { print $1 } $1 == "qcom_camss" { c = 1 } END { if (c) print "qcom_camss" }'; }
 for u in $(loginctl list-users --no-legend | awk '{print $2}'); do
   uid=$(id -u "$u") || continue
   for unit in wireplumber pipewire-pulse.socket pipewire-pulse pipewire.socket pipewire; do
     sudo -u "$u" XDG_RUNTIME_DIR=/run/user/$uid systemctl --user stop "$unit" 2>/dev/null
   done
 done
-sleep 2
-holders=$(for p in /proc/[0-9]*; do ls -l "$p/fd" 2>/dev/null | grep -qE "/dev/(video|media|v4l-subdev)" && echo "holder: ${p#/proc/} $(cat "$p/comm")"; done)
+sleep "${CT_SETTLE:-2}"
+holders=$(for p in "$PROC"/[0-9]*; do ls -l "$p/fd" 2>/dev/null | grep -qE "/dev/(video|media|v4l-subdev)" && echo "holder: ${p##*/} $(cat "$p/comm")"; done)
 if [[ -n $holders ]]; then
   echo "camera devices still held, not unloading anything:"; echo "$holders" | head -20; exit 1
 fi
-for _ in 1 2 3; do
-  for m in $mods; do lsmod | grep -q "^$m " && modprobe -r "$m" 2>/dev/null; done
-  lsmod | grep -qE '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) ' || break
-  sleep 2
+for ((i = 0; i < ${CT_TRIES:-10}; i++)); do
+  active=$(for f in "$SYS"/bus/i2c/drivers/imx*/*/power/runtime_status "$SYS"/bus/platform/drivers/qcom-camss/*/power/runtime_status; do
+    [[ -r $f ]] || continue; st=$(<"$f"); [[ $st == suspended || $st == unsupported ]] || echo "$f=$st"; done)
+  [[ -z $active ]] && break
+  sleep 1
 done
-if lsmod | grep -qE '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) '; then
-  echo "camera modules still loaded:"; lsmod | grep -E '^(imx[0-9]+|qcom_camss|camcc_sm8150|i2c_qcom_cci) '; exit 1
-fi
+if [[ -n $active ]]; then echo "camera still powered, not unloading anything:"; echo "$active"; exit 1; fi
+for _ in 1 2 3; do
+  # rmmod, not modprobe -r: that also removes dependencies nobody asked for
+  for m in $(loaded); do rmmod "$m" 2>/dev/null; done
+  [[ -z $(loaded) ]] && break
+  sleep "${CT_SETTLE:-2}"
+done
+if [[ -n $(loaded) ]]; then echo "camera modules still loaded:" $(loaded); exit 1; fi
 sync
 exit 0
