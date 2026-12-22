@@ -1,0 +1,81 @@
+From 1a200c0cb8754228890aa376762636346f768752 Mon Sep 17 00:00:00 2001
+From: claude-camera <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 08:08:45 +0530
+Subject: [PATCH] controller: send the frame limit to a camera's first stream
+
+A camera's frame durations are only known once it has started
+(Event::Started carries max_fps), so the first stream of each camera
+went without FrameDurationLimits and kept the sensor's default frame.
+On the OnePlus 7's front IMX471, whose mode defaults to 119 fps, the
+auto exposure was capped at 8.4 ms and indoor photos came out dark;
+after a flip away and back the limit was sent and the exposure reached
+past it. Send the limit to the stream that just started.
+---
+ crates/omacam-core/src/controller.rs | 44 ++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 39fc0c8..614c5bb 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -1193,6 +1193,24 @@ impl Controller {
+                 self.focus.reset();
+                 let actions = self.switch.on_started(generation);
+                 self.run(actions, &mut out);
++                // The mode's frame durations are only known now: send the
++                // limit to the stream just started. Without it the camera
++                // keeps its default frame, which on a fast mode (the OnePlus
++                // 7's front IMX471 defaults to 119 fps) caps the exposure
++                // at 8 ms and leaves photos dark indoors.
++                if let Some((g, target)) = self.switch.streaming() {
++                    if g == generation && target.purpose == Purpose::Preview {
++                        if let Some(d) = self.frame_duration_for(camera, Purpose::Preview) {
++                            out.push(Output::Backend(Command::SetControls {
++                                generation,
++                                controls: crate::backend::Controls {
++                                    frame_duration_us: Some(d),
++                                    ..Default::default()
++                                },
++                            }));
++                        }
++                    }
++                }
+             }
+             Event::Stopped { generation } => {
+                 let actions = self.switch.on_stopped(generation);
+@@ -1821,6 +1839,32 @@ mirror = true
+         assert_eq!(duration(&c.set_mode(Mode::Photo)), Some(33_333));
+     }
+ 
++    #[test]
++    fn the_first_start_of_a_camera_gets_its_frame_limit() {
++        // A camera's frame durations are only known once it has started;
++        // the limit must go to that first stream, or a fast default mode
++        // caps the exposure (OnePlus 7 front: 119 fps, 8 ms).
++        let now = Instant::now();
++        let mut c = Controller::new(&spec(), &cameras(), Options::default());
++        let (g, _, _) = start_of(&c.resume(now));
++        let mut e = started(g, "main");
++        if let Event::Started { max_fps, .. } = &mut e {
++            *max_fps = Some(119.0);
++        }
++        let out = c.on_event(e, now);
++        let limits: Vec<_> = commands(&out)
++            .into_iter()
++            .filter_map(|cmd| match cmd {
++                Command::SetControls {
++                    generation,
++                    controls,
++                } if *generation == g => controls.frame_duration_us,
++                _ => None,
++            })
++            .collect();
++        assert_eq!(limits, vec![33_333]);
++    }
++
+     #[test]
+     fn a_video_tap_moves_continuous_af_to_the_window() {
+         let now = Instant::now();
+-- 
+2.56.1
+
