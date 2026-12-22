@@ -7,7 +7,7 @@
 
 pkgname=hexagonrpc
 pkgver=0.5.0
-pkgrel=2
+pkgrel=3
 pkgdesc='FastRPC ioctl wrapper and reverse-tunnel daemon for Qualcomm Hexagon DSPs'
 arch=(aarch64)
 url='https://github.com/linux-msm/hexagonrpc'
@@ -17,15 +17,20 @@ makedepends=(meson ninja linux-api-headers)
 source=("$pkgname-$pkgver.tar.gz::https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v$pkgver.tar.gz"
         hexagonrpc.sysusers
         60-hexagonrpc.rules
-        0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch)
+        0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch
+        0002-oneplus-oppoVersion-and-sns-reg-files.patch)
 sha256sums=('2173985932ab68d8ac593f9954357123bdbbbe9ba5f1b17a098d9cbcec22c5d5'
             'e0a6b4f3b70a29adcf16566b40006fe5c7c5d8314fdf8ff19abe9bd67e39511b'
             '1d4bda3814eb1e0134848d260c62eae181cf851755423ec01d409b69d3525263'
-            '786b1e67cd8d465a830a8687dbb447ed75c96fae958e376f4c1a3a75d97a75d5')
+            '786b1e67cd8d465a830a8687dbb447ed75c96fae958e376f4c1a3a75d97a75d5'
+            '03bf12e5d0f1422a99f65d47e2dc55a9ac4dce04a4b76016ad68820dcee75037')
 
 prepare() {
   cd "$pkgname-$pkgver"
   patch -Np1 -F0 -i ../0001-rpcd-builder-map-sns_reg_version-and-ssc_hw_rev.patch
+  # OnePlus SM8150 (guacamoleb, hotdogb): the SLPI reads /proc/oppoVersion/*
+  # and persist sensors/file1, file2; without them it skips accel, light, mag.
+  patch -Np1 -F0 -i ../0002-oneplus-oppoVersion-and-sns-reg-files.patch
 }
 
 build() {
