@@ -8,6 +8,28 @@ set -u
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
 tile=${1:-}
 want=${2:-}
+
+# A modem that ModemManager drives (the Qualcomm phones). Phones with
+# omamobile-sit switch their modem another way: left alone here.
+mm_modem() { ! command -v omamobile-sit >/dev/null 2>&1 && command -v mmcli >/dev/null 2>&1 && timeout 5 mmcli -m any -K 2>/dev/null; }
+mm_value() { sed -n "s/^modem\\.generic\\.$1 *: *//p" | head -n1; }
+# modem_silent: no answer about a modem, and it can't be ruled out that there
+# is one (ModemManager restarting or crashed). Not silent: ModemManager is not
+# in use, or it answers "none" on a device with nothing set up for one.
+modem_silent() {
+  command -v mmcli >/dev/null 2>&1 && ! command -v omamobile-sit >/dev/null 2>&1 || return 1
+  case $(timeout 3 systemctl is-enabled ModemManager.service 2>/dev/null) in disabled | masked | not-found) return 1 ;; esac
+  timeout 3 mmcli -L >/dev/null 2>&1 || return 0
+  for m in ${OMAMOBILE_CELLULAR_MARKS:-/etc/omamobile/*-cellular}; do [ -e "$m" ] && return 0; done
+  timeout 3 nmcli -t -f TYPE connection show 2>/dev/null | grep -qx gsm
+}
+# owner_action NAME on|off: a root action the phone's own package offers
+# through the settings' root helper; nothing where it offers none.
+owner_action() {
+  grep -qs "^$1[[:space:]]" "${OMAMOBILE_ROOT_ACTIONS:-/usr/share/omamobile/settings-root.d}"/*.conf || return 0
+  "${OMAMOBILE_ROOT_SH:-/usr/lib/omamobile-settings/backends/root.sh}" "$1" "$2" >/dev/null 2>&1 ||
+    echo "tile-action.sh: $1 $2 failed" >&2
+}
 case $want in on | off) ;;
   more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
@@ -18,10 +40,45 @@ case $tile in
     # Wi-Fi, Bluetooth and WWAN switches only: NFC keeps its own tile, as on
     # Android. Turning airplane mode off unblocks what was on before it, so a
     # radio the user had switched off stays off.
+    # The modem has no rfkill switch on Qualcomm phones. NetworkManager's
+    # mobile switch only disables it (the transmitter stays on) but survives a
+    # restart; ModemManager's low power stops the transmitter. It goes first,
+    # and if it fails nothing else is switched: the tile must not say "on".
     restore="$state_dir/airplane-restore"
+    modem=$(mm_modem)
     if [ "$want" = on ]; then
+      was=$(nmcli radio wwan 2>/dev/null)
+      # refused: the mobile switch as it was, never on when it was off
+      wwan_back() { [ "$was" = disabled ] || nmcli radio wwan on; }
+      if [ -z "$modem" ] && modem_silent; then
+        # keep it off from here on, and give ModemManager time to come back
+        nmcli radio wwan off
+        waited=0
+        while [ -z "$modem" ] && [ "$waited" -lt "${AIRPLANE_WAIT:-30}" ]; do
+          sleep 2; waited=$((waited + 2))
+          modem=$(mm_modem) || [ $? -ne 124 ] || waited=$((waited + 5))
+        done
+        if [ -z "$modem" ]; then
+          wwan_back
+          echo "tile-action.sh: the modem does not answer, try again" >&2; exit 1
+        fi
+      fi
+      if [ -n "$modem" ]; then
+        # a finished call can stay listed for a moment (the state is coloured)
+        if timeout 5 mmcli -m any --voice-list-calls 2>/dev/null | grep '/Call/' | grep -qv terminated; then
+          [ -z "${waited:-}" ] || wwan_back
+          echo "tile-action.sh: not during a call" >&2; exit 1
+        fi
+        nmcli radio wwan off
+        timeout 14 mmcli -m any --timeout=12 --set-power-state-low >/dev/null 2>&1
+        case $(mm_modem | mm_value power-state) in low | off) ;; *)
+          wwan_back
+          echo "tile-action.sh: the modem's radio did not go off" >&2; exit 1 ;;
+        esac
+      fi
       mkdir -p "$state_dir"
-      rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
+      # on while already on keeps the first one's memory
+      [ -s "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
         | sort -u >"$restore"
       for type in wlan bluetooth wwan; do rfkill block "$type" 2>/dev/null; done
     else
@@ -29,6 +86,20 @@ case $tile in
       [ -n "$types" ] || types="wlan bluetooth"
       for type in $types; do rfkill unblock "$type" 2>/dev/null; done
       rm -f "$restore"
+      # Also with no answer from ModemManager (it may be restarting): the
+      # switch must never stay off, or calls would not come back.
+      if ! command -v omamobile-sit >/dev/null 2>&1 && command -v mmcli >/dev/null 2>&1; then
+        nmcli radio wwan on
+      fi
+      if [ -n "$modem" ]; then
+        # NetworkManager enables the modem too; asking again does no harm. A
+        # failed modem (no SIM) can't be enabled, only powered.
+        case $(printf '%s\n' "$modem" | mm_value state) in
+          failed) timeout 14 mmcli -m any --timeout=12 --set-power-state-on >/dev/null 2>&1 ;;
+          *) timeout 14 mmcli -m any --timeout=12 --enable >/dev/null 2>&1 ;;
+        esac
+        owner_action cellular_back on
+      fi
     fi
     exit 0
     ;;
@@ -117,10 +188,15 @@ case $tile in
     # ModemManager: NetworkManager's first mobile (gsm) connection, by
     # UUID so a name with a colon can't split the line. Bringing it down
     # by hand also stops NetworkManager reconnecting it until it is
-    # brought up again.
+    # brought up again, but only until a restart: the phone's package keeps
+    # the choice.
     uuid=$(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == "gsm" { print $1; exit }')
     [ -n "$uuid" ] || { echo "tile-action.sh: no mobile connection" >&2; exit 1; }
-    if [ "$want" = on ]; then exec nmcli connection up uuid "$uuid"; else exec nmcli connection down uuid "$uuid"; fi
+    owner_action mobile_data "$want"
+    if [ "$want" = on ]; then exec nmcli connection up uuid "$uuid"; fi
+    # not connected (no signal, airplane mode): the choice is all there is
+    nmcli -t -f UUID connection show --active 2>/dev/null | grep -qxF "$uuid" || exit 0
+    exec nmcli connection down uuid "$uuid"
     ;;
   sound)
     # The ringer, as feedbackd's profile (the alert slider and Settings > Sound

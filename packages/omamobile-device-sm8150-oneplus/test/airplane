@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Airplane mode and "mobile data off" over a restart: the boot scripts themselves, with a fake modem.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../libexec"
+fail() { printf 'not ok - %s\n' "$1" >&2; [[ ! -e ${log:-} ]] || sed 's/^/#   /' "$log" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+log=$t/log; mkdir -p "$t/bin"; : >"$log"
+export NM_STATE=$t/nm DATA_OFF_FILE=$t/var/mobile-data-off T=$t PATH=$t/bin:$PATH
+stub() { printf '#!/bin/bash\n%s\n' "$2" >"$t/bin/$1"; chmod +x "$t/bin/$1"; }
+stub logger 'exit 0'
+stub sleep 'n=$(cat "$T/n" 2>/dev/null || echo 0); echo $((n + 1)) >"$T/n"; (( n < ${SLEEPS:-500} )) || kill $PPID'
+stub qrtr-lookup 'echo "User Identity Module"'
+stub udevadm 'exit 0'
+stub ip 'exit 0'
+stub systemctl 'echo "systemctl $*" >>"$T/log"'
+stub nmcli 'echo "nmcli $*" >>"$T/log"'
+stub mmcli 'echo "modem.generic.state : registered"'
+stub qmicli '
+case $3 in
+  --dms-get-operating-mode) echo "Mode: '"'"'$(cat "$T/mode")'"'"'" ;;
+  --dms-set-operating-mode=*) echo "${3#*=}" >"$T/mode"; echo "mode ${3#*=}" >>"$T/log" ;;
+  --uim-get-card-status) echo "Card state: '"'"'present'"'"'"; echo "Application ID:"; echo "  A0:00:00:00:87:10:02:FF:FF:FF:FF:FF:FF:FF:FF:FF"
+    [[ -e $T/session ]] && echo "Primary GW: slot 1" || echo "Primary GW: session doesn'"'"'t exist" ;;
+  --uim-change-provisioning-session=*) : >"$T/session"; echo "session in $(cat "$T/mode")" >>"$T/log" ;;
+  --nas-get-serving-system) echo "Registration state: '"'"'registered'"'"'" ;;
+esac'
+airplane() { printf '[main]\nNetworkingEnabled=true\nWWANEnabled=%s\n' "$([[ $1 == on ]] && echo false || echo true)" >"$NM_STATE"; }
+new() { : >"$log"; rm -f "$t/n"; }
+has() { grep -qxF -- "$1" "$log"; }
+
+echo shutting-down >"$t/mode"; airplane on
+./cellular-prep >/dev/null
+[[ $(<"$t/mode") == low-power ]] && ! has "mode online" && [[ ! -e $t/session ]] || fail "a start in airplane mode never puts the modem online"
+new; { SLEEPS=3 ./sim-watch; } >/dev/null 2>&1 || true
+[[ ! -s $log ]] || fail "sim-watch leaves the modem alone in airplane mode"
+pass "a start in airplane mode keeps the radio off"
+
+airplane off; new; { SLEEPS=3 ./sim-watch; } >/dev/null 2>&1 || true
+[[ $(head -n2 "$log") == $'mode online\nsession in online' ]] && has "systemctl restart ModemManager.service" || fail "airplane mode off after that start: online, session, ModemManager"
+pass "after it, turning airplane mode off brings the modem up in the known order"
+
+rm -f "$t/session"; echo low-power >"$t/mode"; new
+stub systemctl 'echo "systemctl $*" >>"$T/log"; [[ $* == "restart ModemManager.service" ]] && echo WWANEnabled=false >"$NM_STATE"; exit 0'
+{ SLEEPS=3 ./sim-watch; } >/dev/null 2>&1 || true
+[[ $(<"$t/mode") == low-power ]] || fail "airplane mode turned on while sim-watch works: the radio goes off again"
+stub systemctl 'echo "systemctl $*" >>"$T/log"'; airplane off
+rm -f "$t/session"; echo shutting-down >"$t/mode"; new
+./cellular-prep >/dev/null
+[[ $(<"$log") == $'mode low-power\nmode online\nsession in online' ]] || fail "a normal start is unchanged"
+rm -f "$NM_STATE" "$t/session"; new; ./cellular-prep >/dev/null; has "mode online" || fail "no NetworkManager state: a normal start"
+pass "a normal start is unchanged"
+
+airplane off; new; ./mobile-data >/dev/null
+has "nmcli c up mobileos-cell" && has "nmcli connection modify --temporary mobileos-cell connection.autoconnect yes" || fail "data comes up at a normal start"
+new; ./mobile-data choice off
+[[ -e $DATA_OFF_FILE ]] && has "nmcli connection modify --temporary mobileos-cell connection.autoconnect no" || fail "off is kept"
+new; ./mobile-data >/dev/null; [[ ! -s $log ]] || fail "data stays off at the next start"
+airplane on; ./mobile-data >/dev/null; [[ ! -s $log ]] || fail "data stays off with airplane mode too"
+./mobile-data choice on; [[ ! -e $DATA_OFF_FILE ]] || fail "on forgets the choice"
+new; ./mobile-data >/dev/null; [[ ! -e $t/n ]] && ! has "nmcli c up mobileos-cell" && has "nmcli connection modify --temporary mobileos-cell connection.autoconnect yes" || fail "airplane mode: no wait, NetworkManager connects later"
+if ./mobile-data choice maybe 2>/dev/null; then fail "only on and off"; fi
+# switched off while the start still waits for the network
+airplane off; new; stub mmcli '"$T/off"; echo "modem.generic.state : registered"'; printf '#!/bin/sh\nmkdir -p %s; : >%s\n' "$t/var" "$DATA_OFF_FILE" >"$t/off"; chmod +x "$t/off"
+./mobile-data >/dev/null; [[ ! -s $log ]] || fail "switched off during the wait: not connected"
+pass "mobile data off stays off over a restart, on comes back"
+
+: >"$t/mark"; printf 'CELLULAR_BACK_UNITS=omamobile-hotdogb-ims-check.service\n' >"$t/env"; new
+DEVICE_ENV=$t/env CELLULAR_MARK=$t/mark ./cellular-back
+has "systemctl --no-block restart omamobile-sm8150-mobile-data.service" && has "systemctl --no-block restart omamobile-hotdogb-ims-check.service" || fail "cellular-back starts data and the VoLTE check"
+new; DEVICE_ENV=$t/env CELLULAR_MARK=$t/none ./cellular-back; [[ ! -s $log ]] || fail "nothing without cellular"
+pass "after airplane mode, data and the VoLTE check are started"
