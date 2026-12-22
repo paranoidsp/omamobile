@@ -7,8 +7,8 @@ pkgdesc="Omamobile Waydroid integration: kernel checks, container hardening, Mal
 arch=(any)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
-depends=(bash python waydroid lxc nftables dnsmasq e2fsprogs systemd)
-optdepends=('ufw: omamobile-waydroid firewall on')
+depends=(bash python waydroid lxc nftables dnsmasq e2fsprogs iproute2 systemd)
+optdepends=('ufw: omamobile-waydroid firewall on' 'libnotify: messages when Android starts and stops')
 backup=(etc/omamobile/waydroid.conf)
 install=omamobile-waydroid.install
 

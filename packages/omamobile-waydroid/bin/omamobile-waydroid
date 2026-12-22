@@ -11,6 +11,8 @@
 #   omamobile-waydroid firewall on|off  ufw rules for waydroid0 (DHCP, DNS, routing)
 #   omamobile-waydroid on|off           start at boot (the container service)
 #   omamobile-waydroid status
+#   omamobile-waydroid open|close       as the user: show Android, starting it if
+#                                       needed; stop Android (the two app icons)
 #   omamobile-waydroid density          the ro.sf.lcd_density props would write
 #
 # Nothing starts by itself: the package installs with Waydroid off.
@@ -176,6 +178,25 @@ cmd_onoff() {
   esac
 }
 
+tell() { notify-send -a Android -i waydroid "$@" 2>/dev/null || echo "$*"; }
+running() { waydroid status 2>/dev/null | grep -q '^Session:[[:space:]]*RUNNING'; }
+
+cmd_open() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  if [[ ! -e $WORK/waydroid.cfg ]]; then tell "Android is not set up" "Run: sudo omamobile-waydroid init"; exit 1; fi
+  # starting the session also starts the container service (D-Bus), which asks
+  # for no password and refuses without the fence
+  running || tell "Starting Android" "This takes up to a minute. It uses battery until you tap Stop Android."
+  exec waydroid show-full-ui
+}
+
+cmd_close() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  timeout 60 waydroid session stop >/dev/null 2>&1 || true
+  if running; then tell -u critical "Android did not stop" "Restart the phone to stop it."; exit 1; fi
+  tell "Android is off"
+}
+
 cmd_status() {
   systemctl --no-pager --lines=0 status waydroid-container.service 2>/dev/null | sed -n 1,3p || true
   waydroid status 2>/dev/null || true
@@ -190,5 +211,7 @@ case ${1:-} in
   firewall) shift; cmd_firewall "${1:-}" ;;
   on|off) cmd_onoff "$1" ;;
   status) cmd_status ;;
-  *) sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  open) cmd_open ;;
+  close) cmd_close ;;
+  *) sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
