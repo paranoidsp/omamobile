@@ -6,6 +6,10 @@
 # libmm-glib as a client (when its typelib is installed), the whole chain
 # down to tools/sit-sim (from the repository only), then the staged layout.
 # test/conformance runs mmcli, GNOME Calls and Chatty in a container.
+# Fork only: started by an agent on the laptop, run where the desktop can't be reached (mobile-os tools/sandbox-run).
+if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobile-os/tools/sandbox-run" ]; then
+  exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
+fi
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }

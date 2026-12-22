@@ -4,6 +4,10 @@
 # the staged layout and hook, the re-patch tool against synthetic Omarchy
 # trees (and the real aarch64 omarchy package when the root image build's
 # pacman cache or OMARCHY_PKG has one), and omamobile-update against fakes.
+# Fork only: started by an agent on the laptop, run where the desktop can't be reached (mobile-os tools/sandbox-run).
+if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobile-os/tools/sandbox-run" ]; then
+  exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
+fi
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
