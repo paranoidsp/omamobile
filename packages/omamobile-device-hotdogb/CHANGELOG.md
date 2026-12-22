@@ -3,7 +3,7 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
-## 0.2.0 (unreleased)
+## 0.2.1 (unreleased)
 
 - New version numbering; nothing else changes from 0.1.0-14.
 
