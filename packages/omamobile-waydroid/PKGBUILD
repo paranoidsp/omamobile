@@ -2,7 +2,7 @@
 # Maintainer: Derek Ross <derekross@gmail.com>
 pkgname=omamobile-waydroid
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2
 pkgdesc="Omamobile Waydroid integration: kernel checks, container hardening, Mali-G710 Mesa overlay, ufw rules"
 arch=(any)
 url="https://github.com/omamobile/omamobile"

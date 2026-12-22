@@ -7,7 +7,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
-for f in bin/omamobile-waydroid lib/omamobile-waydroid-check install omamobile-waydroid.install etc/omamobile/waydroid.conf; do
+for f in bin/omamobile-waydroid lib/omamobile-waydroid-check lib/omamobile-waydroid-fence install omamobile-waydroid.install etc/omamobile/waydroid.conf; do
   bash -n "$f" || fail "syntax: $f"
 done
 for f in lib/omamobile-waydroid-harden lib/omamobile-waydroid-mesa; do
@@ -18,7 +18,7 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 
 # Staged layout
 ./install "$t/stage"
-for f in usr/bin/omamobile-waydroid usr/lib/omamobile-waydroid/omamobile-waydroid-check \
+for f in usr/bin/omamobile-waydroid usr/lib/omamobile-waydroid/omamobile-waydroid-check usr/lib/omamobile-waydroid/omamobile-waydroid-fence \
          usr/lib/omamobile-waydroid/omamobile-waydroid-harden usr/lib/omamobile-waydroid/omamobile-waydroid-mesa \
          usr/share/omamobile-waydroid/lxc-omamobile.conf \
          usr/lib/systemd/system/waydroid-container.service.d/omamobile.conf \
@@ -360,21 +360,28 @@ echo 'LCD_DENSITY=420' > "$d/fixed.conf"
 echo 'LCD_DENSITY=big' > "$d/bad.conf"
 if dens "$d/bad.conf" 2>/dev/null; then fail "a bad LCD_DENSITY is accepted"; fi
 
-# Android can't reach the tailnet: the shipped rule, in a private network with a
-# table 52 as Tailscale makes it; the internet still works
+# Android can't reach the tailnet or the USB network: the shipped rules in a
+# private network with Tailscale's own; still so after Waydroid or Tailscale
+# restarted, and the phone itself still reaches both
 if command -v ip >/dev/null && unshare -rn true 2>/dev/null; then
-  rule=$(sed -n 's/^ExecStartPre=\/usr\/bin\/ip //p' systemd/waydroid-container-omamobile.conf)
-  [[ -n $rule ]] || fail "no tailnet rule in the container service"
   got=$(unshare -rnm bash -c '
-    mount -t sysfs s /sys 2>/dev/null || true
-    for l in waydroid0:192.168.240.1/24 tailscale0:100.100.1.1/32 wlan0:192.0.2.2/24; do
+    for l in waydroid0:192.168.240.1/24 tailscale0:100.100.1.1/32 wlan0:192.0.2.2/24 usb0:172.16.42.1/24; do
       ip link add "${l%%:*}" type dummy; ip addr add "${l#*:}" dev "${l%%:*}"; ip link set "${l%%:*}" up; done
-    ip route add default via 192.0.2.1; ip route add 100.64.0.0/10 dev tailscale0 table 52; ip rule add priority 5270 lookup 52
-    echo 1 >/proc/sys/net/ipv4/ip_forward
-    q() { ip route get "$1" from 192.168.240.112 iif waydroid0 2>&1 | grep -oE "dev (tailscale0|wlan0)|prohibit|denied|unreachable" | head -1; }
-    q 100.90.1.1; ip '"$rule"'; q 100.90.1.1; q 1.1.1.1; ip route get 100.90.1.1 | grep -o "dev tailscale0"' 2>&1)
-  want=$'dev tailscale0\ndenied\ndev wlan0\ndev tailscale0'
-  [[ $got == "$want" ]] || fail "Android and the tailnet: got '$got'"
+    ip addr add fd00:240::1/64 dev waydroid0 nodad; ip addr add fd7a:115c:a1e0::1/128 dev tailscale0 nodad; ip addr add 2001:db8::2/64 dev wlan0 nodad
+    ip route add default via 192.0.2.1; ip -6 route add default via 2001:db8::1 dev wlan0
+    ts() { for f in -4 -6; do ip $f rule "$1" priority 5270 lookup 52; done; }
+    ip route add 100.64.0.0/10 dev tailscale0 table 52; ip -6 route add fd7a:115c:a1e0::/48 dev tailscale0 table 52; ts add
+    echo 1 >/proc/sys/net/ipv4/ip_forward; echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+    q() { for a in 100.90.1.1 172.16.42.2 fd7a:115c:a1e0::9 1.1.1.1 2606::1; do
+        from=192.168.240.112; [[ $a != *:* ]] || from=fd00:240::112
+        r=$(ip route get "$a" from "$from" iif waydroid0 2>&1) && r=$(grep -oE "dev (tailscale0|usb0|wlan0)" <<<"$r" | head -1) || r=no
+        echo -n "${r#dev } "; done; echo; }
+    fence=lib/omamobile-waydroid-fence
+    q; bash $fence on; q; bash $fence off; q; bash $fence on; bash $fence on; q; ts del; ts add; q
+    ip -4 rule | grep -c 5100; ip route get 100.90.1.1 | grep -o "dev tailscale0"; ip route get 172.16.42.2 | grep -o "dev usb0"' 2>&1)
+  open='tailscale0 usb0 tailscale0 wlan0 wlan0 ' shut='no no no wlan0 wlan0 '
+  [[ $got == "$open"$'\n'"$shut"$'\n'"$open"$'\n'"$shut"$'\n'"$shut"$'\n2\ndev tailscale0\ndev usb0' ]] \
+    || fail "what Android can reach: got '$got'"
 fi
 
 echo "omamobile-waydroid: all tests passed"

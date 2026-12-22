@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Networks Android may not reach (waydroid-container.service, omamobile.conf):
+# the owner's tailnet and the phone's USB network. "on" fails if a rule can't be
+# set, and then the container does not start.
+#   omamobile-waydroid-fence on|off
+set -euo pipefail
+NETS=(100.64.0.0/10 172.16.42.0/23 fd7a:115c:a1e0::/48)
+PRIO=5100
+case ${1:-} in on | off) ;; *) echo "usage: omamobile-waydroid-fence on|off" >&2; exit 2 ;; esac
+for net in "${NETS[@]}"; do
+  f=-4; [[ $net != *:* ]] || f=-6
+  rule=(iif waydroid0 to "$net" priority "$PRIO")
+  while ip "$f" rule del "${rule[@]}" 2>/dev/null; do :; done
+  [[ $1 == off ]] || ip "$f" rule add "${rule[@]}" prohibit
+done

@@ -10,7 +10,7 @@ d=${1:?Usage: ./install DESTDIR}
 [[ $d == /* && $d != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
 l=$d/usr/lib/omamobile-waydroid
 install -Dm755 bin/omamobile-waydroid "$d/usr/bin/omamobile-waydroid"
-for f in omamobile-waydroid-check omamobile-waydroid-harden omamobile-waydroid-mesa; do
+for f in omamobile-waydroid-check omamobile-waydroid-fence omamobile-waydroid-harden omamobile-waydroid-mesa; do
   install -Dm755 "lib/$f" "$l/$f"
 done
 install -Dm644 lib/lxc-omamobile.conf "$d/usr/share/omamobile-waydroid/lxc-omamobile.conf"
