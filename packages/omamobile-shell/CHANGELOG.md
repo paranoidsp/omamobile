@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.182-1.26 (unreleased)
+
+- The phone goes back to sleep sooner after a background job woke it.
+- It doesn't fall asleep during an update, in the pause between two songs, or within 30 seconds of a remote (SSH) connection.
+
 ## 0.2.182-1.25 (2026-12-21)
 
 - Ask Claude in the bubble no longer hangs: it shows a timer, has a Stop button and gives up after 90 seconds. The answer is shown in the bubble.

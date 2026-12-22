@@ -5,7 +5,10 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.0 (unreleased)
 
-- New version numbering; nothing else changes from 0.1.0-36.
+- New: Settings > System > Debug logging. On keeps the detailed system log (at most 2 GB); off goes back to a short log of 300 MB. It is on by default for now, because both phones are test phones.
+- The phone checks the SIM once a minute instead of every 15 seconds, so it wakes up less.
+- A remote (SSH) connection that has died no longer keeps the phone awake: it is dropped after about 4 minutes.
+- New version numbering.
 
 ## 0.1.0-36 (2026-12-22)
 

@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-24 (unreleased)
+
+- Settings opens much faster: the last known values show at once and the live ones follow page by page. Before, it took about 10 seconds.
+- If the settings tool doesn't work, the app shows its classic pages instead of a spinner.
+
 ## 0.2.0-23 (2026-12-22)
 
 - The "keep this change?" banner closes at once when its time runs out.
