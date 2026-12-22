@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.1.66-1.12 (unreleased)
+## 0.1.66-1.13 (unreleased)
 
 - The update sheet no longer says "Updated", or asks for a restart, when the new kernel could not be checked. It doesn't start an update when it can't take a snapshot first.
 - An update from the sheet also brings our newer shell, lock screen and app fixes.

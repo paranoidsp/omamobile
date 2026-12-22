@@ -548,8 +548,9 @@ def stream(*a):
 def probes(): return open(os.path.join(fake, "probes")).read().split()
 def alive(pid):
     try:
-        os.kill(pid, 0)
-        return True
+        # killed but not collected yet (a container whose first process doesn't) is dead too
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except OSError:
         return False
 got = stream("--page", "Display")

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# In case the udev event was missed. One short look at NetworkManager; it never wakes the phone.
+[Unit]
+Description=Check that connected mobile data has an interface
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

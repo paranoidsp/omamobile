@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
-# Awake time, not wall time: it never wakes the phone.
+# Clock time, so that it also fires right after a wake-up when the phone slept through it. It never wakes the phone
+# itself. modem-guard measures its hour in uptime, sleep included.
 [Unit]
-Description=omamobile OnePlus SM8150 modem guard: hourly health check
+Description=omamobile OnePlus SM8150 modem guard: check the modem every 15 minutes
 
 [Timer]
-OnBootSec=1h
-OnUnitActiveSec=1h
+OnCalendar=*:0/15
+AccuracySec=1min
 
 [Install]
 WantedBy=timers.target
