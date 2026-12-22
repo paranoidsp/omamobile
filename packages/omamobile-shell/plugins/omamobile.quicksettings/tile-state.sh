@@ -14,6 +14,8 @@
 #   theme_name    the current theme's directory name
 #   nightlight    on while hyprsunset runs warmer than identity
 #   stayawake     on while Omarchy's stay-awake indicator exists
+#   stayawake_until  with it on for a while (the tile's long press), when
+#                 it ends, in seconds since the epoch
 #   record        on while omamobile-screenrecord (wf-recorder) records
 #   data          on while omamobile-sit-data.service is active, or, with
 #                 no omamobile-sitd, while NetworkManager's mobile (gsm)
@@ -83,6 +85,9 @@ fi
 # stayawake
 if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
   echo "stayawake=on"
+  # The end the tile's long press set (tile-action.sh stay-awake more).
+  until=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/stay-awake-until" 2>/dev/null)
+  case $until in '' | *[!0-9]*) ;; *) echo "stayawake_until=$until" ;; esac
 else
   echo "stayawake=off"
 fi

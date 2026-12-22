@@ -92,6 +92,34 @@ for line in "powerprofiles autodetect power-saver" "idle allow-idle" "sit data o
 done
 pass "tile-action.sh drives battery saver, stay awake, mobile data and hotspot"
 
+# Stay awake for a while: "more" sets an end 30 minutes on (from the end
+# already set while it is on), caps it at 4 hours, starts a transient user
+# timer that lets the phone sleep then, and a plain on or off clears both.
+stub date '[ "$1" = +%s ] && echo 1000000'
+stub systemctl 'echo "systemctl $*" >>'"$log"
+stub systemd-run 'echo "systemd-run $*" >>'"$log"
+stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"'; case $1 in stay-awake) mkdir -p '"$tmp"'/home/.local/state/omarchy/indicators; : >'"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; allow-idle) rm -f '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; esac'
+until_file=$tmp/home/.local/state/omamobile/stay-awake-until
+rm -f "$tmp/home/.local/state/omarchy/indicators/stay-awake" "$until_file"; : >"$log"
+run "$dir/tile-action.sh" stay-awake more
+[[ $(cat "$until_file") == 1001800 ]] || fail "more from off: 30 minutes from now"
+grep -cx "idle stay-awake" "$log" >/dev/null || fail "more from off turns Stay awake on"
+grep -c -- "systemd-run --user --quiet --collect --unit=omamobile-stay-awake-end --on-active=1800 " "$log" >/dev/null || fail "more starts the end timer (got: $(tr '\n' ' ' <"$log"))"
+out=$(run "$dir/tile-state.sh"); grep -cx "stayawake_until=1001800" <<<"$out" >/dev/null || fail "tile-state.sh reports the end while on (got: $(tr '\n' ' ' <<<"$out"))"
+run "$dir/tile-action.sh" stay-awake more
+[[ $(cat "$until_file") == 1003600 ]] || fail "more again: 30 more minutes from the end"
+[[ $(grep -c "^idle stay-awake" "$log") == 1 ]] || fail "more while on doesn't toggle again"
+for i in 1 2 3 4 5 6 7 8 9; do run "$dir/tile-action.sh" stay-awake more; done
+[[ $(cat "$until_file") == 1014400 ]] || fail "the end is capped at 4 hours ahead"
+run "$dir/tile-action.sh" stay-awake on
+[[ ! -e $until_file ]] || fail "a plain on is until switched off"
+grep -c "systemctl --user stop omamobile-stay-awake-end.timer" "$log" >/dev/null || fail "on or off stops the end timer"
+[[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "no end, no stayawake_until"
+if run "$dir/tile-action.sh" dnd more 2>/dev/null; then fail "more is only for stay-awake"; fi
+rm -f "$fake/date" "$fake/systemctl" "$fake/systemd-run" "$tmp/home/.local/state/omarchy/indicators/stay-awake"
+stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"
+pass "Stay awake for 30 more minutes: an end, a timer, a cap, and a tap clears it"
+
 if run "$dir/tile-action.sh" wifi on 2>/dev/null; then fail "unknown tiles are refused"; fi
 if run "$dir/tile-action.sh" airplane maybe 2>/dev/null; then fail "only on and off are accepted"; fi
 pass "tile-action.sh refuses unknown tiles and states"
