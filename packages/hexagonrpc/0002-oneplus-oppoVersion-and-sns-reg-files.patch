@@ -1,0 +1,86 @@
+diff --git a/hexagonrpcd/rpcd_builder.c b/hexagonrpcd/rpcd_builder.c
+index 38091d4..b700cfd 100644
+--- a/hexagonrpcd/rpcd_builder.c
++++ b/hexagonrpcd/rpcd_builder.c
+@@ -32,6 +32,9 @@
+ #define SENSORS_REGISTRY	"/sensors/registry/"
+ #define SNS_REG_CONFIG		"/sensors/sns_reg.conf"
+ #define SNS_REG_VERSION		"/sensors/sns_reg_version"
++#define SNS_REG_FILE1		"/sensors/file1"
++#define SNS_REG_FILE2		"/sensors/file2"
++#define OPPO_VERSION		"/oppoVersion/"
+ #define SYSFS_SOCINFO		"/socinfo/"
+ #define SYSFS_SSC_HW_REV	"/socinfo/ssc_hw_rev"
+ 
+@@ -114,6 +117,7 @@ static struct hexagonfs_dirent *hfs_map_or_empty(const char *name, const char *p
+ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ {
+ 	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_config, *sns_reg_ver, *socinfo, *ssc_hw_rev;
++	char *sns_file1, *sns_file2, *oppo_ver;
+ 	size_t n_prefix;
+ 	struct hexagonfs_dirent *persist_dir, *vendor_dir;
+ 
+@@ -126,6 +130,9 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	sns_reg_ver = malloc(n_prefix + strlen(SNS_REG_VERSION) + 1);
+ 	socinfo = malloc(n_prefix + strlen(SYSFS_SOCINFO) + 1);
+ 	ssc_hw_rev = malloc(n_prefix + strlen(SYSFS_SSC_HW_REV) + 1);
++	sns_file1 = malloc(n_prefix + strlen(SNS_REG_FILE1) + 1);
++	sns_file2 = malloc(n_prefix + strlen(SNS_REG_FILE2) + 1);
++	oppo_ver = malloc(n_prefix + strlen(OPPO_VERSION) + 1);
+ 
+ 	dsp_libs = malloc(n_prefix + strlen(DSP_LIBS) + strlen(dsp) + 1);
+ 
+@@ -159,6 +166,21 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 		strcat(socinfo, SYSFS_SOCINFO);
+ 	}
+ 
++	if (sns_file1 != NULL) {
++		strcpy(sns_file1, prefix);
++		strcat(sns_file1, SNS_REG_FILE1);
++	}
++
++	if (sns_file2 != NULL) {
++		strcpy(sns_file2, prefix);
++		strcat(sns_file2, SNS_REG_FILE2);
++	}
++
++	if (oppo_ver != NULL) {
++		strcpy(oppo_ver, prefix);
++		strcat(oppo_ver, OPPO_VERSION);
++	}
++
+ 	if (ssc_hw_rev != NULL) {
+ 		strcpy(ssc_hw_rev, prefix);
+ 		strcat(ssc_hw_rev, SYSFS_SSC_HW_REV);
+@@ -176,9 +198,11 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	 */
+ 	persist_dir = hfs_mkdir("persist", 1,
+ 				hfs_mkdir("sensors", 1,
+-					hfs_mkdir("registry", 2,
++					hfs_mkdir("registry", 4,
+ 						hfs_map("registry", sns_reg),
+-						hfs_map_or_empty("sns_reg_version", sns_reg_ver)
++						hfs_map_or_empty("sns_reg_version", sns_reg_ver),
++						hfs_map_or_empty("file1", sns_file1),
++						hfs_map_or_empty("file2", sns_file2)
+ 					)
+ 				)
+ 		      );
+@@ -197,13 +221,16 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 				)
+ 			);
+ 
+-	return hfs_mkdir("/", 6,
++	return hfs_mkdir("/", 7,
+ 			hfs_mkdir("mnt", 1,
+ 				hfs_mkdir("vendor", 1,
+ 					persist_dir
+ 				)
+ 			),
+ 			persist_dir,
++			hfs_mkdir("proc", 1,
++				hfs_map_or_empty("oppoVersion", oppo_ver)
++			),
+ 			hfs_mkdir("sys", 2,
+ 				hfs_mkdir("class", 1,
+ 					hfs_mkdir("sensors", 1,
