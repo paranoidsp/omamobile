@@ -21,11 +21,12 @@ usage: op7t-call-audio daemon            follow ModemManager (op7t-call-audio.se
        op7t-call-audio dial - [--hold SEC]   dial the number read from stdin (also: op7t-dial -); never logs the number
        op7t-call-audio verify            print audio/mode evidence of the running call (also: op7t-call-verify)
        op7t-call-audio amp-gain ADDR [N]  read / set one TFA9874's TDMSPKG gain (measurements; root)
+       op7t-call-audio amp-watch [SEC]    what both amps report, once a second, read-only (root; check it with a tone)
        op7t-call-audio cycle [SEC]       route, open, hold, close, unroute the call audio without a call (tests)
        omamobile-call-volume get|set STEP [--json]   in-call volume step 0..10 of the current route (root to set)
 Settings (/etc/default/op7t-call, read by omamobile-hotdogb-call-audio.service, or env): see CONFIG below.
 """
-import ctypes, json, os, re, selectors, subprocess, sys, time
+import ctypes, json, os, re, selectors, subprocess, sys, threading, time
 
 # ---- config ----
 CARD = os.environ.get('OP7T_CALL_CARD', 'O7T')
@@ -85,6 +86,14 @@ AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.ge
                                                                     'audio.json'))
 # voice PCM close order at the end of a call: 'playback-first' (as opened) or 'capture-first' (see VoicePcm.close)
 CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
+# Amp trace (2026-12-22, an answered call: nothing on the earpiece until the loudspeaker was switched on and off, with
+# no register, route or PCM difference in the log): for this many seconds after the voice path opens and after each
+# route change, one log line a second says what each amp reports. Read-only, no audio is recorded. 0 = off.
+AMP_TRACE = float(os.environ.get('OP7T_CALL_AMP_TRACE', '30'))
+# Seconds between a call going active and opening the voice path (0 = at once, as always). For the silent start above:
+# on the OnePlus 8 Pro (darknagel/oneplus-instantnoodlep-nura-unofficial, modem/README.md) a voice session opened before
+# the modem has set up its own stays silent in one direction. Untested here, so off by default.
+OPEN_DELAY = float(os.environ.get('OP7T_CALL_OPEN_DELAY', '0'))
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -373,6 +382,7 @@ class Controller:
         self.routed = False
         self.t_routed = 0.0
         self.last_try = 0.0
+        self.t_active = None
         self.idle_since = sysi.now()
         self.in_cs = False          # we switched to CS and have not switched back
         self.switch_failed = 0
@@ -447,13 +457,18 @@ class Controller:
         live = [c for c in calls if c['state'] in LIVE]
         # audio: route on dialing/ringing, open the voice PCM once ringing-out/active (unchanged r19 behaviour)
         st = [c['state'] for c in live if c['state'] in (DIALING, RINGING_OUT, RINGING_IN, ACTIVE)]
+        if ACTIVE not in st:
+            self.t_active = None
+        elif self.t_active is None:
+            self.t_active = now
+        settled = RINGING_OUT in st or (self.t_active is not None and now - self.t_active >= OPEN_DELAY)
         if st:
             self.idle_since = now
             self.had_call = True
             if not self.routed:
                 self.audio.route(); self.routed = True; self.t_routed = now
                 log('earpiece + mic routed (%s)' % st)
-            if not self.audio.is_open and any(x in (RINGING_OUT, ACTIVE) for x in st) and now - self.t_routed > 2.5 \
+            if not self.audio.is_open and settled and now - self.t_routed > 2.5 \
                     and now - self.last_try > 5:
                 self.last_try = now
                 self.audio.open()
@@ -802,6 +817,8 @@ def main():
         return cmd_setting(args[1:])
     if mode == 'amp-gain':
         return cmd_amp_gain(args[1:])
+    if mode == 'amp-watch':
+        return cmd_amp_watch(args[1:])
     if mode == 'call-volume':
         return cmd_call_volume(args[1:])
     if mode == 'on':
@@ -837,7 +854,7 @@ def tfa_find_bus(addr, root='/sys/bus/i2c/devices'):
 
 def tfa_set_mute(addr, on, dev=None):
     """Set/clear MANMUTE on one TFA9894 (16-bit big-endian registers). The driver owns the device, so this uses
-    I2C_SLAVE_FORCE; each transfer is locked by the kernel. Returns True on success."""
+    I2C_SLAVE_FORCE. Reads go through tfa_regs: one transfer each, so the amp trace can't come in between. Returns True on success."""
     import fcntl
     I2C_SLAVE_FORCE = 0x0706
     if dev is None:
@@ -852,9 +869,7 @@ def tfa_set_mute(addr, on, dev=None):
             fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
 
             def rd(reg):
-                os.write(fd, bytes([reg]))
-                hi, lo = os.read(fd, 2)
-                return (hi << 8) | lo
+                return tfa_regs(addr, (reg,), dev)[0]
             rev = rd(TFA_REG_REV) & 0xff
             if rev not in TFA_MANMUTE:
                 log('mute amp 0x%x: unknown TFA revision 0x%02x' % (addr, rev))
@@ -899,9 +914,7 @@ def tfa_spkg(addr, value=None, dev=None):
             fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
 
             def rd(r):
-                os.write(fd, bytes([r]))
-                hi, lo = os.read(fd, 2)
-                return (hi << 8) | lo
+                return tfa_regs(addr, (r,), dev)[0]
             rev = rd(TFA_REG_REV) & 0xff
             if rev != 0x74:
                 log('gain amp 0x%x: TDMSPKG is only known on the TFA9874, revision 0x%02x' % (addr, rev))
@@ -920,6 +933,85 @@ def tfa_spkg(addr, value=None, dev=None):
     except (OSError, ValueError) as e:
         log('gain amp 0x%x failed: %s' % (addr, e))
         return None
+
+
+def tfa_regs(addr, regs, dev=None):
+    """[value, ...] of 16-bit registers, each read as one combined i2c transfer (register write + read with no stop in
+    between), so a read here can't mix with the driver's own transfers. Read-only. Raises OSError."""
+    import fcntl
+    I2C_RDWR, I2C_M_RD = 0x0707, 0x0001
+
+    class Msg(ctypes.Structure):
+        _fields_ = [('addr', ctypes.c_uint16), ('flags', ctypes.c_uint16), ('len', ctypes.c_uint16),
+                    ('buf', ctypes.POINTER(ctypes.c_uint8))]
+
+    class Xfer(ctypes.Structure):
+        _fields_ = [('msgs', ctypes.POINTER(Msg)), ('nmsgs', ctypes.c_uint32)]
+    if dev is None:
+        bus = tfa_find_bus(addr)
+        if bus is None:
+            raise OSError('amp 0x%x not found' % addr)
+        dev = '/dev/i2c-%d' % bus
+    fd = os.open(dev, os.O_RDWR)
+    try:
+        out = []
+        for reg in regs:
+            w, rd = (ctypes.c_uint8 * 1)(reg), (ctypes.c_uint8 * 2)()
+            m = (Msg * 2)(Msg(addr, 0, 1, w), Msg(addr, I2C_M_RD, 2, rd))
+            fcntl.ioctl(fd, I2C_RDWR, Xfer(m, 2))
+            out.append((rd[0] << 8) | rd[1])
+        return out
+    finally:
+        os.close(fd)
+
+
+# TFA9874 fields (tfa9874_tfafieldnames.h): 0x00 system control (PWDN bit 0, AMPE bit 3), 0x11 bit 13 SWS "amplifier
+# engage", 0x61 bits 6..9 TDMSPKG, 0x6e bit 1 LP1 "low power mode 1 detection" (the amp's own low-level detector, so it
+# should be clear while the amp gets speech; to be confirmed with a tone, op7t-call-audio amp-watch).
+AMP_WATCH_REGS = (0x00, 0x11, 0x61, 0x6e)
+
+
+def amp_sample(addr):
+    """{'reg0', 'sws', 'gain', 'low'} of one amp, or None when it can't be read"""
+    try:
+        r0, r11, r61, r6e = tfa_regs(addr, AMP_WATCH_REGS)
+    except (OSError, ValueError):
+        return None
+    return {'reg0': r0, 'sws': r11 >> 13 & 1, 'gain': r61 >> 6 & 15, 'low': r6e >> 1 & 1}
+
+
+def amp_line(addr, samples):
+    """one amp's second: last register state, and in how many samples it was switching / not in its low-level state"""
+    ok = [x for x in samples if x]
+    if not ok:
+        return '0x%x unreadable' % addr
+    return '0x%x reg0 0x%04x gain %d on %d/%d signal %d/%d' % (
+        addr, ok[-1]['reg0'], ok[-1]['gain'], sum(x['sws'] for x in ok), len(ok), sum(not x['low'] for x in ok), len(ok))
+
+
+def amp_watch(seconds, stop=None, out=log, sample=amp_sample, now=time.monotonic, sleep=time.sleep):
+    """Log both amps once a second for `seconds` (20 samples a second), until stop() says so"""
+    addrs = [int(a, 0) for a in SPK_AMPS]
+    t0 = now()
+    while now() - t0 < seconds and not (stop and stop()):
+        t1, got = now(), {a: [] for a in addrs}
+        while now() - t1 < 1.0 and not (stop and stop()):
+            for a in addrs:
+                got[a].append(sample(a))
+            sleep(0.05)
+        out('amps +%.0f s: %s' % (t1 - t0, '; '.join(amp_line(a, got[a]) for a in addrs)))
+
+
+def cmd_amp_watch(args):
+    try:
+        sec = float(args[0]) if args else 10.0
+    except ValueError:
+        sec = 0
+    if len(args) > 1 or not 0 < sec <= 600:
+        print('usage: op7t-call-audio amp-watch [SECONDS 1..600]', file=sys.stderr)
+        return 1
+    amp_watch(sec, out=lambda m: print(m, flush=True))
+    return 0
 
 
 def gain_value(s):
@@ -1107,6 +1199,17 @@ class VoicePcmAudio(VoicePcm):
         self.gain_saved = {}
 
     mic_vol_saved = None
+    trace_id = 0
+
+    def trace(self, why):
+        """(Re)start the amp trace; the previous one, if still running, stops. A thread, so the call loop never waits."""
+        self.trace_id += 1
+        if AMP_TRACE <= 0:
+            return
+        mine = self.trace_id
+        log('amp trace: %s' % why)
+        threading.Thread(target=amp_watch, daemon=True,
+                         args=(AMP_TRACE, lambda: self.trace_id != mine or not self.is_open)).start()
 
     def route(self):
         self.routed = True
@@ -1134,6 +1237,7 @@ class VoicePcmAudio(VoicePcm):
                 if not (MUTE_AMP and not self.speaker):
                     time.sleep(0.5)  # same warm start wait: the driver writes the container's gain when the amps start
                 self.apply_gain()
+            self.trace('voice path open')
         return ok
 
     def close(self):
@@ -1154,6 +1258,7 @@ class VoicePcmAudio(VoicePcm):
         if self.is_open:
             audio_state_write(True, 'speaker' if on else 'earpiece')
             self.apply_gain()
+            self.trace('speaker on' if on else 'speaker off')
         log('speaker %s' % ('on' if on else 'off (earpiece)'))
         return True
 
