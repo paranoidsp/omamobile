@@ -129,16 +129,16 @@ Item {
       }
     }
 
-    // ---------- A day, a week or a month
+    // ---------- A day, a week, a month or a year
     Row {
       width: parent.width
       spacing: Style.spacing.md
       Repeater {
-        model: [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]]
+        model: [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"], ["year", "1 year"]]
         delegate: Choice {
           required property var modelData
           objectName: "range-" + modelData[0]
-          width: (page.width - Style.spacing.md * 2) / 3
+          width: (page.width - Style.spacing.md * 3) / 4
           label: modelData[1]
           primary: view.range === modelData[0]
           onTapped: if (view.range !== modelData[0]) { view.clearChoice(); view.rangeAsked(modelData[0]) }

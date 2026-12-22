@@ -81,12 +81,12 @@ ShellRoot {
     settle.restart()
   }
 
-  Timer { id: settle; interval: 1500; onTriggered: { if (harness.shot.scroll) harness.scrollDown(sysmon); shoot.restart() } }
+  Timer { id: settle; interval: 1500; onTriggered: { harness.scrollTo(sysmon, harness.shot.scroll ? 1 : 0); shoot.restart() } }
   Timer { id: shoot; interval: 300; onTriggered: harness.capture() }
 
-  function scrollDown(item) {
-    if (item.objectName === "batteryPage") item.contentY = Math.max(0, item.contentHeight - item.height)
-    for (var i = 0; i < item.children.length; i++) harness.scrollDown(item.children[i])
+  function scrollTo(item, end) {
+    if (item.objectName === "batteryPage") item.contentY = end * Math.max(0, item.contentHeight - item.height)
+    for (var i = 0; i < item.children.length; i++) harness.scrollTo(item.children[i], end)
   }
 
   function capture() {

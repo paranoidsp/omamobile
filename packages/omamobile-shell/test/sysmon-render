@@ -62,7 +62,9 @@ def shot(name, w, h, sample, **extra):
     s.update(extra)
     return s
 phone = load("sysmon-phone")
-month = json.load(open(os.environ["OMAMOBILE_BATTERY_MONTH"])) if os.environ.get("OMAMOBILE_BATTERY_MONTH") else None   # too big for a fixture
+def big(name):          # too big for a fixture: made with the recorder's test/synth.py
+    return json.load(open(os.environ[name])) if os.environ.get(name) else None
+month, year = big("OMAMOBILE_BATTERY_MONTH"), big("OMAMOBILE_BATTERY_YEAR")
 day, charging = load("battery-day"), load("battery-charging")
 def on(base, level, ma, plugged=True, **now):
     """The same history, with another battery state right now."""
@@ -75,11 +77,11 @@ def live(t):
     return dict(phone, battery={"capacity": n["capacity"], "status": "", "plugged": n["plugged"], "flow_ma": n["flow_mA"], "current_ma": abs(n["flow_mA"]),
                                 "power_w": 1, "volt_v": n["voltage_V"], "temp_c": n["temp_C"]})
 limited = on(charging, 55, 1640, limit=80, can_limit=True)
-held = on(charging, 80, 0, limit=80, can_limit=True)
+held = on(charging, 78, -240, plugged=False, limit=80, can_limit=True, held=True)     # the limit is kept by switching the input off
 weak = on(charging, 55, -180)
 filled = on(charging, 100, 0)
 phone["battery"].update(live(day)["battery"], status="Discharging")
-print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "week": load("battery-week"), "month": month, "charging": charging, "shots": [
+print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "week": load("battery-week"), "month": month, "year": year, "charging": charging, "shots": [
     shot("portrait", 480, 1040, "phone"),
     shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
     shot("landscape", 1040, 480, "phone"),
@@ -99,7 +101,8 @@ print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live
     shot("battery-full", 480, 1040, "on-full", tab="battery", timeline="full"),
     shot("battery-landscape", 1040, 480, "phone", tab="battery", timeline="day"),
     shot("battery-missing", 480, 1040, "phone", tab="battery"),
-]+ ([shot("battery-month", 480, 1040, "phone", tab="battery", timeline="month", range="month")] if month else [])}))
+]+ ([shot("battery-month", 480, 1040, "phone", tab="battery", timeline="month", range="month")] if month else [])
++ ([shot("battery-year", 480, 1040, "phone", tab="battery", timeline="year", range="year")] if year else [])}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
   grep -E "shot |geometry |Error|TypeError|ReferenceError" "$h/log-$theme" | grep -vE "hyprctl|delayed function evaluation" | sed -E 's/^.*(shot |geometry |Error|TypeError|ReferenceError)/\1/' >> "$out/sysmon-render.txt" || true

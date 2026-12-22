@@ -94,6 +94,21 @@ test("the level line starts at the range's edge, and breaks where the phone was 
   assert.strictEqual(M.levelRuns(t).length, 2)
 })
 
+test("a year: its ticks are the months, and they stay few", () => {
+  const to = Date.UTC(2026, 11, 22) / 1000, t = { from: to - 365 * 86400, to: to }
+  const k = M.ticks(t)
+  assert.ok(k.length >= 11 && k.length <= 13, k.length)
+  assert.ok(k.every(x => /^[A-Z][a-z][a-z]$/.test(x.text) && new Date(x.t * 1000).getDate() === 1))
+  assert.deepStrictEqual(M.rangeArgv("year").slice(2, 6), ["-H", "8760", "--bucket", "86400"])
+})
+
+test("held at the limit looks like no cable, but isn't time left", () => {
+  const t = { buckets: [], capacity_mAh: 3800, now: { limit: 80, can_limit: true, held: true, capacity: 77, est: { k: "left", s: 36000, rate: 8, secs: 9000 } } }
+  assert.strictEqual(M.nowView(t, live(77, -300, false)).big, "Held at 80%")
+  t.now.held = false
+  assert.strictEqual(M.nowView(t, live(80, -300, false)).big, "About 10 h left")
+})
+
 test("a month's level is thinned to the pixels, and a charge draws only its own points", () => {
   const run = Array.from({ length: 5000 }, (_x, i) => [i * 500, i % 100, 1]), thin = M.thinned(run, 6000)
   assert.ok(thin.length <= 418 && thin[0] === run[0] && thin[thin.length - 1] === run[4999])
