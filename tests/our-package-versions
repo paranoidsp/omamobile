@@ -1,0 +1,23 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Fork-only (paranoidsp/omamobile): the packages this fork owns carry a real
+# semver (mobile-os docs/decisions/2026-12-22-package-semver.md): `version` is
+# X.Y.Z, pkgrel is 1, and CHANGELOG.md starts with an entry for that version.
+# A change to an owned package therefore always raises `version`: the
+# publisher skips a file name it already has, so a reused version never ships.
+# Packages that patch an upstream project keep upstream's version plus our
+# build number and are not checked here.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { echo "not ok - $*" >&2; exit 1; }
+for p in omamobile-device-sm8150-oneplus omamobile-device-hotdogb omamobile-device-guacamoleb omamobile-volume; do
+  d=packages/$p v=$(<"packages/$p/version")
+  [[ $v =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "$p: version '$v' is not X.Y.Z"
+  grep -qxF 'pkgrel=1' "$d/PKGBUILD" || fail "$p: pkgrel is not 1 (raise version instead)"
+  # shellcheck disable=SC2016 # the literal line of the PKGBUILD
+  grep -qxF 'pkgver=$(cat "${startdir:-.}/version")' "$d/PKGBUILD" || fail "$p: pkgver does not come from the version file"
+  [[ -f $d/CHANGELOG.md ]] || fail "$p: no CHANGELOG.md"
+  top=$(sed -n 's/^## \([^ ]*\).*/\1/p' "$d/CHANGELOG.md" | sed -n 1p)
+  [[ $top == "$v" ]] || fail "$p: version is $v but CHANGELOG.md starts at ${top:-nothing}"
+  echo "ok - $p $v"
+done
