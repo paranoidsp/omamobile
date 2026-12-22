@@ -17,7 +17,7 @@
 set -u
 MARKER=${GB_UPDATE_MARKER:-/.snapshots/omamobile-update/pending}
 PACLOCK=${GB_PACMAN_LOCK:-/var/lib/pacman/db.lck}
-UPDATERS='^([^ ]+ (-[^ ]+ )*)?([^ ]*/)?(omamobile-sm8150-update (run|begin|commit)|omamobile-update)( |$)'
+UPDATERS='^([^ ]+ (-[^ ]+ )*){0,2}([^ ]*/)?(omamobile-sm8150-update (run|begin|commit)|omamobile-update)( |$)'
 
 unknown=
 if ! modems=$(timeout 10 mmcli -L 2>/dev/null); then unknown="ModemManager does not answer"
