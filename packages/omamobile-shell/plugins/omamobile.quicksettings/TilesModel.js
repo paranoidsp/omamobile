@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 // The quick-settings tile layout: which tiles the sheet shows, in what order,
 // and the tiles the edit mode offers to add. Pure functions over arrays of
+// The Mobile data tile's line while data is off: "Off", unless the modem
+// says why it couldn't be on (no SIM, a locked SIM, the modem off or failed,
+// no signal), which is what someone tapping it needs to know.
+var DATA_PROBLEMS = ["No SIM", "SIM locked", "Modem off", "Modem failed", "No signal"]
+function dataOffStatus(status) {
+  status = String(status || "")
+  return DATA_PROBLEMS.indexOf(status) >= 0 ? status : "Off"
+}
+
 // tile ids, so QuickSettings.qml can rebuild its views from a plain list and
 // Node can test the rules in test/tiles-model.js through module.exports.
 //
@@ -258,6 +267,8 @@ if (typeof module !== "undefined") {
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,
-    dataIcon: dataIcon
+    stayAwakeStatus: stayAwakeStatus,
+    dataOffStatus: dataOffStatus
   }
 }
+
