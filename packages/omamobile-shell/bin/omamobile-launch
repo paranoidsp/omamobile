@@ -387,8 +387,10 @@ def cmd_app(args):
             return 0
     # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
     # entry, in a scope under app-graphical.slice. The suffix keeps ids such
-    # as org.telegram.desktop resolving.
-    return 0 if launch(["uwsm-app", "--", "gtk-launch", app_id + ".desktop"]) else 1
+    # as org.telegram.desktop resolving. -a names the scope after the app:
+    # its helper processes stay in it, and as "gtk-launch" battery stats
+    # couldn't say whose they were.
+    return 0 if launch(["uwsm-app", "-a", app_id, "--", "gtk-launch", app_id + ".desktop"]) else 1
 
 
 # Launchers that already give what they start a systemd unit of its own.

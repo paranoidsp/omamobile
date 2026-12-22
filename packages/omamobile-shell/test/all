@@ -477,6 +477,9 @@ if command -v node >/dev/null; then
   ! grep -q 'onLongPressed\|longPressThreshold' plugins/omamobile.bubble/Bubble.qml || fail "bubble: a long press must not dismiss"
   grep -q 'dismissZone' plugins/omamobile.bubble/Bubble.qml && grep -q 'overDismiss' plugins/omamobile.bubble/Bubble.qml || fail "bubble: the drag-to-dismiss zone is missing"
   node test/bubble-popup-model.js || fail "screen agent bubble v2 popup model (mic released, confirm steps)"
+  tuck=$(mktemp -d); rc=0; bash test/bubble-tuck "$tuck/shots" >"$tuck/out" 2>&1 || rc=$?
+  [[ $rc == 0 || $rc == 77 ]] || { cat "$tuck/out" >&2; fail "the bubble left alone covers no row (settings-bubble-covers-rows)"; }
+  rm -rf "$tuck"
   if [[ -n ${OMAMOBILE_BUBBLE_RENDER:-} ]]; then bash test/bubble-render "$OMAMOBILE_BUBBLE_RENDER" >/dev/null || fail "bubble v2 popup render"; fi
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
   node test/switcher-model.js || fail "recent apps' app names"

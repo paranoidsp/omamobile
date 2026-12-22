@@ -138,7 +138,7 @@ STUB
   printf 'omamobile\nomarchy\nextra\n' > "$g/repos"
   echo mesa-utils | PATH=$g/bin:$PATH "$guard" || fail "mesa guard ignores other packages"
   if echo mesa | PATH=$g/bin:$PATH "$guard" 2>/dev/null; then fail "mesa guard refuses a Mali-only mesa"; fi
-  echo mesa | OMAMOBILE_MESA_GUARD=off PATH=$g/bin:$PATH "$guard" || fail "mesa guard can be overridden"
+  OMAMOBILE_MESA_GUARD=off PATH=$g/bin:$PATH "$guard" <<<mesa || fail "mesa guard can be overridden"
   printf 'extra\nomamobile\n' > "$g/repos"
   echo mesa | PATH=$g/bin:$PATH "$guard" || fail "mesa guard passes a mesa with freedreno"
   [[ -f $r/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook ]] || fail "mesa guard hook is staged"
