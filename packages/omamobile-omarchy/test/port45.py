@@ -113,6 +113,13 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
        and 'Qt.rgba(0, 0, 0, 0.55)' in glance,
        'real4.5: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
+    menu = read(root, 'usr/share/omarchy/shell/plugins/menu/Menu.qml')
+    ok('if (!root.touchOnly) Qt.callLater(function() { filterInput.forceActiveFocus() })' in menu
+       and 'if (!root.touchOnly || mode === "input") Qt.callLater' in menu
+       and '/.local/state/omarchy/toggles/lock-keypad"' in menu
+       and 'Quickshell.env("OMAMOBILE_TOUCH_ONLY") === "1"' in menu
+       and 'touchOnly: touchOnlyEnv || lockKeypad' in menu,
+       'real4.5: the menu opens without the keyboard on touch-only devices, a text dmenu still focuses (0052, 0054)')
     about = read(root, 'usr/bin/omarchy-launch-about')
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
