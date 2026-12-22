@@ -144,6 +144,37 @@ screen_off() {
 
 # The chord marker is cleared on power's release, but Hyprland drops that
 # release once another key went down, so a marker older than this is stale.
+# Volume up/down. With separate volumes (omamobile-volume and its WirePlumber role sinks), the keys change the
+# role that is playing (a call, the ringtone, an alarm, else media) and the OSD names it; without them, Omarchy's
+# own volume command as before.
+volume_step() { # raise|lower
+  local dir=up j label level
+  [[ $1 == lower ]] && dir=down
+  # Review F2: Omarchy's command is the fallback only when there are no role sinks. If omamobile-volume owns the volume
+  # and a step fails (e.g. the call-volume helper refused), show that and stop: running Omarchy's command here would
+  # change the hardware sink under every role as well.
+  if command -v omamobile-volume >/dev/null 2>&1 && [[ $(omamobile-volume active 2>/dev/null) =~ ^(media|call|ring|alarm)$ ]]; then
+    if ! j=$(omamobile-volume "$dir" --json 2>/dev/null); then
+      omarchy-osd -i volume-muted -m "Volume not changed" >/dev/null 2>&1 || true
+      return 0
+    fi
+    label=$(sed -n 's/.*"label": "\([^"]*\)".*/\1/p' <<<"$j")
+    level=$(sed -n 's/.*"level": \([0-9]*\).*/\1/p' <<<"$j")
+    local icon role
+    icon=$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)
+    role=$(sed -n 's/.*"role": "\([^"]*\)".*/\1/p' <<<"$j")
+    # omarchy-osd shows either a message or the level bar, not both: media (the usual case) gets Omarchy's own bar;
+    # the other roles name themselves with the level, so it is clear which volume moved.
+    if [[ $role == media ]]; then
+      omarchy-osd -i "$icon" -p "${level:-0}" >/dev/null 2>&1 || true
+    else
+      omarchy-osd -i "$icon" -m "${label:-Volume} · ${level:-0}%" >/dev/null 2>&1 || true
+    fi
+  else
+    omarchy-audio-output-volume "$1"
+  fi
+}
+
 in_chord() {
   [[ -f $state/chord ]] && (($(now) - $(stat -c %Y "$state/chord") * 1000 < 3000))
 }
@@ -487,7 +518,7 @@ case "${1:-}" in
       # One photo per press: key repeat while held takes no more.
       ((press - previous < 700)) || omacam --remote shutter
     else
-      omarchy-audio-output-volume raise
+      volume_step raise
     fi
     ;;
   volume-down)
@@ -505,12 +536,12 @@ case "${1:-}" in
       :
     # Key repeat while held (or a quick second press): lower right away.
     elif ((press - previous < 700)); then
-      omarchy-audio-output-volume lower
+      volume_step lower
     # A fresh press: give power a moment to join, then lower the volume.
     else
       (
         sleep "$volume_wait"
-        [[ -f $state/power ]] || in_chord || omarchy-audio-output-volume lower
+        [[ -f $state/power ]] || in_chord || volume_step lower
       ) >/dev/null 2>&1 &
     fi
     ;;
