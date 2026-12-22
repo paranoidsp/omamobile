@@ -1,0 +1,6 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omarchy:summary=List, change, undo and roll back journaled phone settings (omamobile-set)
+# omarchy:args=list|describe|get|set|reset|history|undo|revert|rollback|diff|confirm|build [...]
+# Puts omamobile-set beside Omarchy's own commands: `omarchy setting ...` and `omarchy commands --json`.
+exec /usr/bin/omamobile-set "$@"

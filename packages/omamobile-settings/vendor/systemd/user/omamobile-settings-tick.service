@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Health tick: after ten healthy minutes (session up, last settings change ten minutes old) tag the settings head
+# good/<phone>/<time> and clear the boot guard's counter.
+[Unit]
+Description=Omamobile settings: last-known-good tick
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-set tick

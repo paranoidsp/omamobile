@@ -16,7 +16,9 @@ eq() { [[ $1 == "$2" ]] || { echo "FAIL: got $1, want $2" >&2; exit 1; }; }
 
 eq "$(run get)" '{"brightness":50,"refresh":120,"rates":[60,120]}'
 eq "$(run set brightness 25)" '{"brightness":25,"refresh":120,"rates":[60,120]}'
-eq "$(run set brightness 5)" '{"error":"bad value"}'
+eq "$(run set brightness 4)" '{"error":"bad value"}'
+eq "$(run set brightness 8)" '{"brightness":8,"refresh":120,"rates":[60,120]}'
+eq "$(run set brightness 08)" '{"brightness":8,"refresh":120,"rates":[60,120]}'
 eq "$(run set brightness 101)" '{"error":"bad value"}'
 eq "$(run set refresh 60)" '{"brightness":50,"refresh":60,"rates":[60,120]}'
 eq "$(run set refresh 90)" '{"error":"this display does not list that rate"}'

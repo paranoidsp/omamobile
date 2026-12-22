@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Omamobile settings: last-known-good tick every 5 minutes
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=11min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=graphical-session.target
