@@ -33,8 +33,9 @@ optdepends=(
 )
 backup=(etc/xdg/mimeapps.list)
 install=omamobile-apps.install
-source=(omamobile-snapshot-name omamobile-snapshot-name.hook mimeapps.list)
-sha256sums=(SKIP SKIP SKIP)
+source=(omamobile-snapshot-name omamobile-snapshot-name.hook mimeapps.list omamobile-claude-fit omamobile-claude-fit.hook
+        omamobile-claude-ime omamobile-claude-ime.service)
+sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 package() {
   install -Dm755 omamobile-snapshot-name "$pkgdir/usr/lib/omamobile/omamobile-snapshot-name"
@@ -42,4 +43,8 @@ package() {
   install -Dm644 mimeapps.list "$pkgdir/etc/xdg/mimeapps.list"
   install -Dm755 omamobile-claude-fit "$pkgdir/usr/bin/omamobile-claude-fit"
   install -Dm644 omamobile-claude-fit.hook "$pkgdir/usr/share/libalpm/hooks/omamobile-claude-fit.hook"
+  install -Dm755 omamobile-claude-ime "$pkgdir/usr/bin/omamobile-claude-ime"
+  install -Dm644 omamobile-claude-ime.service "$pkgdir/usr/lib/systemd/user/omamobile-claude-ime.service"
+  install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../omamobile-claude-ime.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-claude-ime.service"
 }

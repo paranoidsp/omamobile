@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# omamobile-claude-ime: make Claude Desktop take on-screen keyboard and dictation text on Wayland. Electron
+# only speaks text-input-v3 (squeekboard's protocol through the compositor) with both flags; without them taps
+# on the keyboard never reach Claude's text box. Claude Desktop's launcher (/usr/bin/claude-desktop, package
+# claude-desktop) reads one flag per line from ${XDG_CONFIG_HOME:-~/.config}/claude-desktop-flags.conf; this
+# appends the missing flags there and never touches the lines already in it. Run from the user unit
+# omamobile-claude-ime.service at every session start (idempotent), or by hand.
+set -eu
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/claude-desktop-flags.conf
+mkdir -p "$(dirname "$conf")"
+[ -e "$conf" ] || : > "$conf"
+added=""
+for flag in --enable-wayland-ime --wayland-text-input-version=3; do
+	opt=${flag%%=*}
+	# a line already setting this option (any value) is the user's choice: keep it
+	if grep -Eq -- "^[[:space:]]*${opt}([=[:space:]]|\$)" "$conf"; then continue; fi
+	[ -s "$conf" ] && [ "$(tail -c 1 "$conf")" != "" ] && printf '\n' >> "$conf"
+	printf '%s\n' "$flag" >> "$conf"
+	added="$added $flag"
+done
+[ -z "$added" ] || echo "omamobile-claude-ime: added$added to $conf"

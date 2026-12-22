@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-claude-ime against a scratch XDG_CONFIG_HOME: adds the two Wayland IME flags, keeps the user's lines,
+# never duplicates, respects a value the user already chose, and the unit is enabled for the session.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")/.." && pwd)
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+n=0; ok() { n=$((n + 1)); echo "ok $n - claude-ime: $1"; }; fail() { echo "not ok - claude-ime: $1" >&2; exit 1; }
+c=$d/claude-desktop-flags.conf
+XDG_CONFIG_HOME=$d sh "$here/omamobile-claude-ime" >/dev/null
+[[ $(cat "$c") == $'--enable-wayland-ime\n--wayland-text-input-version=3' ]] || fail "creates the file with both flags"
+ok "creates the file with both flags"
+printf '# Adreno: software rendering off\n--password-store=gnome-libsecret' >"$c"   # no trailing newline
+XDG_CONFIG_HOME=$d sh "$here/omamobile-claude-ime" >/dev/null
+XDG_CONFIG_HOME=$d sh "$here/omamobile-claude-ime" >/dev/null
+[[ $(cat "$c") == $'# Adreno: software rendering off\n--password-store=gnome-libsecret\n--enable-wayland-ime\n--wayland-text-input-version=3' ]] || fail "appends after the user's lines, once (got: $(tr '\n' '|' <"$c"))"
+ok "keeps the user's lines, appends once"
+printf -- '--wayland-text-input-version=1\n' >"$c"
+XDG_CONFIG_HOME=$d sh "$here/omamobile-claude-ime" >/dev/null
+[[ $(grep -c -- '--wayland-text-input-version' "$c") == 1 ]] && grep -c -- '--wayland-text-input-version=1' "$c" >/dev/null || fail "a value the user set stays"
+ok "a value the user set stays"
+grep -c '^WantedBy=graphical-session.target$' "$here/omamobile-claude-ime.service" >/dev/null || fail "unit runs at session start"
+grep -c 'omamobile-claude-ime.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/' "$here/PKGBUILD" >/dev/null || fail "unit enabled by the package"
+ok "user unit enabled for the graphical session"
