@@ -88,6 +88,17 @@ SYSTEMD_INHIBIT=$hh/inhibit OMAMOBILE_HEARTBEAT_HOLD=0 "$r/usr/lib/omamobile/sm8
 [[ $(cat "$hh/n") == 4 && -s $hh/held ]] || fail "heartbeat-hold took the inhibitor on the 4th try"
 printf '#!/bin/sh\nexit 1\n' > "$hh/never"; chmod +x "$hh/never"
 SYSTEMD_INHIBIT=$hh/never OMAMOBILE_HEARTBEAT_TRIES=3 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" 2>/dev/null && fail "heartbeat-hold gives up"
+# sim-watch: asks the modem every 15 s until the SIM is provisioned, then every 60 s
+sw=$tmp/sw; mkdir -p "$sw"
+printf '#!/bin/sh\nn=$(cat %s/n); echo $((n + 1)) >%s/n; cat %s/card$n 2>/dev/null || exit 1\n' "$sw" "$sw" "$sw" >"$sw/qmicli"
+printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 4 ] || kill $PPID\n' "$sw" "$sw" >"$sw/sleep"
+printf '#!/bin/sh\nshift; exec "$@"\n' >"$sw/timeout"; printf '#!/bin/sh\n' >"$sw/logger"; chmod +x "$sw"/*
+echo 0 >"$sw/n"; echo "Card state: absent" >"$sw/card0"
+printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:01:01:01:FF\nPrimary GW: slot 1\n' | tee "$sw/card1" >"$sw/card2"
+PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
+[[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
+grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
+pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
 # charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
 cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
 CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
@@ -260,17 +271,6 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
-# sim-watch: asks the modem every 15 s until the SIM is provisioned, then every 60 s
-sw=$tmp/sw; mkdir -p "$sw"
-printf '#!/bin/sh\nn=$(cat %s/n); echo $((n + 1)) >%s/n; cat %s/card$n 2>/dev/null || exit 1\n' "$sw" "$sw" "$sw" >"$sw/qmicli"
-printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 4 ] || kill $PPID\n' "$sw" "$sw" >"$sw/sleep"
-printf '#!/bin/sh\nshift; exec "$@"\n' >"$sw/timeout"; printf '#!/bin/sh\n' >"$sw/logger"; chmod +x "$sw"/*
-echo 0 >"$sw/n"; echo "Card state: absent" >"$sw/card0"
-printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:01:01:01:FF\nPrimary GW: slot 1\n' | tee "$sw/card1" >"$sw/card2"
-PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
-[[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
-grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
-pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
 bash test/bt-guard || fail "bt-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
