@@ -854,6 +854,12 @@ Item {
                 objectName: "passwordFinished"
                 SettingsLabel { text: qsTr("Password changed"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(18); font.weight: Font.DemiBold }
                 SettingsLabel {
+                    visible: pw.result.synced === false
+                    objectName: "passwordUnsynced"
+                    text: qsTr("It works now, but it could not be written to disk for certain. Keep the phone on for a few minutes before you restart it; if it restarts before that, try the old password too.")
+                    color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
                     text: qsTr("It was tried and works.") + " "
                         + (pw.result.letters ? qsTr("The lock screen now opens on letters.")
                                              : qsTr("The lock screen may still open on the number pad: tap ABC there for letters."))

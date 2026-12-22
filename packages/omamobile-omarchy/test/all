@@ -108,6 +108,7 @@ done
 [[ $(readlink "$u/sockets.target.wants/omamobile-password.socket") == ../omamobile-password.socket ]] || fail "change password: the socket starts at boot"
 grep -qxF 'ListenStream=/run/omamobile/password.sock' "$u/omamobile-password.socket" && grep -qxF 'Accept=yes' "$u/omamobile-password.socket" \
   && grep -qxF 'StandardInput=socket' "$u/omamobile-password@.service" && grep -qxF 'ReadWritePaths=/etc' "$u/omamobile-password@.service" \
+  && grep -qxF 'LimitCORE=0' "$u/omamobile-password@.service" \
   || fail "change password: the units"
 [[ $(grep -c 'omamobile-password.socket' omamobile-omarchy.install) == 2 ]] || fail "change password: install and upgrade start the socket"
 python3 -B test/password-change.py >"$t/pw.out" 2>&1 || { grep -v '^ok' "$t/pw.out" >&2; fail "change password"; }

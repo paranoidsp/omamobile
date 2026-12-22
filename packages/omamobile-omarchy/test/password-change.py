@@ -41,13 +41,15 @@ def load():
 
 class World:
     """An account in memory. `refuse`: passwords PAM turns down although they are set."""
-    def __init__(self, password=OLD, refuse=(), set_fails=False, half=False, back_fails=0, pam_raises=False, hash_=None):
+    def __init__(self, password=OLD, refuse=(), set_fails=False, half=False, back_fails=0, pam_raises=False, hash_=None, synced=True):
         self.m = load()
         self.hash = "h:" + password.decode() if hash_ is None else hash_
         self.refuse, self.set_fails, self.half = refuse, set_fails, half
         self.back_fails, self.pam_raises, self.lines = back_fails, pam_raises, []
         self.m.shadow_hash = lambda user: self.hash
         self.m.accepts, self.m.chpasswd = self.accepts, self.chpasswd
+        self.stored = []                                  # the hash at each write to disk
+        self.m.on_disk = lambda: self.stored.append(self.hash) or synced
         self.m.log = self.lines.append
         self.m.time = type("T", (), {"sleep": staticmethod(lambda s: None), "monotonic": staticmethod(lambda: 0)})
 
@@ -94,6 +96,22 @@ w = World(half=True)
 ok(w.change() == "OK", "chpasswd complained but the password is set and passes: done")
 w = World(half=True, refuse=(NEW,))
 ok(w.change() == "NO restored" and is_old(w), "chpasswd complained and it doesn't pass: back")
+w = World()
+ok(w.change() == "OK" and w.stored == ["h:" + NEW.decode()], "the new password is on disk before it says so")
+w = World(refuse=(NEW,))
+ok(w.change() == "NO restored" and w.stored == ["h:" + OLD.decode()], "so is an old one that was put back")
+ok(World(synced=False).change() == "OK unsynced" and World(synced=False, refuse=(NEW,)).change() == "NO restored unsynced",
+   "and it says when the disk didn't confirm it")
+m = load()
+m.SHADOW, m.SYNC_WAIT, m.log = os.path.abspath(__file__), 5, lambda s: None
+m.os.sync, real_sync = (lambda: None), os.sync
+ok(m.on_disk() is True, "the write to disk works on a real file")
+m.SHADOW = "/nonexistent/shadow"
+ok(m.on_disk() is False, "a write that fails is noticed")
+m.SHADOW, m.SYNC_WAIT, m.write_out = os.path.abspath(__file__), .3, lambda: m.time.sleep(30)
+t0 = m.time.monotonic()
+ok(m.on_disk() is False and m.time.monotonic() - t0 < 5, "a write that hangs is given up on")
+os.sync = real_sync
 for bad, word in ((b"", "empty"), (b"abc", "short"), (b"x" * 513, "long"), (b"two\nlines", "characters"), (b"tab\there", "characters"),
                   (b"\xff\xfebytes", "characters"), (OLD, "same")):
     w = World()
@@ -197,6 +215,7 @@ else:
     g = lambda k: r.get(k) if isinstance(r.get(k), dict) else {}
     ok(g("wrong").get("why") == "current" and r.get("wrong_kept"), "real PAM: a wrong current password changes nothing %s" % r.get("wrong"))
     ok(g("root").get("why") == "account", "root's own password can't be changed through it")
+    ok(g("good").get("synced") is True, "real files: written to disk before the answer")
     ok(g("good").get("ok") is True and r.get("changed"), "real PAM: the change works %s %s" % (r.get("good"), r.get("err")))
     ok(g("good").get("letters") and r.get("letters") and r.get("record") == "password", "the lock and the prompts open on letters")
     ok(g("old_refused").get("why") == "current", "the old password no longer works")
