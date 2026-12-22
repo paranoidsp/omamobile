@@ -1,0 +1,17 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Runs when the container service has ended, whether stopped, crashed or killed (ExecStopPost). Usually Android and its mounts are gone by
+# then and there is nothing to do. What is left is taken away here, each step with a time limit, so that Android can't hold up a restart.
+set -uo pipefail
+root=${WAYDROID_ROOT:-/var/lib/waydroid} mounts=${MOUNTS:-/proc/self/mounts}
+lxc=(-P "$root/lxc" -n waydroid)
+state=$(timeout -k 1 3 lxc-info "${lxc[@]}" -sH 2>/dev/null)
+if [[ -n $state && $state != STOPPED ]]; then
+  echo "Android was still there ($state): killed"
+  timeout -k 1 5 lxc-stop "${lxc[@]}" -k
+fi
+# the last mounted first
+while read -r m; do
+  timeout -k 1 3 umount "$m" 2>/dev/null || { echo "$m was still in use: detached"; timeout -k 1 3 umount -l "$m"; }
+done < <(awk -v r="$root/" 'index($2, r) == 1 && $2 !~ /\/lxc\// { print $2 }' "$mounts" | tac)
+exit 0
