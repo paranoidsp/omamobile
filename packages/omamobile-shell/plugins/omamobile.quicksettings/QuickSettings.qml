@@ -1289,14 +1289,16 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) keyboard.available = false }
   }
 
-  // The rear flash LED in torch mode (leds-lm3644, white:torch). "100%" is
+  // The rear flash LED(s) in torch mode: white:torch (leds-lm3644) on the
+  // Pixels, a PMIC's flash LEDs elsewhere (TilesModel.pickTorch). "100%" is
   // the device tree's torch cap, not the chip's maximum. brightnessctl goes
   // through logind's SetBrightness when it can't write sysfs itself, which
   // the active session may do for leds devices.
   QtObject {
     id: torch
 
-    property bool available: false
+    property var devices: []
+    readonly property bool available: devices.length > 0
     property bool enabled: false
     readonly property string icon: "󰉄"
     readonly property string status: !available ? "No flash LED" : enabled ? "On" : "Off"
@@ -1307,25 +1309,24 @@ Item {
 
     function toggle() {
       if (!available || torchWrite.running) return
-      torchWrite.command = ["brightnessctl", "--device=white:torch", "--quiet", "set", enabled ? "0" : "100%"]
+      torchWrite.command = ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
+        "torch", enabled ? "0" : "100%"].concat(devices)
       torchWrite.running = true
     }
   }
 
   Process {
     id: torchRead
-    command: ["brightnessctl", "--device=white:torch", "--machine-readable", "info"]
+    command: ["brightnessctl", "--class=leds", "--list", "--machine-readable"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        // device,class,current,percent%,max
-        var parts = String(text || "").trim().split(",")
-        var current = parts.length >= 3 ? parseInt(parts[2], 10) : NaN
-        torch.available = isFinite(current)
-        torch.enabled = isFinite(current) && current > 0
+        var t = TilesModel.pickTorch(text)
+        torch.devices = t.devices
+        torch.enabled = t.on
       }
     }
-    onExited: function(exitCode) { if (exitCode !== 0) torch.available = false }
+    onExited: function(exitCode) { if (exitCode !== 0) torch.devices = [] }
   }
 
   Process {

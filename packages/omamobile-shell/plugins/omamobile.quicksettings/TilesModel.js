@@ -239,6 +239,32 @@ function dataIcon(available, enabled, signal) {
   return String.fromCodePoint(bars[Math.max(0, Math.min(3, Math.floor(strength / 25.01)))])
 }
 
+// The torch: the LEDs that brightnessctl lists (--class=leds --list
+// --machine-readable, "name,leds,current,percent%,max" per line) that make
+// up the rear flash. white:torch (leds-lm3644) alone when it exists; else
+// every LED named for a torch; else every flash LED (a Qualcomm PMIC's
+// flash LEDs, e.g. a white and an amber one, lit together as the stock
+// torch does). Returns { devices: [names], on: any lit }.
+function pickTorch(text) {
+  var leds = []
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].trim().split(",")
+    if (parts.length < 5 || parts[1] !== "leds") continue
+    var current = parseInt(parts[2], 10)
+    if (!isFinite(current)) continue
+    leds.push({ name: parts[0], current: current })
+  }
+  function pick(test) { return leds.filter(function(l) { return test(l.name) }) }
+  var chosen = pick(function(n) { return n === "white:torch" })
+  if (chosen.length === 0) chosen = pick(function(n) { return /torch/i.test(n) })
+  if (chosen.length === 0) chosen = pick(function(n) { return /flash/i.test(n) })
+  return {
+    devices: chosen.map(function(l) { return l.name }),
+    on: chosen.some(function(l) { return l.current > 0 })
+  }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     VERSION: VERSION,
@@ -267,6 +293,7 @@ if (typeof module !== "undefined") {
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,
+    dataIcon: dataIcon,
     stayAwakeStatus: stayAwakeStatus,
     dataOffStatus: dataOffStatus
   }
