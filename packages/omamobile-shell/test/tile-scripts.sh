@@ -168,6 +168,52 @@ out=$(no_modem)
 rm -f "$tmp/state/refused"
 pass "tile-state.sh shows why the modem didn't start when there is no modem"
 
+# ModemManager, for a modem without omamobile-sitd (the Qualcomm phones):
+# no sitd state, an mmcli that answers. Data follows the bearer (connected),
+# the status is the operator and the fastest technology, the signal is MM's
+# quality, and the page's chevron is left out (data_backend=mm).
+mkdir -p "$tmp/mm"
+printf '#!/bin/sh\ncat %s/mm/modem.json\n' "$tmp" > "$tmp/mm/mmcli"; chmod +x "$tmp/mm/mmcli"
+mm_state() { printf '%s\n' "$1" > "$tmp/mm/modem.json"; env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" \
+  OMAMOBILE_SIT_STATE="$tmp/state/missing.json" OMAMOBILE_MODEM_REFUSED="$tmp/state/refused" \
+  PATH="$fake:$tmp/mm:$basic" sh "$dir/tile-state.sh"; }
+printf 'gsm:activated\n802-11-wireless:activated\n' > "$tmp/state/active"
+out=$(mm_state '{"modem":{"generic":{"state":"connected","power-state":"on","access-technologies":["umts","lte"],"signal-quality":{"value":"70","recent":"yes"}},"3gpp":{"operator-name":"Example"}}}')
+expect "$out" "data_backend=mm" "ModemManager is named as the backend"
+expect "$out" "data=on" "an active mobile connection is data on"
+expect "$out" "data_status=Example LTE" "the operator and the fastest technology"
+expect "$out" "data_signal=70" "the signal is ModemManager's quality"
+printf '802-11-wireless:activated\n' > "$tmp/state/active"
+out=$(mm_state '{"modem":{"generic":{"state":"connected","access-technologies":["lte"]}}}')
+expect "$out" "data=off" "a modem connected only for IMS (VoLTE), with no mobile connection, is data off"
+out=$(mm_state '{"modem":{"generic":{"state":"registered","access-technologies":[],"signal-quality":{"value":"30"}},"3gpp":{"operator-name":"40445"}}}')
+expect "$out" "data=off" "registered without a mobile connection is data off"
+expect "$out" "data_signal=30" "registered keeps its signal"
+grep -cx "data_status=" <<<"$out" >/dev/null || fail "a numeric operator and no technology leave an empty status (got: $(tr '\n' ' ' <<<"$out"))"
+out=$(mm_state '{"modem":{"generic":{"state":"failed","state-failed-reason":"sim-missing"}}}')
+expect "$out" "data_status=No SIM" "a modem without a SIM says so"
+expect "$out" "data_signal=-1" "no SIM is no signal"
+out=$(mm_state '{"modem":{"generic":{"state":"disabled","power-state":"low"}}}')
+expect "$out" "data_status=Modem off" "a disabled modem says it is off"
+out=$(mm_state '{"modem":{"generic":{"state":"searching"}}}')
+expect "$out" "data_status=No signal" "searching is no signal"
+out=$(mm_state '')
+expect "$out" "data=none" "an mmcli with no modem is still no modem"
+# The action: NetworkManager's first gsm connection, up or down by UUID;
+# without one the tile refuses.
+mkdir -p "$tmp/mmonly"
+for tool in "$fake"/*; do [ "$(basename "$tool")" = omamobile-sit ] || ln -sf "$tool" "$tmp/mmonly/"; done
+mm_act() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$tmp/mmonly:$basic" sh "$dir/tile-action.sh" mobile-data "$1"; }
+printf '1111-wifi:802-11-wireless\n2222-cell:gsm\n3333-cell2:gsm\n' > "$tmp/state/active"
+mm_act on; mm_act off
+for line in "nmcli connection up uuid 2222-cell" "nmcli connection down uuid 2222-cell"; do
+  grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
+done
+printf '1111-wifi:802-11-wireless\n' > "$tmp/state/active"
+if mm_act on 2>/dev/null; then fail "mobile data without a mobile connection is refused"; fi
+rm -f "$tmp/state/active"
+pass "tile-state.sh and tile-action.sh drive mobile data through ModemManager without sitd"
+
 # Dictation: voxtype is an optional install, so no voxtype is "none", a
 # stopped user service "down" (whatever its stale state file says), and the
 # daemon's own state file otherwise.

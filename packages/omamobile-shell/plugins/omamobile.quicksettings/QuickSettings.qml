@@ -1042,7 +1042,8 @@ Item {
 
   // Mobile data over omamobile-modem-sit: the tile is the cellular bearer
   // (omamobile-sit data on|off, which starts or stops
-  // omamobile-sit-data.service through polkit). "No modem" until
+  // omamobile-sit-data.service through polkit), or, without sitd, the
+  // ModemManager modem's NetworkManager connection. "No modem" until
   // omamobile-sitd publishes its state, unless the modem's start script
   // refused this boot and left its reason (tile-state.sh's data_status
   // with data=none): then the tile says why.
@@ -1054,13 +1055,14 @@ Item {
     // off, or no network (TilesModel.dataIcon).
     readonly property string icon: TilesModel.dataIcon(available, enabled, root.probed.data_signal)
     readonly property string status: !available ? (root.probed.data_status || "No modem")
-      : !enabled ? "Off" : (root.probed.data_status || "On")
+      : !enabled ? TilesModel.dataOffStatus(root.probed.data_status) : (root.probed.data_status || "On")
     function toggle() { if (available) root.runTileAction("mobile-data", !enabled) }
     // The chevron (and a long press): the Mobile network page
     // (omamobile.mobilenetwork), through the CLI, since a plugin only
     // summons its own panels. Shown with a modem, and with one the owner
     // switched off on that page, which is where it is switched back on.
-    readonly property bool details: available || detailsUnavailable
+    // ModemManager's modem has no such page (it reads omamobile-sitd).
+    readonly property bool details: (available && root.probed.data_backend !== "mm") || detailsUnavailable
     readonly property bool detailsUnavailable: !available && root.probed.data_switch === "off"
     function openDetails() {
       root.dismiss()
