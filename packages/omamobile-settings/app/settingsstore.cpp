@@ -143,7 +143,10 @@ void SettingsStore::refresh(bool probe) {
 // keep banner as soon as the set returns, not after the slow live probe (that took longer than the 15 s
 // window on the OP7: settings-scale-stale-window, 2026-12-21).
 void SettingsStore::fetchPending() {
-    run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
+    // the deadline counts from when we asked: the CLI takes ~2 s to start on the OP7, and counting from its answer
+    // made the banner say 9 s when 7 were left
+    const auto asked = QDateTime::currentMSecsSinceEpoch();
+    run({"pending"}, [this, asked](int c, const QByteArray &o, const QByteArray &) {
         if (c != 0) return;
         const bool hadPending = !m_pending.isEmpty();
         const auto oldPending = m_pending;
@@ -174,7 +177,7 @@ void SettingsStore::fetchPending() {
             // the banner counts down to the deadline itself, every second
             m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"value", typed(m.captured(3))}, {"now", display(typed(m.captured(3)), id)},
                 {"was", display(typed(m.captured(2)), id)},
-                {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
+                {"deadline", asked + m.captured(4).toLongLong() * 1000},
                 {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
                 .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
         }
