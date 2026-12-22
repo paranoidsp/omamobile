@@ -90,6 +90,32 @@ no 95; eq "$(cat "$file")" 85
 bash "$helper" >/dev/null || { echo "FAIL: boot with no charger is an error" >&2; exit 1; }
 OMAMOBILE_CHARGE_ROOT=relative bash "$helper" 80 && { echo "FAIL: relative root accepted" >&2; exit 1; } || true
 
+# a phone whose own command keeps the limit (command= in the declaration; the OnePlus 7 and 7T)
+rm -rf "$dir"; mkdir -p "$root/usr/bin"; echo 'command=/usr/bin/fake-limit' > "$decl"
+eq "$(run get)" '{"available":false}'                       # declared, not installed
+eq "$(run set limit 80)" '{"error":"this phone has no charge limit"}'
+no 80
+cat > "$root/usr/bin/fake-limit" <<EOT
+#!/bin/bash
+echo "\$*" >> "$tmp/fake.log"
+[[ \$1 != set ]] || echo "\$2" > "$tmp/fake.limit"
+[[ ! -e "$tmp/fake.broken" ]] || exit 1
+printf '{"available":true,"limit":%s,"note":"Holding on purpose"}\n' "\$(cat "$tmp/fake.limit" 2>/dev/null || echo 100)"
+EOT
+chmod +x "$root/usr/bin/fake-limit"
+eq "$(run get)" '{"available":true,"limit":100,"note":"Holding on purpose"}'
+eq "$(run set limit 80)" '{"available":true,"limit":80,"note":"Holding on purpose"}'
+eq "$(run set limit 45)" '{"error":"bad value"}'
+echo 65 > "$file"; : > "$tmp/fake.log"
+bash "$helper" 75 >/dev/null; eq "$(cat "$tmp/fake.log")" 'set 75'; eq "$(cat "$file")" 65   # it saves its own value
+for bad in 45 101 abc '80;x'; do no "$bad"; done
+bash "$helper" >/dev/null; eq "$(cat "$tmp/fake.log")" 'set 75'                              # at boot: its own service
+: > "$tmp/fake.broken"; no 80; [[ $(run get) == *'"error":"cannot read the charge limit"'* ]]; rm "$tmp/fake.broken"
+for bad in 'command=/tmp/fake-limit' 'command=/usr/bin/../../fake-limit' 'command=fake-limit' 'command=/usr/bin/fake-limit x'; do
+  echo "$bad" > "$decl"; eq "$(run get)" '{"available":false}'; no 80
+done
+declare_husky
+
 # the polkit rule, the unit and the udev rule
 v=$src/vendor
 grep -qF '/^omamobile-charge-limit@(50|55|60|65|70|75|80|85|90|95|100)\.service$/' "$v/polkit/50-omamobile-charge-limit.rules" &&

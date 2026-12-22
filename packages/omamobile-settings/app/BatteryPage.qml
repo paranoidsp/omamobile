@@ -30,7 +30,7 @@ ColumnLayout {
         if (r.limit === undefined) { status = qsTr("The charger backend gave no value."); return }
         limit = r.limit
         if (limiting) chosen = limit
-        status = limiting ? qsTr("Charging stops at %1\u00a0% and starts again at %2\u00a0%.").arg(limit).arg(Math.max(limit - 5, 0))
+        status = r.note ? r.note : limiting ? qsTr("Charging stops at %1\u00a0% and starts again at %2\u00a0%.").arg(limit).arg(Math.max(limit - 5, 0))
                           : qsTr("Off: the battery charges to 100\u00a0%.")
     }
     function set(value) {

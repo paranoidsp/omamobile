@@ -37,9 +37,9 @@ if [[ -f $dev ]]; then   # the OnePlus package's real declarations, with stand-i
   for c in omamobile-sm8150-heartbeat omamobile-sm8150-charge-limit; do
     printf '#!/bin/sh\necho "%s $*" > "%s/ran"\n' "$c" "$t" >"$t/usr/bin/$c"; chmod 755 "$t/usr/bin/$c"
   done
-  "$h" heartbeat:lab 2>/dev/null; "$h" charge_limit:80 2>/dev/null
-  [[ $(cat "$t/ran") == "omamobile-sm8150-charge-limit set 80" ]] || no "sm8150 declarations"
-  refuse charge_limit:100; ok "the OnePlus package's declarations work and keep to their values"
+  "$h" heartbeat:lab 2>/dev/null; "$h" charge_once:on 2>/dev/null
+  [[ $(cat "$t/ran") == "omamobile-sm8150-charge-limit once on" ]] || no "sm8150 declarations"
+  refuse charge_once:80; refuse charge_limit:80; ok "the OnePlus package's declarations work and keep to their values"
 fi
 refuse nosuch:on; refuse 'Bad:on'; refuse 'wifi_powersave'; refuse 'wifi_powersave:-rf'; refuse 'wifi_powersave:on;id'
 refuse 'heartbeat:lab x'; refuse 'heartbeat:'
