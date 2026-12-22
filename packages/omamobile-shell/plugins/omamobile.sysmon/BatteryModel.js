@@ -10,11 +10,13 @@ var SCHEMA = "omamobile-battery-timeline/1"
 var HOUR = 3600
 var DAY = 86400
 
-// How much to ask for: the day as recorded with the day before for comparison, a week by the hour, a month in steps of 4 hours.
+// How much to ask for: the day as recorded with the day before for comparison, a week by the hour, a month in
+// steps of 4 hours, a year (or as much of it as there is) by the day.
 var RANGES = {
   day: { title: "All 24 hours", argv: ["-H", "24", "--before", "24"] },
   week: { title: "All 7 days", argv: ["-H", "168", "--bucket", "3600"] },
-  month: { title: "All 30 days", argv: ["-H", "720", "--bucket", "14400"] }
+  month: { title: "All 30 days", argv: ["-H", "720", "--bucket", "14400"] },
+  year: { title: "The whole year", argv: ["-H", "8760", "--bucket", "86400"] }
 }
 
 function rangeArgv(range) {
@@ -131,16 +133,17 @@ function rangeText(a, b, now) {
 function xOf(t, time, w) { return clamp((time - t.from) / Math.max(1, t.to - t.from), 0, 1) * w }
 function timeAt(t, x, w) { return t.from + clamp(x / Math.max(1, w), 0, 1) * (t.to - t.from) }
 
-// Axis labels at round local times: every 6 h over a day, each midnight over a week, Mondays over a month.
+// Axis labels at round local times: every 6 h over a day, each midnight over a week, Mondays over a month,
+// the first of each month over a year.
 function ticks(t) {
   var out = [], d = new Date(t.from * 1000), days = (t.to - t.from) / DAY
   d.setMinutes(0, 0, 0)
   for (var i = 0; i < 1000; i++) {
-    d.setHours(d.getHours() + 1)
+    d.setHours(days > 60 ? 24 : d.getHours() + 1)          // 24: the next midnight
     var s = d.getTime() / 1000, h = d.getHours()
     if (s >= t.to) break
-    if (days <= 2 ? h % 6 === 0 : h === 0 && (days <= 10 || d.getDay() === 1))
-      out.push({ t: s, text: days <= 2 ? two(h) + ":00" : days <= 10 ? WD[d.getDay()] : d.getDate() + " " + MO[d.getMonth()] })
+    if (days <= 2 ? h % 6 === 0 : h === 0 && (days <= 10 || (days <= 60 ? d.getDay() === 1 : d.getDate() === 1)))
+      out.push({ t: s, text: days <= 2 ? two(h) + ":00" : days <= 10 ? WD[d.getDay()] : (days <= 60 ? d.getDate() + " " : "") + MO[d.getMonth()] })
   }
   return out
 }
@@ -390,8 +393,11 @@ function compare(t, s) {
 // The pace on battery: the last three hours of it, the newest counting most, so
 // neither one busy minute nor a long sleep decides alone. null when there is too
 // little to go on. Time on the charger in between is skipped.
+// The recorder works it out the same way from its own finer steps, and keeps a note of what it said.
 function drain(t) {
   if (!t) return null
+  var e = t.now && t.now.est
+  if (e && e.k === "left" && e.rate > 0) return { rate: e.rate, secs: e.secs }
   var use = 0, weight = 0, secs = 0
   for (var i = t.buckets.length - 1; i >= 0 && secs < 3 * HOUR; i--) {
     var b = t.buckets[i], dt = b.t1 - b.t0
@@ -433,7 +439,9 @@ function nowView(t, live) {
   var n = (t && t.now) || {}
   var level = live && typeof live.capacity === "number" ? live.capacity : typeof n.capacity === "number" ? n.capacity : null
   var ma = live && typeof live.flow_ma === "number" ? live.flow_ma : typeof n.flow_mA === "number" ? n.flow_mA : null
-  var plugged = live && typeof live.plugged === "boolean" ? live.plugged : n.plugged === true
+  // Keeping the charge limit switches the charger's input off: that looks like no cable, but it's in.
+  var held = n.held === true
+  var plugged = held || (live && typeof live.plugged === "boolean" ? live.plugged : n.plugged === true)
   var volt = live && typeof live.volt_v === "number" ? live.volt_v : n.voltage_V
   var temp = live && live.temp_c !== undefined ? live.temp_c : null     // the monitor knows which readings are real
   var full = level !== null && level >= 100 && plugged
@@ -446,7 +454,7 @@ function nowView(t, live) {
   if (level === null) return out
   if (full) {
     out.big = "Full"; out.sub = "Plugged in"
-  } else if (plugged && limit && level >= limit) {
+  } else if (held || (plugged && limit && level >= limit)) {
     out.big = "Held at " + limit + "%"; out.sub = "Your charge limit"
   } else if (charging) {
     var mean = chargeMa(t, ma), goal = limit || 100, secs = cap ? chargeSecs(level, goal, cap, mean) : null
