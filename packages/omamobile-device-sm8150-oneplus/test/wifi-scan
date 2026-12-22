@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# dispatcher.d/60-omamobile-sm8150-wifi-scan against a made-up system bus. Answers as from wpa_supplicant 2.12 (OnePlus 7, 2026-12-23).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail() { echo "not ok - wifi scan: $*" >&2; exit 1; }
+cat > "$t/busctl" <<'S'
+#!/bin/bash
+[[ -e $T/gone ]] && exit 1
+case "$*" in
+  *GetInterface*) echo '{"type":"o","data":["/fi/w1/wpa_supplicant1/Interfaces/0"]}' ;;
+  *get-property*CurrentNetwork*) echo "{\"type\":\"o\",\"data\":\"$(cat "$T/net")\"}" ;;
+  *get-property*Properties*) echo "{\"type\":\"a{sv}\",\"data\":{\"ssid\":{\"type\":\"s\",\"data\":\"\\\"simple:1:2\\\"\"},\"bgscan\":{\"type\":\"s\",\"data\":\"\\\"$(cat "$T/bgscan")\\\"\"},\"priority\":{\"type\":\"s\",\"data\":\"0\"}}}" ;;
+  *set-property*) echo "$*" >> "$T/set" ;;
+esac
+S
+chmod +x "$t/busctl"
+run() { # bgscan network args...: what was set
+  echo "$1" > "$t/bgscan"; echo "$2" > "$t/net"; rm -f "$t/set"; shift 2
+  T=$t PATH=$t:$PATH dispatcher.d/60-omamobile-sm8150-wifi-scan "$@" || fail "ended with an error: $*"
+  sed -n 's/.* bgscan s //p' "$t/set" 2>/dev/null || true
+}
+N=/fi/w1/wpa_supplicant1/Interfaces/0/Networks/3
+[[ $(run simple:30:-65:300 $N wlan0 up) == learn:30:-65:300 ]] || fail "several access points: the times stay, the channels go"
+[[ $(run simple:30:-70:86400 $N wlan0 up) == learn:30:-70:86400 ]] || fail "one access point: the same"
+[[ -z $(run learn:30:-65:300 $N wlan0 up) ]] || fail "changed already: left alone"
+[[ -z $(run "" $N wlan0 up) ]] || fail "locked to one access point, no background scan: none is added"
+[[ -z $(run simple:30:-65:300 / wlan0 up) ]] || fail "no network in use: nothing to do"
+[[ -z $(run simple:30:-65:300 $N wlan0 down) && -z $(run simple:30:-65:300 $N qmapmux0.0 up) ]] || fail "only when Wi-Fi comes up"
+touch "$t/gone"; [[ -z $(run simple:30:-65:300 $N wlan0 up) ]] || fail "no wpa_supplicant: nothing"
+echo "ok - wifi scan: only the network's own channels, the times unchanged"

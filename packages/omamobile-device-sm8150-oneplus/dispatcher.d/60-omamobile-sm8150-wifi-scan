@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# While connected to a weak Wi-Fi, NetworkManager has wpa_supplicant scan for a better access point every 30 s (bgscan "simple"), on every
+# channel. This radio's scan of all of them takes about 5 s, and nothing gets through meanwhile. "learn" keeps the times but scans only
+# the channels this network was seen on, and one other in turn. Runs once per connection; a move between access points keeps it.
+[[ $2 == up && $1 == wl* ]] || exit 0
+w=fi.w1.wpa_supplicant1
+bus() { timeout 5 busctl --system --json=short "$@"; }
+path() { grep -o "/fi/w1/wpa_supplicant1/$1[^\"]*"; }
+i=$(bus call $w /fi/w1/wpa_supplicant1 $w GetInterface s "$1" | path Interfaces) || exit 0
+n=$(bus get-property $w "$i" $w.Interface CurrentNetwork | path Interfaces) || exit 0
+old=$(bus get-property $w "$n" $w.Network Properties | grep -oE '"bgscan":\{[^}]*simple:[-0-9:]+' | grep -oE '[-0-9:]+$') || exit 0
+bus set-property $w "$n" $w.Network Properties 'a{sv}' 1 bgscan s "learn:${old#:}" >/dev/null || echo "$1: background scan unchanged" >&2
+exit 0
