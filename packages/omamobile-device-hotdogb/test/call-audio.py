@@ -477,6 +477,25 @@ class CallAudioControl(unittest.TestCase):
         a.restore_gain()
         self.assertEqual(self.amps, {0x34: 13, 0x35: 4})  # and the container's value comes back
 
+    def test_ear_amp_kept_awake_for_the_call_only(self):
+        from unittest import mock
+        a = self.audio()
+        lpm = {'v': 0}
+
+        def field(addr, f, value=None, dev=None, name=''):
+            self.assertEqual((addr, f), (0x34, (0x64, 14, 2)))
+            old = lpm['v']
+            lpm['v'] = old if value is None else value
+            return old, lpm['v']
+        with mock.patch.object(M, 'tfa_field', side_effect=field), mock.patch.object(M, 'audio_state_write'), \
+                mock.patch.object(M.VoicePcm, 'close', return_value=None):
+            self.assertTrue(M.control_line(a, 'ear-low-power 0'))
+            self.assertTrue(M.control_line(a, 'ear-low-power 0'))   # twice: the saved value stays the amp's own
+            self.assertEqual(lpm['v'], 2)
+            a.close()
+            self.assertEqual(lpm['v'], 0)
+        self.assertEqual(M.EAR_LPM, '')
+
     def test_silent_call_fixes_need_an_open_voice_path(self):
         from unittest import mock
         a = self.audio()
