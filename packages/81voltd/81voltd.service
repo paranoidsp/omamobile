@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# 81voltd serves QRTR service 770 (IMS data). The modem asks it, through
+# ModemManager, for the `ims` PDN as soon as the service appears; without it
+# the modem's IMS stack never registers (no VoLTE). It talks to ModemManager
+# over D-Bus and does not notice a ModemManager restart, so it is bound to it.
+[Unit]
+Description=IMS data service for the modem's VoLTE stack (81voltd)
+After=ModemManager.service
+BindsTo=ModemManager.service
+
+[Service]
+ExecStart=/usr/bin/81voltd
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=ModemManager.service
