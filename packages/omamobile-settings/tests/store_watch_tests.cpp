@@ -224,6 +224,32 @@ private slots:
             QVERIFY(!store.ready());
         }
     }
+    // Change password: both passwords reach the helper on its stdin, whole, and never as an argument.
+    void passwordGoesOnStdinOnly() {
+        const auto cli = m_dir.path() + "/password", seen = m_dir.path() + "/seen";
+        QFile f(cli);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral("#!/bin/sh\nprintf '%s|' \"$@\" >'%1'\ntr '\\0' '|' >>'%1'\necho '{\"ok\": true, \"letters\": true}'\n").arg(seen).toUtf8());
+        f.close();
+        QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        qputenv("OMAMOBILE_PASSWORD_CLI", cli.toUtf8());
+        qputenv("OMAMOBILE_PASSWORD_SOCK", "/nonexistent");
+        { SettingsStore none; QVERIFY(!none.passwordChangeable()); }
+        qputenv("OMAMOBILE_PASSWORD_SOCK", cli.toUtf8());
+        SettingsStore store;
+        QVERIFY(store.passwordChangeable());
+        QSignalSpy done(&store, &SettingsStore::passwordDone);
+        store.changePassword(QStringLiteral("old one"), QStringLiteral("n\u00e9w $x"));
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 15000);
+        QCOMPARE(done[0][0].toMap().value("ok").toBool(), true);
+        QFile s(seen);
+        QVERIFY(s.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(s.readAll()), QStringLiteral("change|old one|n\u00e9w $x|"));
+        store.changePassword(QStringLiteral("a"), QString(QChar(0)));
+        QCOMPARE(done.count(), 2);
+        QCOMPARE(done[1][0].toMap().value("ok").toBool(), false);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+    }
     void switchErrorsArePlainWords() {
         QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
                  QStringLiteral("This phone has no profile called lab yet. Profiles arrive with the next config sync."));

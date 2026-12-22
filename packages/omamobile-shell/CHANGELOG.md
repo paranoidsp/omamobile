@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (v0.5.7)
+
+- After Settings' Change password, the lock and the password prompts open on letters.
+
 ## 0.2.182-1.26 (unreleased)
 
 - The phone goes back to sleep sooner after a background job woke it.

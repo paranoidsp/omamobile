@@ -767,7 +767,7 @@ Item {
                 const y = item.mapToItem(contentItem, 0, 0).y
                 contentY = Math.max(0, Math.min(y - 60, contentHeight - height))
             }
-            onHeightChanged: for (const f of [current, next, again]) if (f.activeFocus) reveal(f)
+            onHeightChanged: { const f = [current, next, again].find(x => x.activeFocus); if (f) reveal(f) }
             Component.onCompleted: Qt.callLater(() => { if (store.shotFile === "") current.forceActiveFocus() })
             Connections {
                 target: store
@@ -842,7 +842,7 @@ Item {
                 }
                 SettingsLabel {
                     text: (pw.result.lock_on_start ? qsTr("After a restart the phone asks for this password.")
-                                                   : qsTr("After a restart the first unlock needs this password. The phone does not lock itself at start now: see Lock at start."))
+                                                   : qsTr("After a restart the first unlock needs this password. The phone does not lock itself at start now: see \"Lock when the phone starts\"."))
                         + (store.patternState !== "" && store.patternState !== "unset" ? " " + qsTr("Your pattern still works, once the password was used after the restart.") : "")
                     color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
@@ -850,6 +850,10 @@ Item {
                     visible: pw.result.keyring === true
                     text: qsTr("The saved-passwords keyring keeps the old password and may ask for it once.")
                     color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true
+                }
+                SettingsLabel {
+                    text: qsTr("Remember the old one too: if the phone ever goes back to an earlier snapshot, the password from that time applies.")
+                    color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
                 SettingsButton { text: qsTr("Done"); highlighted: true; Layout.fillWidth: true; Layout.preferredHeight: 52; onClicked: root.back() }
             }
@@ -1036,7 +1040,11 @@ Item {
                 root.openCategory("Lock & Security"); root.openPassword()
                 const page = stack.currentItem, find = (i, n) => { if (i.objectName === n) return i; for (const c of i.children) { const f = find(c, n); if (f) return f } return null }
                 if (arg === "done") { page.result = { ok: true, letters: true, lock_on_start: true }; page.finished = true }
-                else if (arg !== "") for (const n of ["currentPassword", "newPassword", "newPasswordAgain"]) { find(page.contentItem, n).text = arg; page.shown = true }
+                else if (arg !== "") {   // CURRENT|NEW|AGAIN[|go]
+                    const w = arg.split("|"), names = ["currentPassword", "newPassword", "newPasswordAgain"]
+                    names.forEach((n, i) => { find(page.contentItem, n).text = w[i] })
+                    if (w[3] === "go") page.submit(); else page.shown = w[3] !== "masked"
+                }
             }
             else if (r === "profile") sheet.open()
             else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching

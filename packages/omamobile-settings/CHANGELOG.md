@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (v0.5.7)
+
+- Settings > Lock & Security > Change password: asks for the current password and the new one twice, on the full keyboard, with Show and Hide. The lock screen then opens on letters instead of the number pad. A swipe pattern keeps working.
+
 ## 0.2.0-24 (unreleased)
 
 - Settings opens much faster: the last known values show at once and the live ones follow page by page. Before, it took about 10 seconds.
