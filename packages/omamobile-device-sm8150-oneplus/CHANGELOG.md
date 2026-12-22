@@ -5,6 +5,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.1 (unreleased)
 
+- The parts of the flash that hold the modem's calibration (IMEI), the bootloaders and Android are read-only while the phone runs, so a wrong command can't erase them. Active after the next restart.
 - New: Settings > System > Debug logging. On keeps the detailed system log (at most 2 GB); off goes back to a short log of 300 MB. It is on by default for now, because both phones are test phones.
 - New: Settings > Power & Battery > Stop charging at. At 80 %, for example, the phone stops charging, runs on its battery down to 75 % and charges again. It is off (100 %) until you set it. If anything about it fails, the phone simply charges. While it charges to the limit it doesn't go to sleep; the screen can be off.
 - New: Charge to 100 % once, for before a trip. The limit is back 10 minutes after you unplug.

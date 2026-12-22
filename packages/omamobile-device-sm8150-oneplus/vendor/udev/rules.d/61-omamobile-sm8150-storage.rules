@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Linux writes two partitions of the phone's flash: userdata (the root) and boot_b (kernel updates). Everything else is
+# read-only from the start: modem calibration, bootloaders, slot a. It stops a wrong command, not root on purpose.
+# sda (LUN 0) and sde (LUN 4) stay writable as whole disks: a read-only disk makes its partitions read-only too, and
+# qbootctl marks the slot in their partition tables. So "dd of=/dev/sda" still destroys. To open one partition on
+# purpose: omamobile-sm8150-storage-guard.
+SUBSYSTEM!="block", GOTO="sm8150_storage_end"
+DEVPATH!="*/1d84000.ufshc/*", GOTO="sm8150_storage_end"
+ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata", ENV{UDISKS_IGNORE}="1"
+# "add" is the start, or a partition table read again (the flags are lost then). Not "change", which would close an
+# opened partition in the middle of the work.
+ACTION!="add", GOTO="sm8150_storage_end"
+# LUNs with nothing of ours: 1 and 2 xbl, 3 ddr and cdt, 5 modem calibration. Closed as disks, so no write gets past.
+ENV{DEVTYPE}=="disk", DEVPATH=="*:0:0:1/block/*|*:0:0:2/block/*|*:0:0:3/block/*|*:0:0:5/block/*", RUN+="/usr/bin/blockdev --setro $devnode"
+ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata|boot_b", RUN+="/usr/bin/blockdev --setro $devnode"
+LABEL="sm8150_storage_end"

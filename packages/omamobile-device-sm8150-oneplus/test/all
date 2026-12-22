@@ -97,6 +97,9 @@ PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/d
 [[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
 grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
 pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
+[[ -f $r/usr/lib/udev/rules.d/61-omamobile-sm8150-storage.rules && -x $r/usr/bin/omamobile-sm8150-storage-guard ]] || fail "install stages the storage guard"
+test/storage-guard || fail "storage guard (test/storage-guard)"
+pass "storage guard: only userdata and boot_b are writable"
 # charge limit: never a phone that doesn't charge (simulated charger and battery, then the program killed in every way)
 python3 test/charge-limit.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit.py)"; }
 python3 test/charge-limit-review.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit-review.py)"; }
