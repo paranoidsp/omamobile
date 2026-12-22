@@ -6,6 +6,8 @@
 # page, through the polkit rule 50-omamobile-charge-limit.rules) and, with no argument, from
 # omamobile-charge-limit-apply.service, which udev pulls in when the charger appears (the device package's
 # 75-omamobile-charge-limit.rules).
+# A line command=/usr/bin/NAME there instead (omamobile-device-sm8150-oneplus): `NAME set N` does all of it, saving
+# included, and the phone's own service applies it at boot.
 #   charge-limit N    N is 50 to 100 in steps of 5 (100: no limit): written to the charger, then saved to
 #                     /etc/omamobile/charge-limit;
 #                     no declaration: exit 1; no writable end threshold, or a write that fails: exit 1, nothing saved
@@ -26,6 +28,14 @@ save() {
   mkdir -p "${file%/*}" && printf '%s\n' "$1" > "$file.new" && mv -f "$file.new" "$file" || { log "cannot save $file"; exit 1; }
 }
 
+command=$(sed -n 's/^command=//p' "$decl" 2>/dev/null | head -n 1) || command=''
+if [[ -n $command ]]; then
+  (( $# > 0 )) || exit 0
+  valid "$1" || { log "refusing $1: only 50 to 100 in steps of 5"; exit 2; }
+  [[ $command =~ ^/usr/bin/[a-z0-9][a-z0-9-]{0,63}$ && -x $root$command ]] || { log "no command $command"; exit 1; }
+  "$root$command" set "$1" || exit 1
+  exit 0
+fi
 if [[ ! $supply =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
   log "this phone declares no charge limit ($decl)"
   (( $# > 0 )) && exit 1

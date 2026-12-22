@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # OnePlus 7/7T (SM8150) settings for omamobile-set; installed in /usr/share/omamobile/settings.d.
-# Both write /etc, so they go through the settings' root helper (S4): settings-root.d/50-sm8150-oneplus.conf
+# They write /etc, so they go through the settings' root helper (S4): settings-root.d/50-sm8150-oneplus.conf
 # declares exactly these two actions and their values; polkit lets the phone's user start them, no sudo needed.
 
 ["power.heartbeat"]
@@ -20,22 +20,20 @@ get = ["/usr/bin/omamobile-sm8150-heartbeat", "get"]
 risk = "safe"
 apply = "live"
 
-["power.charge_limit"]
-title = "Charge limit"
-short = "limit"
-glance = true
+# The limit itself is the settings package's battery.charge_limit ("Stop charging at"): charge-limit.conf names our command.
+["battery.charge_once"]
+title = "Charge to 100 % once"
 page = "Power & Battery"
 section = "Charging"
-summary = "Stop charging at this level and resume 5 % below it, for a phone that lives on USB. Turn off for drain tests."
-type = "enum"
-choices = ["off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"]
-unit = "%"
-default = "off"
+summary = "Before a trip: ignores the limit until you unplug."
+type = "bool"
+default = false
 scope = "system"
 per_device = true
-set = ["/usr/lib/omamobile-settings/backends/root.sh", "charge_limit", "{value}"]
-requires = ["/usr/bin/test", "-x", "/usr/lib/omamobile-settings/backends/root.sh"]
-get = ["/usr/bin/omamobile-sm8150-charge-limit", "get"]
-get_path = "limit"
+enforce = false              # it ends by itself when the cable is pulled
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "charge_once", "{value}"]
+requires = ["/usr/bin/omamobile-sm8150-charge-limit", "once", "get"]
+get = ["/usr/bin/omamobile-sm8150-charge-limit", "once", "get"]
+get_path = "on"
 risk = "safe"
 apply = "live"
