@@ -129,6 +129,19 @@ refused "the SM8150 updater checks the new boot" 'echo "/bin/bash /usr/bin/omamo
 reset; echo 'bash -c grep omamobile-update /var/log/pacman.log' >"$t/cmdlines"; echo omamobile-updat >"$t/comms"; watch 60
 [[ $(suspends) -ge 1 ]] || fail "a shell that only mentions the updater doesn't stop sleep"
 refused "Stay awake" 'mkdir -p "$t/home/.local/state/omarchy/indicators"; touch "$t/home/.local/state/omarchy/indicators/stay-awake"'
+# The cable, only where the phone's package asks for it; at a charge limit the input is off and reads offline.
+psy() { mkdir -p "$t/sys/class/power_supply/$1"; echo "$2" >"$t/sys/class/power_supply/$1/type"; echo "$3" >"$t/sys/class/power_supply/$1/online"; }
+mkdir -p "$t/run"
+reset; psy charger USB 1; psy gauge Battery 1; watch 200 OMAMOBILE_SLEEP_CABLE=awake XDG_RUNTIME_DIR="$t/run"
+[[ $(suspends) == 0 ]] || fail "the cable is in: no sleep"
+[[ $(grep -c 'not sleeping: the cable is in' "$t/out") == 1 ]] || fail "the cable is named, once"
+reset; watch 60 OMAMOBILE_SLEEP_CABLE= XDG_RUNTIME_DIR="$t/run"; [[ $(suspends) -ge 1 ]] || fail "other phones sleep with the cable in"
+reset; touch "$t/run/omamobile-sleep-on-cable"; watch 60 OMAMOBILE_SLEEP_CABLE=awake XDG_RUNTIME_DIR="$t/run"
+[[ $(suspends) -ge 1 ]] || fail "a test can ask for sleep with the cable in"
+rm "$t/run/omamobile-sleep-on-cable"
+reset; psy charger USB 0; watch 60 OMAMOBILE_SLEEP_CABLE=awake XDG_RUNTIME_DIR="$t/run"
+[[ $(suspends) -ge 1 ]] || fail "no cable, or the input off at a charge limit: it sleeps"
+rm -rf "$t/sys/class/power_supply"
 echo "ok - sleepd: never with the toggle off, the screen on, an insecure lock, SSH, an inhibitor, media or Stay awake"
 
 # A refusal that holds (the 9a's modem keeps its inhibitor for the whole boot): checked again every
