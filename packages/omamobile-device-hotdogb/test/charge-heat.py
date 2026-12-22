@@ -338,6 +338,14 @@ class Program(unittest.TestCase):
         self.stop(signal.SIGKILL)
         self.assertFalse(held())
 
+    def test_new_kernel(self):
+        """A kernel that limits by temperature itself: the guard ends, with the driver's own current back."""
+        self.put('run/simulate', 'bad'); self.start()
+        self.until('notices', ch.NOTES['failed'])
+        os.mkdir(self.d + '/bq27411-0')
+        self.assertEqual(self.p.wait(40), 0)
+        self.assertEqual((self.get('pm8150b-charger/status'), self.get('pm8150b-charger/current_max')), ('Charging', '1500000'))
+
     def test_stop_respects_the_limit(self):
         self.put('run/simulate', '46'); self.start()
         self.until('pm8150b-charger/status', 'Unknown')
