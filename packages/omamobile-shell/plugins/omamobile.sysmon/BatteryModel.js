@@ -179,11 +179,21 @@ function pointsIn(run, from, to) {
   return run.slice(a, b)
 }
 
-// At most one point per `step` seconds (a pixel), the last one always.
+// At most two points per `step` seconds (a pixel), its lowest and highest; the first and the last one always.
 function thinned(run, step) {
-  var out = []
-  for (var i = 0; i < run.length; i++)
-    if (!out.length || i === run.length - 1 || run[i][0] - out[out.length - 1][0] >= step) out.push(run[i])
+  var out = [], i = 0, put = function(p) { if (out[out.length - 1] !== p) out.push(p) }
+  while (i < run.length) {
+    // the lowest and the highest of a step: a year has a full charge in every other pixel
+    var end = run[i][0] + step, lo = run[i], hi = run[i]
+    if (i === 0) put(run[0])
+    for (; i < run.length && run[i][0] < end; i++) {
+      if (run[i][1] < lo[1]) lo = run[i]
+      if (run[i][1] > hi[1]) hi = run[i]
+    }
+    put(lo[0] <= hi[0] ? lo : hi)
+    put(lo[0] <= hi[0] ? hi : lo)
+  }
+  if (run.length) put(run[run.length - 1])
   return out
 }
 
