@@ -232,8 +232,8 @@ void SettingsStore::streamEnded() {
     if (m_stale) say(tr("The settings on this phone could not be read."), true);
     m_unread += m_asked;
     m_asked.clear();
-    m_loading = false;
     changedNow();
+    if (m_loading) { m_loading = false; emit changed(); }   // no answer at all (no CLI): the classic pages, not a spinner
     settingsTiming(m_unread.isEmpty() ? "page live" : "page done, some values could not be read");
     if (!m_stale && m_ready) saveCache();
 }

@@ -55,7 +55,11 @@ case "$verb $key" in
       size=11; [[ $old =~ \ ([0-9]+(\.[0-9]+)?)\'$ ]] && size=${BASH_REMATCH[1]}
       gsettings set "${gnome[@]}" "$value $size" || true
     fi ;;
-  "get power_profile") omarchy powerprofiles list --active-state | awk -F'\t' '$2 == 1 { print $1 }' ;;
+  "get power_profile")
+    # the daemon's own answer (10-30 ms); powerprofilesctl, behind Omarchy's command, loads Python and GObject for it (0.6 s)
+    if [[ -z ${OMARCHY_BIN:-} ]] && p=$(busctl --system --timeout=3 get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null) \
+      && [[ $p =~ ^s\ \"([a-z-]+)\"$ ]]; then echo "${BASH_REMATCH[1]}"; exit 0; fi
+    omarchy powerprofiles list --active-state | awk -F'\t' '$2 == 1 { print $1 }' ;;
   "choices power_profile") omarchy powerprofiles list ;;
   "set power_profile")
     omarchy powerprofiles list | grep -xF -- "$value" >/dev/null || fail "no power profile $value"

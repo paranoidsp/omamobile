@@ -213,6 +213,17 @@ private slots:
         qunsetenv("OMAMOBILE_SETTINGS_PROBE_S");
         QFile::remove(d + "/state/app-cache.json");
     }
+    // No omamobile-set on this phone, or one that dies: the app has to hear that loading is over (the classic pages)
+    void noCliEndsTheLoadingState() {
+        for (const auto &program : {QStringLiteral("/nonexistent/omamobile-set"), QStringLiteral("/bin/false")}) {
+            SettingsStore store;
+            store.setProgram(program);
+            bool told = false;
+            connect(&store, &SettingsStore::changed, this, [&] { told = told || !store.loading(); });
+            QTRY_VERIFY_WITH_TIMEOUT(told, 5000);
+            QVERIFY(!store.ready());
+        }
+    }
     void switchErrorsArePlainWords() {
         QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
                  QStringLiteral("This phone has no profile called lab yet. Profiles arrive with the next config sync."));
