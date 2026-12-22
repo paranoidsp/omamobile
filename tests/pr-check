@@ -161,6 +161,11 @@ echo 'androidboot.serialno=<SERIAL>; SERIAL=${serial}' > notes.md
 git add -A && git commit -q -m "notes"
 check "a serial placeholder" 0
 echo "ok - a serial fails, a placeholder passes"
+git checkout -q main && git checkout -q -b serial-word
+printf '%s\n' '      serial: Wrapping<u32>,' '              serial: Wrapping(0u32),' > notes.md
+git add -A && git commit -q -m "notes"
+check "a field named serial with a type, no digits" 0
+echo "ok - a value of letters only (a type, a word) is not a serial"
 
 # A grep-matched line with no exempt term fails as before; on a line with
 # one, each assignment in the added text (after "<sha> <path>: ", using
