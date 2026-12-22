@@ -15,9 +15,12 @@ on:
 permissions:
   contents: read
 
+# Pull requests: the newest push wins. Pushes to main each finish: with
+# several pushes an hour, cancelling by ref meant main almost never got a
+# completed run (tests take ~20 min).
 concurrency:
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   policy:
