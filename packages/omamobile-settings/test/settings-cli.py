@@ -473,6 +473,67 @@ b = json.loads(cli("build", "--probe", "--out", "-").stdout)
 row = {x["id"]: x for x in b["settings"]}
 ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", str(row["radio.wifi"]))
 
+cli("set", "radio.wifi", "1", check=0)
+ok(open(os.path.join(fake, "radio")).read().strip() == "1", "choosing the recorded value again brings the phone to it")
+
+# --- enforce = "once": applied once per value; a change made outside Settings then stays (theme, font)
+def once_schema(enforce):
+    open(os.path.join(schema, "32-once.toml"), "w").write(
+        '["look.accent"]\ntype = "int"\n%sset = ["%s", "set", "accent", "{value}"]\nget = ["%s", "get", "accent"]\nget_path = "v"\n'
+        % (enforce, os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+
+
+def outside(v):
+    open(os.path.join(fake, "accent"), "w").write(f"{v}\n")
+
+
+def live_row():
+    return {x["id"]: x for x in json.loads(cli("build", "--probe", "--out", "-").stdout)["settings"]}["look.accent"]
+
+
+once_file = os.path.join(state, "applied-once.json")
+once_schema("")                                    # as before this change: applied at every start
+cli("set", "look.accent", "1", check=0)
+cli("reapply", "--actor", "boot", check=0)
+outside(2)
+once_schema('enforce = "once"\n')                  # the update arrives; the owner's change is older than it
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "2", "the first start after the update keeps a change made outside Settings", stored("accent"))
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "2" and live_row()["live"] == 2, "it stays, and Settings shows it", str(live_row()))
+r = cli("set", "look.accent", "1", check=0)
+ok(stored("accent") == "1" and '"changed": true' in r.stdout, "choosing the recorded one in Settings applies it", r.stdout)
+cli("set", "look.accent", "3", check=0)
+outside(4)
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "4", "set in Settings, then changed outside: the later one stays")
+cli("set", "look.accent", "5", "--scope", "profile", env=P, check=0)
+cli("set", "look.accent", "6", "--scope", "phone", check=0)
+cli("reset", "look.accent", "--scope", "phone", check=0)
+outside(4)
+cli("reapply", "--actor", "profile", env=P, check=0)
+ok(stored("accent") == "5", "a profile with a value of its own applies it", stored("accent"))
+outside(4)
+cli("reapply", "--actor", "profile", env=P, check=0)
+ok(stored("accent") == "4", "once: the next start of that profile leaves a change alone", stored("accent"))
+os.unlink(once_file)
+os.unlink(os.path.join(state, "applied.json"))
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "5", "a new phone gets the recorded value at its first start", stored("accent"))
+open(once_file, "w").write("not json")
+outside(4)
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "4" and json.load(open(once_file)).get("look.accent") == 5, "a damaged record keeps what the phone has")
+os.unlink(once_file)
+open(os.path.join(schema, "32-once.toml"), "w").write('["look.accent"]\ntype = "int"\n')
+cli("set", "look.accent", "7", env=P, check=0)     # recorded only
+once_schema('enforce = "once"\n')
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+open(os.path.join(schema, "33-bad.toml"), "w").write('["look.bad"]\ntype = "int"\nenforce = "sometimes"\n')
+ok("enforce must be" in cli("list").stderr + cli("build", "--out", "-").stderr, "an unknown enforce value is reported")
+os.unlink(os.path.join(schema, "33-bad.toml"))
+
 # --- the session environment: over ssh (fleet profile/undo, reapply) backends still reach the running Hyprland
 import socket as _socket
 rt = os.path.join(tmp, "rt"); os.makedirs(os.path.join(rt, "hypr", "LIVE")); os.makedirs(os.path.join(rt, "hypr", "OLD"))
