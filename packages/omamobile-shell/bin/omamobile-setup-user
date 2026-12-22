@@ -495,6 +495,8 @@ if omarchy-done ensure omamobile-menu-pin; then
   fi
 fi
 
+# System > Previous snapshot: recovery from the phone itself. The
+    sed -i '0,/^{/s//{\n  "system.boot-previous": {"icon":"󰁯","label":"Previous snapshot","description":"Go back to the system as it was before the last update; asks for the password, then restarts","when":"command -v omamobile-boot-previous >\/dev\/null \&\& omamobile-boot-previous available","action":"omamobile-boot-previous"},/' "$extension"
 # The phone's update sheet (omamobile.update, running omamobile-update from
 # omamobile-omarchy) in place of Omarchy's terminal update: the plugin, once,
 # and Update > Omarchy in Omarchy's menu opening it, through the menu
