@@ -20,6 +20,7 @@ keys, keeping squeekboard's look. Replaces (`provides`/`conflicts`) the stock
   word as typed in quotes (tap keeps it and learns it), right = a completion.
 - Settings: `gsettings set sm.puri.Squeekboard autocorrect false`,
   `... suggestions false` (strip; takes effect on restart).
+  `... contractions false`, `... capitalize-i false` (works with autocorrect off).
   `SQUEEKBOARD_NO_AUTOCORRECT=1` turns all of it off.
 
 Patches are `git format-patch v1.43.1..kilo/contractions` of the source

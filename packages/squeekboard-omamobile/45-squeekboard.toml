@@ -55,3 +55,29 @@ get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Sque
 set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "capitalize-after-stop", "{value}"]
 requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "capitalize-after-stop"]
 apply = "live"
+
+["keyboard.contractions"]
+title = "Fix contractions"
+summary = "dont becomes don't, its a becomes it's a. Needs Autocorrect. Backspace right after puts it back."
+page = "System"
+section = "Keyboard"
+order = 21
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "contractions"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "contractions", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "contractions"]
+apply = "live"
+
+["keyboard.capitalize-i"]
+title = "Capital I"
+summary = "A lone i becomes I, also in i'm and i'll. Backspace right after takes it back."
+page = "System"
+section = "Keyboard"
+order = 23
+type = "bool"
+default = true
+get = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "get", "sm.puri.Squeekboard", "capitalize-i"]
+set = ["/usr/lib/omamobile-settings/backends/gsettings.sh", "set", "sm.puri.Squeekboard", "capitalize-i", "{value}"]
+requires = ["/usr/bin/gsettings", "range", "sm.puri.Squeekboard", "capitalize-i"]
+apply = "live"

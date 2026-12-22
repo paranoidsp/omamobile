@@ -38,10 +38,12 @@
 #  - 0016: contractions (dont -> don't; its/it's, lets/let's, ... by the next
 #    word or from the strip) and a standalone "i" -> "I" (KV 2026-12-22;
 #    mobile-os docs/problems/2026-12-22-osk-contractions.md).
+#  - 0017: a held correction stays with its text field (never typed into the
+#    next one, never dropped); gsettings contractions, capitalize-i.
 #  - 45-squeekboard.toml: the Keyboard settings page entries (omamobile-settings
 #    settings.d + its generic gsettings backend, 0.2.0-9 or later).
 # Source tree with history: ~/locker/src/squeekboard on daresso (not pushed
-# anywhere), branch kilo/contractions; applying 0001-0016 to v1.43.1
+# anywhere), branch kilo/contractions; applying 0001-0017 to v1.43.1
 # reproduces it.
 
 pkgname=squeekboard-omamobile
@@ -76,6 +78,7 @@ source=("$_pkgname-v$pkgver.tar.gz::https://gitlab.gnome.org/World/Phosh/squeekb
         0014-autocorrect-space-correction-waits-for-every-backspace.patch
         0015-autocorrect-read-a-chromium-report-as-one-commit-behind.patch
         0016-autocorrect-contractions-and-standalone-i.patch
+        0017-autocorrect-keep-a-held-commit-with-its-field-and-switches.patch
         45-squeekboard.toml)
 sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             '58c6bfce82b94669dfef20e0747b18e3c82cdb0a4105fc04b424255504188da6'
@@ -94,7 +97,8 @@ sha256sums=('64c73636f6d8a6ffe9f1094c4084b184db3f60ac4e02bf8bff860060308c61ab'
             'f08fbb51b0f2ad2a39a1eae355a9729d45a4407c89998fbc38d64c1131c44ebf'
             '0380f2a7c9c8b32aca105f0bf0baab792df0aaac817cf0144115a297b0188934'
             'aab32b897188ff64a2ad264b8334ec98f4a77f7be46cb42925029c87eb543f48'
-            'b4f741a9de82da29142b0ff7f9027477a6721cf3ac4d073a2bc462c623f78086')
+            '124e0fa5173ae47830f174dcfd4aef639183b58639dfa36919d5e942d02243b8'
+            'ee40cf0c4021aec7c375cb71f886890f4286f218f0998014d6ed34004436a639')
 
 prepare() {
   cd "$_pkgname-v$pkgver"
