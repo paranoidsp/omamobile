@@ -23,6 +23,12 @@ package builds a pinned release from it.
   activation starts it when Phone or Messages opens. 0.2.4-2 changes only
   the install message, which used to tell users to enable it.
 
+- **MMS** (0.2.4-5) goes through [mmsd-tng](../mmsd-tng), which nothing
+  pulls in. `messages.db` keeps its schema version: MMS only adds to it, so
+  an older agent still opens it after a rollback, which leaves the home
+  directory as it is. An omatel release whose schema is 2 needs the same
+  care before it replaces patches 0003 and 0004.
+
 **Emergency calls are not supported.** The agent refuses emergency numbers
 until the plan's §3.3 tests pass.
 

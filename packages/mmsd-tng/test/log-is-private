@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""No log line of mmsd-tng's that shows at the default level (everything but
+DBG) may carry a message's subject, address, ids or numbers, or the proxy
+setting (it can hold a login): the user service's output goes to the journal.
+
+    test/log-is-private SOURCE_DIR     (check() runs it on the patched source)
+"""
+import pathlib
+import re
+import sys
+
+PRIVATE = re.compile(
+    r'(->|\.)(subject|location|msgid|transaction_id|from|to|cc|bcc|text)\b'
+    r'|\b(number|val_str|modem_number|service_modem_number|own_number|formatted_to'
+    r'|request_uri|new_uri|proxy_uri|location|imsi)\b')
+STRINGS = re.compile(r'"(?:\\.|[^"\\])*"')
+CALL = re.compile(r'\bg_(message|info|warning|critical|error|print|printerr)\s*\(')
+
+
+def calls(text):
+    text = re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m[0]), text, flags=re.S)
+    text = re.sub(r'//[^\n]*', '', text)
+    for m in CALL.finditer(text):
+        end = text.find(');', m.end())
+        yield text[:m.start()].count('\n') + 1, text[m.end():end]
+
+
+def private_lines(source):
+    for f in sorted([*source.glob('src/*.c'), *source.glob('plugins/*.c')]):
+        for line, args in calls(f.read_text(errors='replace')):
+            if PRIVATE.search(STRINGS.sub('', args)):
+                yield f'{f.relative_to(source)}:{line}: {" ".join(args.split())}'
+
+
+if __name__ == '__main__':
+    source = pathlib.Path(sys.argv[1])
+    if not (source / 'src/service.c').is_file():
+        sys.exit(f'{source}: not mmsd-tng\'s source')
+    bad = list(private_lines(source))
+    print('\n'.join(bad) or "ok - no private value in mmsd-tng's default log")
+    sys.exit(1 if bad else 0)

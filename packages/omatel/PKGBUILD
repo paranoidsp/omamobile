@@ -16,7 +16,7 @@
 # cross-compiles instead (omatel's bin/cross).
 pkgname=omatel-agent
 pkgver=0.2.4
-pkgrel=4
+pkgrel=5
 pkgdesc="Phone and Messages background service: rings, call log, SMS storage, notifications"
 arch=(aarch64)
 url="https://github.com/omamobile/omatel"
@@ -27,7 +27,8 @@ license=('GPL-3.0-or-later' 'MIT')
 # shell's call card when it runs (omamobile-shell 0.2.12); from 0.2.3 Omarchy's
 # Do Not Disturb silences every caller but starred contacts.
 depends=(gcc-libs glibc sqlite dbus systemd feedbackd sound-theme-freedesktop)
-optdepends=('omaphone: the Phone app'
+optdepends=('mmsd-tng: MMS, pictures and group messages'
+            'omaphone: the Phone app'
             'omamessages: the Messages app'
             'omamobile-mmd: the modem (ModemManager API) on Omamobile phones'
             'callaudiod: call audio routing (speaker, mute), with call audio (T4)')
@@ -42,15 +43,26 @@ source=("omatel-$pkgver.tar.gz::https://github.com/omamobile/omatel/archive/refs
         # ModemManager clears EmergencyOnly a moment after "registered"; without
         # this the agent can stay at "emergency-only" after a modem or SIM
         # restart. By johannSo, offered to omatel as its pull request 2.
-        0002-agent-follow-EmergencyOnly.patch)
+        0002-agent-follow-EmergencyOnly.patch
+        # MMS and group messages through mmsd-tng, by johannSo, offered to
+        # omatel as its pull request 3 (head 25e1522d). Off, and refused up
+        # front, while mmsd-tng isn't installed.
+        0003-MMS-and-group-messages.patch
+        # Ours, on top of it: older agents still open the message store, so a
+        # phone that goes back to an older system keeps storing SMS.
+        0004-message-store-keeps-its-version.patch)
 sha256sums=('e02986f33b70e89accb67bf62c4d4e1b695b2d12acc801008db80c1bf6242670'
             '775492e8554d82d56a647141431ea4017a7e5ef2c7a8e6587e658f1694d864a6'
-            '54ff8eeddcfa4dee403e9b0150ea6309c0b3350385277d3b3153d58008bc76eb')
+            '54ff8eeddcfa4dee403e9b0150ea6309c0b3350385277d3b3153d58008bc76eb'
+            'a21155f26bec2edf8d5eb7d4f586508937e0095be988fd4e215178c0405b7028'
+            '859694362f9eeb74098534212beb62ab3399703645ea359d3d92b66fdbecd27b')
 
 prepare() {
   cd "omatel-$pkgver"
   patch -Np1 -i "$srcdir/0001-sms-delivery-report-as-separate-sms.patch"
   patch -Np1 -i "$srcdir/0002-agent-follow-EmergencyOnly.patch"
+  patch -Np1 -i "$srcdir/0003-MMS-and-group-messages.patch"
+  patch -Np1 -i "$srcdir/0004-message-store-keeps-its-version.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

@@ -7,8 +7,10 @@ its own repository, [omamessages](https://github.com/omamobile/omamessages)
 
 - It depends on `omatel-agent` ([packages/omatel](../omatel)), the
   background service that talks to the modem.
-- Its `Cargo.lock` pins omatel's crates to an omatel release tag; cargo
-  fetches them from git in `prepare()`.
+- omatel's crates are pinned to an omatel release. While MMS is a patch
+  here, they come from that release's tarball with `omatel-crates-MMS.patch`.
+- Pictures, attachments and group messages show only on a phone with
+  [mmsd-tng](../mmsd-tng) installed; without it the app is as before.
 - Up to 0.1.1 the package was built from omatel. The name is unchanged, so
   a plain upgrade replaces it.
 - `omamobile-apps` depends on it since 0.2.1, so every image and every
