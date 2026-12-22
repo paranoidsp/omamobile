@@ -113,6 +113,8 @@ SUDO = os.environ.get("OMAMOBILE_SUDO", "/usr/bin/sudo")
 # The device's update guard (omamobile-sm8150-update on the SM8150 phones): the omarchy-snapshot stand-in
 # begins it, guard_commit() below commits it; the next boot keeps the update or rolls it back.
 GUARD = os.environ.get("OMAMOBILE_UPDATE_GUARD", "/usr/lib/omamobile/update-guard")
+# The device's small updates that install themselves (omamobile-sm8150-update): its "get" says what came in last
+SMALL = os.environ.get("OMAMOBILE_SMALL_UPDATES", "/usr/lib/omamobile/small-updates")
 BOOT_UNVERIFIED = ("Do not restart the phone: its boot partition could not be written back, so it may not start. "
                    "Use System > Boot previous snapshot to try again, or connect it to the computer.")
 SCRIPT = os.environ.get("OMAMOBILE_SCRIPT", "script")
@@ -521,6 +523,18 @@ def guard_ours(args=()):
     return [l for l in r.stdout.splitlines() if re.match(r"^\S+ \S+ -> \S+$", l)] if r.returncode == 0 else []
 
 
+def small_updates():
+    """One line on the small updates that installed themselves, "" on a phone without them"""
+    if not os.access(SMALL, os.X_OK):
+        return ""
+    try:
+        r = subprocess.run([SMALL, "get"], capture_output=True, text=True, timeout=10)
+        d = json.loads(r.stdout)
+        return ("Small updates: " + str(d["note"]) if d["on"] else "Small updates: only with this button (Settings > System)")[:200]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return ""
+
+
 def credential():
     path = os.path.join(HOME, ".config/omamobile/credential")
     try:
@@ -602,7 +616,7 @@ def check(offline=False, allow_boot=False):
         "omarchy": installed_version("omarchy") or installed_version("omarchy-dev"),
         "omarchy_update": omarchy_line, "updates": lines, "update_count": len(targets) or len(lines),
         "boot_packages": boot, "kernel": kernel, "running": is_running, "credential": credential(),
-        "patches": patch_summary(), "release_notes": RELEASE_NOTES, "checked_offline": offline,
+        "patches": patch_summary(), "small": small_updates(), "release_notes": RELEASE_NOTES, "checked_offline": offline,
         "blockers": blockers, "ok": not blockers,
     }
 

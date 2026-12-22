@@ -16,7 +16,7 @@ fake=$t/fake
 mkdir -p "$fake" "$t/home" "$t/run" "$t/real" "$t/power"
 export HOME=$t/home XDG_RUNTIME_DIR=$t/run XDG_STATE_HOME=$t/home/.local/state
 export OMAMOBILE_OMARCHY_LIB=$PKG/lib OMAMOBILE_OMARCHY_LOG=$t/omarchy-update.log
-export OMAMOBILE_UPDATE_GUARD=$t/no-guard OMAMOBILE_SUDO=$fake/sudo OMAMOBILE_SYSTEMD_RUN=$fake/systemd-run OMAMOBILE_SYSTEMCTL=$fake/systemctl
+export OMAMOBILE_UPDATE_GUARD=$t/no-guard OMAMOBILE_SMALL_UPDATES=$t/small OMAMOBILE_SUDO=$fake/sudo OMAMOBILE_SYSTEMD_RUN=$fake/systemd-run OMAMOBILE_SYSTEMCTL=$fake/systemctl
 export OMAMOBILE_CHECKUPDATES=$fake/checkupdates OMAMOBILE_PACMAN=$fake/pacman OMAMOBILE_OMARCHY_UPDATE=$fake/omarchy-update
 export OMAMOBILE_PACMAN_CONF=$t/pacman.conf OMAMOBILE_POWER_SUPPLY=$t/power OMAMOBILE_PATCH_STATUS=$t/patch-status.json
 export OMAMOBILE_REAL_BIN=$t/real OMAMOBILE_MODULES_DIR=$t/modules OMAMOBILE_NOTIFY=$fake/notify
@@ -163,6 +163,15 @@ wait_done() {
 good_conf
 ok "repository order: [omamobile] first passes" '[[ -z $(python3 -I -B -c "import importlib.machinery as m, importlib.util as u; l=m.SourceFileLoader(\"u\", \"$U\"); s=u.spec_from_loader(\"u\", l); x=u.module_from_spec(s); l.exec_module(x); print(x.repository_order())") ]]'
 printf '[options]\n[omarchy]\n[omamobile]\n[core]\n' >"$t/pacman.conf"
+small() { python3 -I "$U" check --json --offline | python3 -c "import json,sys; print(json.load(sys.stdin)[\"small\"])"; }
+ok "small updates: no line on a phone without them" '[[ -z $(small) ]]'
+printf '#!/bin/sh\necho %s\n' "'{\"on\": true, \"note\": \"Came in 23 Dec: camera app 1.1.\"}'" >"$t/small"; chmod +x "$t/small"
+ok "small updates: what came in last" '[[ $(small) == "Small updates: Came in 23 Dec: camera app 1.1." ]]'
+printf '#!/bin/sh\necho %s\n' "'{\"on\": false, \"note\": \"x\"}'" >"$t/small"
+ok "small updates: switched off" '[[ $(small) == "Small updates: only with this button (Settings > System)" ]]'
+printf '#!/bin/sh\necho nonsense\n' >"$t/small"
+ok "small updates: a broken answer is no line" '[[ -z $(small) ]]'
+rm "$t/small"
 out=$(python3 -I "$U" check --json --offline)
 ok "repository order: [omarchy] before [omamobile] blocks" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"ok\"] and not d[\"repositories_ok\"]" "$out"'
 printf '[options]\n[omamobile]\n[core]\n[omarchy]\n' >"$t/pacman.conf"

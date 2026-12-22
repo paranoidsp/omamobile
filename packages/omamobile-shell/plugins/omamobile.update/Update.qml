@@ -443,6 +443,13 @@ Item {
               urgent: !!root.info && !!root.info.patches && root.info.patches.result === "failed"
             }
 
+            InfoRow {
+              width: parent.width
+              visible: text !== ""
+              glyph: "󰄬"
+              text: root.info && root.info.small ? String(root.info.small) : ""
+            }
+
             Repeater {
               model: root.summary.blockers
               delegate: InfoRow {
