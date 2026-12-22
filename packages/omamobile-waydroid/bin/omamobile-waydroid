@@ -13,6 +13,8 @@
 #   omamobile-waydroid status
 #   omamobile-waydroid open|close       as the user: show Android, starting it if
 #                                       needed; stop Android (the two app icons)
+#   omamobile-waydroid downloads        as the user: copy Android's Download
+#                                       folder to ~/Downloads/Android
 #   omamobile-waydroid density          the ro.sf.lcd_density props would write
 #
 # Nothing starts by itself: the package installs with Waydroid off.
@@ -197,6 +199,16 @@ cmd_close() {
   tell "Android is off"
 }
 
+# Android's files belong to Android's own users, so reading them takes root; tar
+# unpacks them as the user.
+cmd_downloads() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  local from=${XDG_DATA_HOME:-$HOME/.local/share}/waydroid/data/media/0/Download to=$HOME/Downloads/Android
+  mkdir -p "$to"
+  sudo tar -C "$from" -c . | tar -C "$to" -x --no-same-owner --no-same-permissions || die "nothing copied; has Android been started yet?"
+  echo "Android's downloads are in $to"
+}
+
 cmd_status() {
   systemctl --no-pager --lines=0 status waydroid-container.service 2>/dev/null | sed -n 1,3p || true
   waydroid status 2>/dev/null || true
@@ -213,5 +225,6 @@ case ${1:-} in
   status) cmd_status ;;
   open) cmd_open ;;
   close) cmd_close ;;
-  *) sed -n '4,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  downloads) cmd_downloads ;;
+  *) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
