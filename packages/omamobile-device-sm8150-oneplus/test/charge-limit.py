@@ -372,6 +372,13 @@ class Real(unittest.TestCase):
             time.sleep(0.05)
         self.fail('timed out; status %s' % self.status())
 
+    @staticmethod
+    def alive(group):
+        """Its processes that still run. Not one that ended and waits to be collected (Z): where PID 1 collects nothing,
+        as in the CI container, that stays for good, and it holds nothing."""
+        out = subprocess.run(['ps', '-eo', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
+        return [s for g, s in map(str.split, out.splitlines()) if g == group and s[0] not in 'ZX']
+
     def start(self):
         p = subprocess.Popen([sys.executable, PROG], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(p.stdout.close)
@@ -448,18 +455,20 @@ class Real(unittest.TestCase):
         self.until(lambda: os.path.exists(self.d + '/inhibited'))
         kids = subprocess.run(['pgrep', '-P', str(p.pid)], capture_output=True, text=True).stdout.split()
         self.assertEqual(len(kids), 1)
+        self.assertTrue(self.alive(kids[0]))
         p.terminate()
         p.wait(10)
-        self.assertNotEqual(subprocess.run(['pgrep', '-g', kids[0]], capture_output=True).returncode, 0)
+        self.assertEqual(self.alive(kids[0]), [])
 
     def test_the_inhibitor_goes_after_kill_9_too(self):
         self.put('sys/qcom-battery/capacity', '60')
         p = self.start()
         self.until(lambda: os.path.exists(self.d + '/inhibited'))
         kids = subprocess.run(['pgrep', '-P', str(p.pid)], capture_output=True, text=True).stdout.split()
+        self.assertTrue(self.alive(kids[0]))
         p.kill()
         p.wait()
-        self.until(lambda: subprocess.run(['pgrep', '-g', kids[0]], capture_output=True).returncode != 0, 25)
+        self.until(lambda: not self.alive(kids[0]), 25)
 
     def test_the_command(self):
         os.unlink(self.d + '/etc/omamobile/charge-limit')
