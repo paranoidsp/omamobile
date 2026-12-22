@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Leave a Wi-Fi without internet for a saved one that has it
+After=NetworkManager.service
+Requisite=NetworkManager.service
+PartOf=NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-no-internet
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=NetworkManager.service

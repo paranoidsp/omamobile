@@ -72,6 +72,8 @@ for k in 'net.ipv4.conf.*.ignore_routes_with_linkdown = 1' 'net.ipv6.conf.*.igno
   grep -cxF "$k" "$sc" >/dev/null || fail "sysctl.d sets $k"
 done
 [[ -x $r/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links ]] || fail "install stages the dispatcher script, executable"
+python3 test/wifi-no-internet.py >/dev/null 2>"$tmp/wn" || { cat "$tmp/wn" >&2; fail "leave a Wi-Fi without internet (test/wifi-no-internet.py)"; }
+pass "a Wi-Fi without internet is left for a saved one that has it"
 test/links || fail "Wi-Fi <-> mobile data handover (test/links)"
 pass "Wi-Fi <-> mobile data handover"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"

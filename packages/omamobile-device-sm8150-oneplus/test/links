@@ -131,8 +131,12 @@ kill $s1 $s2 2>/dev/null || true
 
 say "2. Wi-Fi stays connected but its internet is dead"
 until_via $W 10 >/dev/null
+busctl --system --json=short monitor --match "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.NetworkManager.Device'" >"$t/mon" 2>/dev/null & mon=$!
 ip -n net route add blackhole $W/32 table 9; ip -n net rule add to $W lookup 9 pref 1 2>/dev/null; ip -n net rule del pref 0; ip -n net rule add pref 2 lookup local
 check "new connections move to mobile data within the check interval + timeout" "$(within "$(until_via $C 20)" 12)" yes
+sleep .5; check "wifi-no-internet hears of it (the real NetworkManager's signal)" "$(kill $mon 2>/dev/null; python3 -c 'import importlib.machinery as m, importlib.util as u, sys
+l = m.SourceFileLoader("w", "libexec/wifi-no-internet"); w = u.module_from_spec(u.spec_from_loader("w", l)); sys.dont_write_bytecode = True; l.exec_module(w)
+print(any(w.matters(x) for x in open(sys.argv[1], "rb")))' "$t/mon")" True
 stream "$t/s3"; s3=$!; sleep 1
 ip -n net rule del pref 1
 check "back on Wi-Fi once it answers" "$(within "$(until_via $W 25)" 10)" yes
