@@ -111,7 +111,7 @@ Item {
 
   function setTimeline(range, value) {
     var next = {}
-    for (var k in timelines) next[k] = timelines[k]
+    for (let k in timelines) next[k] = timelines[k]
     next[range] = value
     timelines = next
   }

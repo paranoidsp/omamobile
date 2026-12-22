@@ -211,9 +211,9 @@ Item {
             var fill = c.createLinearGradient(0, 0, 0, plot.levelH)
             fill.addColorStop(0, Util.alpha(tint, 0.42))
             fill.addColorStop(1, Util.alpha(tint, 0.06))
-            for (var r = 0; r < runs.length; r++) {
+            for (let r = 0; r < runs.length; r++) {
               // only the points in reach: a month has thousands, and dozens of charges
-              var p = from === undefined ? runs[r] : Model.pointsIn(runs[r], from, to)
+              let p = from === undefined ? runs[r] : Model.pointsIn(runs[r], from, to)
               if (p.length < 2) continue
               c.beginPath()
               c.moveTo(x(p[0][0]), plot.levelH)
@@ -233,7 +233,7 @@ Item {
           area(view.cCpu)
           var ch = t.bands.charge
           for (i = 0; i < ch.length; i++) {
-            var a = x(ch[i][0]), b = x(ch[i][1])
+            let a = x(ch[i][0]), b = x(ch[i][1])
             if (b - a < 0.5) continue
             c.save()
             c.beginPath(); c.rect(a, 0, b - a, plot.levelH); c.clip()
@@ -255,8 +255,8 @@ Item {
             c.fillStyle = Util.alpha(view.ink, 0.06)
             c.fillRect(0, top + row * step, w, plot.bandH)
             c.fillStyle = tint
-            for (var n = 0; n < list.length; n++) {
-              var p0 = x(list[n][0]), p1 = x(list[n][1])
+            for (let n = 0; n < list.length; n++) {
+              let p0 = x(list[n][0]), p1 = x(list[n][1])
               if (p1 > 0 && p1 > p0) c.fillRect(p0, top + row * step, Math.max(1, p1 - p0), plot.bandH)
             }
           }
@@ -267,8 +267,8 @@ Item {
           // how fast it drained: the explained part solid, the rest pale
           var bars = Model.bars(t), base = plot.floorY
           for (i = 0; i < bars.list.length; i++) {
-            var q = bars.list[i], x0 = x(q.t0), bw = Math.max(1, x(q.t1) - x0 - (x(q.t1) - x0 > 4 ? 1 : 0))
-            var h = plot.drainH * q.rate / bars.max, e = plot.drainH * q.known / bars.max
+            let q = bars.list[i], x0 = x(q.t0), bw = Math.max(1, x(q.t1) - x0 - (x(q.t1) - x0 > 4 ? 1 : 0))
+            let h = plot.drainH * q.rate / bars.max, e = plot.drainH * q.known / bars.max
             c.fillStyle = Util.alpha(view.ink, 0.22)
             c.fillRect(x0, base - h, bw, h)
             c.fillStyle = view.cCpu
@@ -336,10 +336,10 @@ Item {
         onPositionChanged: function(mouse) {
           if (mode === "scroll") return
           if (mode === "") {
-            var dx = Math.abs(mouse.x - pressX), dy = Math.abs(mouse.y - pressY)
+            let dx = Math.abs(mouse.x - pressX), dy = Math.abs(mouse.y - pressY)
             if (Math.max(dx, dy) < slack) return
             if (dx <= dy) { mode = "scroll"; return }
-            var d0 = Math.abs(pressX - plot.x0), d1 = Math.abs(pressX - plot.x1)
+            let d0 = Math.abs(pressX - plot.x0), d1 = Math.abs(pressX - plot.x1)
             mode = view.chosen && Math.min(d0, d1) <= grip ? (d0 < d1 ? "from" : "to") : "new"
             preventStealing = true
           }
