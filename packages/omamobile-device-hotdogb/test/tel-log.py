@@ -21,6 +21,7 @@ class FakeSys:
         self.in_call = True
         self.routes = {'wlan0', 'rmnet_data0'}
         self.data = (24.5, 'mobile data up')
+        self.off = False
 
     def prop(self, path, iface, name):
         return self.props.get((path, name))
@@ -36,6 +37,9 @@ class FakeSys:
 
     def default_routes(self):
         return set(self.routes)
+
+    def data_turned_off(self):
+        return self.off
 
     def data_up_s(self):
         return self.data
@@ -169,6 +173,35 @@ class Routes(Base):
         self.s.routes = {'wlan0'}
         self.lg.route_change()
         self.assertEqual((self.recs[-1]['result'], self.recs[-1]['reason']), ('fail', 'mobile data dropped (no cell default route)'))
+
+    def test_data_turned_off_is_not_a_failure(self):    # 7T trip, 2026-12-22: 6 false failures
+        self.lg.route_change()
+        self.s.routes, self.s.off = {'wlan0'}, True
+        self.lg.route_change()
+        self.assertEqual((self.recs[-1]['result'], self.recs[-1]['reason']), ('info', 'mobile data turned off'))
+        self.s.routes = set()
+        self.lg.route_change()
+        self.t += 334
+        self.s.routes = {'wlan0'}
+        self.lg.route_change()
+        self.assertEqual((self.recs[-1]['result'], self.recs[-1]['gap_s']), ('info', 334))
+
+    def test_long_gap_with_data_on_is_a_failure(self):
+        self.lg.route_change()
+        self.s.routes = set()
+        self.lg.route_change()
+        self.t += 60
+        self.s.routes = {'wlan0'}
+        self.lg.route_change()
+        self.assertEqual(self.recs[-1]['result'], 'fail')
+
+    def test_data_turned_off_reads_nmcli(self):
+        out = 'GENERAL.TYPE:wifi\nGENERAL.REASON:0 (No reason given)\n\nGENERAL.TYPE:gsm\nGENERAL.REASON:%s\n'
+        s = T.Sys()
+        s.run = lambda argv, timeout=15: (0, out % '39 (Device disconnected by user or client)')
+        self.assertTrue(s.data_turned_off())
+        s.run = lambda argv, timeout=15: (0, out % '0 (No reason given)')
+        self.assertFalse(s.data_turned_off())
 
 
 class Timers(Base):

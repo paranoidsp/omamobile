@@ -5,7 +5,8 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.1 (unreleased)
 
-- New version numbering; nothing else changes from 0.1.0-14.
+- New version numbering.
+- The phone log no longer counts mobile data that was turned off by hand as a failure.
 
 ## 0.1.0-14 (2026-12-21)
 

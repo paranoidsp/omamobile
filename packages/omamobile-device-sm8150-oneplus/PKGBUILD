@@ -12,7 +12,7 @@ license=(MIT)
 # packages (built only when named); hexagonrpc carries the OnePlus
 # oppoVersion patch for the SLPI's board ids.
 depends=(bash systemd util-linux e2fsprogs python python-gobject bluez-utils brightnessctl
-         networkmanager modemmanager libqmi geoclue iio-sensor-proxy libssc
+         networkmanager iproute2 modemmanager libqmi geoclue iio-sensor-proxy libssc
          rmtfs 'tqftpserv>=1.3' pd-mapper qrtr hexagonrpc qbootctl)
 optdepends=('alsa-utils: amixer for the device packages call audio')
 # the ModemManager quick suspend drop-in (60-omamobile-sm8150-suspend.conf) needs
