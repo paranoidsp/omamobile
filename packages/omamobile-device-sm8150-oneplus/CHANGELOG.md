@@ -5,6 +5,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.2 (unreleased)
 
+- The parts of the flash that hold the modem's calibration (IMEI), the bootloaders and Android are read-only while the phone runs, so a wrong command can't erase them. Active after the next restart.
 - Airplane mode lasts over a restart: the phone starts without sending anything on the mobile network. Calls and texts work again up to a minute after you turn it off.
 - Mobile data that you switched off stays off after a restart. Before, it came back.
 

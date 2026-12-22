@@ -11,4 +11,6 @@ once the `boot_a`/`boot_b` partition labels exist, and the package enables it.
 Built only when named (`tools/build-packages qbootctl`). The OnePlus 7 and 7T
 packages (`omamobile-device-sm8150-oneplus`) depend on it.
 
-`qbootctl` alone prints the slot state; `qbootctl -s b` sets the active slot.
+`qbootctl` alone prints the slot state; `qbootctl -s b` sets the active
+slot. Don't use `-s` on a running phone (it also switches the boot LUN); use
+`fastboot --set-active`.

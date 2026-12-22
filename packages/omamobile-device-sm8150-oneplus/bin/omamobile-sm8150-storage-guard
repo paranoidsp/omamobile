@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The storage guard (61-omamobile-sm8150-storage.rules): what of the phone's flash can be written, and opening one
+# partition on purpose, with a reason in the journal.
+#   status                                          exit 0: only userdata and boot_b are writable; 1: others too
+#   open NAME --why "TEXT" [--i-have-a-backup]      until "close" or the next start
+#   close                                           everything as at the start
+# Partitions that can't be replaced, or without which the phone doesn't start, need --i-have-a-backup.
+set -euo pipefail
+SYS=${OMAMOBILE_SYS_BLOCK:-/sys/class/block} # the test's
+die() { echo "omamobile-sm8150-storage-guard: $*" >&2; exit 2; }
+root() { [[ -n ${OMAMOBILE_SYS_BLOCK:-} || $EUID == 0 ]] || die "run it with sudo"; }
+
+# partitions: "node name ro" for each partition of the phone's own flash
+partitions() {
+  local d name
+  for d in "$SYS"/sd*; do
+    [[ -e $d/partition && $(readlink -f "$d") == */1d84000.ufshc/* ]] || continue
+    name=$(sed -n 's/^PARTNAME=//p' "$d/uevent")
+    echo "${d##*/} ${name:--} $(<"$d/ro")"
+  done
+}
+
+case ${1:-} in
+status)
+  list=$(partitions)
+  [[ -n $list ]] || die "the phone's flash was not found"
+  open=$(awk '$3 == 0 { print $2 }' <<<"$list" | sort | paste -sd' ')
+  echo "writable: ${open:-nothing} (of $(wc -l <<<"$list") partitions)"
+  [[ $open == "boot_b userdata" ]]
+  ;;
+open)
+  name=${2:-} why='' backup=0
+  [[ $name =~ ^[A-Za-z0-9_]+$ ]] || die "open NAME --why \"TEXT\""
+  shift 2
+  while (($#)); do
+    case $1 in
+      --why) why=${2:-}; shift; (($#)) && shift ;;
+      --i-have-a-backup) backup=1; shift ;;
+      *) die "unknown argument: $1" ;;
+    esac
+  done
+  [[ -n $why ]] || die "say why: --why \"TEXT\""
+  root
+  node=$(partitions | awk -v n="$name" '$2 == n { print $1 }')
+  [[ $node =~ ^sd[a-z]+[0-9]+$ ]] || die "no single partition named $name"
+  case $name in
+    modemst* | fsg* | fsc | *nvbk | mdm1m9kefs* | persist* | devinfo | cdt | ddr | xbl* | abl* | tz* | hyp* | keymaster*)
+      ((backup)) || die "$name can't be replaced or the phone doesn't start without it: back it up, then --i-have-a-backup" ;;
+  esac
+  logger -t omamobile-storage-guard -p user.warning "opened $name ($node) for writing by ${SUDO_USER:-root}: $why"
+  disk=${node%%[0-9]*}
+  # a read-only disk covers its partitions; the others on it keep their own flag
+  if [[ $(<"$SYS/$disk/ro") == 1 ]]; then blockdev --setrw "/dev/$disk"; fi
+  blockdev --setrw "/dev/$node"
+  echo "$name (/dev/$node) can be written until: omamobile-sm8150-storage-guard close, or the next start"
+  ;;
+close)
+  root
+  mapfile -t nodes < <(partitions | awk '{ print $1; sub(/[0-9]+$/, "", $1); print $1 }' | sort -u)
+  ((${#nodes[@]})) || die "the phone's flash was not found"
+  udevadm trigger --action=add --settle "${nodes[@]/#//sys/class/block/}"
+  logger -t omamobile-storage-guard "closed"
+  exec "$0" status
+  ;;
+*) sed -n '3,9p' "$0" >&2; exit 2 ;;
+esac
