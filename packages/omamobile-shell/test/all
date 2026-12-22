@@ -1509,6 +1509,8 @@ fi
 [[ -x $tmp/root/usr/bin/omamobile-launch ]] || fail "install stages omamobile-launch"
 [[ -x $tmp/root/usr/bin/omamobile-screenshot-open && -x $tmp/root/usr/bin/omamobile-screenshot-edit && -f $tmp/root/usr/lib/environment.d/30-omamobile-screenshot.conf ]] \
   || fail "install stages the screenshot editor and its session variable"
+grep -qx 'OMAMOBILE_TOUCH_ONLY=1' "$tmp/root/usr/lib/omamobile/shell-env.d/10-omamobile-touch-only.conf" \
+  || fail "install stages the touch-only shell environment (Omarchy's menu opens without the keyboard)"
 for layout in terminal/us.yaml terminal/us_wide.yaml terminal/gr.yaml terminal/gr_wide.yaml terminal/ru.yaml terminal/ru_wide.yaml us.yaml us_wide.yaml; do
   [[ -f $tmp/root/usr/share/omamobile/squeekboard/keyboards/$layout ]] || fail "install stages the $layout layout"
 done
