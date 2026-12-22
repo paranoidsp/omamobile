@@ -27,7 +27,7 @@ BorderSurface {
 
   signal opened()
 
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int artSize: Math.max(64, Style.space(72))
   readonly property int inner: Style.spacing.lg
   readonly property bool timeline: MediaModel.hasTimeline(player)
@@ -181,7 +181,7 @@ BorderSurface {
       objectName: "mediaTimeline"
       visible: card.timeline
       width: parent.width
-      height: visible ? Math.max(32, Style.space(36)) : 0
+      height: visible ? card.touchSize : 0
 
       Text {
         id: elapsed
