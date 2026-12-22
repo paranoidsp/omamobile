@@ -20,7 +20,8 @@ apply = "live"
 
 ["look.font"]
 title = "Font"
-summary = "The monospace font everything uses."
+summary = "The monospace font of the shell, terminals and apps. Open apps show it when they start again."
+preview = "font"
 page = "Display"
 section = "Look"
 order = 310

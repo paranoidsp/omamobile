@@ -47,7 +47,14 @@ case "$verb $key" in
   "choices font") omarchy font list ;;
   "set font")
     omarchy font list | grep -xF -- "$value" >/dev/null || fail "no font $value"
-    q omarchy font set "$value" ;;
+    q omarchy font set "$value"
+    # Omarchy's command covers the terminals, the shell and fontconfig's "monospace" (Qt, web pages); GTK's own apps
+    # ask GNOME's key instead, "NAME SIZE": the name changes, the size stays
+    gnome=(org.gnome.desktop.interface monospace-font-name)
+    if old=$(gsettings get "${gnome[@]}" 2>/dev/null); then
+      size=11; [[ $old =~ \ ([0-9]+(\.[0-9]+)?)\'$ ]] && size=${BASH_REMATCH[1]}
+      gsettings set "${gnome[@]}" "$value $size" || true
+    fi ;;
   "get power_profile")
     # the daemon's own answer (10-30 ms); powerprofilesctl, behind Omarchy's command, loads Python and GObject for it (0.6 s)
     if [[ -z ${OMARCHY_BIN:-} ]] && p=$(busctl --system --timeout=3 get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null) \

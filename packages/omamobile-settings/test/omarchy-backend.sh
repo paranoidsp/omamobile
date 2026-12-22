@@ -36,6 +36,11 @@ case "$1 $2" in
 esac
 F
 printf "#!/bin/sh\nexit 0\n" >"$t/bin/omarchy-network-wifi"   # present: the omarchy path, never the real nmcli
+cat >"$t/bin/gsettings" <<'F'
+#!/bin/bash
+[[ "$2 $3" == "org.gnome.desktop.interface monospace-font-name" ]] || exit 1   # never the real one: it is this user's desktop
+case $1 in get) cat $FAKE_STATE/gfont 2>/dev/null || echo "'Adwaita Mono 13'" ;; set) echo "'$4'" >$FAKE_STATE/gfont ;; esac
+F
 chmod +x "$t/bin/"*
 export OMARCHY_BIN=$t/bin FAKE_STATE=$t/state HOME=$t/home OMARCHY_THEME_DIRS=$t/themes
 echo tokyo-night >"$HOME/.local/state/omarchy/current/theme.name"
@@ -55,6 +60,7 @@ rt wifi_band 5; rt wifi_band auto; ok "wifi band"
 rt theme catppuccin-latte; ok "theme set from the installed list"
 [[ $("$b" choices theme) == $'catppuccin-latte\ntokyo-night' ]] || no "theme choices"; ok "theme choices list the theme dirs"
 rt font "CaskaydiaMono Nerd Font"; ok "font with spaces"
+[[ $(<"$t/state/gfont") == "'CaskaydiaMono Nerd Font 13'" ]] || no "GNOME's monospace font: $(<"$t/state/gfont")"; ok "the font reaches GTK apps too, at the size they had"
 rt power_profile performance; [[ $(sort -u "$t/state/pp-modes" | tr '\n' ' ') == "ac battery " ]] || no "profile set for ac and battery"; ok "power profile for both power sources"
 for bad in "nightlight maybe" "wifi_band 7" "theme no-such" "font Comic" "power_profile turbo" "dnd 1"; do
   out=$("$b" set $bad 2>&1) && no "accepted $bad"; [[ $out == *error* ]] || no "no error JSON for $bad"
