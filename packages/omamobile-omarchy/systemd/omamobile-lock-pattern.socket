@@ -1,0 +1,14 @@
+[Unit]
+Description=The lock screen pattern's verifier (socket)
+Documentation=file:///usr/lib/omamobile-omarchy/lock-pattern-verify
+
+[Socket]
+ListenStream=/run/omamobile/lock-pattern.sock
+Accept=yes
+# Anyone may connect; the verifier answers by the peer's uid (SO_PEERCRED):
+# root, or the user the pattern belongs to.
+SocketMode=0666
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

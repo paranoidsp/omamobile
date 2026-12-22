@@ -17,6 +17,13 @@ for f in lib/update-bin/*; do
   install -Dm755 "$f" "$d/usr/lib/omamobile-omarchy/update-bin/${f##*/}"
 done
 install -Dm755 lib/lock-pam "$d/usr/lib/omamobile-omarchy/lock-pam"
+# The lock's swipe pattern (0053): verifier, PAM helper, setup, CLI, PAM service, units
+for f in lock-pattern-verify lock-pattern-pam lock-pattern-setup; do
+  install -Dm755 "lib/$f" "$d/usr/lib/omamobile-omarchy/$f"
+done
+install -Dm755 bin/omamobile-pattern "$d/usr/bin/omamobile-pattern"
+install -Dm644 pam/omarchy-lock-pattern "$d/etc/pam.d/omarchy-lock-pattern"
+install -Dm644 settings.d/50-lock.toml "$d/usr/share/omamobile/settings.d/50-lock.toml"
 install -Dm755 lib/modules-cleanup "$d/usr/lib/omamobile-omarchy/modules-cleanup"
 install -Dm755 lib/power-profile "$d/usr/lib/omamobile-omarchy/power-profile"
 u=$d/usr/lib/systemd/system
@@ -31,11 +38,16 @@ install -d "$u/power-profiles-daemon.service.wants"
 ln -sfn ../omamobile-power-profile.service "$u/power-profiles-daemon.service.wants/omamobile-power-profile.service"
 install -Dm644 systemd/power-profiles-daemon.service.d/10-omamobile.conf \
   "$u/power-profiles-daemon.service.d/10-omamobile.conf"
+install -Dm644 systemd/omamobile-lock-pattern.socket "$u/omamobile-lock-pattern.socket"
+install -Dm644 systemd/omamobile-lock-pattern@.service "$u/omamobile-lock-pattern@.service"
+install -d "$u/sockets.target.wants"
+ln -sfn ../omamobile-lock-pattern.socket "$u/sockets.target.wants/omamobile-lock-pattern.socket"
 for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
 install -Dm644 zram/91-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/91-omamobile.conf"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
+install -Dm644 tmpfiles/omamobile-lock-pattern.conf "$d/usr/lib/tmpfiles.d/omamobile-lock-pattern.conf"
 install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/hooks/95-omamobile-omarchy-patches.hook"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-omarchy/LICENSE"
 install -Dm644 LICENSE.omarchy "$d/usr/share/licenses/omamobile-omarchy/omarchy-MIT"

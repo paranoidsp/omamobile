@@ -1,0 +1,403 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""The lock-screen pattern's root verifier.
+
+A pattern is the dots of a 3x3 grid in the order they are drawn, written as
+digits by position (1 2 3 / 4 5 6 / 7 8 9): 4-9 dots, each at most once.
+
+It runs as root, one process per connection, from omamobile-lock-pattern.socket
+(Accept=yes; stdin and stdout are the connection). The lock runs PAM as the
+user, so it cannot read the root-only hash; it asks here, as pam_unix asks
+unix_chkpwd. Root can also run it on a pipe (omamobile-pattern does), and then
+the peer is this process's own uid.
+
+Requests (one line, then for PASSWORD/ENROL a secret on the next line):
+  STATE                -> READY | UNSET | WAIT <s> | PASSWORD <reason>
+  CHECK <digits>       -> OK | NO <tries before a wait> | WAIT <s> | PASSWORD <reason> | UNSET
+  PASSWORD\\n<pw>      -> OK | NO      the password was just used at the lock
+                                       (checked here with unix_chkpwd, as root)
+  REQUIRE <reason>     -> OK           root only: the password is needed next
+  ENROL <user>\\n<digits> -> OK | NO <why>   root only
+  CLEAR                -> OK           root only
+  INFO                 -> one line of JSON, root only (no secrets)
+  ATTEST               -> OK | NO      root only, and only on a test device (a
+                                       root-owned /etc/omamobile/dev-unlock, as
+                                       lock patch 0050): as if the password had
+                                       just been used, for unattended tests
+
+The pattern is a weak secret (389,112 patterns of 4-9 dots): no key
+derivation makes the hash safe once read. It is safe because the file is
+root's alone and guesses are rate limited here, where the user can't reset
+the count. So it only ever unlocks the screen: sudo, polkit, SSH and the
+keyring keep the password, and the password is needed after a restart,
+72 hours after it was last used, after 10 wrong patterns, and whenever root
+asks (omamobile-pattern require-password, a remote lock).
+
+Never logs the pattern or the password.
+"""
+import hashlib
+import hmac
+import json
+import os
+import pwd
+import socket
+import struct
+import subprocess
+import sys
+import time
+import fcntl
+
+PREFIX = os.environ.get("OMAMOBILE_PATTERN_ROOT", "")
+HASH = PREFIX + "/etc/omamobile/lock-pattern"
+STATE_DIR = PREFIX + "/var/lib/omamobile/lock-pattern"
+STATE = STATE_DIR + "/state.json"
+RUN_DIR = PREFIX + "/run/omamobile/lock-pattern"
+BOOT_FLAG = RUN_DIR + "/password-this-boot"
+DEV_FLAG = PREFIX + "/etc/omamobile/dev-unlock"
+LOCK = RUN_DIR + "/lock"
+CHKPWD = os.environ.get("OMAMOBILE_PATTERN_CHKPWD", "/usr/bin/unix_chkpwd") if PREFIX else "/usr/bin/unix_chkpwd"
+# Offline tests run in a scratch prefix as an ordinary user, who plays root there.
+ROOT_UID = int(os.environ.get("OMAMOBILE_PATTERN_ROOT_UID", "0")) if PREFIX else 0
+FILE_UID = os.stat(PREFIX).st_uid if PREFIX else 0     # who must own the hash file
+
+SCRYPT = {"n": 1 << 14, "r": 8, "p": 1}
+FREE_TRIES = 5            # wrong patterns before the first wait
+FIRST_WAIT = 30           # seconds, doubling with each further wrong one
+LOCKOUT = 10              # wrong patterns: the password only, until it is used
+PASSWORD_EVERY = 72 * 3600   # default; /etc/omamobile/lock-pattern-policy.json may set 24-168 h
+POLICY = PREFIX + "/etc/omamobile/lock-pattern-policy.json"
+CLOCK_SLACK = 300         # a clock that went back further than this asks for the password
+REASONS = ("boot", "timeout", "lockout", "remote", "root")
+
+
+def now():
+    # Tests set the time; only with a prefix, never on a phone's real files.
+    if PREFIX and os.environ.get("OMAMOBILE_PATTERN_NOW"):
+        return float(os.environ["OMAMOBILE_PATTERN_NOW"])
+    return time.time()
+
+
+def log(msg):
+    print("lock-pattern: " + msg, file=sys.stderr, flush=True)
+
+
+def valid_pattern(s):
+    return 4 <= len(s) <= 9 and all("1" <= c <= "9" for c in s) and len(set(s)) == len(s)
+
+
+def peer_uid():
+    """The connecting process's uid; on a pipe (root running this directly), our own."""
+    fd = os.dup(0)
+    try:
+        s = socket.socket(fileno=fd)
+    except OSError:
+        os.close(fd)
+        return os.getuid()
+    try:
+        cred = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        return struct.unpack("3i", cred)[1]
+    except OSError:
+        return os.getuid()
+    finally:
+        s.close()
+
+
+def mkdirs():
+    for d in (STATE_DIR, RUN_DIR):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+
+
+def write_atomic(path, data, mode=0o600):
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def load_json(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def load_hash():
+    """The enrolment, or None when unset or unusable (then only the password works)."""
+    h = load_json(HASH)
+    if not h:
+        return None
+    try:
+        st = os.stat(HASH)
+        if st.st_uid != FILE_UID or st.st_mode & 0o077:
+            log("refused: %s must be root's alone (0600)" % HASH)
+            return None
+        if h.get("kdf") != "scrypt" or len(bytes.fromhex(h["salt"])) < 16 or len(bytes.fromhex(h["hash"])) < 32:
+            return None
+        int(h["n"]), int(h["r"]), int(h["p"])
+        pwd.getpwnam(h["user"])
+    except (OSError, KeyError, ValueError, TypeError):
+        return None
+    return h
+
+
+def derive(pattern, salt, n, r, p):
+    return hashlib.scrypt(pattern.encode(), salt=salt, n=n, r=r, p=p, maxmem=256 << 20, dklen=32)
+
+
+def load_state():
+    st = load_json(STATE) or {}
+    out = {"fails": 0, "last_fail": 0.0, "password_at": 0.0, "require": ""}
+    for k, kind in (("fails", int), ("last_fail", float), ("password_at", float), ("require", str)):
+        try:
+            out[k] = kind(st.get(k, out[k]))
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def save_state(st):
+    write_atomic(STATE, json.dumps(st, sort_keys=True) + "\n")
+
+
+def wait_left(st, t):
+    if st["fails"] < FREE_TRIES or st["fails"] >= LOCKOUT:
+        return 0
+    wait = FIRST_WAIT * (2 ** (st["fails"] - FREE_TRIES))
+    left = st["last_fail"] + wait - t
+    return int(left + 0.999) if left > 0 else 0
+
+
+def password_every():
+    """Seconds between passwords: the policy file's password_after_hours, clamped to 24-168 h."""
+    pol = load_json(POLICY) or {}
+    try:
+        st = os.stat(POLICY)
+        if st.st_uid != FILE_UID or st.st_mode & 0o022:
+            return PASSWORD_EVERY
+        h = int(pol.get("password_after_hours", PASSWORD_EVERY // 3600))
+    except (OSError, TypeError, ValueError):
+        return PASSWORD_EVERY
+    return min(168, max(24, h)) * 3600
+
+
+def password_reason(st, t):
+    """Why the password is needed now, or '' when a pattern may unlock."""
+    if not os.path.exists(BOOT_FLAG):
+        return "boot"
+    if st["require"]:
+        return st["require"] if st["require"] in REASONS else "remote"
+    if st["fails"] >= LOCKOUT:
+        return "lockout"
+    if t - st["password_at"] > password_every() or t < st["password_at"] - CLOCK_SLACK:
+        return "timeout"
+    return ""
+
+
+def state_line(h, st, t):
+    if h is None:
+        return "UNSET"
+    why = password_reason(st, t)
+    if why:
+        return "PASSWORD " + why
+    w = wait_left(st, t)
+    return "WAIT %d" % w if w else "READY"
+
+
+def check(h, st, pattern):
+    t = now()
+    if h is None:
+        return "UNSET"
+    why = password_reason(st, t)
+    if why:
+        return "PASSWORD " + why
+    w = wait_left(st, t)
+    if w:
+        return "WAIT %d" % w
+    if not valid_pattern(pattern):
+        return "NO %d" % max(0, FREE_TRIES - st["fails"])
+    good = hmac.compare_digest(derive(pattern, bytes.fromhex(h["salt"]), int(h["n"]), int(h["r"]), int(h["p"])),
+                               bytes.fromhex(h["hash"]))
+    if good:
+        st["fails"] = 0
+        st["last_fail"] = 0.0
+        save_state(st)
+        log("pattern accepted")
+        return "OK"
+    st["fails"] += 1
+    st["last_fail"] = t
+    save_state(st)
+    log("pattern rejected (%d in a row)" % st["fails"])
+    time.sleep(0.4 if not PREFIX else 0)
+    if st["fails"] >= LOCKOUT:
+        return "PASSWORD lockout"
+    w = wait_left(st, t)
+    if w:
+        return "WAIT %d" % w
+    return "NO %d" % (FREE_TRIES - st["fails"])
+
+
+def password_ok(user, password):
+    """The account's password, checked as unix_chkpwd checks it for root."""
+    if not password or len(password) > 512:
+        return False
+    try:
+        p = subprocess.run([CHKPWD, user, "nonull"], input=password + b"\0", capture_output=True, timeout=20)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def password_used(st):
+    st.update(fails=0, last_fail=0.0, password_at=now(), require="")
+    save_state(st)
+    write_atomic(BOOT_FLAG, "1\n")
+    log("password used: the pattern may unlock again")
+
+
+def read_secret(stream, limit=513):
+    data = stream.read(limit)
+    if len(data) >= limit:
+        return None
+    return data.split(b"\0", 1)[0].rstrip(b"\r\n")
+
+
+def handle(line, rest, uid):
+    h = load_hash()
+    st = load_state()
+    t = now()
+    owner = None
+    if h:
+        try:
+            owner = pwd.getpwnam(h["user"]).pw_uid
+        except KeyError:
+            owner = None
+    root = uid == ROOT_UID
+    words = line.split()
+    cmd = words[0] if words else ""
+
+    if cmd == "STATE":
+        if h and not root and uid != owner:
+            return "NO"
+        return state_line(h, st, t)
+
+    if cmd == "CHECK":
+        if not root and uid != owner:
+            return "UNSET" if h is None else "NO"
+        return check(h, st, words[1] if len(words) == 2 else "")
+
+    if cmd == "PASSWORD":
+        secret = read_secret(rest)
+        if secret is None:
+            return "NO"
+        try:
+            name = pwd.getpwuid(uid).pw_name if not root else (h or {}).get("user", "")
+        except KeyError:
+            return "NO"
+        if h is None:
+            return "OK"          # nothing to record without a pattern
+        if name != h["user"]:
+            return "NO"
+        if not password_ok(name, secret):
+            log("password proof refused")
+            time.sleep(2 if not PREFIX else 0)
+            return "NO"
+        password_used(st)
+        return "OK"
+
+    if not root:
+        return "NO"
+
+    if cmd == "REQUIRE":
+        why = words[1] if len(words) == 2 and words[1] in REASONS else "root"
+        st["require"] = why
+        save_state(st)
+        log("password required next (%s)" % why)
+        return "OK"
+
+    if cmd == "ENROL":
+        if len(words) != 2:
+            return "NO usage"
+        try:
+            pwd.getpwnam(words[1])
+        except KeyError:
+            return "NO no-such-user"
+        secret = read_secret(rest)
+        pattern = (secret or b"").decode("ascii", "replace").replace(" ", "")
+        if not valid_pattern(pattern):
+            return "NO need 4-9 dots, each once"
+        salt = os.urandom(16)
+        rec = dict(v=1, kdf="scrypt", user=words[1], salt=salt.hex(),
+                   hash=derive(pattern, salt, **SCRYPT).hex(), **SCRYPT)
+        os.makedirs(os.path.dirname(HASH), mode=0o755, exist_ok=True)
+        write_atomic(HASH, json.dumps(rec, sort_keys=True) + "\n")
+        st.update(fails=0, last_fail=0.0)
+        save_state(st)
+        log("pattern enrolled for %s" % words[1])
+        return "OK"
+
+    if cmd == "CLEAR":
+        for p in (HASH,):
+            try:
+                os.unlink(p)
+            except FileNotFoundError:
+                pass
+        st.update(fails=0, last_fail=0.0)
+        save_state(st)
+        log("pattern cleared")
+        return "OK"
+
+    if cmd == "ATTEST":
+        try:
+            f, d = os.lstat(DEV_FLAG), os.stat(os.path.dirname(DEV_FLAG))
+            dev = (f.st_uid == FILE_UID and (f.st_mode & 0o170000) == 0o100000
+                   and d.st_uid == FILE_UID and d.st_mode & 0o022 == 0)
+        except OSError:
+            dev = False
+        if not dev:
+            log("attest refused: not a test device")
+            return "NO"
+        password_used(st)
+        log("attest: password marked used (test device)")
+        return "OK"
+
+    if cmd == "INFO":
+        info = {"set": h is not None, "user": (h or {}).get("user"), "fails": st["fails"],
+                "wait": wait_left(st, t), "password_reason": password_reason(st, t) if h else "",
+                "password_age_s": int(t - st["password_at"]) if st["password_at"] else None,
+                "password_this_boot": os.path.exists(BOOT_FLAG), "require": st["require"],
+                "password_after_hours": password_every() // 3600}
+        if h:
+            info["kdf"] = "scrypt n=%s r=%s p=%s" % (h["n"], h["r"], h["p"])
+        return json.dumps(info, sort_keys=True)
+
+    return "NO"
+
+
+def main():
+    os.umask(0o077)
+    uid = peer_uid()
+    inp = sys.stdin.buffer
+    line = inp.readline(128).decode("ascii", "replace").strip()
+    if not line:
+        return 0
+    mkdirs()
+    with open(LOCK, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            reply = handle(line, inp, uid)
+        except Exception as e:  # never a traceback with a secret in it
+            log("error: %s" % type(e).__name__)
+            reply = "NO"
+    sys.stdout.write(reply + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
