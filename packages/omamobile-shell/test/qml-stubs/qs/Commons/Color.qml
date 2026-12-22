@@ -7,6 +7,8 @@ QtObject {
   property color foreground: "#c0caf5"
   property color accent: "#7aa2f7"
   property color urgent: "#f7768e"
+  property color warning: "#e0af68"
+  property string currentThemePath: "/stub/theme"
   property QtObject menu: QtObject {
     property color background: "#16161e"
     property color text: "#c0caf5"
