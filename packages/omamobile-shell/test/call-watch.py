@@ -65,6 +65,28 @@ hold = cw.SleepHold(take=refuse, close=lambda fd: None)
 check("a refused hold leaves the phone unheld", hold.update(True) is False and hold.fd is None)
 hold.update(True)
 check("and is tried again at the next update", len(tries) == 2, tries)
+# With a scheduler (GLib in the watcher) a refused hold is retried on its own while wanted, with no
+# further call-state change: logind refuses for a moment after a resume (OperationInProgress).
+pending, tries = [], []
+def flaky():
+    tries.append(1)
+    if len(tries) < 4:
+        raise RuntimeError("OperationInProgress")
+    return 9
+hold = cw.SleepHold(take=flaky, close=lambda fd: None, schedule=lambda ms, fn: pending.append((ms, fn)))
+hold.update(True)
+check("a refused hold schedules one retry", len(pending) == 1 and pending[0][0] == 100, pending)
+hold.update(True)
+check("and not a second one while the first runs", len(pending) == 1, pending)
+fn = pending[0][1]
+rounds = 0
+while fn() and rounds < 10:
+    rounds += 1
+check("the retries go on until the hold is taken, then stop", hold.fd == 9 and len(tries) == 4, (hold.fd, tries))
+pending, tries = [], []
+hold = cw.SleepHold(take=refuse, close=lambda fd: None, schedule=lambda ms, fn: pending.append((ms, fn)))
+hold.update(True); hold.update(False)
+check("a retry stops once the call is gone", pending[0][1]() is False and hold.fd is None)
 
 # ---------------------------------------------------------------- on a bus
 
