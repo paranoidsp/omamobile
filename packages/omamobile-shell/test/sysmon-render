@@ -1,0 +1,108 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offscreen review shots of the system monitor (omamobile.sysmon), upright and
+# on its side, in a dark and a light Omarchy theme, with checks that the card,
+# its header and every button stay on screen: the real Sysmon.qml, its
+# layer-shell window a plain Item, each shot set from made-up samples
+# (test/fixtures/sysmon-*.json; nothing runs omamobile-sysmon here). Runs in
+# the OWL conformance container (tests/owl/Dockerfile), or on an Omarchy
+# desktop with quickshell and Omarchy's shell and themes installed:
+#
+#   bash test/sysmon-render OUTDIR
+#
+# In the container, mount Omarchy's shell at /omarchy-shell and its themes at
+# /themes (as test/update-render says); on a desktop they are read from
+# /usr/share/omarchy. test/all runs it when OMAMOBILE_SYSMON_RENDER names an
+# output directory.
+set -euo pipefail
+out=${1:?Usage: sysmon-render OUTDIR}
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=${OMAMOBILE_SYSMON_PLUGIN:-$here/../plugins/omamobile.sysmon}
+shell_dir=/omarchy-shell; themes_dir=/themes
+[[ -d $shell_dir ]] || shell_dir=/usr/share/omarchy/shell
+[[ -d $themes_dir ]] || themes_dir=/usr/share/omarchy/themes
+[[ -d $shell_dir/Commons && -d $themes_dir ]] || { echo "sysmon-render: needs Omarchy's shell and themes" >&2; exit 2; }
+command -v quickshell >/dev/null || { echo "sysmon-render: no quickshell" >&2; exit 2; }
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$out"
+export XDG_RUNTIME_DIR=$work/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 TZ=Europe/Berlin
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+
+h=$work/harness
+mkdir -p "$h"
+for m in Commons Ui services; do cp -r "$shell_dir/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r "$plugin" "$h/sysmon"
+# The page is a layer-shell window on the phone; here a plain Item that fills
+# the plugin's root.
+sed -i -E \
+  -e '/^    (anchors \{ top: true|exclusionMode:|WlrLayershell\.|color: "transparent")/d' \
+  -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' \
+  "$h/sysmon/Sysmon.qml"
+grep -c '^  Item { anchors.fill: parent$' "$h/sysmon/Sysmon.qml" >/dev/null || { echo "sysmon-render: no PanelWindow to stand in for" >&2; exit 1; }
+# The harness never starts the sampler: a stand-in that prints nothing.
+sed -i -E 's/^    running: root\.opened$/    running: false/' "$h/sysmon/Sysmon.qml"
+cp "$here/sysmon-render.qml" "$h/"
+
+status=0
+: > "$out/sysmon-render.txt"
+for theme in tokyo-night catppuccin-latte; do
+  home=$work/home-$theme
+  mkdir -p "$home/.local/state/omarchy/current"
+  ln -sfn "$themes_dir/$theme" "$home/.local/state/omarchy/current/theme"
+  python3 - "$out" "$theme" "$here/fixtures" > "$h/job-$theme.json" <<'PY'
+import json, sys
+out, theme, fx = sys.argv[1:]
+def load(n): return json.load(open("%s/%s.json" % (fx, n)))
+def shot(name, w, h, sample, **extra):
+    s = {"name": name, "png": "%s/sysmon-%s-%s.png" % (out, name, theme), "w": w, "h": h, "sample": sample}
+    s.update(extra)
+    return s
+print(json.dumps({"phone": load("sysmon-phone"), "minimal": load("sysmon-minimal"), "apps": load("sysmon-apps"), "shots": [
+    shot("portrait", 480, 1040, "phone", apps=True),
+    shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
+    shot("landscape", 1040, 480, "phone", apps=True),
+    shot("landscape-confirm", 1040, 480, "phone", confirm=1000),
+    shot("portrait-minimal", 480, 1040, "minimal"),
+]}))
+PY
+  HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
+  grep -E "shot |geometry |Error|TypeError|ReferenceError" "$h/log-$theme" | grep -vE "hyprctl|delayed function evaluation" | sed -E 's/^.*(shot |geometry |Error|TypeError|ReferenceError)/\1/' >> "$out/sysmon-render.txt" || true
+  python3 - "$h/log-$theme" "$theme" <<'PY' || status=1
+import json, re, sys
+log, theme = sys.argv[1:]
+text = open(log).read()
+bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l) and "hyprctl" not in l and "delayed function evaluation" not in l]
+geo = {}
+for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
+    geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
+def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
+ok = not bad and len(geo) == 5
+if len(geo) != 5: print("not ok - %s: %d of 5 shots taken" % (theme, len(geo)))
+for l in bad: print("  " + l[:200])
+def check(name, good, why=""):
+    global ok
+    print("%s - %s %s%s" % ("ok" if good else "not ok", theme, name, "" if good else ": " + why))
+    ok = ok and good
+for name, g in geo.items():
+    screen, parts, buttons = g["screen"], g["parts"], g["buttons"]
+    card = parts.get("sysmonCard")
+    check(name + ": the card fills the screen", card is not None and inside(card, screen, 1), json.dumps(card))
+    check(name + ": the close button is on screen, at least 44 px", "close" in parts and inside(parts["close"], screen) and parts["close"]["h"] >= 44)
+    check(name + ": every button is on the card, at least 44 px", all(inside(b, card, 1) and b["h"] >= 44 for b in buttons) if card else False,
+          json.dumps([b for b in buttons if not (card and inside(b, card, 1) and b["h"] >= 44)][:3]))
+    labels = [b["label"] for b in buttons]
+    if name.endswith("confirm") or name == "portrait-mem":
+        check(name + ": the confirm row offers End, Keep and Force", all(l in labels for l in ("End", "Keep", "Force")), json.dumps(labels))
+    if name == "portrait-minimal":
+        check(name + ": sections the hardware lacks are hidden", not any(k in parts for k in ("gpu", "battery")) and "mem-RAM" in parts, json.dumps(sorted(parts)))
+    if name == "portrait":
+        check(name + ": every cluster, the GPU and the battery are shown", all(k in parts for k in ("cpu-Little", "cpu-Big", "cpu-Prime", "gpu", "battery")), json.dumps(sorted(parts)))
+sys.exit(0 if ok else 1)
+PY
+done
+cat "$out/sysmon-render.txt" | grep -E "^(not )?ok" || true
+exit $status

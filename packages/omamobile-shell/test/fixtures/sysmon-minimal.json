@@ -1,0 +1,1 @@
+{"schema":"omamobile-sysmon/1","dt":2.0,"cpu":{"clusters":[{"name":"CPU","cpus":[0,1],"pct":12.0,"khz":null,"max_khz":null,"cores":[]}],"load":null},"mem":{"total_kb":2000000,"used_kb":900000,"avail_kb":1100000,"cached_kb":1,"swap_total_kb":0,"swap_used_kb":0},"gpu":null,"thermal":[],"battery":null,"net":[],"procs":[],"nproc":3}

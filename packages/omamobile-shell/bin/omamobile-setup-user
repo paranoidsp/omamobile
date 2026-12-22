@@ -537,6 +537,13 @@ if omarchy-done ensure omamobile-menu-mobilenetwork; then
     sed -i '0,/^{/s//{\n  "setup.mobile-network": {"icon":"\xf3\xb0\x9e\x83","label":"Mobile network","description":"Carrier, mobile data, roaming and the APN","when":"test -x \/usr\/lib\/omamobile-sit\/omamobile-sit-config","action":"omarchy-shell shell summon omamobile.mobilenetwork '"'"'{}'"'"'"},/' "$extension"
   fi
 fi
+# The system monitor (omamobile.sysmon): CPU, memory, GPU, temperatures,
+# battery, network and processes; the app drawer's System monitor entry and
+# the quick-settings tile open it. Once.
+if omarchy-done ensure omamobile-sysmon-plugin; then
+  add_plugin omamobile.sysmon
+fi
+fi
 # Setup > Keyboard in Omarchy's menu: which on-screen keyboard, the standard
 # one (squeekboard) or Tactus, with a tick on the one in use. Shown only where
 # there is a choice, that is, where Tactus is installed. Added once.
