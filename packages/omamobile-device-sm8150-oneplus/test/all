@@ -62,6 +62,8 @@ python3 test/data-reconnect.py >/dev/null 2>"$tmp/dr" || { cat "$tmp/dr" >&2; fa
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-data-reconnect.timer") == ../omamobile-sm8150-data-reconnect.timer ]] || fail "the data-reconnect timer is enabled"
 ! command -v udevadm >/dev/null || udevadm verify --resolve-names=never "$r/usr/lib/udev/rules.d/84-omamobile-sm8150-data-reconnect.rules" >/dev/null || fail "data-reconnect udev rule"
 pass "mobile data the network ended comes back, for as long as it is switched on"
+python3 -B test/wifi-dead-aps.py >/dev/null 2>"$tmp/da" || { cat "$tmp/da" >&2; fail "skip access points that never let the phone in (test/wifi-dead-aps.py)"; }
+pass "access points that never let the phone in are skipped"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
