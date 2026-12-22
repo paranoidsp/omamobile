@@ -6,7 +6,7 @@ pkgdesc="Omamobile support for the OnePlus 7 (guacamoleb): sound (TFA9894 speake
 arch=(aarch64)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
-depends=(bash systemd omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.1.0' alsa-ucm-conf feedbackd pipewire wireplumber)
+depends=(bash systemd omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.2.0' alsa-ucm-conf feedbackd pipewire wireplumber)
 provides=(omamobile-device)
 conflicts=(omamobile-device omamobile-device-hotdogb)
 backup=(etc/pacman.d/omamobile-mirrorlist)

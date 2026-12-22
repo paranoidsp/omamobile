@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: MIT
-# PID 1 to log level info early in boot (the bootloader's "debug" on the kernel
-# command line wins over LogLevel= in system.conf). Services get info from
-# system.conf.d/20-omamobile-sm8150-log-level.conf. Debug back on: see that file.
+# Carry switch: PID 1 to log level info early in boot, only when
+# 99-omamobile-info.conf exists (the bootloader's "debug" on the kernel command
+# line wins over LogLevel= in system.conf). See
+# system.conf.d/20-omamobile-sm8150-log-level.conf.
 [Unit]
-Description=omamobile OnePlus SM8150: systemd log level info (the bootloader appends debug)
+Description=omamobile OnePlus SM8150: systemd log level info (carry switch)
 DefaultDependencies=no
 Before=sysinit.target
-ConditionPathExists=!/etc/systemd/system.conf.d/99-omamobile-debug.conf
+ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf
 
 [Service]
 Type=oneshot

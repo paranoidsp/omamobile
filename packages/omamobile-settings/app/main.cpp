@@ -80,10 +80,13 @@ int main(int argc, char **argv) {
 #ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
     actions.setBackendDir(testBackends);
 #endif
+    settingsTiming("Qt started");
     SettingsStore store;
 #ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
     store.setProgram(qEnvironmentVariable("OMAMOBILE_SETTINGS_TEST_CLI", QStringLiteral("/nonexistent/omamobile-set")));
 #endif
+    // the page the app opens on (Main.qml maps the same names: journalCategories)
+    store.begin(page == "display" ? "category:Display" : page == "battery" ? "category:Power & Battery" : "home");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("store", &store);
@@ -91,5 +94,8 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("actions", &actions);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
+    settingsTiming("QML loaded");
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        QObject::connect(window, &QQuickWindow::frameSwapped, window, [] { settingsTiming("first frame"); }, Qt::SingleShotConnection);
     return app.exec();
 }

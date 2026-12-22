@@ -16,7 +16,24 @@ fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
 onoff() { [[ $1 == on || $1 == off ]] || fail "on or off"; }
 wlan() { local d; for d in /sys/class/net/*/wireless; do [[ -e $d ]] && { d=${d%/wireless}; echo "${d##*/}"; return; }; done; [[ -z ${SYSTEM_SH_FAKE:-} ]] || echo wlan0; }
 tile() {  # tile KEY: the quick settings' value for it (on/off/none)
+  if [[ -d ${OMAMOBILE_TILE_CACHE:-} ]]; then shared_tile "$1"; return; fi
   sh "$tiles/tile-state.sh" 2>/dev/null | sed -n "s/^$1=//p" | head -n1
+}
+# One page asks for several tiles at once, and every tile-state.sh run reads all of them (the Connectivity page ran it
+# 7 times). omamobile-set build --stream gives its probes a scratch directory: the first one here runs the script
+# once, the others read the same output, each as soon as its own line is there.
+shared_tile() {
+  local d=$OMAMOBILE_TILE_CACHE v
+  if mkdir "$d/lock" 2>/dev/null; then
+    { setsid timeout 20 sh "$tiles/tile-state.sh" >"$d/out"; : >"$d/done"; } </dev/null >/dev/null 2>&1 &
+  fi
+  while [[ -d $d ]]; do
+    local ended=''; [[ -e $d/done ]] && ended=1   # looked at before the read: nothing is written after it
+    v=$(sed -n "s/^$1=//p;T;q" "$d/out" 2>/dev/null || true)
+    if [[ -n $v ]]; then echo "$v"; return; fi
+    [[ -z $ended ]] || return 0
+    sleep 0.03
+  done
 }
 
 case "$verb $key" in

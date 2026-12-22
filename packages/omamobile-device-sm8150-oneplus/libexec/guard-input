@@ -1,0 +1,27 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+# guard-input FILE: the same program as card-guard-input (omamobile-device-guacamoleb), for guards on both phones:
+# touch FILE whenever the power/volume keys or the touchscreen report an event
+# (so FILE's mtime is the last human input). Runs until killed. The agent's uinput touch, the alert slider and the
+# haptics device are ignored.
+import glob, os, selectors, sys
+f = sys.argv[1]
+skip = ("mobile-os-agent-touch", "Alert slider", "spmi_haptics")
+sel = selectors.DefaultSelector()
+for d in glob.glob("/sys/class/input/event*"):
+    try:
+        name = open(d + "/device/name").read().strip()
+        if name in skip:
+            continue
+        fd = os.open("/dev/input/" + os.path.basename(d), os.O_RDONLY | os.O_NONBLOCK)
+        sel.register(fd, selectors.EVENT_READ)
+    except OSError:
+        pass
+while True:
+    for key, _ in sel.select():
+        try:
+            os.read(key.fd, 4096)
+        except OSError:
+            continue
+        with open(f, "a"):
+            os.utime(f, None)

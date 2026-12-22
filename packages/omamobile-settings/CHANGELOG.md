@@ -1,7 +1,15 @@
 # Changelog: Settings (our version of upstream's omamobile-settings)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
-mobile-os `tools/release/cut` copies the entries between two releases into the release notes.
+
+## 0.2.0-25 (unreleased)
+
+- Based on omamobile-settings 0.1.8: a switch for the long press that opens the context menu in Chromium browsers.
+
+## 0.2.0-24 (test build)
+
+- Settings opens much faster: the last known values show at once and the live ones follow page by page. Before, it took about 10 seconds.
+- If the settings tool doesn't work, the app shows its classic pages instead of a spinner.
 
 ## 0.2.0-23 (2026-12-22)
 

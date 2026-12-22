@@ -1,0 +1,268 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# modem-guard: get the OnePlus 7/7T modem (MPSS, which also runs the Wi-Fi firmware) back
+# after a crash: restart it once, and if that does not help reboot the phone once. Never in
+# a loop.
+#
+# THE RESTART IS OFF BY DEFAULT (MG_RESTART=0): a crash goes straight to the guarded reboot.
+# The first restart tried on a phone reset it hard (7T, kernel r18-rc1, 2026-12-22), which is
+# worse than a clean reboot. Turn it on only once restarts pass 3 out of 3
+# (mobile-os docs/runbooks/modem-restart-test.md); MG_RESTART=1 in the settings file is for
+# those tests.
+#
+#   modem-guard crash    handle a crash (omamobile-sm8150-modem-guard.service, started by
+#                        udev on the kernel's REMOTEPROC_EVENT=crash uevent)
+#   modem-guard healthy  forget the last failure once the modem has been fine for an hour
+#                        (omamobile-sm8150-modem-guard-ok.timer)
+#   modem-guard status   print both counter files
+#   modem-guard reset    clear them (tests)
+#
+# remoteproc recovery stays "disabled": the guard writes "recover", which restarts the
+# modem once and changes no setting, so the kernel can never loop by itself. A kernel
+# without that uevent also lacks the ath10k restart fixes; there the guard never runs.
+#
+# Limits:
+#   - this boot ($RUN): a crash less than MG_WINDOW seconds after the previous restart, or
+#     after MG_MAX_RESTARTS restarts, is not restarted again but goes to the reboot;
+#   - across boots ($STATE): reboots=1 is written before the reboot, and no second one
+#     happens until `healthy` clears it. inflight=1 is written before a restart and cleared
+#     after it: if a restart took the whole phone down, the next crash finds it still set
+#     and neither restarts nor reboots.
+# The reboot (not the modem restart: a call on a crashed modem is already gone) waits for
+# calls, touch or key input, and pacman/omamobile-update, at most MG_MAX_DEFER seconds.
+# Opt out with /etc/omamobile/modem-guard-off. Settings: /etc/omamobile/modem-guard.conf
+# (MG_* lines). Log: journalctl -t omamobile-modem-guard, and the kernel log.
+set -u
+# shellcheck source=guard-lib
+HERE=$(dirname "$(readlink -f "$0")")
+. "${MG_LIB:-$HERE/guard-lib}" || { echo "modem-guard: no guard-lib: doing nothing"; exit 0; }
+# shellcheck source=/dev/null
+[[ -r ${MG_CONF:=/etc/omamobile/modem-guard.conf} ]] && . "$MG_CONF"
+STATE=${MG_STATE:-/var/lib/omamobile/modem-guard}
+RUN=${MG_RUN:-/run/omamobile-modem-guard}
+OFF=${MG_OFF:-/etc/omamobile/modem-guard-off}
+CELLULAR=${MG_CELLULAR:-/etc/omamobile/sm8150-cellular}
+RPGLOB=${MG_REMOTEPROC:-/sys/class/remoteproc}
+NET=${MG_NET:-/sys/class/net}
+UPTIME=${MG_UPTIME:-/proc/uptime}
+ATH10K=${MG_ATH10K:-/sys/bus/platform/drivers/ath10k_snoc}
+HELPERS=${MG_HELPERS:-/usr/lib/omamobile/sm8150-oneplus}
+BUSY=${MG_BUSY:-$HERE/guard-busy}
+UNKNOWN_MAX=${MG_UNKNOWN_MAX:-180}  # longest wait for ModemManager to say whether there is a call
+LAST_INPUT=${MG_LAST_INPUT:-/run/omamobile-modem-guard-input}
+KMSG=${MG_KMSG:-/dev/kmsg}
+RESTART=${MG_RESTART:-0}            # 1: try one modem restart before the reboot
+UNBIND_WIFI=${MG_UNBIND_WIFI:-0}    # 1: take the Wi-Fi driver off before the modem restart
+WINDOW=${MG_WINDOW:-600}            # a crash this soon after a restart means the restart failed
+MAX_RESTARTS=${MG_MAX_RESTARTS:-3}  # per boot
+UP_WAIT=${MG_UP_WAIT:-60}           # for the modem to be running after "recover"
+SVC_WAIT=${MG_SVC_WAIT:-60}         # for its QMI services (DMS, and WLFW for Wi-Fi)
+WIFI_WAIT=${MG_WIFI_WAIT:-60}       # for Wi-Fi to be connected again, if it was
+SETTLE=${MG_SETTLE:-30}             # the modem must stay up this long afterwards
+INPUT_IDLE=${MG_INPUT_IDLE:-60}
+MAX_DEFER=${MG_MAX_DEFER:-1800}
+HEALTHY=${MG_HEALTHY:-3600}
+POLL=${MG_POLL:-1}
+BUSY_POLL=${MG_BUSY_POLL:-10}       # between checks whether a reboot is safe (each asks ModemManager)
+UNBIND_WAIT=${MG_UNBIND_WAIT:-90}   # the driver waits for a dead firmware several times
+
+log() { echo "modem-guard: $*"; [[ -w $KMSG ]] && echo "modem-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
+now() { cut -d. -f1 "$UPTIME"; }
+get() { guard_count "$1" "$2"; }
+RP= WIFI_LOST=
+find_modem() { local n; for n in "$RPGLOB"/*/name; do [[ -r $n ]] || continue; case $(<"$n") in modem | *mpss* | *4080000*) RP=${n%/name}; return 0 ;; esac; done; return 1; }
+state() { cat "$RP/state" 2>/dev/null || echo unknown; }
+crashed() { [[ $(state) != running ]]; }
+service() { timeout 5 qrtr-lookup 2>/dev/null | grep -qE "^ *$1 "; }  # a QMI service number is registered
+wifi_up() { [[ $(cat "$NET/wlan0/operstate" 2>/dev/null) == up ]]; }
+sctl() { timeout "${MG_SCTL_TIMEOUT:-150}" systemctl "$@"; }
+
+busy() { # 0 while a reboot is unsafe, the reason in $WHY
+  local age
+  guard_unsafe && return 0
+  if [[ -e $LAST_INPUT ]]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
+    (( age < INPUT_IDLE )) && { WHY="touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
+  fi
+  return 1
+}
+
+# restart_modem: the one restart. 0 = running with its services and stable.
+restart_modem() {
+  local t0=$SECONDS wifi=0 w wake
+  wifi_up && wifi=1
+  WIFI_LOST=
+  if [[ $UNBIND_WIFI == 1 && -e $ATH10K/18800000.wifi ]]; then
+    (echo 18800000.wifi >"$ATH10K/unbind") 2>/dev/null &
+    while [[ -e $ATH10K/18800000.wifi ]]; do
+      (( SECONDS - t0 >= UNBIND_WAIT )) && { log "Wi-Fi driver still bound after ${UNBIND_WAIT}s"; return 1; }
+      sleep "$POLL"
+    done
+    log "Wi-Fi driver off after $((SECONDS - t0))s"; t0=$SECONDS
+  fi
+  # The modem must start from the same EFS files as at boot. rmtfs keeps what the crashed
+  # modem wrote in memory and would serve that; restart it while the modem is down.
+  sctl restart omamobile-sm8150-rmtfs.service || log "WARNING: rmtfs restart failed"
+  log "restarting the modem"
+  # The write returns when the restart is over and can hang with it: don't wait for it.
+  (echo recover >"$RP/recovery") 2>/dev/null &
+  until [[ $(state) == running ]]; do
+    (( SECONDS - t0 >= UP_WAIT )) && { log "modem still '$(state)' after ${UP_WAIT}s"; return 1; }
+    sleep "$POLL"
+  done
+  log "modem running after $((SECONDS - t0))s"
+  t0=$SECONDS
+  until service 2 && service 69; do
+    crashed && { log "modem '$(state)' again while starting"; return 1; }
+    if (( SECONDS - t0 >= SVC_WAIT )); then
+      service 2 || { log "no DMS service ${SVC_WAIT}s after the restart"; return 1; }
+      log "WARNING: no Wi-Fi firmware service ${SVC_WAIT}s after the restart"; break
+    fi
+    sleep "$POLL"
+  done
+  # The GLINK edge is a new device: let calls and SMS wake the phone again (see modem-start)
+  if [[ ${OMAMOBILE_SM8150_MODEM_WAKE:-1} == 1 ]]; then
+    wake=
+    for w in "$RP"/*:glink-edge/power/wakeup "$RP"/*/*:glink-edge/power/wakeup; do
+      [[ -w $w ]] || continue
+      echo enabled >"$w"; [[ $(<"$w") == enabled ]] && wake=1
+    done
+    [[ -n $wake ]] && log "calls and SMS can wake the phone again" ||
+      log "WARNING: the modem's wake-up setting is not on: a call or SMS will not wake the phone"
+  fi
+  telephony
+  wifi_back "$wifi"
+  t0=$SECONDS
+  while (( SECONDS - t0 < SETTLE )); do
+    crashed && { log "modem '$(state)' again after the restart"; return 1; }
+    sleep "$POLL"
+  done
+  crashed && { log "modem '$(state)' again after the restart"; return 1; }
+  return 0
+}
+
+# The same order as at boot: SIM provisioning and online, then ModemManager (81voltd for
+# VoLTE follows it), then mobile data.
+telephony() {
+  sctl stop ModemManager.service || sctl kill -s KILL ModemManager.service
+  if [[ -e $CELLULAR ]]; then
+    sctl restart omamobile-sm8150-cellular-prep.service || log "WARNING: cellular-prep failed"
+  fi
+  sctl start ModemManager.service || log "WARNING: ModemManager did not start"
+  [[ -e $CELLULAR ]] && sctl --no-block restart omamobile-sm8150-mobile-data.service
+  sctl --no-block try-restart omamobile-sm8150-gnss.service
+}
+
+# wifi_back WAS_UP: NetworkManager reconnects by itself once the interface is up again.
+wifi_back() {
+  local t0=$SECONDS st
+  if [[ $UNBIND_WIFI == 1 && ! -e $ATH10K/18800000.wifi ]]; then
+    (echo 18800000.wifi >"$ATH10K/bind") 2>/dev/null &
+    until [[ -d $NET/wlan0 ]] || (( SECONDS - t0 >= WIFI_WAIT )); do crashed && return; sleep "$POLL"; done
+    [[ -d $NET/wlan0 ]] || { WIFI_LOST="no wlan0 ${WIFI_WAIT}s after the driver was bound again"; log "$WIFI_LOST"; return; }
+    t0=$SECONDS
+  fi
+  [[ -d $NET/wlan0 ]] || { log "no wlan0 yet"; return; }
+  if ! ip link show wlan0 2>/dev/null | grep -q '[<,]UP[,>]'; then
+    # a restart that ran into the dead firmware shut the interface down
+    [[ $(nmcli -g WIFI radio 2>/dev/null) == disabled ]] || { log "wlan0 is down: bringing it up"; ip link set wlan0 up; }
+  fi
+  [[ $1 == 1 ]] || return
+  while (( SECONDS - t0 < WIFI_WAIT )); do
+    wifi_up && { log "Wi-Fi connected again"; return; }
+    crashed && return
+    sleep "$POLL"
+  done
+  st=$(nmcli -g GENERAL.STATE device show wlan0 2>/dev/null)
+  if [[ $st == 20* ]]; then
+    WIFI_LOST="Wi-Fi unavailable ${WIFI_WAIT}s after the modem restart"; log "$WIFI_LOST"
+  else
+    log "WARNING: Wi-Fi was connected before the crash and is not now (NetworkManager: ${st:-unknown})"
+  fi
+}
+
+reboot_once() { # reboot_once WHY
+  local t0 watcher
+  if (( $(get "$STATE" reboots) >= 1 )); then
+    log "$1, but the last guarded reboot has not led to an hour with a working modem: not rebooting again"; return
+  fi
+  if [[ -z ${MG_NO_WATCH:-} && -x $HELPERS/guard-input ]]; then
+    "$HELPERS/guard-input" "$LAST_INPUT" & watcher=$!
+  fi
+  sctl --no-block try-restart ModemManager.service   # drops call objects of the dead modem
+  sleep "${MG_INPUT_LISTEN:-10}"
+  t0=$SECONDS
+  while busy; do
+    if (( SECONDS - t0 >= MAX_DEFER )); then
+      log "$1, but still unsafe to reboot after ${MAX_DEFER}s ($WHY): not rebooting"
+      [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
+      return
+    fi
+    sleep "$BUSY_POLL"
+  done
+  [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
+  [[ -e $OFF ]] && { log "disabled by $OFF"; return; }
+  guard_save "$STATE" reboots=1 inflight=0 || { log "cannot write $STATE: not rebooting"; return; }
+  log "$1: rebooting once"
+  exec systemctl reboot
+}
+
+handle() { # 0 = recovered; everything else is final for this run
+  local n last t why
+  why=$(timeout 10 journalctl -k -b -q --no-pager -o cat -g 'remoteproc: (fatal error|watchdog) ' -n 1 2>/dev/null | cut -c1-200)
+  n=$(get "$RUN" restarts); last=$(get "$RUN" last); t=$(now)
+  log "modem crashed at uptime ${t}s (restarts this boot: $n): ${why:-no reason in the kernel log}"
+  if [[ $RESTART != 1 ]]; then reboot_once "modem crashed (modem restarts are off)"; return 1; fi
+  if (( $(get "$STATE" inflight) == 1 )); then
+    log "an earlier modem restart never finished, it may have reset the phone: leaving the modem off"; return 1
+  fi
+  if (( n >= MAX_RESTARTS )); then reboot_once "modem crashed after $n restarts in this boot"; return 1; fi
+  if (( n > 0 && t - last < WINDOW )); then reboot_once "modem crashed again $((t - last))s after a restart"; return 1; fi
+  guard_save "$RUN" "restarts=$((n + 1))" "last=$t" || { log "cannot write $RUN: not restarting"; return 1; }
+  guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=1 || { log "cannot write $STATE: not restarting"; return 1; }
+  if restart_modem; then
+    guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0 || log "WARNING: cannot write $STATE: the next crash will not be handled"
+    guard_save "$RUN" "restarts=$((n + 1))" "last=$(now)"
+    log "modem recovered in $(( $(now) - t ))s"
+    # calls and SMS work again: Wi-Fi can wait for a quiet moment
+    [[ -n $WIFI_LOST ]] && { reboot_once "$WIFI_LOST"; return 1; }
+  else
+    guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0
+    reboot_once "modem restart failed"
+    return 1
+  fi
+}
+
+case ${1:-} in
+crash)
+  [[ -e $OFF ]] && { log "modem crashed, but disabled by $OFF"; exit 0; }
+  [[ $(systemctl is-system-running 2>/dev/null) == stopping ]] && { log "system stopping: nothing to do"; exit 0; }
+  find_modem || { log "no modem remoteproc"; exit 0; }
+  [[ $(state) == crashed ]] || { log "modem is '$(state)', not crashed: nothing to do"; exit 0; }
+  # keep the phone awake (logind refuses inhibitors for a moment after a resume: try again)
+  if [[ -z ${MG_NO_INHIBIT:-} ]]; then
+    ( for _ in 1 2 3 4 5 6 7 8 9 10; do
+        systemd-inhibit --what=sleep --mode=block --who=modem-guard --why="restarting the modem" \
+          tail --pid=$$ -f /dev/null && exit
+        sleep 1
+      done ) 2>/dev/null &
+  fi
+  # a crash during the last steps sent its uevent to this already running service: look
+  # again after a recovery (the per-boot limits bound this)
+  while handle && [[ $(state) == crashed ]]; do :; done
+  exit 0
+  ;;
+healthy)
+  find_modem || exit 0
+  t=$(now); last=$(get "$RUN" last)
+  if [[ $(state) != running ]] || (( $(get "$RUN" restarts) > 0 && t - last < HEALTHY )); then
+    echo "modem-guard: modem '$(state)', last restart at uptime ${last}s: keeping the counters"; exit 0
+  fi
+  if (( $(get "$STATE" reboots) != 0 || $(get "$STATE" inflight) != 0 )); then
+    guard_save "$STATE" reboots=0 inflight=0 && log "modem healthy at uptime ${t}s: counters reset" || log "cannot reset $STATE"
+  fi
+  ;;
+status) for f in "$STATE" "$RUN"; do echo "$f:"; cat "$f" 2>/dev/null || echo "(none)"; done ;;
+reset) rm -f "$STATE" "$RUN"; log "counters cleared by hand" ;;
+*) echo "usage: modem-guard crash|healthy|status|reset" >&2; exit 2 ;;
+esac

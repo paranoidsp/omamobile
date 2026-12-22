@@ -1,10 +1,11 @@
 # Changelog: phone shell (our patches on upstream's omamobile-shell)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
-mobile-os `tools/release/cut` copies the entries between two releases into the release notes.
 
 ## 0.2.185-1.1 (unreleased)
 
+- The phone goes back to sleep sooner after a background job woke it.
+- It doesn't fall asleep during an update, in the pause between two songs, or within 30 seconds of a remote (SSH) connection.
 - Based on omamobile-shell 0.2.185: 1Password fits the screen, and a long press can open the context menu in Chromium browsers.
 
 ## 0.2.182-1.25 (2026-12-21)

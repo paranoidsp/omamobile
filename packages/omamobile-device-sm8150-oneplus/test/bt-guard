@@ -17,6 +17,8 @@ echo "\$*" >>"$t/systemctl.log"
 M
 cat >"$t/bin/mmcli" <<M
 #!/bin/bash
+[[ -f "$t/mmdead" ]] && exit 1
+[[ \$1 == -L ]] && { echo "    /org/freedesktop/ModemManager1/Modem/0 [q] q"; exit 0; }
 [[ -f "$t/call" ]] && echo "    /org/freedesktop/ModemManager1/Call/0"
 exit 0
 M
@@ -37,7 +39,7 @@ chmod +x "$t/bin"/*
 run() {
   echo "${BG_UPTIME_S:-100}.00 1" >"$t/uptime"
   rm -f "$t/systemctl.log"
-  PATH=$t/bin:$PATH BG_STATE=$t/var/bt-guard BG_OFF=$t/etc/off BG_UPTIME=$t/uptime BG_PACMAN_LOCK=$t/db.lck \
+  PATH=$t/bin:$PATH BG_STATE=$t/var/bt-guard BG_OFF=$t/etc/off BG_UPTIME=$t/uptime GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending \
     BG_KMSG=/dev/null BG_KLOG=$t/klog BG_POLL=0.05 BG_UNIT_WAIT=${BG_UNIT_WAIT:-240} BG_MAX_DEFER=${BG_MAX_DEFER:-1} \
     timeout 20 "$G" >"$t/out" 2>&1 || true
 }
@@ -77,9 +79,9 @@ pass "wedge during a call: no reboot, logged, counter untouched"
 
 reset; failed_unit; wedge_log; touch "$t/db.lck"; run
 ! rebooted || fail "no reboot while pacman holds its lock"
-reset; failed_unit; wedge_log; echo omamobile-sm8150-update >"$t/pgrep"; run
-! rebooted || fail "no reboot while omamobile-sm8150-update runs"
-pass "wedge while pacman/the update tool runs: no reboot"
+reset; failed_unit; wedge_log; echo pacman >"$t/pgrep"; run
+! rebooted || fail "no reboot while pacman runs"
+pass "wedge while pacman runs: no reboot (update tools: test/guard-busy)"
 
 reset; failed_unit; wedge_log; touch "$t/etc/off"; run
 ! rebooted && grep -q disabled "$t/out" || fail "opt-out file disables the guard"

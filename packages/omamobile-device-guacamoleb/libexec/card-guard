@@ -13,13 +13,17 @@
 # with /etc/omamobile/card-guard-off. Never touches the ADSP.
 # Every path and limit below can be overridden by a CG_* variable (the tests do).
 set -u
+SHARED=${CG_SHARED:-/usr/lib/omamobile/sm8150-oneplus}
+# shellcheck source=/dev/null
+. "$SHARED/guard-lib" || { echo "card-guard: no guard-lib: doing nothing"; exit 0; }
 CARDS=${CG_CARDS:-/proc/asound/cards}
 STATE=${CG_STATE:-/var/lib/omamobile/card-guard}
 OFF=${CG_OFF:-/etc/omamobile/card-guard-off}
 COMPAT=${CG_COMPAT:-/proc/device-tree/compatible}
 UPTIME=${CG_UPTIME:-/proc/uptime}
 RPGLOB=${CG_REMOTEPROC:-/sys/class/remoteproc}
-PACLOCK=${CG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+BUSY=${CG_BUSY:-$SHARED/guard-busy}
+UNKNOWN_MAX=${CG_UNKNOWN_MAX:-180}   # longest wait for ModemManager to say whether there is a call
 GRACE=${CG_GRACE:-45}            # seconds after boot before a missing card counts
 ADSP_WAIT=${CG_ADSP_WAIT:-120}   # give up if the ADSP is not running by then
 INPUT_IDLE=${CG_INPUT_IDLE:-60}  # seconds without touch/key input before a reboot is allowed
@@ -34,8 +38,8 @@ log() { echo "card-guard: $*"; [[ -w $KMSG ]] && echo "card-guard: $*" >"$KMSG" 
 now() { cut -d. -f1 "$UPTIME"; }
 has_card() { [[ -e $FORCE && $(attempts) == 0 ]] && return 1; real_card; }
 real_card() { grep -q '^ *[0-9][0-9]* \[' "$CARDS" 2>/dev/null; }
-attempts() { local a; a=$(sed -n 's/^attempts=//p' "$STATE" 2>/dev/null | head -n1); [[ $a =~ ^[0-9]+$ ]] && echo "$a" || echo 0; }
-save() { mkdir -p "$(dirname "$STATE")" && printf 'attempts=%s\nupdated=%s\n' "$1" "$(date +%FT%T%z)" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; }
+attempts() { guard_count "$STATE" attempts; }
+save() { guard_save "$STATE" "attempts=$1"; }
 
 [[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
 # OnePlus 7 only (the 7T, hotdogb, does not need it)
@@ -61,33 +65,29 @@ a=$(attempts)
 if (( a >= 1 )); then log "no sound card again after a retry (attempts=$a): not rebooting, a boot with a card resets this"; exit 0; fi
 
 # safety: nothing that a reboot would hurt
-busy() { # prints the reason and returns 0 while a reboot is unsafe
-  local calls age
-  calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
-  (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
-  [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
-  pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; return 0; }
-  pgrep -x omamobile-update >/dev/null 2>&1 && { echo "omamobile-update is running"; return 0; }
+busy() { # 0 while a reboot is unsafe, the reason in $WHY
+  local age
+  guard_unsafe && return 0
   if [[ -e $LAST_INPUT ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
-    (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
+    (( age < INPUT_IDLE )) && { WHY="touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }
   fi
   return 1
 }
 # watch touch/key input from now on (a human using the phone defers the reboot)
 if [[ -z ${CG_NO_WATCH:-} ]] && [[ -x $HELPERS/card-guard-input ]]; then "$HELPERS/card-guard-input" "$LAST_INPUT" & watcher=$!; trap 'kill $watcher 2>/dev/null' EXIT; fi
 t0=$SECONDS
-while why=$(busy); do
-  (( SECONDS - t0 >= MAX_DEFER )) && { log "no sound card, but still unsafe to reboot after ${MAX_DEFER}s ($why): not rebooting"; exit 0; }
+while busy; do
+  (( SECONDS - t0 >= MAX_DEFER )) && { log "no sound card, but still unsafe to reboot after ${MAX_DEFER}s ($WHY): not rebooting"; exit 0; }
   has_card && { save 0; log "card appeared while waiting, nothing to do"; exit 0; }
   sleep "$POLL"
 done
 has_card && { save 0; log "card appeared, nothing to do"; exit 0; }
 [[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
 TEARDOWN=${CG_TEARDOWN:-$HELPERS/camera-teardown}
+save $((a + 1)) || { log "no sound card, but the retry counter $STATE cannot be written: not rebooting"; exit 0; }
 log "no sound card: camera/audio teardown before the reboot"
-"$TEARDOWN" || { log "teardown refused (camera still held): not rebooting"; exit 0; }
-save $((a + 1))
+"$TEARDOWN" || { save "$a"; log "teardown refused (camera in use): not rebooting"; exit 0; }
 [[ -e $FORCE ]] && { rm -f "$FORCE"; log "forced no-card test trigger consumed"; }
 log "no sound card ${SECONDS}s after the service started (uptime $(now)s, attempts=$((a + 1))): rebooting once"
 exec systemctl reboot

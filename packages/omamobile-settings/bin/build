@@ -6,4 +6,4 @@ build_dir=${OMAMOBILE_SETTINGS_BUILD_DIR:-"$source_dir/build"}
 mkdir -p "$build_dir"
 cd "$build_dir"
 qmake6 "$source_dir/omamobile-settings.pro"
-make -j1
+make -j"${OMAMOBILE_SETTINGS_JOBS:-4}"   # the compiled QML is a C++ file each

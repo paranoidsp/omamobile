@@ -4,7 +4,7 @@
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=23
+pkgrel=25
 pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
@@ -33,6 +33,7 @@ package_omamobile-settings() {
 
 package_omamobile-settings-app() {
   pkgdesc="The omamobile Settings app (Qt): categories, history and undo for every setting"
-  depends=(omamobile-settings omarchy polkit qt6-base qt6-declarative qt6-svg)
+  # the app reads through `omamobile-set build --stream` (0.2.0-24)
+  depends=("omamobile-settings>=0.2.0-24" omarchy polkit qt6-base qt6-declarative qt6-svg)
   "$startdir/install" "$pkgdir" app
 }

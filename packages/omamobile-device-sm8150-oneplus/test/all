@@ -88,6 +88,17 @@ SYSTEMD_INHIBIT=$hh/inhibit OMAMOBILE_HEARTBEAT_HOLD=0 "$r/usr/lib/omamobile/sm8
 [[ $(cat "$hh/n") == 4 && -s $hh/held ]] || fail "heartbeat-hold took the inhibitor on the 4th try"
 printf '#!/bin/sh\nexit 1\n' > "$hh/never"; chmod +x "$hh/never"
 SYSTEMD_INHIBIT=$hh/never OMAMOBILE_HEARTBEAT_TRIES=3 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" 2>/dev/null && fail "heartbeat-hold gives up"
+# sim-watch: asks the modem every 15 s until the SIM is provisioned, then every 60 s
+sw=$tmp/sw; mkdir -p "$sw"
+printf '#!/bin/sh\nn=$(cat %s/n); echo $((n + 1)) >%s/n; cat %s/card$n 2>/dev/null || exit 1\n' "$sw" "$sw" "$sw" >"$sw/qmicli"
+printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 4 ] || kill $PPID\n' "$sw" "$sw" >"$sw/sleep"
+printf '#!/bin/sh\nshift; exec "$@"\n' >"$sw/timeout"; printf '#!/bin/sh\n' >"$sw/logger"; chmod +x "$sw"/*
+echo 0 >"$sw/n"; echo "Card state: absent" >"$sw/card0"
+printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:01:01:01:FF\nPrimary GW: slot 1\n' | tee "$sw/card1" >"$sw/card2"
+PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
+[[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
+grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
+pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
 # charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
 cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
 CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
@@ -260,6 +271,19 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/guard-lib || fail "guard-lib host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-lib ]] || fail "install stages guard-lib"
+bash test/guard-busy || fail "guard-busy host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-busy ]] || fail "install stages guard-busy"
+grep -lE "pgrep -x .?omamobile" libexec/* && fail "pgrep -x never matches a name longer than 15 characters"
+bash test/modem-guard || fail "modem-guard host tests"
+gu=$r/usr/lib/udev/rules.d/83-omamobile-sm8150-modem-guard.rules
+grep -c 'ENV{REMOTEPROC_EVENT}=="crash".*start omamobile-sm8150-modem-guard.service"$' "$gu" >/dev/null || fail "udev starts the modem guard on a crash uevent"
+[[ -f $r/usr/lib/systemd/system/omamobile-sm8150-modem-guard.service && -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-modem-guard-ok.timer ]] || fail "install stages the modem guard units"
+grep -c '^echo disabled > "$RP/recovery"$' libexec/modem-start >/dev/null || fail "modem-start keeps kernel recovery off (the guard restarts once instead)"
+grep -E 'echo enabled *>.*recovery' libexec/* && fail "nothing turns automatic modem recovery on"
+grep -c '^RESTART=${MG_RESTART:-0}' libexec/modem-guard >/dev/null || fail "modem restarts are off by default"
+pass "modem-guard: one guarded reboot per crash, modem restarts off by default; kernel recovery stays off"
 bash test/bt-guard || fail "bt-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
@@ -269,13 +293,13 @@ pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, n
 [[ -L vendor/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "log-level unit is enabled by a vendor wants link"
 [[ -f $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service && -L $r/usr/lib/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "install stages the log-level unit and its link"
 grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit sets PID 1 to info"
-grep -qx 'ConditionPathExists=!/etc/systemd/system.conf.d/99-omamobile-debug.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit honours the debug opt-in"
-grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services get SYSTEMD_LOG_LEVEL=info"
-grep -qx 'SystemMaxUse=300M' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 300M"
+grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
+grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
+grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 2G"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"
 command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }
-pass "systemd log level info by default (debug opt-in), journal cap 300M + vacuum on upgrade"
+pass "systemd debug by default (carry switch to info), journal cap 2G + vacuum on upgrade"
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
@@ -418,3 +442,15 @@ exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/om
 [[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
 rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
+
+# Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
+t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
+[[ $("$dl" get) == on ]] || fail "debug logging is on by default"
+"$dl" set off; [[ $("$dl" get) == off ]] || fail "debug logging off"
+marker=$(sed -n 's/^ConditionPathExists=//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
+grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' "$t$marker" >/dev/null || fail "off writes the file the log-level unit waits for ($marker)"
+grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.conf" >/dev/null || fail "off lowers the journal's cap"
+"$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
+"$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
+unset DEBUG_LOG_ROOT; rm -rf "$t"
+pass "debug logging switch"
