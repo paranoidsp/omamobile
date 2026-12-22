@@ -271,8 +271,9 @@ class TfaMute(unittest.TestCase):
         self.assertEqual(M.tfa_spkg(0x34, dev='/dev/i2c-x'), (4, 4))
         self.assertEqual(M.tfa_spkg(0x34, 7, dev='/dev/i2c-x'), (4, 7))
         self.assertEqual(regs[0x61], 0x01fc)         # only TDMSPKG changed
-        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (7, 4))
-        self.assertEqual(regs[0x61], 0x013c)
+        self.assertEqual(M.tfa_spkg(0x34, 13, dev='/dev/i2c-x'), (7, 13))
+        self.assertEqual(regs[0x61], 0x037c)
+        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (13, 7))   # louder than the limit: the limit
 
     def test_gain_limits(self):
         regs = {0x03: 0x0c74, 0x61: 0x013c}
@@ -644,6 +645,35 @@ class CallVolume(unittest.TestCase):
         import os
         os.unlink(self.flag)
         self.assertEqual(self.run_cmd('get', '--json')[0], 3)
+
+    def test_nothing_writes_a_louder_gain_than_the_limit(self):
+        import contextlib, io
+        from unittest import mock
+        reg, wrote = {0x34: 13, 0x35: 4}, []
+
+        def field(addr, f, value=None, dev=None, name=''):
+            old = reg[addr]
+            if value is not None:
+                reg[addr] = value; wrote.append((addr, value))
+            return old, reg[addr]
+        with mock.patch.object(M, 'tfa_field', side_effect=field):
+            for addr in reg:
+                for v in range(16):
+                    M.tfa_spkg(addr, v)
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.cmd_amp_gain(['0x34', '0'])
+            for ear in ('0', '4', ''):                                  # the raw override and the loudest step
+                with mock.patch.object(M, 'EAR_GAIN', ear), mock.patch.object(M, 'SPK_GAIN', ear), \
+                        mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 10}):
+                    a = M.VoicePcmAudio(); a.apply_gain(); a.speaker = True; a.apply_gain(); a.restore_gain()
+            self.assertGreater(len(wrote), 32)
+            self.assertEqual(min(v for a, v in wrote if a == 0x34), 7)
+            self.assertEqual(min(v for a, v in wrote if a == 0x35), 4)
+            reg.update({0x34: 7, 0x35: 4})                              # a daemon or a test was killed in a call
+            M.amps_own_gain()
+            self.assertEqual(reg, {0x34: 13, 0x35: 4})
+            n = len(wrote); M.amps_own_gain()
+            self.assertEqual(len(wrote), n)                             # nothing to put back: nothing written
 
     def test_step_mapping_is_capped(self):
         self.assertIsNone(M.step_spkg('earpiece', 10, 13, ''))          # direction not measured: leave the amp alone

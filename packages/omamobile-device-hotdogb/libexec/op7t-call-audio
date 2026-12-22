@@ -66,6 +66,10 @@ SPK_GAIN = os.environ.get('OP7T_CALL_SPK_GAIN', '')              # TDMSPKG for b
 SPK_AMPS = ('0x34', '0x35')
 TFA_SPKG = (0x61, 6, 4)                                          # register, shift, width
 TFA_SPKG_RANGE = range(0, 16)                                    # the 4-bit field
+# The hard limit, checked where the field is written, so for the steps, OP7T_CALL_EAR_GAIN / _SPK_GAIN, `amp-gain` and
+# every put-back alike. A lower field is louder: earpiece at most 6 steps (about 6 dB) above its own 13, loudspeaker
+# never above its own 4.
+TFA_SPKG_LOUDEST = {0x34: 7, 0x35: 4}
 # Call volume (omamobile-call-volume get|set STEP [--json]; settings and the volume keys call it, docs/decisions/
 # 2026-12-20-separate-volumes.md). Steps 0..CALL_STEPS per route, persisted in CALL_VOLUME_FILE. A step is an offset
 # in TDMSPKG steps from the amp's own value when the call starts (measured 2026-12-20: top amp 13 = the container's
@@ -561,6 +565,7 @@ class Controller:
 def run_daemon():
     ctl = Controller(Sys(), VoicePcmAudio(), notify=notify_user)
     log('call handling daemon up (policy %s)' % POLICY)
+    amps_own_gain()
     ctl.recover_on_start()
     mon = None
     sel = selectors.DefaultSelector()
@@ -954,7 +959,19 @@ def tfa_spkg(addr, value=None, dev=None):
     if value is not None and value not in TFA_SPKG_RANGE:
         log('amp 0x%x gain %r refused (allowed %d..%d)' % (addr, value, TFA_SPKG_RANGE[0], TFA_SPKG_RANGE[-1]))
         return None
+    if value is not None and value < TFA_SPKG_LOUDEST.get(addr, 0):
+        log('amp 0x%x gain %d is louder than the limit: %d instead' % (addr, value, TFA_SPKG_LOUDEST[addr]))
+        value = TFA_SPKG_LOUDEST[addr]
     return tfa_field(addr, TFA_SPKG, value, dev, 'gain TDMSPKG')
+
+
+def amps_own_gain():
+    """At daemon start: put back a gain that a daemon or a test killed during a call left raised"""
+    for addr, own in CONTAINER_GAIN.items():
+        r = tfa_spkg(addr)
+        if r is not None and r[1] < own:
+            log('amp 0x%x: gain was left at %d, back to %d' % (addr, r[1], own))
+            tfa_spkg(addr, own)
 
 
 def tfa_regs(addr, regs, dev=None):
