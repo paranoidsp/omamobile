@@ -6,7 +6,7 @@
 # veth pairs to a second namespace with a web server that says which address it
 # saw; like a home router and a carrier, each side drops packets with a source
 # address that isn't its own. Skips (exit 0, says so) where NetworkManager or
-# user namespaces are missing.
+# user namespaces are missing, and inside a sandbox that has no /sys of its own.
 #   test/links             the shipped files
 #   OLD=1 test/links       without them: shows the faults the files are for (exits 1)
 set -euo pipefail
@@ -16,6 +16,8 @@ if [[ -z ${_IN_NS:-} ]]; then
     command -v "$c" >/dev/null || { echo "skip - links: no $c"; exit 0; }
   done
   unshare -Urnm --pid --fork --mount-proc true 2>/dev/null || { echo "skip - links: no user namespaces"; exit 0; }
+  # inside another sandbox the kernel refuses a fresh /sys, which NetworkManager needs
+  unshare -Urnm --pid --fork --mount-proc mount -t sysfs -o ro s /sys 2>/dev/null || { echo "skip - links: no private /sys here, run it outside a sandbox"; exit 0; }
   _IN_NS=1 exec unshare -Urnm --pid --fork --mount-proc --kill-child bash "$PWD/test/links"
 fi
 fails=0
