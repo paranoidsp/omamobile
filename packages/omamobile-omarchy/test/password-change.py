@@ -330,8 +330,18 @@ def namespace():
         shutil.rmtree(t, ignore_errors=True)
 
 
-probe = subprocess.run(["unshare", "--user", "--map-root-user", "--map-auto", "--mount", "true"], capture_output=True) if shutil.which("unshare") else None
-if probe is None or probe.returncode != 0:
+def namespaces_work():
+    # No pipes: where namespaces are refused (CI's container), unshare --map-auto leaves its helper behind, and that
+    # would hold a pipe open for ever.
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    try:
+        return all(subprocess.run(["unshare", "--user", "--map-root-user", *more, "--mount", "true"], **quiet).returncode == 0
+                   for more in ([], ["--map-auto"]))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+if not namespaces_work():
     print("ok - the real PAM and chpasswd # SKIP no user namespaces here")
 else:
     p = namespace()
