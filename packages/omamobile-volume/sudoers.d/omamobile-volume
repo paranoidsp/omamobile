@@ -1,4 +1,0 @@
-# omamobile-volume: let the session user (wheel) set the in-call volume step without a password prompt
-# (review 2026-12-20 F2). Only `set <step>` of the telephony helper, nothing else. Without this, omamobile-volume
-# set call/up/down on a phone that has no blanket NOPASSWD fails (exit 4) and the Calls volume stays as it was.
-%wheel ALL=(root) NOPASSWD: /usr/bin/omamobile-call-volume set [0-9]*, /usr/bin/omamobile-call-volume set [0-9]* --json

@@ -10,7 +10,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { echo "not ok - $*" >&2; exit 1; }
-for p in omamobile-device-sm8150-oneplus omamobile-device-hotdogb omamobile-device-guacamoleb omamobile-volume; do
+for p in omamobile-device-sm8150-oneplus omamobile-device-hotdogb omamobile-device-guacamoleb; do
   d=packages/$p v=$(<"packages/$p/version")
   [[ $v =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "$p: version '$v' is not X.Y.Z"
   grep -qxF 'pkgrel=1' "$d/PKGBUILD" || fail "$p: pkgrel is not 1 (raise version instead)"

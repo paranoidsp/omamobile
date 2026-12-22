@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 mobile-os `tools/release/cut` copies the entries between two releases into the release notes.
 
+## 0.2.185-1.1 (unreleased)
+
+- Based on omamobile-shell 0.2.185: 1Password fits the screen, and a long press can open the context menu in Chromium browsers.
+
 ## 0.2.182-1.25 (2026-12-21)
 
 - Ask Claude in the bubble no longer hangs: it shows a timer, has a Stop button and gives up after 90 seconds. The answer is shown in the bubble.

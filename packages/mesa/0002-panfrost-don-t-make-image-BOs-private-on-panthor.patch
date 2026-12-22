@@ -1,4 +1,4 @@
-From 63ce03f04ffffbcb33af07e49bdad75e67739a14 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Derek Ross <derekross@gmail.com>
 Date: Wed, 14 Oct 2026 09:40:00 -0400
 Subject: [PATCH] panfrost: don't make image BOs private on panthor
@@ -35,10 +35,9 @@ a context to do it in, which resource_get_handle doesn't always have.
  1 file changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
-index bc3f251..3c8379a 100644
 --- a/src/gallium/drivers/panfrost/pan_resource.c
 +++ b/src/gallium/drivers/panfrost/pan_resource.c
-@@ -1117,8 +1117,14 @@ panfrost_resource_create_with_modifier(struct pipe_screen *screen,
+@@ -1164,8 +1164,14 @@ panfrost_resource_create_with_modifier(struct pipe_screen *screen,
         * care to map e.g. FBOs which the CPU probably won't touch */
        uint32_t flags = PAN_BO_DELAY_MMAP;
  
@@ -56,5 +55,4 @@ index bc3f251..3c8379a 100644
  
        char *res_label =
 -- 
-2.56.1
-
+2.55.0
