@@ -146,6 +146,7 @@ void SettingsStore::fetchPending() {
     run({"pending"}, [this](int c, const QByteArray &o, const QByteArray &) {
         if (c != 0) return;
         const bool hadPending = !m_pending.isEmpty();
+        const auto oldPending = m_pending;
         m_pending.clear();
         // "ID OLD -> NEW, reverts in N s"
         static const QRegularExpression re(QStringLiteral("^(\\S+) (.*) -> (.*), reverts in (\\d+) s$"));
@@ -172,12 +173,31 @@ void SettingsStore::fetchPending() {
             }
             // the banner counts down to the deadline itself, every second
             m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"value", typed(m.captured(3))}, {"now", display(typed(m.captured(3)), id)},
-                {"was", display(typed(m.captured(2)), id)},
+                {"was", display(typed(m.captured(2)), id)}, {"wasValue", typed(m.captured(2))},
                 {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
                 {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
                 .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
         }
-        if (!m_pending.isEmpty()) rebuildCategories();
+        // gone from the list: it went back (or was kept, and then the journal has the new value). The phone runs the
+        // old value again; the quick reload keeps the last probe's live state, which saw the new one, so put the old
+        // one there (else Wi-Fi showed Off for ~20 s after it was back on, until the next probe)
+        bool wentBack = false;
+        for (const auto &o : oldPending) {
+            const auto om = o.toMap();
+            const auto id = om.value("id").toString();
+            if (!om.contains("wasValue") || std::any_of(m_pending.cbegin(), m_pending.cend(), [&id](const QVariant &n) { return n.toMap().value("id").toString() == id; }))
+                continue;
+            for (auto &v : m_settings) {
+                auto st = v.toMap();
+                if (st.value("id").toString() != id) continue;
+                st["live"] = om.value("wasValue");
+                st["value"] = om.value("wasValue");
+                st.remove("pending");
+                v = st;
+                wentBack = true;
+            }
+        }
+        if (!m_pending.isEmpty() || wentBack) rebuildCategories();
         qint64 next = -1;   // ms until the earliest deadline
         for (const auto &v : std::as_const(m_pending)) {
             const auto d = v.toMap().value("deadline");

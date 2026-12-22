@@ -101,7 +101,7 @@ private slots:
         {
             QFile f(wrap);
             QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write(QStringLiteral("#!/bin/sh\nif [ \"$1\" = pending ]; then\n  [ -f '%1' ] && [ \"$(date +%s)\" -lt \"$(cat '%1')\" ] && echo 'test.knob off -> on, reverts in 2 s'\n  exit 0\nfi\nexec '%2' \"$@\"\n")
+            f.write(QStringLiteral("#!/bin/sh\nif [ \"$1\" = pending ]; then\n  [ -f '%1' ] && [ \"$(date +%s)\" -lt \"$(cat '%1')\" ] && echo 'test.knob on -> off, reverts in 2 s'\n  exit 0\nfi\nexec '%2' \"$@\"\n")
                     .arg(flag, QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8());
             f.close();
             f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -116,7 +116,15 @@ private slots:
         {
             SettingsStore store;
             QTRY_VERIFY_WITH_TIMEOUT(!store.pending().isEmpty(), 15000);
+            bool on = false;
+            for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
+            QVERIFY(!on);  // while it waits: the new value (the journal has on, from followsProfileAndRepo)
             QTRY_VERIFY_WITH_TIMEOUT(store.pending().isEmpty(), 8000);   // without a commit or a file change
+            for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
+            QVERIFY(on);   // gone back: the old value at once
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
+            QVERIFY(on);   // and after the reload
             QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
         }
         qputenv("OMAMOBILE_SETTINGS_CLI", cli);
