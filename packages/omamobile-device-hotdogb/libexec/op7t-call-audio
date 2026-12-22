@@ -937,8 +937,9 @@ def gain_value(s):
 
 
 def cmd_amp_gain(args):
-    """op7t-call-audio amp-gain ADDR [VALUE]: read or set one amp's TDMSPKG (root; for measurements). The TFA driver
-    writes the container's value again at the next stream start."""
+    """op7t-call-audio amp-gain ADDR [VALUE]: read or set one amp's TDMSPKG (root; for measurements). The value stays
+    until the next profile switch or reboot (the driver does not rewrite it per stream, measured 2026-12-20): put the old
+    value back when done."""
     if len(args) not in (1, 2):
         print('usage: op7t-call-audio amp-gain 0x34|0x35 [0..%d]' % TFA_SPKG_RANGE[-1], file=sys.stderr)
         return 1
