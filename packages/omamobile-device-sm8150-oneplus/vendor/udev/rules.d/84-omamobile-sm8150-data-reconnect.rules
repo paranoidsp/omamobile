@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: MIT
+# A mobile data interface went away: check that NetworkManager noticed (data-reconnect).
+ACTION=="remove", SUBSYSTEM=="net", KERNEL=="qmapmux*", RUN+="/usr/bin/systemctl --no-block start omamobile-sm8150-data-reconnect.service"
