@@ -813,7 +813,8 @@ Item {
                 enabled: !pw.working
                 Layout.fillWidth: true; spacing: 12
                 SecretField { id: current; objectName: "currentPassword"; shown: pw.shown; placeholderText: qsTr("Current password or PIN")
-                              onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: next.forceActiveFocus() }
+                              onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: next.forceActiveFocus()
+                              onTextEdited: if (pw.result.why === "current") pw.problem = "" }   // typed again: the "not right" is about the last try
                 SecretField { id: next; objectName: "newPassword"; shown: pw.shown; placeholderText: qsTr("New password")
                               onActiveFocusChanged: if (activeFocus) pw.reveal(this); onAccepted: again.forceActiveFocus() }
                 SecretField { id: again; objectName: "newPasswordAgain"; shown: pw.shown; placeholderText: qsTr("New password again")
