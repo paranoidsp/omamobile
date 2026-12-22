@@ -31,7 +31,9 @@ exit 0
 M
 cat >"$t/bin/pgrep" <<M
 #!/bin/bash
-[[ -f "$t/pgrep" ]] && grep -qx "\${2:-}" "$t/pgrep"
+# as the real one: -x never matches a name longer than 15 characters; \$t/pgrep holds names and command lines
+[[ -f "$t/pgrep" ]] || exit 1
+case \$1 in -x) ((\${#2} <= 15)) && grep -qx -- "\$2" "$t/pgrep" ;; -f) grep -qE -- "\$2" "$t/pgrep" ;; *) exit 2 ;; esac
 M
 cat >"$t/bin/teardown" <<M
 #!/bin/bash
@@ -75,6 +77,10 @@ reset; : >"$t/db.lck"; run
 ! rebooted || fail "no reboot while pacman holds its lock"; pass "no reboot while pacman runs (lock)"
 reset; echo pacman >"$t/pgrep"; run
 ! rebooted || fail "no reboot while pacman runs"; pass "no reboot while pacman runs (process)"
+for c in "/usr/bin/python3 /usr/bin/omamobile-update -y" "/bin/bash /usr/bin/omamobile-sm8150-update verify"; do
+  reset; echo "$c" >"$t/pgrep"; run
+  ! rebooted || fail "no reboot while '$c' runs"
+done; pass "no reboot while an omamobile update runs"
 
 reset; touch "$t/input"; run
 ! rebooted || fail "no reboot with touch input just now"; pass "no reboot while there was touch/key input in the last 60 s"

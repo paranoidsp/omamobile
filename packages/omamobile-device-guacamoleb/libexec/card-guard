@@ -67,7 +67,8 @@ busy() { # prints the reason and returns 0 while a reboot is unsafe
   (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
   [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
   pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; return 0; }
-  pgrep -x omamobile-update >/dev/null 2>&1 && { echo "omamobile-update is running"; return 0; }
+  # By command line: the kernel cuts a process name at 15 characters, so pgrep -x never finds the updaters.
+  pgrep -f '^([^ ]+ (-[^ ]+ )*)?([^ ]*/)?omamobile-(sm8150-)?update( |$)' >/dev/null 2>&1 && { echo "an omamobile update is running"; return 0; }
   if [[ -e $LAST_INPUT ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
     (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }

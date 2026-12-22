@@ -22,7 +22,9 @@ exit 0
 M
 cat >"$t/bin/pgrep" <<M
 #!/bin/bash
-[[ -f "$t/pgrep" ]] && grep -qx "\${2:-}" "$t/pgrep"
+# as the real one: -x never matches a name longer than 15 characters; \$t/pgrep holds names and command lines
+[[ -f "$t/pgrep" ]] || exit 1
+case \$1 in -x) ((\${#2} <= 15)) && grep -qx -- "\$2" "$t/pgrep" ;; -f) grep -qE -- "\$2" "$t/pgrep" ;; *) exit 2 ;; esac
 M
 cat >"$t/bin/btmgmt" <<M
 #!/bin/bash
@@ -77,7 +79,7 @@ pass "wedge during a call: no reboot, logged, counter untouched"
 
 reset; failed_unit; wedge_log; touch "$t/db.lck"; run
 ! rebooted || fail "no reboot while pacman holds its lock"
-reset; failed_unit; wedge_log; echo omamobile-sm8150-update >"$t/pgrep"; run
+reset; failed_unit; wedge_log; echo "/bin/bash /usr/bin/omamobile-sm8150-update run" >"$t/pgrep"; run
 ! rebooted || fail "no reboot while omamobile-sm8150-update runs"
 pass "wedge while pacman/the update tool runs: no reboot"
 
