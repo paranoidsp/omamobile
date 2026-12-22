@@ -15,7 +15,7 @@ preset_user_units() {
     omamobile-sm8150-notify-feedback.service >/dev/null 2>&1 || true
 }
 
-# pacman downloads that survive Wi-Fi stalls (claude-tether, 2026-12-20): the OP7's Wi-Fi freezes 1-5 s every
+# pacman downloads that survive Wi-Fi stalls (2026-12-20): the OP7's Wi-Fi freezes 1-5 s every
 # ~15 s and libcurl's "too slow" abort (<1 B/s for 10 s) killed `omarchy update` twice. In [options]: at most
 # 3 parallel downloads, no low-speed abort, and curl with resume + retries as XferCommand. pacman.conf belongs to pacman (a backup file), so it is edited in
 # place, once; a user's own ParallelDownloads below 3 is kept. OMAMOBILE_PACMAN_CONF overrides for the test.

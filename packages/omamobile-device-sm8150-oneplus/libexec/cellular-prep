@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Cellular prep before ModemManager (OnePlus 7 and 7T):
 # SIM provisioning session, LTE-only, veth stand-in net port.
-# Recipe and evidence: docs/problems/2026-12-11-modem-rflm-qlink-assert.md (2026-12-12). Never writes partitions.
+# Never writes partitions.
 #  - The modem must have booted from the EFS seed (omamobile-sm8150-modem, EFS_SEED) so it is 'shutting-down', not 'offline'.
 #  - LTE-only: a voice call with GSM allowed crashed the modem (mmoc.c MMOC sanity expired) on 2026-12-12; voice needs
 #    VoLTE/IMS later. Data/SMS work on LTE.

@@ -25,7 +25,7 @@ are forward commits; history is never rewritten.
                                                        Settings UI renders from (default ~/.local/state/
                                                        omamobile-settings/build/<id>.json); --check only validates;
                                                        --probe adds availability and live values (runs backends' get)
-                                                       The same tool runs on the phone and on the hub (daresso)
+                                                       The same tool runs on the phone and on the hub
   omamobile-set build --stream --page P | --glance | --id ID | --all
                                                        the Settings app's reader: one JSON object per line. First the
                                                        build with the journal's values, at once; then each asked-for

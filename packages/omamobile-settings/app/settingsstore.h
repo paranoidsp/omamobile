@@ -15,7 +15,7 @@
 // and answered a build with at least one setting; otherwise the app keeps its classic pages.
 // Reads are `omamobile-set build --stream`: the journal's values at once, then the live value of each setting on the
 // page being shown, as its backend answers. The rows of the last run are kept in a cache file, so the first frame
-// already has them (docs/problems/2026-12-22-settings-slow-start.md in mobile-os).
+// already has them.
 void settingsTiming(const char *what);
 
 class SettingsStore : public QObject {

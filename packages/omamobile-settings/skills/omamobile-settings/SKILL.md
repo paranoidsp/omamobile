@@ -1,6 +1,6 @@
 ---
 name: omamobile-settings
-description: Read and change settings on an Omamobile phone (haptics, display, power, heartbeat, charge limit, calls, lock, desktop mode and more) through omamobile-set, the journaled single writer, with undo, history and rollback. Use when asked to change, check, compare, undo or roll back a phone setting or profile value, on the phone itself or from the hub (daresso) over Tailscale. Never edit settings files directly.
+description: Read and change settings on an Omamobile phone (haptics, display, power, heartbeat, charge limit, calls, lock, desktop mode and more) through omamobile-set, the journaled single writer, with undo, history and rollback. Use when asked to change, check, compare, undo or roll back a phone setting or profile value, on the phone itself or from the hub over Tailscale. Never edit settings files directly.
 ---
 
 # Omamobile settings
@@ -37,7 +37,7 @@ lost. Editing a settings file by hand bypasses all of that, and the next login's
 | What can be set | `omamobile-set list` (`--json` for everything, `--page Power` for one page) |
 | One setting in detail | `omamobile-set describe power.heartbeat` |
 | Current value | `omamobile-set get haptics.keypress.strength` (`--live` asks the hardware) |
-| Change | `omamobile-set set haptics.keypress.strength 60 --actor agent --reason "KV: taps too weak"` |
+| Change | `omamobile-set set haptics.keypress.strength 60 --actor agent --reason "taps too weak"` |
 | Back to the default | `omamobile-set reset display.scale --actor agent --reason "..."` |
 | Who changed what | `omamobile-set history` or `omamobile-set history power.charge_limit -n 5` |
 | Undo the last change, or of one setting | `omamobile-set undo` / `omamobile-set undo power.charge_limit --actor agent --reason "..."` |
@@ -52,13 +52,13 @@ lost. Editing a settings file by hand bypasses all of that, and the next login's
 
 On the phone, run the commands directly as the phone's user.
 
-From daresso, the commands are the same, run over Tailscale SSH as the phone's user. The phone keeps its own
+From the hub, the commands are the same, run over Tailscale SSH as the phone's user. The phone keeps its own
 journal, and the hub pulls it later:
 
 ```
-ssh karvi@op7 omamobile-set get power.heartbeat
-ssh karvi@op7 'omamobile-set set power.heartbeat lab --actor agent --reason "bench work tonight"'
+ssh user@phone omamobile-set get power.heartbeat
+ssh user@phone 'omamobile-set set power.heartbeat lab --actor agent --reason "bench work tonight"'
 ```
 
-A change for every phone is a commit to the hub's repo (`~/src/omamobile-user-karvi`, `settings/common.toml` or
+A change for every phone is a commit to the hub's repo (`~/src/omamobile-user`, `settings/common.toml` or
 `settings/profiles/<p>.toml`), validated and then delivered (GitOps). See [reference.md](reference.md).

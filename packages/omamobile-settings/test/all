@@ -20,7 +20,6 @@ python3 "$source_dir/test/pattern-model-sync.py"
 "$source_dir/test/version.sh"
 "$source_dir/test/user-preset.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure
-# (regression settings-scale-stale-window)
 if grep -nE '^    (width|height|minimumWidth|minimumHeight): .*Screen\.' "$source_dir/app/Main.qml"; then
   echo "not ok - Main.qml window size binds to Screen (settings-scale-stale-window)"; exit 1
 fi
@@ -37,7 +36,7 @@ make -j"${OMAMOBILE_SETTINGS_JOBS:-4}"
 HOME="$fixture" XDG_STATE_HOME="$fixture/state" XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config" XDG_CACHE_HOME="$fixture/cache" \
   XDG_RUNTIME_DIR="$fixture/runtime" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
   QT_QPA_PLATFORMTHEME= NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory ./settings-core-tests
-# the open app follows profile switches and sets made elsewhere (regression settings-profile-stale)
+# the open app follows profile switches and sets made elsewhere
 mkdir -p "$build_dir/store-watch" && (cd "$build_dir/store-watch" && qmake6 "$source_dir/tests/store_watch_tests.pro" && make -j"${OMAMOBILE_SETTINGS_JOBS:-4}")
 HOME="$fixture" XDG_RUNTIME_DIR="$fixture/runtime" QT_QPA_PLATFORM=offscreen "$build_dir/store-watch/settings-store-watch-tests"
 

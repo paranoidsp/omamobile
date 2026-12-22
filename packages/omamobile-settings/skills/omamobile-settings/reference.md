@@ -23,11 +23,11 @@ set = ["sudo", "-n", "/usr/bin/omamobile-sm8150-charge-limit", "set", "{value}"]
 get = ["/usr/bin/omamobile-sm8150-charge-limit", "get"]; get_path = "limit"
 ```
 
-## Fleet changes from the hub (daresso)
+## Fleet changes from the hub
 
-1. Edit `settings/common.toml` or `settings/profiles/<p>.toml` in `~/src/omamobile-user-karvi` and commit it to
-   `main` with a message that says why. Don't run `set` on the hub: it would run the backends on daresso.
-2. Validate for each phone: `omamobile-set --repo ~/src/omamobile-user-karvi --phone op7 --rev main build --check`.
+1. Edit `settings/common.toml` or `settings/profiles/<p>.toml` in `~/src/omamobile-user` and commit it to
+   `main` with a message that says why. Don't run `set` on the hub: it would run the backends on the hub.
+2. Validate for each phone: `omamobile-set --repo ~/src/omamobile-user --phone PHONE --rev main build --check`.
 3. Deliver: `tools/fleet apply-config op7`. That pushes main over Tailscale, and the phone runs
    `omamobile-set reapply --actor fleet`. Do the OP7 (lab) first and the 7T (carry) after a healthy tick.
 4. Drift: `~/.local/state/omamobile-settings/applied.json` on each phone names the main commit it applied.

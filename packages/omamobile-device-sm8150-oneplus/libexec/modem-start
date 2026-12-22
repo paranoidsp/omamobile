@@ -3,7 +3,7 @@
 # Start the OnePlus SM8150 modem (MPSS), which also runs the WCN399x Wi-Fi
 # firmware, behind its guards. ExecStart of omamobile-sm8150-modem.service.
 # Joins the OnePlus 7's op7-start-wifi.sh and the OnePlus 7T's
-# op7t-modem-wifi.sh (paranoidsp/mobile-os); the per-phone differences come
+# earlier per-phone scripts; the per-phone differences come
 # from the device package's device.env:
 #   WLAN_BOARD          board data file in the firmware target (board.bin)
 #   WLANMDSP_OVERRIDE   wlanmdsp.mbn to serve instead of the phone's own

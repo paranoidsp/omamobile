@@ -9,7 +9,7 @@ ApplicationWindow {
     id: window
     // Initial size only, as constants. A binding to Screen re-runs when the display scale changes (Screen's logical
     // size changes) and resizes the window back to it right after the compositor's configure, so the content stayed
-    // at the old size until the next configure (regression settings-scale-stale-window). The compositor tiles it.
+    // at the old size until the next configure. The compositor tiles it.
     width: 420
     height: 880
     visible: true
@@ -32,7 +32,7 @@ ApplicationWindow {
     property bool journalClassic: false
     // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
     // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
-    // only the window title (regression settings-page-arg-exits).
+    // only the window title.
     readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery" })
     function routeJournal() {
         if (!journal || !journalLoader.item) return

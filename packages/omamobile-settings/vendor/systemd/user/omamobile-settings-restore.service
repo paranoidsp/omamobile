@@ -12,7 +12,7 @@ After=graphical-session.target
 [Service]
 Type=oneshot
 ExecStartPre=-/usr/bin/omamobile-skills-link
-# rewrite a feedbackd theme left by an older settings version (regression stale-feedback-theme)
+# rewrite a feedbackd theme left by an older settings version
 ExecStartPre=-/usr/lib/omamobile-settings/backends/haptics.py refresh
 RemainAfterExit=yes
 ExecStart=/usr/bin/omamobile-set restore

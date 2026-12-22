@@ -3,7 +3,7 @@
 
 Omamobile support for the OnePlus 7T (`hotdogb`, SM8150+). The modem, Wi-Fi, cellular, GNSS, sensors, Bluetooth, clock, watchdog, GPU setting and display scale come from [`omamobile-device-sm8150-oneplus`](../omamobile-device-sm8150-oneplus), which this package depends on and configures with its `device.env`. Device notes: [device/hotdogb](../../device/hotdogb/NOTES.md).
 
-**Status: testing, community port (paranoidsp).** The files ran on this phone on an Alpine-based root with Phosh (December 2026); as an Omamobile package nothing has run on it yet. The kernel is the owner's SM8150 build, not linux-omamobile, and its boot images are written by the owner's own tools: the descriptor is `BOOT_METHOD=ram-only`, so this repository's install and boot-update paths stay closed for this phone. Written with an AI assistant; a human `Signed-off-by` from the owner is pending.
+**Status: testing, community port (paranoidsp).** The files ran on this phone on an Alpine-based root (December 2026) and as a package since 2026-12-19. The kernel is the owner's SM8150 build, not linux-omamobile, and its boot images are written by the owner's own tools: the descriptor is `BOOT_METHOD=ram-only`, so this repository's install and boot-update paths stay closed for this phone. Written with an AI assistant; a human `Signed-off-by` from the owner is pending.
 
 | What | File | Notes |
 | --- | --- | --- |

@@ -510,7 +510,7 @@ ok(r.returncode != 0 and "no Hyprland session is running" in r.stderr and "jq" n
 live_h.close(); live_w.close()
 
 # --- build --stream (the Settings app's reader): the journal at once, then each live value as it arrives. A slow or
-# hung command costs only its own rows (regression settings-slow-start)
+# hung command costs only its own rows
 sb = os.path.join(tmp, "stream"); os.makedirs(sb)
 with open(os.path.join(fakebin, "probe"), "w") as f:
     f.write("""#!/bin/sh

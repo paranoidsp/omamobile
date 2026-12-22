@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # User units that start at login are enabled through a user preset that the install script applies globally
-# (autobrightness came in "disabled" on the 7T, 2026-12-20; mobile-os regression user-units-disabled-at-login).
+# (autobrightness came in "disabled" on the 7T, 2026-12-20).
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT

@@ -2,8 +2,8 @@
 # squeekboard 1.43.1's us.yaml (https://gitlab.gnome.org/World/Phosh/squeekboard,
 # tag v1.43.1, GPL-3.0-or-later), as squeekboard/generate makes it (the
 # action row; the globe sending XF86MediaLanguageMenu), then changed by hand
-# for KV (2026-12-20): the letters views have a comma where the globe was and
-# a 0-9 key (on the 123 and symbols views, KV 2026-12-20 18:15) that opens a phone-style number pad (view numpad: 1-9, 0, comma,
+# (2026-12-20): the letters views have a comma where the globe was and
+# a 0-9 key (on the 123 and symbols views, 2026-12-20) that opens a phone-style number pad (view numpad: 1-9, 0, comma,
 # full stop, space, Backspace, Return, ABC back to the letters). The space bar
 # gave up the width. The globe stays on the 123 and symbols views.
 # Hand-made: squeekboard/generate leaves this file alone.
@@ -121,7 +121,7 @@ buttons:
         outline: "hide"
         keysym: "XF86Keyboard"
         label: "󰌏 Hide"
-    # Omamobile: comma in place of the globe, the number pad key (KV 2026-12-20)
+    # Omamobile: comma in place of the globe, the number pad key
     comma:
         outline: "large"
         text: ","

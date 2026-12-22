@@ -83,8 +83,8 @@ finally:
 
 
 # The schema-driven (journal) Settings draws over the catalogue wherever omamobile-set answers. --page and Open()
-# must open the matching category there, not just the hidden catalogue page (regression settings-page-arg-exits:
-# on the phone, --page Display showed the home page under a window titled "Display").
+# must open the matching category there, not just the hidden catalogue page: on
+# the phone, --page Display showed the home page under a window titled "Display").
 cli = Path(__file__).resolve().parents[1] / 'bin' / 'omamobile-set'
 with tempfile.TemporaryDirectory() as world:
     w = Path(world)

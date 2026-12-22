@@ -3,7 +3,7 @@
 
 Omamobile support for the OnePlus 7 (`guacamoleb`, SM8150). The modem, Wi-Fi, cellular, GNSS, sensors, Bluetooth, clock, watchdog, GPU setting and display scale come from [`omamobile-device-sm8150-oneplus`](../omamobile-device-sm8150-oneplus), which this package depends on and configures with its `device.env`. Device notes: [device/guacamoleb](../../device/guacamoleb/NOTES.md).
 
-**Status: testing, community port (paranoidsp).** The files ran on this phone (Phosh on an Alpine-based root, and Omarchy as a second root on the same phone, December 2026); the package as a whole has not yet run on it. The kernel is the owner's SM8150 build, not linux-omamobile, and its boot images are written by the owner's own tools: the descriptor is `BOOT_METHOD=ram-only`, so this repository's install and boot-update paths stay closed for this phone. Written with an AI assistant; a human `Signed-off-by` from the owner is pending.
+**Status: testing, community port (paranoidsp).** The files ran on this phone (an Alpine-based root, and Omarchy as a second root on the same phone, December 2026); the package has run on it since 2026-12-19. The kernel is the owner's SM8150 build, not linux-omamobile, and its boot images are written by the owner's own tools: the descriptor is `BOOT_METHOD=ram-only`, so this repository's install and boot-update paths stay closed for this phone. Written with an AI assistant; a human `Signed-off-by` from the owner is pending.
 
 | What | File | Notes |
 | --- | --- | --- |

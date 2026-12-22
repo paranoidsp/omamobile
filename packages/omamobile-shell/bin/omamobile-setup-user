@@ -495,7 +495,7 @@ if omarchy-done ensure omamobile-menu-pin; then
   fi
 fi
 
-# System > Previous snapshot (R13a): recovery from the phone itself. The
+# System > Previous snapshot: recovery from the phone itself. The
 # device's update tool supplies omamobile-boot-previous (omamobile-sm8150-update
 # 0.3); the row shows only when it is installed and has a snapshot to go back
 # to, and it asks for the password (polkit) before the phone restarts. Once.

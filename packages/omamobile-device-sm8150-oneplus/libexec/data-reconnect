@@ -4,7 +4,7 @@
 
 When the network ends the data session, ModemManager removes the interface (qmapmux0.N) and marks that bearer
 disconnected. NetworkManager looks only at the modem's overall state, and the VoLTE bearer keeps that "connected", so it
-notices nothing and does not retry (7T, 2026-12-22 18:39; regression cell-connected-after-network-end).
+notices nothing and does not retry (7T, 2026-12-22 18:39).
 
 A udev rule starts this when such an interface goes away, and a timer every 15 minutes in case that was missed. It ends at
 once if data is up, turned off, or still connecting. Otherwise it tries after 2, 10, 30, 60, 120 and then every 300 s, with
