@@ -95,7 +95,7 @@ AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.ge
                                                                     'audio.json'))
 # voice PCM close order at the end of a call: 'playback-first' (as opened) or 'capture-first' (see VoicePcm.close)
 CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
-# Amp trace (2026-12-22, KV's answered call: nothing on the earpiece until the loudspeaker was switched on and off, with
+# Amp trace (2026-12-22, an answered call: nothing on the earpiece until the loudspeaker was switched on and off, with
 # no register, route or PCM difference in the log): for this many seconds after the voice path opens and after each
 # route change, one log line a second says what each amp reports. Read-only, no audio is recorded. 0 = off.
 AMP_TRACE = float(os.environ.get('OP7T_CALL_AMP_TRACE', '30'))
@@ -1076,7 +1076,7 @@ def volume_load(path=None):
     try:
         with open(path or CALL_VOLUME_FILE) as f:
             d = json.load(f)
-        # Steps chosen while the keys did nothing say nothing about loudness (KV pressed "louder" five times in a silent
+        # Steps chosen while the keys did nothing say nothing about loudness (the user pressed "louder" five times in a silent
         # call, which stored the loudest step), so they don't count once the steps work, nor after a direction change.
         if d.get('direction', '') != GAIN_DIRECTION:
             return v
