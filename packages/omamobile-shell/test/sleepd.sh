@@ -26,7 +26,9 @@ fi
 if [[ -f $T/off_at ]] && (( $(cat "$T/clock") >= $(cat "$T/off_at") )); then rm -f "$T/off_at"; echo 4 >"$T/sys/class/backlight/panel/bl_power"; fi
 # "the screen lights up" at a given time; "the inhibitor is released" at a given time.
 if [[ -f $T/lit_at ]] && (( $(cat "$T/clock") >= $(cat "$T/lit_at") )); then rm -f "$T/lit_at"; echo 0 >"$T/sys/class/backlight/panel/bl_power"; echo true >"$T/dpms"; fi
-if [[ -f $T/release_at ]] && (( $(cat "$T/clock") >= $(cat "$T/release_at") )); then rm -f "$T/release_at"; : >"$T/inhibitors"; fi
+if [[ -f $T/release_at ]] && (( $(cat "$T/clock") >= $(cat "$T/release_at") )); then rm -f "$T/release_at" "$T"/inh/*; : >"$T/inhibitors"; fi
+# "the last SSH connection closes" at a given time.
+if [[ -f $T/ssh_end ]] && (( $(cat "$T/clock") >= $(cat "$T/ssh_end") )); then rm -f "$T/ssh_end" "$T/proc/net/tcp"; : >"$T/ssh"; fi
 # "a sleep logind never announced ends" at a given time (a raw freeze, as a sleep series does it): the
 # count of completed suspends goes up and the wake reason is set, with no signal to the watcher.
 if [[ -f $T/woke_at ]] && (( $(cat "$T/clock") >= $(cat "$T/woke_at") )); then rm -f "$T/woke_at"
@@ -41,7 +43,15 @@ fake ss 'cat "$T/ssh"'
 fake busctl '# the resume listener (busctl wait): a FIFO stands in for the logind signals; none: it fails and the poll carries on
 if [[ " $* " == *" wait "* ]]; then echo "$*" >"$T/wait-args"; [[ -p $T/evt ]] || exit 1; exec cat "$T/evt"; fi
 printf "{\"type\":\"a(ssssuu)\",\"data\":[[%s]]}\n" "$(cat "$T/inhibitors")"'
-fake pactl 'cat "$T/sinks"'
+fake pactl 'cat "$T/sinks"
+# "the music stops" (or pauses between two tracks) as seen by successive checks: one line of $T/sinkseq each
+if [[ -s $T/sinkseq ]]; then printf "50\ta\tPipeWire\ts16le\t%s\n" "$(sed -n 1p "$T/sinkseq")" >"$T/sinks"; sed -i 1d "$T/sinkseq"; fi'
+# As the real one: -x never matches a name longer than 15 characters (the kernel cuts them); -P is the real one.
+fake pgrep 'case $1 in
+  -x) ((${#2} <= 15)) && grep -qx -- "$2" "$T/comms" ;;
+  -f) grep -qE -- "$2" "$T/cmdlines" ;;
+  *) exec /usr/bin/pgrep "$@" ;;
+esac'
 fake omamobile-keys 'echo "omamobile-keys $* at $(cat "$T/clock")" >>"$T/log"'
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
 case "$*" in
@@ -66,12 +76,13 @@ reset() {
   printf ' 59:         12          0  gpa4   0 Edge      Power\n' >>"$t/proc/interrupts"
   printf ' 112:          4          0  spmi-arb-irq 0x800 Edge      pm8941_pwrkey\n' >>"$t/proc/interrupts"
   rm -f "$t/wake_irq" "$t/sys/power/pm_wakeup_irq" "$t/on_resume" "$t/now_at" "$t/off_at" "$t/lit_at" "$t/release_at" "$t/woke_at" "$t/active" "$t/home/.local/state/omarchy/indicators/stay-awake"
-  : >"$t/lockcalls"
+  : >"$t/lockcalls"; : >"$t/comms"; : >"$t/cmdlines"; rm -f "$t/sinkseq" "$t/ssh_end"; rm -rf "$t/proc/net" "$t/inh"; mkdir "$t/inh"
 }
+tcp() { mkdir -p "$t/proc/net"; printf '  sl  local_address rem_address   st tx_queue\n   0: 0100007F:%s 0200A8C0:C822 %s 00000000:00000000\n' "$1" "$2" >"$t/proc/net/tcp"; }
 # Watch until the fake clock reaches 1000 + $1.
 watch() {
   env HOME="$t/home" PATH="$F:$PATH" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
-    OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) "${@:2}" \
+    OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEP_INHIBIT_DIR="$t/inh" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) "${@:2}" \
     bash "$here/bin/omamobile-sleepd" >"$t/out" 2>&1
 }
 sleepd() {
@@ -99,6 +110,7 @@ refused() { # NAME SETUP...
   [[ $(suspends) == 0 ]] || fail "$1: no sleep"
 }
 refused "the toggle is off" 'rm -f "$t/toggle"'
+[[ $(grep -c 'not sleeping: the omamobile-sleep toggle is off' "$t/out") == 1 ]] || fail "toggle off behind a dark secure lock: logged once (7t-sleeps-when-locked)"
 refused "the screen is on" 'echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"'
 refused "the lock isn't secure" 'echo false >"$t/secure"'
 refused "an SSH session is open" 'echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"'
@@ -110,6 +122,12 @@ grep -c 'not sleeping: a sleep inhibitor is held (Omamobile GNSS)' "$t/out" >/de
 refused "a block shutdown:sleep inhibitor" 'echo "[\"shutdown:sleep\",\"x\",\"y\",\"block\",0,77]" >"$t/inhibitors"'
 refused "a RUNNING sink" 'printf "50\talsa_output.aoc\tPipeWire\ts16le 2ch 48000Hz\tRUNNING\n" >"$t/sinks"'
 grep -c 'not sleeping: audio is playing (alsa_output.aoc)' "$t/out" >/dev/null || fail "the playing sink is named"
+refused "pacman runs" 'echo pacman >"$t/comms"'
+grep -c 'not sleeping: an update is running (pacman)' "$t/out" >/dev/null || fail "the package transaction is named"
+refused "an omamobile update runs" 'echo "/usr/bin/python3 /usr/bin/omamobile-update -y" >"$t/cmdlines"'
+refused "the SM8150 updater checks the new boot" 'echo "/bin/bash /usr/bin/omamobile-sm8150-update verify" >"$t/cmdlines"'
+reset; echo 'bash -c grep omamobile-update /var/log/pacman.log' >"$t/cmdlines"; echo omamobile-updat >"$t/comms"; watch 60
+[[ $(suspends) -ge 1 ]] || fail "a shell that only mentions the updater doesn't stop sleep"
 refused "Stay awake" 'mkdir -p "$t/home/.local/state/omarchy/indicators"; touch "$t/home/.local/state/omarchy/indicators/stay-awake"'
 echo "ok - sleepd: never with the toggle off, the screen on, an insecure lock, SSH, an inhibitor, media or Stay awake"
 
@@ -125,6 +143,25 @@ n=$(grep -c . "$t/lockcalls" || true)
 # Released between checks: it sleeps at the next one
 reset; echo "$inh" >"$t/inhibitors"; echo 1200 >"$t/release_at"; watch 300
 at=$(first_at); [[ -n $at ]] && ((at >= 1200 && at <= 1234)) || fail "held: a released inhibitor lets it sleep within 30 s (at ${at:-never})"
+# With logind's directory to watch, a release is seen at the next poll: a wake whose job took 20 s goes back to sleep
+# right after it, not at the full check 35 s after the resume (heartbeat-resleep).
+reset; echo "$inh" >"$t/inhibitors"; : >"$t/inh/7"; echo 1052 >"$t/release_at"; watch 100
+at=$(first_at); [[ -n $at ]] && ((at >= 1052 && at <= 1056)) || fail "held: a released inhibitor is seen within a poll (at ${at:-never})"
+# SSH: the phone stays up for 30 s after the last connection closed, and no longer; closed and reopened is one stay.
+reset; echo "0 0 a:22 b:5" >"$t/ssh"; tcp 0016 01; echo 1080 >"$t/ssh_end"; watch 150
+at=$(first_at); [[ -n $at ]] && ((at >= 1108 && at <= 1114)) || fail "ssh: sleeps 30 s after the last connection closed (at ${at:-never})"
+reset; tcp 0016 01; echo 1028 >"$t/ssh_end"; watch 100
+at=$(first_at); [[ -n $at ]] && ((at >= 1056 && at <= 1062)) || fail "ssh: a command that ended just before the deadline holds it 30 s (at ${at:-never})"
+reset; tcp 0016 06; watch 60; at=$(first_at); [[ -n $at ]] && ((at <= 1034)) || fail "ssh: a closing connection (TIME_WAIT) doesn't hold it"
+reset; tcp C822 01; watch 60; at=$(first_at); [[ -n $at ]] && ((at <= 1034)) || fail "ssh: an outgoing connection doesn't hold it"
+echo "ok - sleepd: a released inhibitor and the end of SSH are seen at the next poll; SSH lingers 30 s"
+# Audio: a gap between two tracks isn't the end; 15 s of quiet is.
+reset; printf '50\ta\tPipeWire\ts16le\tRUNNING\n' >"$t/sinks"; printf '%s\n' IDLE RUNNING RUNNING SUSPENDED >"$t/sinkseq"; watch 300
+at=$(first_at); [[ -n $at ]] || fail "audio: sleeps once it has stopped"
+[[ $(suspends) -ge 1 ]] && ((at >= 1100)) || fail "audio: no sleep in the gap between two tracks (at $at)"
+reset; printf '50\ta\tPipeWire\ts16le\tRUNNING\n' >"$t/sinks"; echo SUSPENDED >"$t/sinkseq"; watch 200
+at=$(first_at); [[ -n $at ]] && ((at >= 1075 && at <= 1082)) || fail "audio: sleeps 15 s after the check that found it quiet (at ${at:-never})"
+echo "ok - sleepd: a gap between two tracks isn't the end of the music"
 # The screen lit and dark again between checks: seen at the next poll, and the wait after the screen goes off starts again
 reset; echo "$inh" >"$t/inhibitors"; echo 1100 >"$t/lit_at"; echo 1110 >"$t/off_at"; watch 200
 [[ $(grep -c 'not sleeping: a sleep inhibitor is held' "$t/out") == 2 ]] || fail "held: a lit screen between checks is seen ($(grep -c 'not sleeping' "$t/out") refusals logged)"
@@ -211,6 +248,44 @@ mapfile -t ats < <(sed -n 's/^systemctl suspend at //p' "$t/log")
 ((${#ats[@]} >= 2 && ats[1] - ats[0] >= 30)) || fail "a failed request is retried after 30 s, not at every poll (${ats[*]})"
 echo "ok - sleepd: dark resumes sleep again after the grace, power-key wakes stay awake, failures are retried slowly"
 
+# (the failure test above left a failing systemctl: put the real stand-in back)
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+case "$*" in
+  suspend)
+    echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"
+    cat "$T/wake_irq" 2>/dev/null >"$T/sys/power/pm_wakeup_irq" || echo 145 >"$T/sys/power/pm_wakeup_irq"
+    echo $(( $(cat "$T/clock") + 600 )) >"$T/clock"
+    [[ -f $T/on_resume ]] && bash "$T/on_resume"
+    exit 0 ;;
+  "--user --quiet is-active omamobile-sleepd.service") [[ -f $T/active ]] ;;
+esac'
+# A radio wake (the SM8150 modem's GLINK edge, an incoming call or SMS): no wake IRQ is recorded, the edge's
+# wakeup_active_count rises, and the phone holds OMAMOBILE_SLEEP_RADIO_HOLD (30 s) before sleeping again, not the 5 s grace.
+E=$t/sys/class/remoteproc/remoteproc1/4080000.remoteproc:glink-edge/power
+radio_edge() { mkdir -p "$E"; echo "$1" >"$E/wakeup"; echo 3 >"$E/wakeup_active_count"; }
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"
+watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+[[ -n $second ]] || fail "a radio wake sleeps again after its hold"
+((second - (first + 600) >= 30 && second - (first + 600) <= 34)) || fail "a radio wake holds 30 s (resumed at $((first + 600)), slept at $second)"
+grep -c 'a radio wake (modem): holding 30 s' "$t/out" >/dev/null || fail "the radio wake is logged"
+grep -c 'sleeping (radio wake, 30 s hold)' "$t/out" >/dev/null || fail "the sleep after it names the radio hold"
+# Same edge, count unchanged (an RTC wake): the 5 s grace as before.
+reset; radio_edge enabled; watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) <= 8)) || fail "an RTC wake with a quiet radio edge keeps the 5 s grace (slept at $second)"
+# An edge that is not a wakeup source (the ADSP's, disabled) doesn't count, even if its count moves.
+reset; radio_edge disabled; printf 'echo $(( $(cat "%s") + 1 )) >"%s"\n' "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"; watch 700
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) <= 8)) || fail "a disabled edge's count is ignored (slept at $second)"
+# The hold is configurable.
+reset; radio_edge enabled; printf 'rm -f "%s"; echo $(( $(cat "%s") + 1 )) >"%s"\n' "$t/sys/power/pm_wakeup_irq" "$E/wakeup_active_count" "$E/wakeup_active_count" >"$t/on_resume"
+watch 700 OMAMOBILE_SLEEP_RADIO_HOLD=60
+second=$(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p); first=$(first_at)
+((second - (first + 600) >= 60 && second - (first + 600) <= 64)) || fail "OMAMOBILE_SLEEP_RADIO_HOLD sets the hold (slept at $second)"
+rm -rf "$t/sys/class/remoteproc"
+echo "ok - sleepd: a radio (modem) wake holds 30 s for a call or SMS; RTC wakes and disabled edges keep the grace"
+
 # The power key: "now" ends the 30 s wait 2 s after the request.
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
 case "$*" in
@@ -255,7 +330,7 @@ esac'
 # Without the event the 20 s real hang below would outlast the 10 s limit.
 watchto() {
   timeout 10 env HOME="$t/home" PATH="$F:$PATH" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
-    OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) bash "$here/bin/omamobile-sleepd" >"$t/out" 2>&1
+    OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEP_INHIBIT_DIR="$t/inh" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) bash "$here/bin/omamobile-sleepd" >"$t/out" 2>&1
 }
 lit='echo 0 >"%s"; echo true >"%s"; touch "%s"\n'
 pkey() { reset; mkfifo "$t/evt"; echo 111 >"$t/wake_irq"; printf "$lit" "$t/sys/class/backlight/panel/bl_power" "$t/dpms" "$t/hang" >"$t/on_resume"; echo "$1" >"$t/evts"; }
