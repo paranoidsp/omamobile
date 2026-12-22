@@ -1,0 +1,123 @@
+From 19cde062b6f12888304214717e0460bf259a8029 Mon Sep 17 00:00:00 2001
+From: johannSo <jzeug@soppa.de>
+Date: Sun, 22 Nov 2026 14:44:57 +0100
+Subject: [PATCH] omatel-agent: follow ModemManager's EmergencyOnly property
+
+ModemManager settles the Voice interface's EmergencyOnly property a
+moment after the modem's State: after the SIM comes back (a modem
+restart, a SIM swap), EmergencyOnly is still true when the State changes
+to "registered", and clears afterwards with no further State change. The
+agent read EmergencyOnly only on a State change, so its ModemState stayed
+"emergency-only" (and Messages not ready) until the agent restarted.
+
+The agent now also listens for EmergencyOnly changes and recomputes the
+modem state on each. The ModemManager mock can set the property and
+announce it (set_emergency_only), and a test sets it on and off with no
+State change between: without the fix the state stays "emergency-only".
+
+Seen on the OnePlus 7T Pro (Qualcomm modem through ModemManager), whose
+Omarchy Mobile port carried this as a package patch
+(derekross/omarchy-mobile#936).
+---
+ apps/omatel-agent/src/lib.rs     | 10 ++++++++++
+ apps/omatel-agent/tests/agent.rs | 13 +++++++++++++
+ crates/omatel-mock/src/mm.rs     | 20 +++++++++++++++++++-
+ 3 files changed, 42 insertions(+), 1 deletion(-)
+
+diff --git a/apps/omatel-agent/src/lib.rs b/apps/omatel-agent/src/lib.rs
+index 2a7969a..b4febfa 100644
+--- a/apps/omatel-agent/src/lib.rs
++++ b/apps/omatel-agent/src/lib.rs
+@@ -380,6 +380,13 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+     refresh_emergency(agent, &modem_proxy).await;
+ 
+     let mut state_changes = modem_proxy.receive_state_changed().await;
++    // ModemManager settles EmergencyOnly a moment after the state (after a
++    // SIM comes back, it is still true when "registered" arrives), so a
++    // state change alone can leave "emergency-only" standing.
++    let mut emergency_changes = match &voice {
++        Some(v) => Some(v.receive_emergency_only_changed().await),
++        None => None,
++    };
+     let mut call_added = match &voice {
+         Some(v) => Some(v.receive_call_added().await?),
+         None => None,
+@@ -406,6 +413,9 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+                 refresh_modem_state(agent, &modem_proxy, voice.as_ref()).await;
+                 refresh_emergency(agent, &modem_proxy).await;
+             }
++            Some(_) = async { match emergency_changes.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => {
++                refresh_modem_state(agent, &modem_proxy, voice.as_ref()).await;
++            }
+             Some(sig) = async { match call_added.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => {
+                 if let Ok(a) = sig.args() {
+                     calls::track(agent.clone(), a.path.clone()).await;
+diff --git a/apps/omatel-agent/tests/agent.rs b/apps/omatel-agent/tests/agent.rs
+index 1d9ccf1..0988712 100644
+--- a/apps/omatel-agent/tests/agent.rs
++++ b/apps/omatel-agent/tests/agent.rs
+@@ -338,6 +338,19 @@ async fn emergency_numbers_are_refused_and_never_reach_the_modem() {
+     assert!(list.contains(&"911".to_string()) && list.contains(&"112".to_string()));
+ }
+ 
++/// ModemManager settles EmergencyOnly a moment after the modem's State,
++/// so the agent follows the property itself: with no State change between,
++/// the modem state goes to emergency-only and back to ready.
++#[tokio::test]
++async fn emergency_only_followed_without_a_state_change() {
++    let r = rig().await;
++    r.modem.set_emergency_only(true).await.unwrap();
++    eventually(|| async { r.phone.modem_state().await.ok().as_deref() == Some("emergency-only") })
++        .await;
++    r.modem.set_emergency_only(false).await.unwrap();
++    eventually(|| async { r.phone.modem_state().await.ok().as_deref() == Some("ready") }).await;
++}
++
+ #[tokio::test]
+ async fn incoming_sms_stored_deleted_notified_and_replied() {
+     let r = rig().await;
+diff --git a/crates/omatel-mock/src/mm.rs b/crates/omatel-mock/src/mm.rs
+index e0d3a6f..1e7bd9d 100644
+--- a/crates/omatel-mock/src/mm.rs
++++ b/crates/omatel-mock/src/mm.rs
+@@ -61,6 +61,7 @@ struct Shared {
+     auto_answer: bool,
+     fail_sends: bool,
+     next_reference: u32,
++    emergency_only: bool,
+ }
+ 
+ type State = Arc<Mutex<Shared>>;
+@@ -239,7 +240,7 @@ impl VoiceIface {
+ 
+     #[zbus(property)]
+     fn emergency_only(&self) -> bool {
+-        false
++        self.state.lock().unwrap().emergency_only
+     }
+ 
+     #[zbus(signal)]
+@@ -694,6 +695,23 @@ impl MockModem {
+         self.state.lock().unwrap().auto_answer = on;
+     }
+ 
++    /// Set the Voice interface's EmergencyOnly property and announce the
++    /// change, as ModemManager does when the network allows emergency calls
++    /// only (and again when it clears), with no change to the modem's State.
++    pub async fn set_emergency_only(&self, on: bool) -> zbus::Result<()> {
++        self.state.lock().unwrap().emergency_only = on;
++        let iface = self
++            .conn
++            .object_server()
++            .interface::<_, VoiceIface>(MODEM)
++            .await?;
++        let emitter = iface.signal_emitter().clone();
++        let voice = iface.get().await;
++        let result = voice.emergency_only_changed(&emitter).await;
++        drop(voice);
++        result
++    }
++
+     /// Make every following SMS send fail (or succeed again).
+     pub fn set_fail_sends(&self, on: bool) {
+         self.state.lock().unwrap().fail_sends = on;
