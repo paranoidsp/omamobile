@@ -258,6 +258,45 @@ Item {
       verify(note.y + note.height <= field.y, "the reason sits above the field")
     }
 
+    // Every line over the field, and the small clock over them all (0056): on
+    // the OP7 the reason lay across the clock's digits (2026-12-22).
+    function test_the_clock_is_above_every_line_data() {
+      var rows = []
+      var sizes = [{ n: "7", w: 432, h: 936 }, { n: "10a", w: 360, h: 808 }, { n: "small", w: 360, h: 720 }]
+      for (var i = 0; i < sizes.length; i++)
+        for (var pad = 0; pad < 2; pad++)
+          for (var finger = 0; finger < 3; finger++)
+            for (var why = 0; why < 2; why++)
+              rows.push({ tag: sizes[i].n + (pad ? " pad" : " letters") + ["", " finger", " no reader"][finger] + (why ? " reason" : ""),
+                          w: sizes[i].w, h: sizes[i].h, pad: !!pad, finger: finger, why: !!why })
+      return rows
+    }
+    function test_the_clock_is_above_every_line(data) {
+      harness.width = data.w
+      harness.height = data.h
+      var v = harness.view
+      v.fingerprintConfigured = data.finger > 0
+      v.fingerprintUnavailable = data.finger === 2
+      v.patternOffered = false
+      v.patternState = data.why ? "password" : "off"
+      v.patternReason = data.why ? "boot" : ""
+      settle()
+      if (v.padShown !== data.pad) { mouseClick(one("inputSwitch")); settle() }
+      compare(v.padShown, data.pad)
+      var y = function(name) { var i = one(name); return i.mapToItem(v, 0, 0).y }
+      var lines = ["lockPatternReason", "keypadFingerprintHint", "fingerprintUnavailableNotice"].filter(function(n) { return one(n).visible })
+      compare(lines.length, (data.why ? 1 : 0) + (data.finger > 0 ? 1 : 0))
+      var clock = one("lockPinClock"), below = y("lockPinClock") + clock.height
+      verify(clock.visible)
+      verify(y("lockPinClock") >= v.pinClockTop, "below the status line")
+      lines.push("lockPinField")
+      for (var i = 0; i < lines.length; i++) {
+        verify(below <= y(lines[i]), lines[i] + " at " + y(lines[i]) + ", what is above it ends at " + below)
+        below = y(lines[i]) + one(lines[i]).height
+      }
+      if (data.pad) verify(below <= y("lockKeypad"), "the pad is under the field")
+    }
+
     function test_no_pattern_is_the_old_lock() {
       harness.view.patternOffered = false
       harness.view.patternState = "unset"
