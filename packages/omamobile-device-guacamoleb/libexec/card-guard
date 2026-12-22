@@ -19,7 +19,7 @@ OFF=${CG_OFF:-/etc/omamobile/card-guard-off}
 COMPAT=${CG_COMPAT:-/proc/device-tree/compatible}
 UPTIME=${CG_UPTIME:-/proc/uptime}
 RPGLOB=${CG_REMOTEPROC:-/sys/class/remoteproc}
-PACLOCK=${CG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+BUSY=${CG_BUSY:-/usr/lib/omamobile/sm8150-oneplus/guard-busy}
 GRACE=${CG_GRACE:-45}            # seconds after boot before a missing card counts
 ADSP_WAIT=${CG_ADSP_WAIT:-120}   # give up if the ADSP is not running by then
 INPUT_IDLE=${CG_INPUT_IDLE:-60}  # seconds without touch/key input before a reboot is allowed
@@ -62,12 +62,10 @@ if (( a >= 1 )); then log "no sound card again after a retry (attempts=$a): not 
 
 # safety: nothing that a reboot would hurt
 busy() { # prints the reason and returns 0 while a reboot is unsafe
-  local calls age
-  calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
-  (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
-  [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
-  pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; return 0; }
-  pgrep -x omamobile-update >/dev/null 2>&1 && { echo "omamobile-update is running"; return 0; }
+  local why age rc=0
+  why=$("$BUSY") || rc=$?
+  (( rc == 0 )) && { echo "$why"; return 0; }
+  (( rc == 1 )) || { echo "$BUSY failed (exit $rc)"; return 0; }
   if [[ -e $LAST_INPUT ]]; then
     age=$(( $(date +%s) - $(stat -c %Y "$LAST_INPUT") ))
     (( age < INPUT_IDLE )) && { echo "touch or key input ${age}s ago (< ${INPUT_IDLE}s)"; return 0; }

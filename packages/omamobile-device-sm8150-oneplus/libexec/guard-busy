@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# guard-busy: is a reboot unsafe right now? Prints the reason and exits 0 if so, else exits 1.
+# Shared by the guards that may reboot the phone by themselves: bt-guard, modem-guard and
+# the OnePlus 7's card-guard. A caller must treat any other exit code as "unsafe" too.
+#
+# An update is recognised by omamobile-sm8150-update's own marker: "state=upgrading" from
+# before the first pacman call until the update is committed (`run`, and `begin`/`commit`
+# around the shell's update sheet). A reboot in that state throws the update away. The
+# later states are not busy: the updater's boot check allows for the guards' reboot, and
+# waiting for that check would let it fail on the very fault the reboot clears.
+# The command lines cover the moments without a marker. Never `pgrep -x` for these names:
+# the kernel cuts a process name at 15 characters, so it matches nothing.
+# GB_* variables override the paths (tests).
+set -u
+MARKER=${GB_UPDATE_MARKER:-/.snapshots/omamobile-update/pending}
+PACLOCK=${GB_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+UPDATERS='^([^ ]+ (-[^ ]+ )*)?([^ ]*/)?(omamobile-sm8150-update (run|begin|commit)|omamobile-update)( |$)'
+
+calls=$(timeout 10 mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
+(( calls > 0 )) && { echo "a call is active or ringing ($calls)"; exit 0; }
+[[ -e $PACLOCK ]] && { echo "pacman holds its lock"; exit 0; }
+[[ $(sed -n 's/^state=//p' "$MARKER" 2>/dev/null | tail -n1) == upgrading ]] && { echo "an update is in progress ($MARKER)"; exit 0; }
+pgrep -x pacman >/dev/null 2>&1 && { echo "pacman is running"; exit 0; }
+pgrep -f "$UPDATERS" >/dev/null 2>&1 && { echo "an update tool is running"; exit 0; }
+exit 1

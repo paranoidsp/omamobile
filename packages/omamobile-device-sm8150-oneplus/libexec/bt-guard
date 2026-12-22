@@ -10,7 +10,7 @@
 #
 # One retry in a row: /var/lib/omamobile/bt-guard holds attempts=N; a boot whose bt-addr
 # succeeds resets it to 0, so the guard can never loop. Never reboots during a call or
-# while pacman/omamobile-update/omamobile-sm8150-update runs (waits up to BG_MAX_DEFER
+# while pacman or an update runs (guard-busy; waits up to BG_MAX_DEFER
 # seconds, then gives up and logs). Bluetooth switched off by the user (rfkill) is not a
 # failure: bt-addr exits 0 then. Opt out with /etc/omamobile/bt-guard-off.
 # Every path and limit below can be overridden by a BG_* variable (the tests do).
@@ -19,7 +19,7 @@ UNIT=${BG_UNIT:-omamobile-sm8150-bt-addr.service}
 STATE=${BG_STATE:-/var/lib/omamobile/bt-guard}
 OFF=${BG_OFF:-/etc/omamobile/bt-guard-off}
 UPTIME=${BG_UPTIME:-/proc/uptime}
-PACLOCK=${BG_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+BUSY=${BG_BUSY:-/usr/lib/omamobile/sm8150-oneplus/guard-busy}
 UNIT_WAIT=${BG_UNIT_WAIT:-240}   # uptime by which bt-addr must have finished
 MAX_DEFER=${BG_MAX_DEFER:-600}   # longest wait for the safety conditions
 POLL=${BG_POLL:-2}
@@ -60,13 +60,10 @@ a=$(attempts)
 if (( a >= 1 )); then log "Bluetooth wedged again after a retry (attempts=$a, '$sig'): not rebooting; a boot with Bluetooth up resets this"; exit 0; fi
 
 busy() { # prints the reason and returns 0 while a reboot is unsafe
-  local calls
-  calls=$(mmcli -m any --voice-list-calls 2>/dev/null | grep -c '/Call/')
-  (( calls > 0 )) && { echo "a call is active or ringing ($calls)"; return 0; }
-  [[ -e $PACLOCK ]] && { echo "pacman holds its lock"; return 0; }
-  local p; for p in pacman omamobile-update omamobile-sm8150-update; do
-    pgrep -x "$p" >/dev/null 2>&1 && { echo "$p is running"; return 0; }
-  done
+  local why rc=0
+  why=$("$BUSY") || rc=$?
+  (( rc == 0 )) && { echo "$why"; return 0; }
+  (( rc == 1 )) || { echo "$BUSY failed (exit $rc)"; return 0; }
   return 1
 }
 t0=$SECONDS

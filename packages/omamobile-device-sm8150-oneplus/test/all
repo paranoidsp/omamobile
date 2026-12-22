@@ -260,6 +260,9 @@ assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
 assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
 PY
 unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/guard-busy || fail "guard-busy host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-busy ]] || fail "install stages guard-busy"
+grep -lE "pgrep -x .?omamobile" libexec/* && fail "pgrep -x never matches a name longer than 15 characters"
 bash test/bt-guard || fail "bt-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"

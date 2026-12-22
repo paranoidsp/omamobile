@@ -3,7 +3,7 @@
 # installed by omamobile-device-guacamoleb and omamobile-device-hotdogb.
 pkgname=omamobile-device-sm8150-oneplus
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=36
+pkgrel=37
 pkgdesc="Omamobile glue shared by the OnePlus 7 and 7T (SM8150): firmware partitions, guarded modem and Wi-Fi start, file-backed rmtfs, cellular, GNSS, SLPI sensors, Bluetooth address, RTC, watchdog, battery log"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
