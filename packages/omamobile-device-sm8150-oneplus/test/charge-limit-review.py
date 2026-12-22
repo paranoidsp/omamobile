@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Review of libexec/charge-limit (galadriel): ways to have the charger's input off with nobody sure to switch it on.
-Expected to FAIL at 99f90d9f. The simulated phone is the one of charge-limit.py."""
+"""Review of libexec/charge-limit (galadriel, 2026-12-22): ways to have the charger's input off with nobody sure to switch it
+on. All three failed at 99f90d9f. The simulated phone is the one of charge-limit.py."""
 import importlib.machinery, importlib.util, os, sys, unittest
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -68,7 +68,7 @@ class Limiter:
     def __init__(self, sys, limit):
         self.sys, self.limit, self.resume = sys, limit, max(limit - GAP, FLOOR)
         self.holding = False       # the input is off, or about to be again after a look for the cable
-        self.input_on = False      # what we last wrote successfully
+        self.input_on = False      # only after a successful "on"; an "off" that failed may have happened all the same
         self.confirm = None        # when the level was first seen at the limit
         self.quiet = 0             # our own events until then
         self.seek = 0              # "offline" isn't believed until then
@@ -86,12 +86,16 @@ class Limiter:
 
     def switch(self, on, why):
         now = self.sys.now()
+        was = self.input_on
+        if not on:
+            self.sys.guard(True)   # before the write: a hang right after it is covered too
+            self.input_on = False
         ok = self.sys.set_input(on)
         self.quiet = now + GRACE
         if ok:
-            if on and not self.input_on:
+            if on and not was:
                 self.seek = now + SEEK
-            if on != self.input_on:
+            if on != was:
                 log(('charging on: ' if on else 'charging off: ') + why)
             self.input_on = on
         else:
@@ -129,7 +133,7 @@ class Limiter:
             wait = self.hold_step(now, charger_event)
         else:
             wait = self.charge_step(now)
-        self.sys.guard(self.holding)
+        self.sys.guard(self.holding or not self.input_on)
         return wait
 
     def hold_step(self, now, charger_event):
@@ -152,7 +156,7 @@ class Limiter:
             self.look_gap = min(self.look_gap * 2, PROBE_MAX)
             if not self.switch(False, 'still at %d %%, the cable is in' % level):
                 self.release('the hold failed')
-                return CHARGE_TICK
+                return self.charge_step(now)
         elif charger_event and now >= self.quiet and self.look_at is None:
             self.look_at = now if self.last_look is None else max(now, self.last_look + self.look_gap)
         if self.look_at is not None and now >= self.look_at:
@@ -161,7 +165,7 @@ class Limiter:
                 self.looking = now + SETTLE
                 return SETTLE
             self.release('the look for the cable failed')
-            return RETRY
+            return self.charge_step(now)
         self.tell('holding', level, True)
         self.sys.stay_awake(False)
         return HOLD_TICK if self.look_at is None else min(HOLD_TICK, self.look_at - now)
@@ -169,6 +173,7 @@ class Limiter:
     def charge_step(self, now):
         if not self.input_on and not self.switch(True, 'trying again'):
             self.tell('fault', None, None)
+            self.sys.stay_awake(True)     # asleep nobody would try again
             return RETRY
         online = self.sys.online()
         once = self.sys.once()
@@ -209,7 +214,7 @@ class Limiter:
         self.confirm = None
         if not self.switch(False, 'at %d %%, the limit is %d %%' % (level, self.limit)):
             self.tell('fault', level, True, why='the charger does not stop')
-            return CHARGE_TICK
+            return CHARGE_TICK if self.switch(True, 'it may have stopped after all') else RETRY
         self.holding, self.moved = True, (level, now)
         self.sys.stay_awake(False)
         self.tell('holding', level, True)
@@ -334,9 +339,16 @@ class System:
             except OSError:
                 self.inhibitor = None
         elif not want and self.inhibitor is not None:
-            if alive:
-                os.killpg(self.inhibitor.pid, signal.SIGTERM)
-            self.inhibitor.wait()
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(self.inhibitor.pid, sig)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.inhibitor.wait(2)
+                    break
+                except subprocess.TimeoutExpired:   # never wait for it without an end
+                    pass
             self.inhibitor = None
 
     def notify(self, text):
@@ -348,7 +360,7 @@ class System:
                 pass
 
     def guard(self, holding):
-        """Only a hold can hurt, so only then a hang gets the process killed (and the input switched on)."""
+        """While the input is off or may be: a hang gets the process killed (and the input switched on), an alarm ends sleep."""
         if holding:
             self.notify('WATCHDOG=1' if self.guarded else 'WATCHDOG_USEC=%d\nWATCHDOG=1' % (WATCHDOG * 10**6))
         elif self.guarded:
