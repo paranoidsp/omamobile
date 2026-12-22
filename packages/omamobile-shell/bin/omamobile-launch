@@ -40,6 +40,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 HYPRCTL = os.environ.get("OMAMOBILE_HYPRCTL", "hyprctl")
 # The launch rule: windows of the started process open on a new empty workspace.
@@ -339,6 +340,36 @@ def window_for_app(app_id, clients=None):
 # ---------------------------------------------------------------- commands
 
 
+# A second tap this soon after a launch is the same tap: the app has no window
+# yet, so it can't be found and would be started again (Claude twice within a
+# second on the 7T, 2026-12-22: 2.7 s of CPU for a copy that only exits).
+AGAIN_S = 3
+
+
+def just_launched(app_id):
+    """Whether app_id was started less than AGAIN_S ago; notes this launch if not."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base:
+        return False
+    path = os.path.join(base, "omamobile-launch", app_id.replace("/", "_"))
+    try:
+        # The boot clock: a clock set back must not block an app.
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        try:
+            with open(path, encoding="ascii") as handle:
+                age = now - float(handle.read())
+            if 0 <= age < AGAIN_S:
+                return True
+        except (OSError, ValueError):
+            pass
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write("%.3f" % now)
+    except OSError:
+        pass
+    return False
+
+
 def cmd_app(args):
     new = False
     if args and args[0] == "--new":
@@ -347,10 +378,13 @@ def cmd_app(args):
         return usage()
     app_id = app_id_arg(args[0])
     if not new:
-        window, _entry = window_for_app(app_id)
+        window, entry = window_for_app(app_id)
         if window and norm_address(window.get("address")):
             if focus_window(norm_address(window["address"])):
                 return 0
+        elif not is_terminal(entry) and just_launched(app_id):
+            warn("%s is starting already" % app_id)
+            return 0
     # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
     # entry, in a scope under app-graphical.slice. The suffix keeps ids such
     # as org.telegram.desktop resolving.

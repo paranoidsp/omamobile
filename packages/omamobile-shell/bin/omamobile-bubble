@@ -128,16 +128,16 @@ def write_json(path, obj, mode=0o600):
 # ------------------------------------------------------------------ settings
 
 def cmd_setting(args):
-    if len(args) < 2 or args[0] not in ("get", "set") or args[1] != "enabled":
-        out({"error": "usage: setting get enabled | setting set enabled on|off"}); return 2
+    if len(args) < 2 or args[0] not in ("get", "set") or args[1] not in ("enabled", "tuck"):
+        out({"error": "usage: setting get enabled|tuck | setting set enabled|tuck on|off"}); return 2
     c = read_json(CONFIG, {})
     if args[0] == "get":
-        print("off" if c.get("enabled") is False else "on")
+        print("off" if c.get(args[1]) is False else "on")
         return 0
     v = args[2] if len(args) > 2 else ""
     if v not in ("on", "off", "true", "false"):
         out({"error": "on or off"}); return 2
-    c["enabled"] = v in ("on", "true")
+    c[args[1]] = v in ("on", "true")
     write_json(CONFIG, c, 0o644)
     return 0
 

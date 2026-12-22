@@ -17,6 +17,11 @@ import "BubbleModel.js" as Model
 // until the next login (a long press does nothing, KV 2026-12-21); Settings >
 // Screen agent turns it off (~/.config/omamobile/bubble.json).
 //
+// Left alone for a moment it tucks into its edge, as a pill in the margin
+// apps keep there, so it doesn't sit on a row's icon or switch (Settings,
+// 2026-12-22). A tap on the pill is a tap on the bubble; a drag brings the
+// whole bubble out. {"tuck": false} in bubble.json keeps it out.
+//
 // A tap captures nothing (KV, 2026-12-20). It runs `omamobile-bubble
 // toggle`: with no agent open, Claude Code starts in a new foot window on
 // its own workspace, opened silently, so the app in front keeps the focus
@@ -74,13 +79,20 @@ Item {
   function hideForShot() { shooting = true; shotGuard.restart(); return "ok" }
   function showAfterShot() { shooting = false; return "ok" }
   function state() {
-    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, agent: agentOpen,
+    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, tucked: tucked, agent: agentOpen,
                             busy: toggleProc.running, place: place, x: bubbleX, y: bubbleY,
                             area: [areaWidth, areaHeight], fullscreen: fullscreenOnScreen })
   }
 
   property bool enabled: true
   property string tapMode: "voice"
+  property bool tuck: true
+  // Out in full: for a moment after it was moved or came back.
+  property bool out: true
+  readonly property bool tucked: tuck && !out
+  function comeOut() { out = true; tuckTimer.restart() }
+  Timer { id: tuckTimer; interval: 2500; running: true; onTriggered: root.out = false }
+  onShownChanged: if (shown) comeOut()
   property bool sessionHidden: false
   property bool shooting: false
   // The dragged bubble is over the dismiss zone.
@@ -100,9 +112,12 @@ Item {
   readonly property int size: Math.max(52, Style.space(56))
   readonly property int margin: Style.space(6)
 
+  // Under the 20 px side margin of the phone's apps (Settings' pageMargin).
+  readonly property int tuckWidth: Model.tuckedWidth(18, size)
+
   property real areaWidth: 0
   property real areaHeight: 0
-  readonly property real bubbleX: Model.xFor(place.edge, size, areaWidth, margin)
+  readonly property real bubbleX: Model.restX(place.edge, tucked, size, tuckWidth, areaWidth, margin)
   readonly property real bubbleY: Model.yFor(place.y, size, areaHeight, margin)
 
   // A screenshot that never says it is done doesn't hide the bubble for long.
@@ -123,6 +138,7 @@ Item {
     if (c.enabled) sessionHidden = false
     enabled = c.enabled
     tapMode = c.tap
+    tuck = c.tuck
   }
 
   FileView {
@@ -254,9 +270,10 @@ Item {
         readonly property bool dragging: drag.active
         onXChanged: root.updateOver(bubble, bubbleWindow)
         onYChanged: root.updateOver(bubble, bubbleWindow)
-        width: root.size
+        width: root.tucked && !drag.active ? root.tuckWidth : root.size
         height: root.size
         radius: width / 2
+        Behavior on width { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
         x: root.bubbleX
         y: root.bubbleY
         Behavior on x { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
@@ -272,7 +289,7 @@ Item {
           text: String.fromCodePoint(root.agentOpen ? 0xF167A : 0xF036C)
           color: Commons.Color.background
           font.family: Style.font.family
-          font.pixelSize: Math.round(root.size * 0.48)
+          font.pixelSize: Math.round(Math.min(root.size * 0.48, bubble.width * 0.8))
         }
 
         // The agent is running.
@@ -281,7 +298,8 @@ Item {
           width: Math.round(root.size * 0.28)
           height: width
           radius: width / 2
-          x: parent.width - width * 0.9
+          // Tucked, the dot stays inside the pill's width.
+          x: root.tucked && !drag.active ? (parent.width - width) / 2 : parent.width - width * 0.9
           y: -width * 0.1
           color: Commons.Color.urgent
           border.width: Math.max(1, Style.space(2))
@@ -296,7 +314,8 @@ Item {
           yAxis.minimum: root.margin
           yAxis.maximum: bubbleWindow.height - bubble.height - root.margin
           onActiveChanged: {
-            if (active) { root.haptic(); return }
+            if (active) { tuckTimer.stop(); root.out = true; root.haptic(); return }
+            root.comeOut()
             if (root.dragOverDismiss) {
               root.dragOverDismiss = false
               root.haptic()

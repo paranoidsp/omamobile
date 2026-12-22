@@ -6,7 +6,7 @@
 title = "Screen agent bubble"
 short = "bubble"
 glance = true
-summary = "A floating button over every app. Tap it to start Claude Code in its own window without leaving the app, tap again to swap to it. Long-press hides it until the next login."
+summary = "A floating button over every app. Tap it and speak: a phone command, a question for Claude, or text to type. Drag it to the X at the bottom to hide it until the next login."
 page = "System"
 section = "Screen agent"
 order = 10
@@ -14,5 +14,18 @@ type = "bool"
 default = true
 get = ["/usr/bin/omamobile-bubble", "setting", "get", "enabled"]
 set = ["/usr/bin/omamobile-bubble", "setting", "set", "enabled", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-bubble"]
+apply = "live"
+
+["agent.bubble_tuck"]
+title = "Tuck the bubble into the edge"
+summary = "Left alone, the bubble shrinks to a thin pill at the edge, so it covers nothing in the app. Off: it always stays in full view."
+page = "System"
+section = "Screen agent"
+order = 11
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bubble", "setting", "get", "tuck"]
+set = ["/usr/bin/omamobile-bubble", "setting", "set", "tuck", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-bubble"]
 apply = "live"

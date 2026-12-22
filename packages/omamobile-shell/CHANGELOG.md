@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- The bubble no longer sits on the edge of rows and switches: left alone, it shrinks to a thin pill at the edge of the screen. Tap or drag it as before. Settings > System > Tuck the bubble into the edge turns this off.
+- Tapping an app's icon twice while it starts no longer starts it twice.
+- Less work in the background: the check that the on-screen keyboard is running no longer looks every second.
+
 ## 0.2.182-1.25 (2026-12-21)
 
 - Ask Claude in the bubble no longer hangs: it shows a timer, has a Stop button and gives up after 90 seconds. The answer is shown in the bubble.
