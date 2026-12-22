@@ -160,6 +160,8 @@ apply = "live"                             # live, session (next login) or reboo
 - Root: `set = [".../backends/root.sh", "my_action", "{value}"]` and one line in the package's
   `settings-root.d/*.conf`: `my_action (on|off) /usr/bin/my-tool set {value}`. Never a second way to root.
 - Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
+- Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
+  changes it; a restart, reset, undo or rollback never does.
 - `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
 - `test/settings-backends.py` checks every package's entries: the commands exist and the root action is declared.
 

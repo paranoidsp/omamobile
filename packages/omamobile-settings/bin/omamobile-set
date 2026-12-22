@@ -138,7 +138,7 @@ def now_iso():
 # ---------- schema ----------
 
 BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
-                "choices_from", "enforce")
+                "choices_from", "enforce", "user_data")
 PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
 SCHEMA_ERRORS = []
 
@@ -843,6 +843,12 @@ def commit_world(ctx, w_old, w_new, subject, actor, reason, extra=None):
     return sha, eff
 
 
+def is_user_data(schema, i):
+    """Something the user made (a lock pattern): only a `set` that names it may change or remove it. A session start,
+    reset, undo, revert, rollback and the last-known-good fallback leave it, and its place in the journal, as they are."""
+    return (schema.get(i) or {}).get("user_data") is True
+
+
 def clone_world(w):
     n = World.__new__(World)
     n.__dict__ = dict(w.__dict__)
@@ -873,6 +879,8 @@ def cmd_set(ctx, a, reset=False):
         sc = target_scope(w, s, sid, a.get("scope"))
         n = clone_world(w)
         if reset:
+            if is_user_data(ctx.schema, sid):
+                raise Fail(f"{sid} is not reset, because that would delete what you made: set it to {fmt(default_of(s))} for that", 2)
             n.layers[sc].pop(sid, None)
         else:
             if len(a["pos"]) < 2:
@@ -1052,7 +1060,7 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
         n = clone_world(w)
         then_old = World(r, parent, ctx.profile, ctx.schema) if parent else World(r, None, ctx.profile, ctx.schema)
         then_new = World(r, full, ctx.profile, ctx.schema)
-        touched = 0
+        touched, kept = 0, set()
         for sc in SCOPES:
             for i in set(then_old.layers[sc]) | set(then_new.layers[sc]):
                 if only and i != only:
@@ -1060,11 +1068,16 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
                 o, nv = then_old.layers[sc].get(i, DEFAULT), then_new.layers[sc].get(i, DEFAULT)
                 if o == nv:
                     continue
+                if is_user_data(ctx.schema, i):
+                    kept.add(i)
+                    continue
                 touched += 1
                 if o is DEFAULT:
                     n.layers[sc].pop(i, None)
                 else:
                     n.layers[sc][i] = o
+        if kept and not touched:
+            raise Fail(f"{', '.join(sorted(kept))} can't be undone: change it on its own page", 2)
         if not touched:
             raise Fail(f"{full[:10]} changed no setting" + (f" {only}" if only else ""), 2)
         sha2, eff = commit_world(ctx, w, n, subject or f"settings: revert {full[:10]}",
@@ -1119,7 +1132,8 @@ def cmd_rollback(ctx, a):
         then = ctx.world(rev)
         n = clone_world(w)
         for sc in scopes:
-            n.layers[sc] = dict(then.layers[sc])
+            n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not is_user_data(ctx.schema, i)}
+            n.layers[sc].update({i: x for i, x in w.layers[sc].items() if is_user_data(ctx.schema, i)})
         sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", a.get("actor") or guess_actor(),
                                 a.get("reason"), [f"Rollback-To: {rev}"])
         print(json.dumps({"commit": sha, "to": rev, "changed": {i: nv for i, _o, nv in eff}}))
@@ -1163,7 +1177,7 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             s = ctx.schema.get(i)
             if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
                 continue
-            if s.get("enforce") is False:
+            if s.get("enforce") is False or is_user_data(ctx.schema, i):
                 continue   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
             v = w.effective(i)
             if v is None or not available(s):
@@ -1371,7 +1385,7 @@ def build_row(w, i, s):
 
 def wants_live(s, layer):
     """The real state counts wherever the journal has no say: nothing set, or a state the quick settings change too."""
-    return (layer == "default" or s.get("enforce") is False) and ("get" in s or "toggle" in s)
+    return (layer == "default" or s.get("enforce") is False or s.get("user_data") is True) and ("get" in s or "toggle" in s)
 
 
 def build_doc(ctx, w, rows, errors, warnings):
