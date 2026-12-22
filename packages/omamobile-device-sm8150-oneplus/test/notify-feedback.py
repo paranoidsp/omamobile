@@ -61,7 +61,7 @@ except Exception:
 if not shutil.which("dbus-daemon"):
     print("skip - no dbus-daemon for the end-to-end run")
     sys.exit(0)
-dd = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], stdout=subprocess.PIPE, text=True)
+dd = subprocess.Popen(["dbus-daemon", "--config-file=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-bus.conf"), "--nofork", "--print-address=1"], stdout=subprocess.PIPE, text=True)
 addr = dd.stdout.readline().strip()
 mon = None
 try:
