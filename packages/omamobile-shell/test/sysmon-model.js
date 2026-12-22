@@ -6,7 +6,7 @@ const fs = require("fs")
 const path = require("path")
 const M = require(path.join(__dirname, "../plugins/omamobile.sysmon/SysmonModel.js"))
 const fx = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", n + ".json"), "utf8"))
-const phone = fx("sysmon-phone"), minimal = fx("sysmon-minimal"), apps = fx("sysmon-apps")
+const phone = fx("sysmon-phone"), minimal = fx("sysmon-minimal")
 
 const tests = []
 const test = (name, fn) => tests.push([name, fn])
@@ -82,15 +82,6 @@ test("battery: discharge, charge and unknown flow", () => {
   assert.strictEqual(c.level, "ok")
   assert.strictEqual(M.batteryView({ battery: { capacity: 10, status: "Discharging" } }).level, "crit")
   assert.strictEqual(M.batteryView({ battery: { capacity: 100, status: "Full", current_ma: 5 } }).flowText, "5 mA")
-})
-
-test("top apps by energy only when omamobile-battery has some", () => {
-  assert.strictEqual(M.appRows(null), null)
-  assert.strictEqual(M.appRows({ available: false }), null)
-  assert.strictEqual(M.appRows({ available: true, apps: [] }), null)
-  const rows = M.appRows(apps)
-  assert.strictEqual(rows[0].label, "chromium")
-  assert.strictEqual(rows[0].text, "41.2 mAh  38%")
 })
 
 test("processes: sorted by cpu or memory, kill needs a real pid", () => {

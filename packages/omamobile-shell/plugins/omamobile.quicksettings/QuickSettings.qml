@@ -1679,6 +1679,18 @@ Item {
               color: root.foreground
               font.family: Style.font.family
               font.pixelSize: Style.font.title
+
+              // What used it, how long it lasts: the system monitor's Battery tab.
+              MouseArea {
+                objectName: "batteryTap"
+                anchors.centerIn: parent
+                width: parent.width + Style.spacing.md * 2
+                height: Math.max(56, Style.space(56))
+                onClicked: {
+                  root.dismiss()
+                  Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.sysmon", "battery"])
+                }
+              }
             }
 
             // Omarchy's menu at its root: Setup, Style, Install and the rest

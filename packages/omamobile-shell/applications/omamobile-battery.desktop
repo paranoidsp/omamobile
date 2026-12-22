@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Desktop Entry]
+Type=Application
+Name=Battery
+Comment=Battery level over time, time left, and what uses the power
+Exec=omarchy-shell shell summon omamobile.sysmon battery
+TryExec=omarchy-shell shell summon omamobile.sysmon battery
+Icon=battery
+Terminal=false
+Categories=System;Monitor;
+Keywords=power;charge;usage;energy;drain;
