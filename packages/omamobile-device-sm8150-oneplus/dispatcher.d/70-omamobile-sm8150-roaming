@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# NetworkManager dispatcher script: far fewer moves between access points.
+# NetworkManager tells wpa_supplicant "bgscan simple:30:-65:300": below -65 dBm
+# look for a better access point every 30 s. Where all of them are weak the 7T
+# moved 59 times in 2.5 h (2026-12-22), and each move cost seconds without a
+# network. NetworkManager has no setting for it, so change it once Wi-Fi is up:
+# below -75 dBm, every 300 s, else once an hour. A signal that keeps falling
+# still makes wpa_supplicant look at once, and a lost link still reconnects to
+# the best access point. wpa_supplicant takes the new value without
+# disconnecting; NetworkManager sets its own again at the next connection.
+# WIFI_BGSCAN in /etc/omamobile/sm8150-oneplus.conf: another value, or empty to
+# leave NetworkManager's.
+set -u
+dev=${1:-} action=${2:-}
+[[ $action == up && -e ${OMAMOBILE_SYS:-/sys}/class/net/$dev/wireless ]] || exit 0
+[[ -n ${IP4_GATEWAY:-}${IP6_GATEWAY:-} ]] || exit 0 # our own hotspot
+WIFI_BGSCAN=simple:300:-75:3600
+for f in /usr/share/omamobile/sm8150-oneplus/device.env ${OMAMOBILE_ETC:-/etc}/omamobile/sm8150-oneplus.conf; do
+  # shellcheck source=/dev/null
+  [[ -r $f ]] && . "$f"
+done
+[[ -n $WIFI_BGSCAN ]] || exit 0
+wpa=fi.w1.wpa_supplicant1
+bus() { busctl --system --timeout=5 "$@"; }
+fail() { echo "omamobile-sm8150-roaming: $1, NetworkManager's roaming stays" >&2; exit 0; }
+iface=$(bus call $wpa /fi/w1/wpa_supplicant1 $wpa GetInterface s "$dev" 2>/dev/null | cut -d'"' -f2)
+[[ $iface == /* ]] || fail "wpa_supplicant does not know $dev"
+network=$(bus get-property $wpa "$iface" $wpa.Interface CurrentNetwork 2>/dev/null | cut -d'"' -f2)
+[[ $network == /*/Networks/* ]] || fail "no current network"
+bus set-property $wpa "$network" $wpa.Network Properties 'a{sv}' 1 bgscan s "$WIFI_BGSCAN" >&2 || fail "not accepted"
+echo "omamobile-sm8150-roaming: bgscan $WIFI_BGSCAN" >&2

@@ -60,6 +60,8 @@ if command -v NetworkManager >/dev/null; then
 fi
 pass "Wi-Fi MAC stable across boots (NM drop-in)"
 test/data-reconnect || fail "mobile data comes back after the network ended it (test/data-reconnect)"
+[[ -x $r/usr/lib/NetworkManager/dispatcher.d/70-omamobile-sm8150-roaming ]] || fail "install stages the roaming dispatcher script, executable"
+test/roaming || fail "fewer moves between access points (test/roaming)"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
