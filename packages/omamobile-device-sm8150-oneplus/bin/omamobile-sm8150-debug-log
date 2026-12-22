@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Debug logging for systemd and its daemons (Settings > System > Debug logging):
+#   omamobile-sm8150-debug-log get        on | off
+#   omamobile-sm8150-debug-log set on     (root) the lab default: debug level, journal up to 2 GB
+#   omamobile-sm8150-debug-log set off    (root) info level, journal up to 300 MB; the older entries are dropped
+# off is the two 99-omamobile-info.conf files that system.conf.d/20-omamobile-sm8150-log-level.conf describes.
+# systemd itself follows at once; its daemons take the level when they start, so all of it is after a restart.
+# The kernel's own driver debug messages are not part of this: our kernels are built without CONFIG_DYNAMIC_DEBUG.
+# DEBUG_LOG_ROOT (tests): a prefix for the files; nothing on the system is told then.
+set -euo pipefail
+root=${DEBUG_LOG_ROOT:-}
+manager=$root/etc/systemd/system.conf.d/99-omamobile-info.conf
+journal=$root/etc/systemd/journald.conf.d/99-omamobile-info.conf
+tell() { [[ -n $root ]] || "$@" >/dev/null 2>&1 || true; }
+put() { mkdir -p "${1%/*}"; printf '%s\n' "# Written by omamobile-sm8150-debug-log (Settings > Debug logging: off)" "${@:2}" >"$1.new"; mv -f "$1.new" "$1"; }
+case "${1:-} ${2:-}" in
+  "get ") [[ -e $manager ]] && echo off || echo on ;;
+  "set on")
+    rm -f "$manager" "$journal"
+    tell systemctl log-level debug; tell systemctl try-restart systemd-journald.service ;;
+  "set off")
+    put "$journal" "[Journal]" "SystemMaxUse=300M"
+    put "$manager" "[Manager]" "DefaultEnvironment=SYSTEMD_LOG_LEVEL=info"
+    tell systemctl log-level info; tell systemctl try-restart systemd-journald.service; tell journalctl --vacuum-size=300M ;;
+  *) echo "usage: omamobile-sm8150-debug-log get | set on|off" >&2; exit 2 ;;
+esac

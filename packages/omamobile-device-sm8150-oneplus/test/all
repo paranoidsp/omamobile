@@ -269,13 +269,13 @@ pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, n
 [[ -L vendor/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "log-level unit is enabled by a vendor wants link"
 [[ -f $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service && -L $r/usr/lib/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "install stages the log-level unit and its link"
 grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit sets PID 1 to info"
-grep -qx 'ConditionPathExists=!/etc/systemd/system.conf.d/99-omamobile-debug.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit honours the debug opt-in"
-grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services get SYSTEMD_LOG_LEVEL=info"
-grep -qx 'SystemMaxUse=300M' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 300M"
+grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
+grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
+grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 2G"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"
 command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }
-pass "systemd log level info by default (debug opt-in), journal cap 300M + vacuum on upgrade"
+pass "systemd debug by default (carry switch to info), journal cap 2G + vacuum on upgrade"
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
@@ -418,3 +418,15 @@ exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/om
 [[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
 rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
+
+# Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
+t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
+[[ $("$dl" get) == on ]] || fail "debug logging is on by default"
+"$dl" set off; [[ $("$dl" get) == off ]] || fail "debug logging off"
+marker=$(sed -n 's/^ConditionPathExists=//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
+grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' "$t$marker" >/dev/null || fail "off writes the file the log-level unit waits for ($marker)"
+grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.conf" >/dev/null || fail "off lowers the journal's cap"
+"$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
+"$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
+unset DEBUG_LOG_ROOT; rm -rf "$t"
+pass "debug logging switch"
