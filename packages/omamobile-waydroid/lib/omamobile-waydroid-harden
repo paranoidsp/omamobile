@@ -9,6 +9,9 @@ and every /dev/fb* into the container, and chmods /dev/video* and /dev/fb* to
     SoC when read (AGENTS.md: never read PMU registers from userspace);
   - the camera's raw CSIS and sensor nodes (CAMERA-PLAN.md), world-writable;
   - the boot framebuffer.
+It also opens every memory pool (/dev/dma_heap/*) to every program on the
+phone, for good: the camera software then picks a reserved pool that is too
+small. Android can't use them (no device rule allows it), so they stay closed.
 The container is privileged (no user namespace) and keeps CAP_MKNOD and
 CAP_SYS_ADMIN, so it could also make a block device node for the UFS and
 undo the storage guard's read-only flag. lxc-omamobile.conf denies every
@@ -39,6 +42,8 @@ CUTS = [
     (LXC_PY, '    for n in glob.glob("/dev/fb*"):\n        make_entry(n)\n', "fb nodes"),
     (LXC_PY, '    for n in glob.glob("/dev/video*"):\n        make_entry(n)\n', "video nodes"),
     (LXC_PY, '    make_entry("/sys/kernel/debug", options="rbind,create=dir,optional 0 0")\n', "debugfs"),
+    (LXC_PY, '    for n in glob.glob("/dev/dma_heap/*"):\n        make_entry(n)\n', "memory pools"),
+    (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/dma_heap/*"))\n', "memory pools chmod 777"),
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/fb*"))\n', "fb chmod 777"),
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/video*"))\n', "video chmod 777"),
     (MANAGER_PY, '            "/sys/kernel/debug/sync/sw_sync",\n', "debugfs sw_sync chmod"),
@@ -60,8 +65,8 @@ SWAPS = [
 ]
 
 # Lines the generated config_nodes must not carry (an older or unpatched
-# generation): debugfs, video and framebuffer binds.
-BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/graphics/fb\d+)\s")
+# generation): debugfs, video, framebuffer and memory pool binds.
+BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/dma_heap/\S+|dev/graphics/fb\d+)\s")
 
 
 # Waydroid writes no device allow rule in its generated files, and ours (the

@@ -10,13 +10,14 @@ d=${1:?Usage: ./install DESTDIR}
 [[ $d == /* && $d != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
 l=$d/usr/lib/omamobile-waydroid
 install -Dm755 bin/omamobile-waydroid "$d/usr/bin/omamobile-waydroid"
-for f in omamobile-waydroid-check omamobile-waydroid-fence omamobile-waydroid-harden omamobile-waydroid-mesa; do
+for f in omamobile-waydroid-check omamobile-waydroid-fence omamobile-waydroid-harden omamobile-waydroid-mesa omamobile-waydroid-timezone; do
   install -Dm755 "lib/$f" "$l/$f"
 done
 install -Dm644 lib/lxc-omamobile.conf "$d/usr/share/omamobile-waydroid/lxc-omamobile.conf"
 install -Dm644 systemd/waydroid-container-omamobile.conf \
   "$d/usr/lib/systemd/system/waydroid-container.service.d/omamobile.conf"
 install -Dm644 systemd/omamobile-waydroid-fence.service "$d/usr/lib/systemd/system/omamobile-waydroid-fence.service"
+install -Dm644 systemd/omamobile-waydroid-timezone.service "$d/usr/lib/systemd/system/omamobile-waydroid-timezone.service"
 install -Dm644 -t "$d/usr/lib/systemd/user" systemd/user/omamobile-android-sound.{socket,service}
 install -d "$d/usr/lib/systemd/user/sockets.target.wants"
 ln -sf ../omamobile-android-sound.socket "$d/usr/lib/systemd/user/sockets.target.wants/"

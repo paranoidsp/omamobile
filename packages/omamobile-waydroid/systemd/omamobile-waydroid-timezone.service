@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Started by LXC when the container starts (lxc-omamobile.conf)
+[Unit]
+Description=Give Android the phone's time zone
+PartOf=waydroid-container.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-waydroid/omamobile-waydroid-timezone now
+TimeoutStartSec=240
