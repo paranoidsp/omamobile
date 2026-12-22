@@ -120,8 +120,11 @@ private slots:
             for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
             QVERIFY(!on);  // while it waits: the new value (the journal has on, from followsProfileAndRepo)
             QTRY_VERIFY_WITH_TIMEOUT(store.pending().isEmpty(), 8000);   // without a commit or a file change
-            for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
-            QVERIFY(on);   // gone back: the old value at once
+            const auto knobOn = [&store] {
+                for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") return v.toMap().value("value").toBool();
+                return false;
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(knobOn(), 5000);   // gone back: the value the phone runs again
             QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
             for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
             QVERIFY(on);   // and after the reload

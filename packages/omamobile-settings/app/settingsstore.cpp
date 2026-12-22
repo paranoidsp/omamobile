@@ -173,35 +173,38 @@ void SettingsStore::fetchPending() {
             }
             // the banner counts down to the deadline itself, every second
             m_pending.append(QVariantMap{{"id", id}, {"title", title}, {"value", typed(m.captured(3))}, {"now", display(typed(m.captured(3)), id)},
-                {"was", display(typed(m.captured(2)), id)}, {"wasValue", typed(m.captured(2))},
+                {"was", display(typed(m.captured(2)), id)},
                 {"deadline", QDateTime::currentMSecsSinceEpoch() + m.captured(4).toLongLong() * 1000},
                 {"text", tr("Keep %1 at %2? It goes back to %3 in %4 s.")
                 .arg(title, display(typed(m.captured(3)), id), display(typed(m.captured(2)), id), m.captured(4))}});
         }
-        // gone from the list: it went back (or was kept, and then the journal has the new value). The phone runs the
-        // old value again; the quick reload keeps the last probe's live state, which saw the new one, so put the old
-        // one there (else Wi-Fi showed Off for ~20 s after it was back on, until the next probe)
-        bool wentBack = false;
+        // gone from the list: it went back, or it was kept (here, from a shell or by an agent). Either way ask the
+        // backend what the phone runs now: the quick reload keeps the last probe's live state, taken while it waited
+        // (Wi-Fi showed Off, and was missing from the page summary, ~20 s after it was back on, OP7 0.2.0-18/19)
         for (const auto &o : oldPending) {
-            const auto om = o.toMap();
-            const auto id = om.value("id").toString();
-            if (!om.contains("wasValue") || std::any_of(m_pending.cbegin(), m_pending.cend(), [&id](const QVariant &n) { return n.toMap().value("id").toString() == id; }))
+            const auto id = o.toMap().value("id").toString();
+            if (id.isEmpty() || std::any_of(m_pending.cbegin(), m_pending.cend(), [&id](const QVariant &n) { return n.toMap().value("id").toString() == id; }))
                 continue;
-            for (auto &v : m_settings) {
-                auto st = v.toMap();
-                if (st.value("id").toString() != id) continue;
-                st["live"] = om.value("wasValue");
-                st["value"] = om.value("wasValue");
-                st.remove("pending");
-                v = st;
-                wentBack = true;
-                // and the quick reload must keep that live value: m_justSet would drop it ("the journal has it
-                // now"), but a change that went back left nothing in the journal (Wi-Fi: off and missing from the
-                // page summary until the next probe, OP7 0.2.0-18)
-                if (m_justSet == id) m_justSet.clear();
-            }
+            if (m_justSet == id) m_justSet.clear();   // the journal may have nothing for it: keep the live value below
+            run({"get", id, "--live", "--json"}, [this, id](int c, const QByteArray &out, const QByteArray &) {
+                if (c != 0) return;
+                const auto live = QJsonDocument::fromJson(out).object().value("value").toVariant();
+                if (!live.isValid() || live.isNull()) return;
+                for (auto &v : m_settings) {
+                    auto st = v.toMap();
+                    if (st.value("id").toString() != id) continue;
+                    st["live"] = live;
+                    if (st.value("enforce", true).toBool() == false || !st.value("value").isValid() || st.value("value").isNull()
+                        || st.value("layer").toString() == "default")
+                        st["value"] = live;
+                    st.remove("pending");
+                    v = st;
+                }
+                rebuildCategories();
+                emit changed();
+            });
         }
-        if (!m_pending.isEmpty() || wentBack) rebuildCategories();
+        if (!m_pending.isEmpty()) rebuildCategories();
         qint64 next = -1;   // ms until the earliest deadline
         for (const auto &v : std::as_const(m_pending)) {
             const auto d = v.toMap().value("deadline");
