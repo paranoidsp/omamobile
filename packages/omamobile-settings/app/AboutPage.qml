@@ -142,6 +142,7 @@ ScrollView {
                     {label: qsTr("Memory"), key: "memory"},
                     {label: qsTr("Architecture"), key: "architecture"},
                     {label: qsTr("Omarchy"), key: "omarchyVersion"},
+                    {label: qsTr("Device package"), key: "deviceVersion"},
                     {label: qsTr("Mobile shell"), key: "shellVersion"},
                     {label: qsTr("Settings"), key: "settingsVersion"},
                     {label: qsTr("Kernel"), key: "kernel", wide: true}
