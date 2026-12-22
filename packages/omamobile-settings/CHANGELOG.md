@@ -1,7 +1,6 @@
 # Changelog: Settings (our version of upstream's omamobile-settings)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
-mobile-os `tools/release/cut` copies the entries between two releases into the release notes.
 
 ## 0.2.0-23 (2026-12-22)
 

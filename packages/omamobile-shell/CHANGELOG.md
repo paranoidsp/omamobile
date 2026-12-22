@@ -1,7 +1,6 @@
 # Changelog: phone shell (our patches on upstream's omamobile-shell)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
-mobile-os `tools/release/cut` copies the entries between two releases into the release notes.
 
 ## 0.2.182-1.25 (2026-12-21)
 
