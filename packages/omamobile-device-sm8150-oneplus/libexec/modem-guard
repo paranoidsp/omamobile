@@ -52,6 +52,7 @@ UNKNOWN_MAX=${MG_UNKNOWN_MAX:-180}  # longest wait for ModemManager to say wheth
 LAST_INPUT=${MG_LAST_INPUT:-/run/omamobile-modem-guard-input}
 KMSG=${MG_KMSG:-/dev/kmsg}
 RESTART=${MG_RESTART:-0}            # 1: try one modem restart before the reboot
+UNBIND_WIFI=${MG_UNBIND_WIFI:-0}    # 1: take the Wi-Fi driver off before the modem restart
 WINDOW=${MG_WINDOW:-600}            # a crash this soon after a restart means the restart failed
 MAX_RESTARTS=${MG_MAX_RESTARTS:-3}  # per boot
 UP_WAIT=${MG_UP_WAIT:-60}           # for the modem to be running after "recover"
@@ -62,11 +63,13 @@ INPUT_IDLE=${MG_INPUT_IDLE:-60}
 MAX_DEFER=${MG_MAX_DEFER:-1800}
 HEALTHY=${MG_HEALTHY:-3600}
 POLL=${MG_POLL:-1}
+BUSY_POLL=${MG_BUSY_POLL:-10}       # between checks whether a reboot is safe (each asks ModemManager)
+UNBIND_WAIT=${MG_UNBIND_WAIT:-90}   # the driver waits for a dead firmware several times
 
 log() { echo "modem-guard: $*"; [[ -w $KMSG ]] && echo "modem-guard: $*" >"$KMSG" 2>/dev/null; return 0; }
 now() { cut -d. -f1 "$UPTIME"; }
 get() { guard_count "$1" "$2"; }
-RP=
+RP= WIFI_LOST=
 find_modem() { local n; for n in "$RPGLOB"/*/name; do [[ -r $n ]] || continue; case $(<"$n") in modem | *mpss* | *4080000*) RP=${n%/name}; return 0 ;; esac; done; return 1; }
 state() { cat "$RP/state" 2>/dev/null || echo unknown; }
 crashed() { [[ $(state) != running ]]; }
@@ -88,6 +91,15 @@ busy() { # 0 while a reboot is unsafe, the reason in $WHY
 restart_modem() {
   local t0=$SECONDS wifi=0 w
   wifi_up && wifi=1
+  WIFI_LOST=
+  if [[ $UNBIND_WIFI == 1 && -e $ATH10K/18800000.wifi ]]; then
+    (echo 18800000.wifi >"$ATH10K/unbind") 2>/dev/null &
+    while [[ -e $ATH10K/18800000.wifi ]]; do
+      (( SECONDS - t0 >= UNBIND_WAIT )) && { log "Wi-Fi driver still bound after ${UNBIND_WAIT}s"; return 1; }
+      sleep "$POLL"
+    done
+    log "Wi-Fi driver off after $((SECONDS - t0))s"; t0=$SECONDS
+  fi
   # The modem must start from the same EFS files as at boot. rmtfs keeps what the crashed
   # modem wrote in memory and would serve that; restart it while the modem is down.
   sctl restart omamobile-sm8150-rmtfs.service || log "WARNING: rmtfs restart failed"
@@ -140,6 +152,12 @@ telephony() {
 # wifi_back WAS_UP: NetworkManager reconnects by itself once the interface is up again.
 wifi_back() {
   local t0=$SECONDS st
+  if [[ $UNBIND_WIFI == 1 && ! -e $ATH10K/18800000.wifi ]]; then
+    (echo 18800000.wifi >"$ATH10K/bind") 2>/dev/null &
+    until [[ -d $NET/wlan0 ]] || (( SECONDS - t0 >= WIFI_WAIT )); do crashed && return; sleep "$POLL"; done
+    [[ -d $NET/wlan0 ]] || { WIFI_LOST="no wlan0 ${WIFI_WAIT}s after the driver was bound again"; log "$WIFI_LOST"; return; }
+    t0=$SECONDS
+  fi
   [[ -d $NET/wlan0 ]] || { log "no wlan0 yet"; return; }
   if ! ip link show wlan0 2>/dev/null | grep -q '[<,]UP[,>]'; then
     # a restart that ran into the dead firmware shut the interface down
@@ -152,9 +170,8 @@ wifi_back() {
     sleep "$POLL"
   done
   st=$(nmcli -g GENERAL.STATE device show wlan0 2>/dev/null)
-  if [[ $st == 20* && -e $ATH10K/18800000.wifi ]] && service 69; then
-    log "Wi-Fi unavailable ${WIFI_WAIT}s after the restart: rebinding ath10k once"
-    echo 18800000.wifi >"$ATH10K/unbind"; sleep "$POLL"; echo 18800000.wifi >"$ATH10K/bind"
+  if [[ $st == 20* ]]; then
+    WIFI_LOST="Wi-Fi unavailable ${WIFI_WAIT}s after the modem restart"; log "$WIFI_LOST"
   else
     log "WARNING: Wi-Fi was connected before the crash and is not now (NetworkManager: ${st:-unknown})"
   fi
@@ -177,7 +194,7 @@ reboot_once() { # reboot_once WHY
       [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
       return
     fi
-    sleep "$POLL"
+    sleep "$BUSY_POLL"
   done
   [[ -n ${watcher:-} ]] && kill "$watcher" 2>/dev/null
   [[ -e $OFF ]] && { log "disabled by $OFF"; return; }
@@ -203,6 +220,8 @@ handle() { # 0 = recovered; everything else is final for this run
     guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0 || log "WARNING: cannot write $STATE: the next crash will not be handled"
     guard_save "$RUN" "restarts=$((n + 1))" "last=$(now)"
     log "modem recovered in $(( $(now) - t ))s"
+    # calls and SMS work again: Wi-Fi can wait for a quiet moment
+    [[ -n $WIFI_LOST ]] && { reboot_once "$WIFI_LOST"; return 1; }
   else
     guard_save "$STATE" "reboots=$(get "$STATE" reboots)" inflight=0
     reboot_once "modem restart failed"

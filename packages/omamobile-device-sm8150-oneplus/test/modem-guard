@@ -58,18 +58,27 @@ kernel() {
     esac
   done
 }
+# the fake Wi-Fi driver, for MG_UNBIND_WIFI=1
+unbinder() {
+  : >"$t/order"
+  while sleep 0.05; do
+    if [[ -s $t/ath/unbind ]]; then echo unbind >>"$t/order"; rm -rf "$t/ath/unbind" "$t/ath/18800000.wifi" "$t/net/wlan0"; fi
+    if [[ -s $t/ath/bind ]]; then echo bind >>"$t/order"; rm -f "$t/ath/bind"; mkdir -p "$t/ath/18800000.wifi" "$t/net/wlan0"; echo up >"$t/net/wlan0/operstate"; fi
+  done
+}
 run() { # run ACTION
   echo "${UP:-1000}.00 1" >"$t/uptime"; rm -f "$t/log"; : >"$t/recovers"
   kernel & local k=$!
   env PATH="$t/bin:$PATH" MG_CONF=$t/etc/conf MG_STATE=$t/var/modem-guard MG_RUN=$t/run/modem-guard MG_OFF=$t/etc/off MG_CELLULAR=$t/etc/cellular \
     MG_REMOTEPROC=$t/rp MG_NET=$t/net MG_UPTIME=$t/uptime MG_ATH10K=$t/ath MG_HELPERS=$t/none MG_LAST_INPUT=$t/input \
     MG_BUSY=$PWD/libexec/guard-busy GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending \
-    MG_KMSG=/dev/null MG_POLL=0.05 MG_UP_WAIT=2 MG_SVC_WAIT=2 MG_WIFI_WAIT=1 MG_SETTLE=2 MG_INPUT_LISTEN=0 MG_MAX_DEFER=1 MG_NO_INHIBIT=1 MG_NO_WATCH=1 MG_RESTART=${MG_RESTART-1} \
+    MG_KMSG=/dev/null MG_POLL=0.05 MG_BUSY_POLL=0.05 MG_UNBIND_WIFI=${MG_UNBIND_WIFI:-0} MG_UNBIND_WAIT=2 MG_UP_WAIT=2 MG_SVC_WAIT=2 MG_WIFI_WAIT=1 MG_SETTLE=2 MG_INPUT_LISTEN=0 MG_MAX_DEFER=1 MG_NO_INHIBIT=1 MG_NO_WATCH=1 MG_RESTART=${MG_RESTART-1} \
     timeout 60 "$G" "$1" >"$t/out" 2>&1 || true
   kill $k 2>/dev/null; wait $k 2>/dev/null || true
 }
 reset() {
   rm -f "$t"/{mmdead,call,pending,db.lck,input,nowlfw,wlandown,log} "$t"/etc/* "$t"/var/* "$t"/run/* "$t"/ath/{un,}bind
+  mkdir -p "$t/net/wlan0" "$t/ath/18800000.wifi"
   echo crashed >"$R/state"; echo disabled >"$R/recovery"; echo disabled >"$EDGE"; echo ok >"$t/behaviour"; echo running >"$t/sysstate"; echo up >"$t/net/wlan0/operstate"
 }
 rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
@@ -139,7 +148,12 @@ pass "opt-out, and nothing while shutting down"
 
 reset; touch "$t/wlandown"; run crash; grep -qx 'ip link set wlan0 up' "$t/log" || fail "a wlan0 that was shut down is brought up"
 reset; echo wifidead >"$t/behaviour"; run crash
-[[ $(cat "$t/ath/bind" 2>/dev/null) == 18800000.wifi ]] && ! rebooted || fail "ath10k is rebound once when Wi-Fi stays unavailable"
+[[ $(recovers) == 1 && $(<"$R/state") == running ]] && rebooted || fail "modem back but Wi-Fi unavailable: one reboot at a quiet moment"
+reset; echo wifidead >"$t/behaviour"; touch "$t/call"; run crash
+[[ $(<"$R/state") == running ]] && ! rebooted || fail "that reboot waits for a call"
+reset; unbinder & u=$!; MG_UNBIND_WIFI=1 run crash; kill $u; wait $u 2>/dev/null || true
+[[ $(recovers) == 1 && $(cat "$t/order") == $'unbind\nbind' && -d $t/net/wlan0 ]] && ! rebooted || fail "MG_UNBIND_WIFI: driver off, restart, driver on"
+reset; MG_UNBIND_WIFI=1 run crash; [[ $(recovers) == 0 ]] && rebooted || fail "a driver that does not come off: no restart, reboot"
 reset; touch "$t/nowlfw"; run crash; ! rebooted || fail "missing Wi-Fi firmware alone is no reason to reboot"
 pass "Wi-Fi is brought back"
 
