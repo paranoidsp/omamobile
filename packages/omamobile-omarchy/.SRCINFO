@@ -1,0 +1,30 @@
+pkgbase = omamobile-omarchy
+	pkgdesc = Omamobile's Omarchy patches, re-applied after every Omarchy upgrade, omamobile-update, Omarchy's update for a phone, a kernel module cleanup that keeps the next boot's modules, and power profiles that set the CPU ceilings
+	pkgver = 0.1.66
+	pkgrel = 1.11
+	url = https://github.com/derekross/omamobile
+	install = omamobile-omarchy.install
+	arch = any
+	license = MIT
+	checkdepends = diffutils
+	checkdepends = patch
+	checkdepends = util-linux
+	checkdepends = libarchive
+	depends = omarchy>=4.0.6
+	depends = bash
+	depends = python
+	depends = patch
+	depends = libarchive
+	depends = gzip
+	depends = util-linux
+	depends = sudo
+	depends = pacman-contrib
+	depends = fakeroot
+	depends = systemd
+	depends = zram-generator
+	depends = linux-firmware-realtek
+	optdepends = omamobile-shell: the update sheet
+	conflicts = omamobile-shell<0.2.162
+	backup = etc/pam.d/omarchy-lock-pattern
+
+pkgname = omamobile-omarchy

@@ -1,0 +1,15 @@
+# Changelog: OnePlus 7 device support
+
+What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
+final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
+
+## 0.2.0 (unreleased)
+
+- The restart that brings sound back can no longer repeat if the phone cannot save that it already tried. It also waits while an update is being installed, and never happens while the boot partition is damaged or half written.
+- That restart no longer unloads the camera's clock driver first, which could crash the phone.
+- New version numbering.
+
+## 0.1.0-7 (2026-12-21)
+
+- If the phone starts without sound, it restarts once by itself to bring sound back.
+- The phone goes to sleep when it is locked.
