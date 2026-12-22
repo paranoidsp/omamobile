@@ -61,27 +61,40 @@ def shot(name, w, h, sample, **extra):
     s = {"name": name, "png": "%s/sysmon-%s-%s.png" % (out, name, theme), "w": w, "h": h, "sample": sample}
     s.update(extra)
     return s
-print(json.dumps({"phone": load("sysmon-phone"), "minimal": load("sysmon-minimal"), "apps": load("sysmon-apps"), "shots": [
-    shot("portrait", 480, 1040, "phone", apps=True),
+phone = load("sysmon-phone")
+charge = dict(phone, battery={"capacity": 55, "status": "Charging", "plugged": True, "flow_ma": 1640, "current_ma": 1640, "power_w": 6.4, "volt_v": 3.89, "temp_c": 29.1})
+phone["battery"].update(capacity=load("battery-day")["now"]["capacity"], plugged=False, flow_ma=-phone["battery"]["current_ma"])
+print(json.dumps({"phone": phone, "charge": charge, "minimal": load("sysmon-minimal"), "day": load("battery-day"), "week": load("battery-week"), "charging": load("battery-charging"), "shots": [
+    shot("portrait", 480, 1040, "phone"),
     shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
-    shot("landscape", 1040, 480, "phone", apps=True),
+    shot("landscape", 1040, 480, "phone"),
     shot("landscape-confirm", 1040, 480, "phone", confirm=1000),
     shot("portrait-minimal", 480, 1040, "minimal"),
+    shot("battery-day", 480, 1040, "phone", tab="battery", timeline="day"),
+    shot("battery-tap", 480, 1040, "phone", tab="battery", timeline="day", tap=0.97),
+    shot("battery-drag", 480, 1040, "phone", tab="battery", timeline="day", drag=[0.8, 0.9], list="apps", scroll=1),
+    shot("battery-app", 480, 1040, "phone", tab="battery", timeline="day", list="apps", open="apps:com.anthropic.Claude", scroll=1),
+    shot("battery-part", 480, 1040, "phone", tab="battery", timeline="day", open="parts:unexplained", scroll=1),
+    shot("battery-wakes", 480, 1040, "phone", tab="battery", timeline="day", list="wakes", scroll=1),
+    shot("battery-week", 480, 1040, "phone", tab="battery", timeline="week", range="week"),
+    shot("battery-charging", 480, 1040, "charge", tab="battery", timeline="charging"),
+    shot("battery-landscape", 1040, 480, "phone", tab="battery", timeline="day"),
+    shot("battery-missing", 480, 1040, "phone", tab="battery"),
 ]}))
 PY
-  HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
+  HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
   grep -E "shot |geometry |Error|TypeError|ReferenceError" "$h/log-$theme" | grep -vE "hyprctl|delayed function evaluation" | sed -E 's/^.*(shot |geometry |Error|TypeError|ReferenceError)/\1/' >> "$out/sysmon-render.txt" || true
   python3 - "$h/log-$theme" "$theme" <<'PY' || status=1
 import json, re, sys
 log, theme = sys.argv[1:]
 text = open(log).read()
-bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l) and "hyprctl" not in l and "delayed function evaluation" not in l]
+bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:|caused by|Binding loop)", l) and "hyprctl" not in l and "delayed function evaluation" not in l]
 geo = {}
 for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
     geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
-ok = not bad and len(geo) == 5
-if len(geo) != 5: print("not ok - %s: %d of 5 shots taken" % (theme, len(geo)))
+ok = not bad and len(geo) == 15
+if len(geo) != 15: print("not ok - %s: %d of 15 shots taken" % (theme, len(geo)))
 for l in bad: print("  " + l[:200])
 def check(name, good, why=""):
     global ok
