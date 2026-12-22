@@ -2,6 +2,16 @@
 -- Omamobile's Hyprland rules for a phone, loaded after Omarchy's defaults
 -- (from the user's looknfeel.lua). Package updates reach them.
 
+-- Desktop mode (an external monitor on USB-C): the flag file makes
+-- this file skip the phone-only window layout below (maximize, no gaps, opaque,
+-- sheets), so Omarchy's own desktop rules apply. Hardware keys etc. stay.
+local desktop_mode = false
+do
+  local f = io.open((os.getenv("HOME") or "") .. "/.local/state/mobile-os/desktop-mode", "r")
+  if f then f:close(); desktop_mode = true end
+end
+
+if not desktop_mode then
 -- Apps fill the screen between the bar and the dock, like Android. Omarchy's
 -- floating windows (its terminal, btop, dialogs) are sized for a desktop and
 -- would land mostly off a 480 px wide screen.
@@ -74,6 +84,8 @@ hl.window_rule({
   size = { 300, 169 },
   move = { "(monitor_w-window_w-8)", "(monitor_h*0.08)" },
 })
+
+end
 
 -- Going home and switching apps are workspace switches here (every app has a
 -- screen of its own, omamobile-launch), and Omarchy turns the workspace
