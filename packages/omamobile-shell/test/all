@@ -658,6 +658,9 @@ read -rsp "Current password: " a; read -rsp "New password: " b; read -rsp "Retyp
 printf '%s %s %s\n' "$a" "$b" "$c" >"${0%/*}/got"
 STUB
 chmod +x "$fake/passwd"
+HOME=$fake/rec bash bin/omamobile-set-pin --record password && [[ $(HOME=$fake/rec bash bin/omamobile-set-pin --type) == password && -e $fake/rec/.local/state/omarchy/toggles/credential-password ]] || fail "set-pin records a password for Settings' Change password"
+HOME=$fake/rec bash bin/omamobile-set-pin --record pin && [[ ! -e $fake/rec/.local/state/omarchy/toggles/credential-password ]] || fail "set-pin records a PIN"
+HOME=$fake/rec bash bin/omamobile-set-pin --record other 2>/dev/null && fail "set-pin records only pin or password"
 sed "s|^passwd=/usr/bin/passwd$|passwd=$fake/passwd|" bin/omamobile-set-pin >"$fake/set-pin"
 grep -q "^passwd=$fake/passwd$" "$fake/set-pin" || fail "the test swaps in the fake passwd"
 for bad in 123 12a4 "" " 1234" 12345678901234567890x; do
