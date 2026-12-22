@@ -1,7 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# modem-guard: restart the OnePlus 7/7T modem (MPSS, which also runs the Wi-Fi firmware)
-# once when it crashes; if that does not help, reboot the phone once. Never in a loop.
+# modem-guard: get the OnePlus 7/7T modem (MPSS, which also runs the Wi-Fi firmware) back
+# after a crash: restart it once, and if that does not help reboot the phone once. Never in
+# a loop.
+#
+# THE RESTART IS OFF BY DEFAULT (MG_RESTART=0): a crash goes straight to the guarded reboot.
+# The first restart tried on a phone reset it hard (7T, kernel r18-rc1, 2026-12-22), which is
+# worse than a clean reboot. Turn it on only once restarts pass 3 out of 3
+# (mobile-os docs/runbooks/modem-restart-test.md); MG_RESTART=1 in the settings file is for
+# those tests.
 #
 #   modem-guard crash    handle a crash (omamobile-sm8150-modem-guard.service, started by
 #                        udev on the kernel's REMOTEPROC_EVENT=crash uevent)
@@ -44,6 +51,7 @@ BUSY=${MG_BUSY:-$HERE/guard-busy}
 UNKNOWN_MAX=${MG_UNKNOWN_MAX:-180}  # longest wait for ModemManager to say whether there is a call
 LAST_INPUT=${MG_LAST_INPUT:-/run/omamobile-modem-guard-input}
 KMSG=${MG_KMSG:-/dev/kmsg}
+RESTART=${MG_RESTART:-0}            # 1: try one modem restart before the reboot
 WINDOW=${MG_WINDOW:-600}            # a crash this soon after a restart means the restart failed
 MAX_RESTARTS=${MG_MAX_RESTARTS:-3}  # per boot
 UP_WAIT=${MG_UP_WAIT:-60}           # for the modem to be running after "recover"
@@ -183,8 +191,9 @@ handle() { # 0 = recovered; everything else is final for this run
   why=$(timeout 10 journalctl -k -b -q --no-pager -o cat -g 'remoteproc: (fatal error|watchdog) ' -n 1 2>/dev/null | cut -c1-200)
   n=$(get "$RUN" restarts); last=$(get "$RUN" last); t=$(now)
   log "modem crashed at uptime ${t}s (restarts this boot: $n): ${why:-no reason in the kernel log}"
+  if [[ $RESTART != 1 ]]; then reboot_once "modem crashed (modem restarts are off)"; return 1; fi
   if (( $(get "$STATE" inflight) == 1 )); then
-    log "the previous modem restart never finished, it may have reset the phone: leaving the modem off"; return 1
+    log "an earlier modem restart never finished, it may have reset the phone: leaving the modem off"; return 1
   fi
   if (( n >= MAX_RESTARTS )); then reboot_once "modem crashed after $n restarts in this boot"; return 1; fi
   if (( n > 0 && t - last < WINDOW )); then reboot_once "modem crashed again $((t - last))s after a restart"; return 1; fi

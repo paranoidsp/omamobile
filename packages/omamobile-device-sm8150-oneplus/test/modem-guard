@@ -64,7 +64,7 @@ run() { # run ACTION
   env PATH="$t/bin:$PATH" MG_CONF=$t/etc/conf MG_STATE=$t/var/modem-guard MG_RUN=$t/run/modem-guard MG_OFF=$t/etc/off MG_CELLULAR=$t/etc/cellular \
     MG_REMOTEPROC=$t/rp MG_NET=$t/net MG_UPTIME=$t/uptime MG_ATH10K=$t/ath MG_HELPERS=$t/none MG_LAST_INPUT=$t/input \
     MG_BUSY=$PWD/libexec/guard-busy GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending \
-    MG_KMSG=/dev/null MG_POLL=0.05 MG_UP_WAIT=2 MG_SVC_WAIT=2 MG_WIFI_WAIT=1 MG_SETTLE=2 MG_INPUT_LISTEN=0 MG_MAX_DEFER=1 MG_NO_INHIBIT=1 MG_NO_WATCH=1 \
+    MG_KMSG=/dev/null MG_POLL=0.05 MG_UP_WAIT=2 MG_SVC_WAIT=2 MG_WIFI_WAIT=1 MG_SETTLE=2 MG_INPUT_LISTEN=0 MG_MAX_DEFER=1 MG_NO_INHIBIT=1 MG_NO_WATCH=1 MG_RESTART=${MG_RESTART-1} \
     timeout 60 "$G" "$1" >"$t/out" 2>&1 || true
   kill $k 2>/dev/null; wait $k 2>/dev/null || true
 }
@@ -76,6 +76,11 @@ rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
 recovers() { wc -l <"$t/recovers"; }
 st() { sed -n "s/^$1=//p" "$t/var/modem-guard" 2>/dev/null; }
 line() { grep -n -m1 -- "$1" "$t/log" | cut -d: -f1; }
+
+reset; MG_RESTART='' run crash
+[[ $(recovers) == 0 ]] && rebooted && [[ $(st reboots) == 1 ]] || fail "by default a crash means one guarded reboot, no modem restart"
+echo crashed >"$R/state"; MG_RESTART='' run crash; ! rebooted || fail "default: no second reboot in a row"
+pass "default: no modem restart, one guarded reboot"
 
 reset; touch "$t/etc/cellular"; run crash
 [[ $(recovers) == 1 ]] && ! rebooted && [[ $(<"$R/state") == running ]] || fail "one restart, no reboot"
