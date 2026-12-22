@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# The lock's swipe pattern (omamobile-omarchy, patch 0053), for omamobile-set and the Settings app.
+# Installed in /usr/share/omamobile/settings.d. Drawing a pattern is its own flow (Settings > Lock,
+# or `sudo omamobile-pattern set`): the pattern itself never goes through settings.
+
+["lock.pattern"]
+title = "Swipe pattern"
+page = "Lock & Security"
+section = "Pattern"
+summary = "Unlock the screen with a drawn pattern. The password is still asked after a restart, after too many wrong patterns, and every few days. Turning it off forgets the pattern; drawing a new one is under Lock."
+type = "bool"
+default = false
+scope = "system"
+set = ["/usr/bin/omamobile-pattern", "settings", "set", "pattern", "{value}"]
+get = ["/usr/bin/omamobile-pattern", "settings", "get"]
+get_path = "pattern"
+requires = ["/usr/bin/omamobile-pattern", "settings", "get"]
+per_device = true
+
+["lock.password_after_hours"]
+title = "Ask for the password every"
+page = "Lock & Security"
+section = "Pattern"
+summary = "With a pattern set, the lock asks for the password again this long after it was last used."
+type = "int"
+min = 24
+max = 168
+step = 24
+unit = "h"
+default = 72
+scope = "system"
+set = ["/usr/bin/omamobile-pattern", "settings", "set", "password_after_hours", "{value}"]
+get = ["/usr/bin/omamobile-pattern", "settings", "get"]
+get_path = "password_after_hours"
+requires = ["/usr/bin/omamobile-pattern", "settings", "get"]
+per_device = true
