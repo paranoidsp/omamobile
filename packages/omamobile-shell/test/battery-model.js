@@ -111,7 +111,11 @@ test("held at the limit looks like no cable, but isn't time left", () => {
 
 test("a month's level is thinned to the pixels, and a charge draws only its own points", () => {
   const run = Array.from({ length: 5000 }, (_x, i) => [i * 500, i % 100, 1]), thin = M.thinned(run, 6000)
-  assert.ok(thin.length <= 418 && thin[0] === run[0] && thin[thin.length - 1] === run[4999])
+  assert.ok(thin.length <= 836 && thin[0] === run[0] && thin[thin.length - 1] === run[4999])
+  assert.ok(thin.every((p, i) => !i || p[0] > thin[i - 1][0]), "in order")
+  const year = Array.from({ length: 8760 }, (_x, i) => [i * 3600, i % 24 === 7 ? 100 : i % 24 === 6 ? 5 : 50, 1])
+  const y = M.thinned(year, 73000)
+  assert.ok(y.filter((p) => p[1] === 100).length > 360 && y.filter((p) => p[1] === 5).length > 360, "every day's peak and low stay")
   assert.deepStrictEqual(M.pointsIn(run, 1100, 2100).map((p) => p[0]), [1000, 1500, 2000, 2500])
   assert.deepStrictEqual(M.pointsIn(run, 1000, 2000).map((p) => p[0]), [1000, 1500, 2000])
 })
