@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-device-guacamoleb
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=9
+pkgrel=1
 pkgdesc="Omamobile support for the OnePlus 7 (guacamoleb): sound (TFA9894 speakers, WCD9340 mic), alert slider, haptics theme, USB networking, and the OnePlus SM8150 modem, Wi-Fi, cellular, GNSS and sensors"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"

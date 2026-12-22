@@ -89,7 +89,7 @@ busy() { # 0 while a reboot is unsafe, the reason in $WHY
 
 # restart_modem: the one restart. 0 = running with its services and stable.
 restart_modem() {
-  local t0=$SECONDS wifi=0 w
+  local t0=$SECONDS wifi=0 w wake
   wifi_up && wifi=1
   WIFI_LOST=
   if [[ $UNBIND_WIFI == 1 && -e $ATH10K/18800000.wifi ]]; then
@@ -122,9 +122,13 @@ restart_modem() {
   done
   # The GLINK edge is a new device: let calls and SMS wake the phone again (see modem-start)
   if [[ ${OMAMOBILE_SM8150_MODEM_WAKE:-1} == 1 ]]; then
+    wake=
     for w in "$RP"/*:glink-edge/power/wakeup "$RP"/*/*:glink-edge/power/wakeup; do
-      [[ -w $w ]] && echo enabled >"$w"
+      [[ -w $w ]] || continue
+      echo enabled >"$w"; [[ $(<"$w") == enabled ]] && wake=1
     done
+    [[ -n $wake ]] && log "calls and SMS can wake the phone again" ||
+      log "WARNING: the modem's wake-up setting is not on: a call or SMS will not wake the phone"
   fi
   telephony
   wifi_back "$wifi"
