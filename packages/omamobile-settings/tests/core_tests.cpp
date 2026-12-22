@@ -474,15 +474,15 @@ private slots:
             auto *root = qobject_cast<QQuickWindow *>(window)->contentItem();
             const auto item = [&](const char *key) { return find(root, QString("fact-") + key); };
             QTRY_VERIFY(item("kernel") && item("kernel")->width() > 0);
-            const char *keys[] = {"manufacturer", "memory", "architecture", "omarchyVersion", "shellVersion", "settingsVersion"};
-            for (int i = 0; i < 6; ++i) {
+            const char *keys[] = {"manufacturer", "memory", "architecture", "omarchyVersion", "deviceVersion", "shellVersion", "settingsVersion"};
+            for (int i = 0; i < 7; ++i) {
                 QVERIFY2(item(keys[i]), keys[i]);
                 QCOMPARE(item(keys[i])->x() > 1, i % 2 == 1);
                 if (i > 1) QVERIFY(item(keys[i])->y() > item(keys[i - 2])->y());
                 if (i % 2) QCOMPARE(item(keys[i])->y(), item(keys[i - 1])->y());
             }
             QVERIFY(item("kernel")->x() < 1);
-            QVERIFY(item("kernel")->y() > item("shellVersion")->y());
+            QVERIFY(item("kernel")->y() > item("settingsVersion")->y());
             QVERIFY(item("kernel")->width() > item("memory")->x() + item("memory")->width() - 2);
         }
         QVERIFY(backend.navigate("credits"));
