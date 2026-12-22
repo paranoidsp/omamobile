@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- On the lock screen, "Enter your password once after a restart" no longer runs across the clock.
+
 ## 0.1.66-1.15 (unreleased)
 
 - A swipe pattern is still there after a restart. The settings used to turn it off again at every start.
