@@ -19,5 +19,6 @@ install -Dm644 systemd/waydroid-container-omamobile.conf \
 install -Dm644 systemd/omamobile-waydroid-fence.service "$d/usr/lib/systemd/system/omamobile-waydroid-fence.service"
 install -Dm644 libalpm/90-omamobile-waydroid.hook "$d/usr/share/libalpm/hooks/90-omamobile-waydroid.hook"
 install -Dm644 etc/omamobile/waydroid.conf "$d/etc/omamobile/waydroid.conf"
+for f in applications/*.desktop; do install -Dm644 "$f" "$d/usr/share/$f"; done
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-waydroid/LICENSE"
 install -Dm644 version "$d/usr/share/omamobile/waydroid/version"

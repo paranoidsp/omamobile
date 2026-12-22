@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Android (experimental)
+Comment=Android apps. Uses battery until you tap Stop Android.
+Exec=omamobile-waydroid open
+Icon=waydroid
+Categories=Utility;X-WayDroid-App;
+X-Purism-FormFactor=Workstation;Mobile;
