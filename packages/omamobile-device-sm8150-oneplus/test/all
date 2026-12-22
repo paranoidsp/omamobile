@@ -100,6 +100,9 @@ pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are 
 # charge limit: never a phone that doesn't charge (simulated charger and battery, then the program killed in every way)
 python3 test/charge-limit.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit.py)"; }
 python3 test/charge-limit-review.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit-review.py)"; }
+if [[ -f ../omamobile-device-hotdogb/libexec/charge-heat ]]; then
+  python3 test/charge-switch.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit and temperature guard together (test/charge-switch.py)"; }
+fi
 u=$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service
 for l in ConditionPathExists=/etc/omamobile/charge-limit Restart=on-failure WatchdogSignal=SIGKILL Type=notify; do
   grep -qxF "$l" "$u" || fail "charge-limit unit: $l"

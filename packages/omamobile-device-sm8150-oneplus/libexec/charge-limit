@@ -252,6 +252,7 @@ class System:
         self.inhibitor = None
         self.guarded = None
         self.hold = None
+        self.battery = self.find_battery()
         try:
             os.makedirs(LOCKS, 0o700, exist_ok=True)
         except OSError as e:
@@ -293,11 +294,25 @@ class System:
             return None
         return n if low <= n <= high else None
 
+    def find_battery(self):
+        """The phone's own battery: kernels after v0.5.7 name it after another gauge. scope=Device is a mouse or the like."""
+        try:
+            for name in sorted(os.listdir(SUPPLY)):
+                if self.read(name, 'type') == 'Battery' and self.read(name, 'scope') != 'Device':
+                    return name
+        except OSError:
+            pass
+        return BATTERY
+
     def level(self):
-        return self.number(BATTERY, 'capacity', 0, 100)
+        n = self.number(self.battery, 'capacity', 0, 100)
+        if n is None:
+            self.battery = self.find_battery()      # its driver may have come up after us
+            n = self.number(self.battery, 'capacity', 0, 100)
+        return n
 
     def voltage(self):
-        return self.number(BATTERY, 'voltage_now', 2_000_000, 5_000_000)
+        return self.number(self.battery, 'voltage_now', 2_000_000, 5_000_000)
 
     def lock(self, name, seconds=0):
         """An open file holding the lock, None: somebody else has it, False: no locks here (then only we decide)."""

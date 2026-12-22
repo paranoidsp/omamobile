@@ -290,6 +290,17 @@ class Sim(unittest.TestCase):
         self.run_for(10)
         self.assertFalse(self.p.input, 'the limit is back')
 
+    def test_once_survives_the_temperature_guard(self):
+        """While the guard holds the input off, online is unknown: that is no unplug, however long it takes."""
+        self.begin(level=60)
+        self.p.once_mark = 'new'
+        self.l.step()
+        self.p.online_dead = True
+        self.run_for(3600)
+        self.p.online_dead, self.p.on_since = False, self.p.t + 5     # detection takes a moment
+        self.run_for(300)
+        self.assertEqual(self.p.once_mark, 'plugged')
+
     def test_once_asked_for_before_plugging_in(self):
         self.begin(level=85, cable=False)
         self.p.once_mark = ''
