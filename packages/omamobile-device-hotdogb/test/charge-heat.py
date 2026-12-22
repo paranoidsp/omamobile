@@ -247,6 +247,20 @@ class Sim(unittest.TestCase):
         self.p.limit = True; self.p.temp = 40; self.go(60)
         self.assertFalse(self.p.input)                    # cool, but now the limit wants it off
 
+    def test_limit_lets_go(self):
+        """online still reads 0 for a moment then, and no event may follow."""
+        self.begin(); self.go(60)
+        self.p.limit, self.p.input = True, False
+        self.event(); self.go(600)
+        self.p.limit, self.p.input = False, True
+        self.p.online = lambda: False
+        self.wait = self.g.step()
+        self.assertIsNotNone(self.wait)
+        self.due = self.p.t + self.wait
+        del self.p.online
+        self.p.temp = 46; self.go(5)
+        self.assertFalse(self.p.input)
+
     def test_unplugged_while_hot(self):
         self.begin(temp=46); self.p.cable = False; self.event(); self.go(120)
         self.assertFalse(self.p.input)
@@ -297,7 +311,7 @@ class Program(unittest.TestCase):
             os.makedirs(os.path.dirname(self.d + '/' + f), exist_ok=True)
             self.put(f, v)
         for x in ('run', 'locks', 'bin'): os.mkdir(self.d + '/' + x)
-        with open(self.d + '/bin/systemd-inhibit', 'w') as f: f.write('#!/bin/sh\nexec sleep 1000\n')
+        with open(self.d + '/bin/systemd-inhibit', 'w') as f: f.write('#!/bin/sh\nwhile case $1 in --*) ;; *) false ;; esac; do shift; done\nexec "$@"\n')
         os.chmod(self.d + '/bin/systemd-inhibit', 0o755)
         self.p = None
 

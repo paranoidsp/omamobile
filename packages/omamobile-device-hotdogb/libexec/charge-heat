@@ -70,6 +70,7 @@ class Guard:
         self.mode = 'start'        # start, normal, warm, hot, cold, failed, rest
         self.good = self.bad = 0
         self.settle = 0            # look every 2 s until then
+        self.limited = False       # the charge limit held the input off at the last look
         self.raised = True         # the driver's own current is back (after a slow phase)
         self.temp = None
         self.still = None          # (raw, lowest level, since): the value has not changed since
@@ -102,7 +103,10 @@ class Guard:
         now = self.sys.now()
         if charger_event:
             self.settle = now + SETTLE
-        if self.sys.limit_holds() and not self.off():
+        limited, self.limited = self.limited, self.sys.limit_holds()
+        if limited and not self.limited:
+            self.settle = now + SETTLE     # it just let go: "no cable" isn't believed yet
+        if self.limited and not self.off():
             self.sys.stay_awake(False)
             self.sys.guard(False, False)
             self.tell(idle=True)
