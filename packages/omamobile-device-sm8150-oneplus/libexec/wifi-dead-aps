@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stop moving to access points of the same network that never let the phone in.
+
+On one network (2026-12-22) all 198 tries to join its 2.4 GHz access points timed out, while 5 GHz worked. Each move to a
+better access point tried one to four of them first and lost seconds. wpa_supplicant's own ignore list forgets them.
+This reads the kernel's Wi-Fi lines. An access point that timed out 3 times and never let us in goes on the current
+network's bssid_ignore list in wpa_supplicant, for an hour. The list only stops moves while connected: with no link for
+5 s it is emptied, because such an access point may accept the phone once it is the only one left.
+Scanning and moving to better access points stay as they are. Nothing is written to disk or logged by name.
+"""
+import errno, os, re, select, subprocess, time
+
+TIMEOUTS, KEEP, NO_LINK = 3, 3600, 5
+MAC = '((?:[0-9a-f]{2}:){5}[0-9a-f]{2})'
+LINE = re.compile(r'(wl\w+): (?:(?:association|authentication) with %s timed out|RX (?:Re)?[Aa]ssocResp from %s .*status=(\d+)'
+                  r'|(associated$)|(disconnect from AP|deauthenticat|disassociated from|Connection to AP))' % (MAC, MAC))
+WPA = 'fi.w1.wpa_supplicant1'
+
+
+def log(text):
+    print('wifi-dead-aps: ' + text, flush=True)
+
+
+class Aps:
+    def __init__(self, tell):
+        self.tell = tell                # tell(interface, set of BSSIDs): sets wpa_supplicant's list
+        self.failed = {}                # BSSID: times of timeouts
+        self.good = set()
+        self.dev, self.linked, self.down_since, self.told = None, True, None, None
+
+    def dead(self, now):
+        for ap in list(self.failed):
+            self.failed[ap] = [t for t in self.failed[ap] if now - t < KEEP]
+        return {ap for ap, t in self.failed.items() if len(t) >= TIMEOUTS and ap not in self.good}
+
+    def line(self, text, now):
+        m = LINE.search(text)
+        if not m:
+            return
+        self.dev, timed_out, answered, status, associated, down = m.groups()
+        if timed_out:
+            self.failed.setdefault(timed_out, []).append(now)
+        elif answered and status == '0':
+            self.good.add(answered)
+            self.failed.pop(answered, None)
+        elif associated:
+            self.linked, self.down_since = True, None
+            self.told = None            # NetworkManager may have made a new network object
+        elif down:
+            self.linked = False
+            if self.down_since is None:
+                self.down_since = now
+
+    def tick(self, now):
+        """seconds until it has to look again, or None"""
+        if self.dev is None:
+            return None
+        if self.linked:
+            want = self.dead(now)
+        elif now - self.down_since >= NO_LINK:
+            want = set()
+        else:
+            return NO_LINK - (now - self.down_since)
+        # nothing to say on a new network object with nothing to ignore
+        if want != self.told and (want or self.told):
+            self.tell(self.dev, want)
+        self.told = want
+        return 600 if want else None
+
+
+class Wpa:
+    def __init__(self):
+        self.network = {}
+
+    def bus(self, *argv):
+        try:
+            p = subprocess.run(('busctl', '--system', '--timeout=5') + argv, capture_output=True, text=True, timeout=10)
+            return p.stdout if p.returncode == 0 else ''
+        except (OSError, subprocess.TimeoutExpired):
+            return ''
+
+    def __call__(self, dev, aps):
+        path = lambda text: (re.findall(r'"(/[^"]*)"', text) or [''])[0]
+        iface = path(self.bus('call', WPA, '/fi/w1/wpa_supplicant1', WPA, 'GetInterface', 's', dev))
+        net = path(self.bus('get-property', WPA, iface, WPA + '.Interface', 'CurrentNetwork')) if iface else ''
+        if '/Networks/' in net:
+            self.network[dev] = net
+        net = self.network.get(dev)
+        if net:
+            self.bus('set-property', WPA, net, WPA + '.Network', 'Properties', 'a{sv}', '1', 'bssid_ignore', 's', ' '.join(sorted(aps)))
+            log('ignoring %d access points of this network' % len(aps) if aps else 'all access points again')
+
+
+def main():
+    fd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
+    os.lseek(fd, 0, os.SEEK_END)
+    aps = Aps(Wpa())
+    while True:
+        select.select([fd], [], [], aps.tick(time.monotonic()))
+        while True:
+            try:
+                rec = os.read(fd, 8192)
+            except BlockingIOError:
+                break
+            except OSError as e:
+                if e.errno == errno.EPIPE:      # overwritten before we read it
+                    continue
+                raise
+            aps.line(rec.split(b'\n', 1)[0].decode(errors='replace').partition(';')[2], time.monotonic())
+
+
+if __name__ == '__main__':
+    main()

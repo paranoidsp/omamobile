@@ -12,6 +12,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 - The restarts that bring back Bluetooth or the modem can no longer repeat: if the phone cannot save that it already tried, it does not restart.
 - They also wait while an update is being installed, and never happen while the boot partition is damaged or half written.
 - New version numbering.
+- On a Wi-Fi with several access points, the phone no longer wastes seconds on ones that never let it in. It still moves to a better one.
 
 ## 0.1.0-36 (2026-12-22)
 
