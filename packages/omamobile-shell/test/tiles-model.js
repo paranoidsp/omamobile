@@ -56,6 +56,13 @@ test("dataOffStatus: a modem problem shows instead of Off", () => {
   assert.strictEqual(M.dataOffStatus(undefined), "Off")
 })
 
+test("stayAwakeStatus: off, on until switched off, on until a time", () => {
+  const now = new Date(2026, 11, 19, 19, 0, 0)
+  assert.strictEqual(M.stayAwakeStatus(false, 0, now), "Off")
+  assert.strictEqual(M.stayAwakeStatus(true, 0, now), "Screen stays on")
+  assert.strictEqual(M.stayAwakeStatus(true, now.getTime() / 1000 - 5, now), "Screen stays on")
+  assert.strictEqual(M.stayAwakeStatus(true, new Date(2026, 11, 19, 19, 30, 0).getTime() / 1000, now), "On · until 19:30")
+  assert.strictEqual(M.stayAwakeStatus(true, new Date(2026, 11, 19, 21, 5, 0).getTime() / 1000, now), "On · until 21:05")
 })
 
 test("defaults() is a copy", () => {
