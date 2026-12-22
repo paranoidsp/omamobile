@@ -16,6 +16,8 @@
 #   stayawake     on while Omarchy's stay-awake indicator exists
 #   stayawake_until  with it on for a while (the tile's long press), when
 #                 it ends, in seconds since the epoch
+#   sound         off while ringing, on when vibrate or silent (feedbackd's
+#                 profile); sound_mode ring|vibrate|silent; none without it
 #   record        on while omamobile-screenrecord (wf-recorder) records
 #   data          on while omamobile-sit-data.service is active, or, with
 #                 no omamobile-sitd, while NetworkManager's mobile (gsm)
@@ -90,6 +92,19 @@ if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
   case $until in '' | *[!0-9]*) ;; *) echo "stayawake_until=$until" ;; esac
 else
   echo "stayawake=off"
+fi
+
+# sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"
+# unless ringing); none without feedbackd's schema
+if have gsettings && sp=$(t gsettings get org.sigxcpu.feedbackd profile); then
+  case $sp in
+    *full*) echo "sound=off"; echo "sound_mode=ring" ;;
+    *quiet*) echo "sound=on"; echo "sound_mode=vibrate" ;;
+    *silent*) echo "sound=on"; echo "sound_mode=silent" ;;
+    *) echo "sound=none" ;;
+  esac
+else
+  echo "sound=none"
 fi
 
 # record

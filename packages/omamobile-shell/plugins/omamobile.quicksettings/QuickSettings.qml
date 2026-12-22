@@ -266,7 +266,7 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
@@ -832,6 +832,25 @@ Item {
       enabled = !enabled
       dndProc.command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", enabled ? "on" : "off"]
       dndProc.running = true
+      // DND also mutes the phone, and off puts the ringer back (tile-action.sh dnd)
+      root.actionQueue = root.actionQueue.concat([["dnd", enabled ? "on" : "off"]])
+      if (!actionProc.running) root.nextTileAction()
+    }
+  }
+
+  // The ringer: ring, vibrate, silent, one tap each (feedbackd's profile, which
+  // the alert slider and Settings > Sound move too).
+  QtObject {
+    id: sound
+    readonly property bool available: root.probedHas("sound")
+    readonly property string mode: String(root.probed.sound_mode || "")
+    readonly property bool enabled: available && mode !== "ring"
+    readonly property string icon: mode === "silent" ? "󰖁" : mode === "vibrate" ? "󰕦" : "󰕾"
+    readonly property string status: TilesModel.soundStatus(mode)
+    function toggle() {
+      if (!available) return
+      root.actionQueue = root.actionQueue.concat([["sound", "cycle"]])
+      if (!actionProc.running) root.nextTileAction()
     }
   }
 
