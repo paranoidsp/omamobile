@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Review test (galadriel): Waydroid gives Android the phone's sound socket, which any user may open. Can an Android app
+# have the sound server open network connections for it, past the fence? A private PipeWire, with the pipewire-pulse
+# drop-ins our packages ship; the app is user 10123.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+[[ ${1:-} == inside ]] || exec unshare --map-auto --map-root-user -nmpf --mount-proc --kill-child bash test/sound-socket inside
+mount -t tmpfs t /run; mkdir -p /run/u/pulse /run/h/.config/pipewire/pipewire-pulse.conf.d
+export XDG_RUNTIME_DIR=/run/u HOME=/run/h XDG_CONFIG_HOME=/run/h/.config; unset DBUS_SESSION_BUS_ADDRESS PULSE_SERVER WAYLAND_DISPLAY DISPLAY
+find .. -path '*pipewire-pulse.conf.d/*.conf' -exec cp {} "$XDG_CONFIG_HOME/pipewire/pipewire-pulse.conf.d/" \;
+[[ -z ${DROPIN:-} ]] || cp "$DROPIN" "$XDG_CONFIG_HOME/pipewire/pipewire-pulse.conf.d/"
+ip link set lo up; ip addr add 100.90.1.1/32 dev lo                   # stands for a machine on the tailnet
+pipewire >/dev/null 2>&1 & sleep 1; pipewire-pulse >/dev/null 2>&1 & sleep 2
+app() { setpriv --reuid 10123 --regid 10123 --clear-groups env HOME=/ PULSE_SERVER=unix:/run/u/pulse/native timeout 5 pactl "$@" 2>/dev/null; }
+python3 -I -c 'import socket
+s = socket.create_server(("100.90.1.1", 22)); s.settimeout(9)
+try: s.accept(); print("reached")
+except TimeoutError: print("not reached")' >/run/got & l=$!
+sleep .5; bad=0
+app info | grep -q 'Server Name' && echo "ok - Android can use the sound server" || { echo "not ok - no sound for Android"; bad=1; }
+app load-module module-tunnel-sink server=tcp:100.90.1.1:22 >/dev/null || :
+app load-module module-native-protocol-tcp port=4713 listen=0.0.0.0 >/dev/null || :
+wait $l
+[[ $(</run/got) == "not reached" ]] && echo "ok - an app can't connect to the tailnet through it" || { echo "not ok - an app connected to the tailnet through the sound server"; bad=1; }
+[[ -z $(ss -ltnH 'sport = 4713') ]] && echo "ok - an app can't open a port on the phone" || { echo "not ok - an app opened a port on all of the phone's addresses"; bad=1; }
+exit $bad
