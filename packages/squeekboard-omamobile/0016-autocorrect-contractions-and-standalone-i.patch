@@ -1,0 +1,811 @@
+From 4dca5741258a8acb2e725ddc5be8e49b5124865b Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Tue, 22 Dec 2026 12:56:32 +0530
+Subject: [PATCH] autocorrect: contractions both ways, next-word evidence,
+ standalone "i"
+
+- contractions.rs. Spellings that are only ever a contraction (dont, im,
+  thats, itll, ...) are corrected on Space/punctuation, also when typed
+  twice. "wont" too, except after a possessive or a form of "be".
+- Where both spellings are words (its, lets, well, were, ill, id, hell,
+  shell, wed, shed) one word never changes anything: the strip offers the
+  other form, both ways. The Space after the *next* word corrects the pair
+  when a rule says it is clear ("its a" -> "it's a", "so well see" -> "so
+  we'll see"), only when the app's own text (or a report one commit
+  behind, Chromium) ends with exactly those words.
+- "i" is always "I" as a word of its own, also typed twice (the
+  typed-twice rule left every second "i" alone). Not before "." ":" ";"
+  (i.e., i:); "i." becomes "I." at the following space.
+- Backspace restores what was typed. For these corrections it declines
+  the word for this field only instead of teaching it for good: one
+  Backspace meant for the space would have switched off "I" for ever.
+
+Tests: contractions::tests, tracker tests with fresh, lagging and missing
+surrounding text, tests/autocorrect/sentences.txt, replay_text (ignored)
+to run any text file through the tracker.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/autocorrect/contractions.rs | 257 ++++++++++++++++++++++++++++++++
+ src/autocorrect/engine.rs       |  27 ++--
+ src/autocorrect/mod.rs          |  51 +++++++
+ src/autocorrect/tracker.rs      | 186 +++++++++++++++++++++--
+ src/submission.rs               |   3 +-
+ tests/autocorrect/corpus.txt    |  46 ++++++
+ tests/autocorrect/sentences.txt |  50 +++++++
+ 7 files changed, 588 insertions(+), 32 deletions(-)
+ create mode 100644 src/autocorrect/contractions.rs
+ create mode 100644 tests/autocorrect/sentences.txt
+
+diff --git a/src/autocorrect/contractions.rs b/src/autocorrect/contractions.rs
+new file mode 100644
+index 0000000..d8b987d
+--- /dev/null
++++ b/src/autocorrect/contractions.rs
+@@ -0,0 +1,257 @@
++/*! Contractions typed without the apostrophe, and the standalone "i".
++ *
++ * Three groups:
++ *  - PLAIN: spellings that are not words anybody means ("dont", "im").
++ *    Space or punctuation corrects them like any typo.
++ *  - AMBIGUOUS: both spellings are words ("its", "lets", "well"). The strip
++ *    offers the other one. Space changes them only with the *next* word in
++ *    hand, and only for the pairs in RULES ("its a", "so well see").
++ *  - "wont": won't, unless the word before makes it the noun or adjective
++ *    ("as was his wont").
++ *
++ * RULES came from counting contracted against plain spellings in about
++ * 290,000 sentences (mobile-os docs/problems/2026-12-22-osk-contractions.md).
++ * Words that also follow the possessive ("its possible values", "its only
++ * user", "its very own") are left out on purpose, however common "it's" is
++ * before them.
++ */
++
++use super::engine::{apply_case, is_word_char};
++use super::split_tail;
++
++/// Always the contraction
++const PLAIN: &[(&str, &str)] = &[
++    ("im", "I'm"), ("ive", "I've"),
++    ("cant", "can't"), ("dont", "don't"), ("didnt", "didn't"), ("doesnt", "doesn't"),
++    ("isnt", "isn't"), ("arent", "aren't"), ("wasnt", "wasn't"), ("werent", "weren't"),
++    ("havent", "haven't"), ("hasnt", "hasn't"), ("hadnt", "hadn't"), ("couldnt", "couldn't"),
++    ("wouldnt", "wouldn't"), ("shouldnt", "shouldn't"), ("mustnt", "mustn't"),
++    ("neednt", "needn't"), ("mightnt", "mightn't"), ("shant", "shan't"), ("aint", "ain't"),
++    ("youre", "you're"), ("youve", "you've"), ("youll", "you'll"), ("youd", "you'd"),
++    ("theyre", "they're"), ("theyve", "they've"), ("theyll", "they'll"), ("theyd", "they'd"),
++    ("weve", "we've"), ("hes", "he's"), ("hed", "he'd"), ("shes", "she's"),
++    ("itll", "it'll"), ("itd", "it'd"), ("thats", "that's"), ("thatll", "that'll"),
++    ("thatd", "that'd"), ("whats", "what's"), ("whos", "who's"), ("wholl", "who'll"),
++    ("whod", "who'd"), ("theres", "there's"), ("therell", "there'll"), ("heres", "here's"),
++    ("wheres", "where's"), ("whens", "when's"), ("hows", "how's"), ("howd", "how'd"),
++    ("couldve", "could've"), ("wouldve", "would've"), ("shouldve", "should've"),
++    ("mightve", "might've"), ("mustve", "must've"),
++    ("yall", "y'all"), ("cmon", "c'mon"), ("oclock", "o'clock"), ("maam", "ma'am"),
++];
++
++/// Both spellings are words. ("whore"/"who're" is left out: never offer it.)
++const AMBIGUOUS: &[(&str, &str)] = &[
++    ("its", "it's"), ("lets", "let's"), ("well", "we'll"), ("were", "we're"),
++    ("ill", "I'll"), ("id", "I'd"), ("wont", "won't"), ("hell", "he'll"),
++    ("shell", "she'll"), ("wed", "we'd"), ("shed", "she'd"),
++];
++
++/// Words before "wont" that make it the real word
++const WONT_BEFORE: &[&str] = &[
++    "my", "your", "his", "her", "its", "our", "their", "is", "are", "was", "were", "been", "be", "am",
++];
++
++/// What stands before the ambiguous word
++const START: &str = "^";
++const COMMA: &str = ",";
++
++struct Rule {
++    word: &'static str,
++    /// allowed before it (START, COMMA or a word); empty: anything
++    before: &'static [&'static str],
++    next: &'static [&'static str],
++}
++
++const RULES: &[Rule] = &[
++    Rule { word: "its", before: &[], next: &[
++        "a", "an", "the", "not", "just", "been", "also", "still", "all", "too", "so", "really",
++        "actually", "always", "never", "probably", "going", "gonna", "getting", "quite", "ok",
++        "okay", "because", "like", "that", "what", "me", "you", "my", "your", "his", "our",
++        "this", "here", "there", "about", "for", "from",
++    ] },
++    Rule { word: "lets",
++        before: &[START, COMMA, "so", "then", "now", "ok", "okay", "please", "hey", "well",
++                  "yeah", "yes", "no", "alright", "maybe", "instead", "first"],
++        next: &["go", "see", "do", "get", "try", "just", "not", "be", "make", "take", "start",
++                "talk", "have", "say", "keep", "hope", "look", "meet", "eat", "call", "move",
++                "use", "find", "play", "watch", "wait", "leave", "run", "work", "stop", "check",
++                "add", "put", "give", "ask", "think", "plan", "figure", "head", "grab", "order",
++                "book", "finish", "begin", "change", "switch", "fix", "discuss", "chat", "catch",
++                "focus", "continue", "pretend", "assume", "remember", "hang", "skip", "celebrate",
++                "drink", "walk", "drive", "buy", "cook", "drop", "remove", "also"] },
++    // never at a sentence start: "Well see for yourself", "Well be careful"
++    Rule { word: "well",
++        before: &["so", "if", "when", "then", "because", "but", "and", "think", "hope", "guess",
++                  "maybe", "tomorrow", "tonight", "later"],
++        next: &["be", "have", "need", "see", "get", "go", "take", "make", "call", "let", "try",
++                "leave", "meet", "send", "talk", "find", "figure"] },
++    // not after a comma, "and" or "but": "tried, but were not used"
++    Rule { word: "were",
++        before: &[START, "so", "if", "because", "since", "when", "think", "hope", "guess"],
++        next: &["going", "gonna", "not", "doing", "trying", "getting", "looking", "having",
++                "almost", "still", "just", "really", "leaving", "coming", "meeting", "running",
++                "waiting"] },
++    Rule { word: "ill",
++        before: &[START, COMMA, "so", "but", "then", "think", "ok", "okay", "because", "when",
++                  "maybe", "yeah", "yes", "no", "sure", "tomorrow", "later", "guess", "if"],
++        next: &["be", "have", "see", "do", "get", "go", "take", "let", "make", "call", "send",
++                "come", "try", "give", "tell", "ask", "check", "just", "probably", "never",
++                "always", "also", "leave", "need", "meet", "text", "wait", "bring", "pay",
++                "find", "think", "look", "start", "stop", "keep", "put", "add", "use", "show",
++                "buy", "pick", "grab", "finish", "join", "read", "write", "talk", "explain",
++                "fix", "update", "reply"] },
++    // "the old and ill have to wait"
++    Rule { word: "ill", before: &["and"], next: &[
++        "be", "see", "call", "send", "let", "tell", "text", "try", "give", "check", "ask",
++        "bring", "make", "take", "meet"] },
++    Rule { word: "id",
++        before: &[START, COMMA, "so", "and", "but", "then", "think", "if", "because", "maybe",
++                  "ok", "okay", "yeah", "yes", "no", "honestly"],
++        next: &["like", "love", "rather", "say", "prefer", "appreciate", "suggest", "recommend",
++                "hate", "guess"] },
++    Rule { word: "id", before: &["think", "maybe", "guess"], next: &["be", "have", "never", "probably"] },
++    Rule { word: "hell",
++        before: &[START, "so", "and", "but", "think", "if", "because", "maybe", "hope", "says",
++                  "said", "guess"],
++        next: &["be"] },
++    Rule { word: "shell",
++        before: &["so", "think", "because", "maybe", "hope", "says", "said", "guess"],
++        next: &["be"] },
++];
++
++fn lookup(table: &'static [(&'static str, &'static str)], lower: &str) -> Option<&'static str> {
++    table.iter().find(|(k, _)| *k == lower).map(|(_, c)| *c)
++}
++
++/// The last word of `before`, lower case ("" when it does not end in a word
++/// and spaces)
++fn last_word(before: &str) -> String {
++    split_tail(before.trim_end_matches(' ')).0.to_lowercase()
++}
++
++/// What Space or punctuation turns `lower` into, whatever the next word is
++pub fn plain(lower: &str, before: Option<&str>) -> Option<&'static str> {
++    if lower == "wont" {
++        let real = before.map(|b| WONT_BEFORE.contains(&last_word(b).as_str())).unwrap_or(false);
++        return if real { None } else { lookup(AMBIGUOUS, lower) };
++    }
++    lookup(PLAIN, lower)
++}
++
++/// "i" and what it contracts to: always a capital, however often it is typed
++pub fn is_first_person(lower: &str) -> bool {
++    matches!(lower, "i" | "i'm" | "i'll" | "i've" | "i'd")
++}
++
++/// Corrections made here are about spelling, not about words the owner may
++/// have made up: they apply to a word typed twice, and undoing one does not
++/// teach the word for good.
++pub fn is_ours(lower: &str) -> bool {
++    is_first_person(lower) || lower == "wont" || lookup(PLAIN, lower).is_some()
++}
++
++/// The other spelling, for the strip: its <-> it's, dont -> don't
++pub fn other_form(word: &str) -> Option<String> {
++    let lower = word.to_lowercase();
++    if let Some(c) = lookup(AMBIGUOUS, &lower).or_else(|| lookup(PLAIN, &lower)) {
++        return Some(apply_case(word, c));
++    }
++    AMBIGUOUS.iter().find(|(_, c)| c.to_lowercase() == lower).map(|(k, c)| {
++        // the capital of "I'll" says nothing about "ill"
++        if c.starts_with('I') { k.to_string() } else { apply_case(word, k) }
++    })
++}
++
++/// Space after the word that follows an ambiguous one. `text` is the text
++/// before the cursor (without the Space). Returns (what to replace at its
++/// end, the replacement): ("its a", "it's a").
++/// Also "i." once a space shows that it was not the start of "i.e.".
++pub fn with_next_word(text: &str) -> Option<(String, String)> {
++    let (word, token) = split_tail(text);
++    let head = text.strip_suffix(token)?.strip_suffix(' ')?;
++    if token == "i." {
++        // "i. first item" is a list
++        return if head.ends_with(is_word_char) { Some(("i.".into(), "I.".into())) } else { None };
++    }
++    if word.is_empty() || word != token { return None; }
++    let (first, first_token) = split_tail(head);
++    if first.is_empty() || first != first_token { return None; }
++    let lower = first.to_lowercase();
++    if first.chars().skip(1).any(char::is_uppercase) { return None; }
++    let contraction = lookup(AMBIGUOUS, &lower)?;
++    let next = word.to_lowercase();
++    let left = head.strip_suffix(first)?;
++    let left = left.trim_end_matches(' ');
++    let before = match left.chars().last() {
++        None | Some('\n') | Some('.') | Some('!') | Some('?') => START.to_string(),
++        Some(',') => COMMA.to_string(),
++        _ => last_word(left),
++    };
++    let clear = RULES.iter().any(|r| r.word == lower
++        && r.next.contains(&next.as_str())
++        && (r.before.is_empty() || r.before.contains(&before.as_str())));
++    if !clear { return None; }
++    Some((format!("{} {}", first, word), format!("{} {}", apply_case(first, contraction), word)))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn next(text: &str) -> Option<String> { with_next_word(text).map(|(_, r)| r) }
++
++    #[test]
++    fn next_word_makes_it_clear() {
++        assert_eq!(with_next_word("I think its a"), Some(("its a".into(), "it's a".into())));
++        assert_eq!(next("Its not").as_deref(), Some("It's not"));
++        assert_eq!(next("lets go").as_deref(), Some("let's go"));
++        assert_eq!(next("Sure. Lets see").as_deref(), Some("Let's see"));
++        assert_eq!(next("ok, lets try").as_deref(), Some("let's try"));
++        assert_eq!(next("so well see").as_deref(), Some("we'll see"));
++        assert_eq!(next("i think were going").as_deref(), Some("we're going"));
++        assert_eq!(next("Ill be").as_deref(), Some("I'll be"));
++        assert_eq!(next("ok ill call").as_deref(), Some("I'll call"));
++        assert_eq!(next("but id like").as_deref(), Some("I'd like"));
++        assert_eq!(next("i think shell be").as_deref(), Some("she'll be"));
++    }
++
++    #[test]
++    fn valid_words_stay() {
++        for t in ["its own", "its possible", "its only", "its very", "The dog wagged its tail",
++                  "it lets go", "this lets you", "Lets you", "opens and lets go",
++                  "Well be", "Well see", "as well be", "may well have", "well done",
++                  "they were going", "that were not", "but were not", ", were not", "Were you",
++                  "he was ill but", "the old and ill have", "seriously ill just",
++                  "the id like", "user id have", "all hell be", "the shell be",
++                  "it's a", "let's go", "ITS a", "x.its a", "its  a", "its\na"] {
++            assert_eq!(next(t), None, "{:?}", t);
++        }
++    }
++
++    #[test]
++    fn i_before_a_full_stop() {
++        assert_eq!(with_next_word("so do i."), Some(("i.".into(), "I.".into())));
++        assert_eq!(next("i."), None, "a list item");
++        assert_eq!(next("one. i."), None);
++        assert_eq!(next("that is, i.e."), None);
++    }
++
++    #[test]
++    fn wont() {
++        assert_eq!(plain("wont", Some("it ")), Some("won't"));
++        assert_eq!(plain("wont", None), Some("won't"));
++        assert_eq!(plain("wont", Some("as was his ")), None);
++        assert_eq!(plain("wont", Some("he is ")), None);
++    }
++
++    #[test]
++    fn other_forms() {
++        assert_eq!(other_form("its").as_deref(), Some("it's"));
++        assert_eq!(other_form("Its").as_deref(), Some("It's"));
++        assert_eq!(other_form("It's").as_deref(), Some("Its"));
++        assert_eq!(other_form("ill").as_deref(), Some("I'll"));
++        assert_eq!(other_form("I'll").as_deref(), Some("ill"));
++        assert_eq!(other_form("dont").as_deref(), Some("don't"));
++        assert_eq!(other_form("hello"), None);
++    }
++}
+diff --git a/src/autocorrect/engine.rs b/src/autocorrect/engine.rs
+index 444fd18..20af48a 100644
+--- a/src/autocorrect/engine.rs
++++ b/src/autocorrect/engine.rs
+@@ -14,6 +14,8 @@ use std::fs;
+ use std::io::Write;
+ use std::path::PathBuf;
+ 
++use super::contractions;
++
+ /// Spell checker interface, so tests can run without hunspell.
+ pub trait Speller {
+     fn spell(&self, word: &str) -> bool;
+@@ -191,19 +193,6 @@ pub fn distance_chars(t: &[char], c: &[char], max: f32) -> f32 {
+     d[n][m]
+ }
+ 
+-/// Apostrophe-less spellings that are words of their own to hunspell
+-/// but almost always mean the contraction when typed on a phone
+-const CONTRACTIONS: &[(&str, &str)] = &[
+-    ("im", "I'm"), ("ive", "I've"), ("cant", "can't"), ("wont", "won't"),
+-    ("dont", "don't"), ("didnt", "didn't"), ("doesnt", "doesn't"), ("isnt", "isn't"),
+-    ("arent", "aren't"), ("wasnt", "wasn't"), ("werent", "weren't"), ("havent", "haven't"),
+-    ("hasnt", "hasn't"), ("hadnt", "hadn't"), ("couldnt", "couldn't"), ("wouldnt", "wouldn't"),
+-    ("shouldnt", "shouldn't"), ("youre", "you're"), ("youve", "you've"), ("theyre", "they're"),
+-    ("theyve", "they've"), ("thats", "that's"), ("whats", "what's"), ("shes", "she's"),
+-    ("theres", "there's"), ("wheres", "where's"), ("hows", "how's"), ("aint", "ain't"),
+-    ("youll", "you'll"), ("theyll", "they'll"),
+-];
+-
+ /// Common chat words that neither the subtitle word list nor hunspell
+ /// en_US know in lower case (hunspell has "OK" only), so they were "typos":
+ /// "ok" -> "oi" on the 7T (2026-12-22, regression osk-autocorrect-ok-to-oi).
+@@ -369,8 +358,9 @@ impl Engine {
+         let prefix = &ctx.token[..ctx.token.len() - word.len()];
+         if !prefix.chars().all(|c| "\"'([{¡¿".contains(c)) { return false; }
+         // typed twice: the same word is already earlier in the text
+-        if let Some(before) = ctx.before {
+-            let lw = word.to_lowercase();
++        // (says nothing about "i" or "dont")
++        let lw = word.to_lowercase();
++        if let Some(before) = ctx.before.filter(|_| !contractions::is_ours(&lw)) {
+             if before.split(|c: char| !is_word_char(c)).any(|w| w.to_lowercase() == lw) {
+                 return false;
+             }
+@@ -435,7 +425,7 @@ impl Engine {
+             }
+         }
+         if !self.personal.contains(&lower) {
+-            if let Some((_, c)) = CONTRACTIONS.iter().find(|(k, _)| *k == lower) {
++            if let Some(c) = contractions::plain(&lower, ctx.before) {
+                 return Some(apply_case(word, c));
+             }
+         }
+@@ -475,7 +465,10 @@ impl Engine {
+                 } else {
+                     Pick::Verbatim(word.to_string())
+                 };
+-                [comps.next().map(Pick::Word), Some(middle), comps.next().map(Pick::Word)]
++                let left = comps.next();
++                // "its": offer "it's", and the other way round
++                let right = contractions::other_form(word).or_else(|| comps.next());
++                [left.map(Pick::Word), Some(middle), right.map(Pick::Word)]
+             }
+         }
+     }
+diff --git a/src/autocorrect/mod.rs b/src/autocorrect/mod.rs
+index 7703201..c755743 100644
+--- a/src/autocorrect/mod.rs
++++ b/src/autocorrect/mod.rs
+@@ -4,6 +4,7 @@
+  * decisions into input-method requests; the strip is drawn in panel.c.
+  */
+ 
++pub mod contractions;
+ pub mod engine;
+ pub mod hunspell;
+ pub mod tracker;
+@@ -185,4 +186,54 @@ mod tests {
+         }
+         eprintln!("7 strips in {:?}", t.elapsed());
+     }
++
++    /// Types `line` key by key into an app that reports its text at once
++    fn typed(e: &Engine, line: &str) -> String {
++        let mut t = super::tracker::Tracker::new();
++        t.adopt("");
++        let mut shown = String::new();
++        for c in line.chars() {
++            match t.on_text(&c.to_string(), e, true, Some(shown.as_str())) {
++                Some(ed) => {
++                    assert!(shown.ends_with(&ed.deleted));
++                    shown.truncate(shown.len() - ed.deleted.len());
++                    shown.push_str(&ed.insert);
++                }
++                None => shown.push(c),
++            }
++        }
++        shown
++    }
++
++    #[test]
++    fn sentences() {
++        let e = match real_engine() { Some(e) => e, None => { eprintln!("SKIP sentences: no dictionary"); return; } };
++        let mut fails = Vec::new();
++        for line in include_str!("../../tests/autocorrect/sentences.txt").lines() {
++            if line.is_empty() || line.starts_with('#') { continue; }
++            let (input, expect) = line.split_once(" -> ").expect("typed -> shown|=");
++            let expect = if expect == "=" { input } else { expect };
++            let got = typed(&e, &format!("{} ", input));
++            if got != format!("{} ", expect) { fails.push(format!("{:?} -> {:?}, expected {:?}", input, got, expect)); }
++        }
++        assert!(fails.is_empty(), "sentence failures:\n{}", fails.join("\n"));
++    }
++
++    /// Types every line of a text file through the tracker, into an app that
++    /// reports fresh text, and writes what comes out next to it. For
++    /// measuring a change on real text:
++    /// SQUEEKBOARD_REPLAY=in.txt cargo test --release --lib replay_text -- --ignored
++    /// (writes in.txt.out)
++    #[test]
++    #[ignore]
++    fn replay_text() {
++        let path = std::env::var("SQUEEKBOARD_REPLAY").expect("SQUEEKBOARD_REPLAY=<file>");
++        let e = real_engine().expect("dictionary");
++        let mut out = String::new();
++        for line in std::fs::read_to_string(&path).unwrap().lines() {
++            out.push_str(&typed(&e, line));
++            out.push('\n');
++        }
++        std::fs::write(path + ".out", out).unwrap();
++    }
+ }
+diff --git a/src/autocorrect/tracker.rs b/src/autocorrect/tracker.rs
+index 3a6e7ad..cb09995 100644
+--- a/src/autocorrect/tracker.rs
++++ b/src/autocorrect/tracker.rs
+@@ -5,6 +5,7 @@
+  * input-method-v2 (delete_surrounding_text + commit_string, one commit).
+  */
+ 
++use super::contractions;
+ use super::engine::{is_word_char, Context, Engine, Pick, Strip};
+ use super::split_tail;
+ 
+@@ -24,6 +25,10 @@ struct LastCorrection {
+     /// What was committed: the correction and its separator
+     committed: String,
+     sep: String,
++    /// Undoing it teaches the original word for good; otherwise it is only
++    /// left alone until the next field (contractions, "i": Backspace may
++    /// just have been meant for the space)
++    learn: bool,
+ }
+ 
+ /// Separators that trigger autocorrect
+@@ -50,6 +55,10 @@ pub struct Tracker {
+     pending_end: bool,
+     /// The sentence start is the field's first word (not after a stop)
+     start_is_field: bool,
++    /// The text of our last commit, to complete a report one commit behind
++    last_commit: Option<String>,
++    /// Lower case originals whose correction was undone in this field
++    declined: Vec<String>,
+ }
+ 
+ /// Where the text before the cursor leaves the next letter: Some(true) at
+@@ -141,6 +150,37 @@ impl Tracker {
+         self.caps_after = after;
+     }
+ 
++    /// Another field: forget what was declined in the last one too
++    pub fn new_field(&mut self) {
++        self.reset();
++        self.declined.clear();
++        self.last_commit = None;
++    }
++
++    pub fn note_commit(&mut self, text: Option<&str>) {
++        self.last_commit = text.map(String::from);
++    }
++
++    fn is_declined(&self, text: &str) -> bool {
++        !self.declined.is_empty() && self.declined.contains(&text.to_lowercase())
++    }
++
++    /// Space after the word that shows what the ambiguous one before it was
++    /// ("its a" -> "it's a"). This edits a word finished earlier, so it needs
++    /// the app's own text to end with both words: no text, no change.
++    fn earlier_word_edit(&self, surrounding: Option<&str>) -> Option<(String, String)> {
++        let report = surrounding?;
++        let text = if self.agrees_with(report) {
++            report.to_string()
++        } else {
++            // Chromium, one commit behind. Not one_behind(): "se" + "e" ends
++            // with our commit already, yet the word we follow is "see"
++            let c = self.last_commit.as_deref().filter(|c| c.chars().count() == 1)?;
++            Some(format!("{}{}", report, c)).filter(|t| self.agrees_with(t))?
++        };
++        contractions::with_next_word(&text).filter(|(old, _)| !self.is_declined(old))
++    }
++
+     pub fn reset(&mut self) {
+         self.at_start = None;
+         self.pending_end = false;
+@@ -213,19 +253,25 @@ impl Tracker {
+                 if self.at_start.is_some() { self.at_start = Some(false); }
+             }
+         }
+-        if is_trigger(text) && autocorrect && !self.word.is_empty() {
++        if is_trigger(text) && autocorrect && !self.token.is_empty() {
+             let ctx = Context { token: &self.token, before: self.before(surrounding_before) };
+-            if let Some(c) = engine.correction(&self.word, &ctx) {
+-                let committed = format!("{}{}", c, text);
+-                edit = Some(Edit { delete_bytes: self.word.len() as u32, insert: committed.clone(), deleted: self.word.clone() });
+-                self.last = Some(LastCorrection {
+-                    original: self.word.clone(),
+-                    committed,
+-                    sep: text.to_string(),
+-                });
+-            } else {
+-                self.last = None;
+-            }
++            // "i." may become "i.e." (earlier_word_edit decides at the space);
++            // "i:" and "i;" are more likely a variable
++            let skip = self.word.is_empty() || self.is_declined(&self.word)
++                || (self.word == "i" && matches!(text, "." | ":" | ";"));
++            let change = if skip { None } else {
++                engine.correction(&self.word, &ctx).map(|c| (self.word.clone(), c))
++            };
++            let change = match change {
++                None if text == " " => self.earlier_word_edit(surrounding_before),
++                c => c,
++            };
++            self.last = change.map(|(original, new)| {
++                let committed = format!("{}{}", new, text);
++                edit = Some(Edit { delete_bytes: original.len() as u32, insert: committed.clone(), deleted: original.clone() });
++                let learn = !original.contains([' ', '.']) && !contractions::is_ours(&original.to_lowercase());
++                LastCorrection { original, committed, sep: text.to_string(), learn }
++            });
+         } else {
+             self.last = None;
+         }
+@@ -256,7 +302,7 @@ impl Tracker {
+     pub fn on_erase(&mut self, engine: &mut Engine) -> Option<Edit> {
+         self.forget_start();
+         if let Some(l) = self.last.take() {
+-            engine.personal.add(&l.original);
++            if l.learn { engine.personal.add(&l.original); } else { self.declined.push(l.original.to_lowercase()); }
+             self.word.clear();
+             self.token.clear();
+             if l.sep != " " {
+@@ -309,7 +355,7 @@ impl Tracker {
+             return [Some(Pick::Undo(l.original.clone())), None, None];
+         }
+         let ctx = Context { token: &self.token, before: self.before(surrounding_before) };
+-        engine.strip(&self.word, &ctx, autocorrect)
++        engine.strip(&self.word, &ctx, autocorrect && !self.is_declined(&self.word))
+     }
+ }
+ 
+@@ -611,4 +657,116 @@ mod tests {
+         assert_eq!(edit, Some(Edit { delete_bytes: 3, insert: "hello ".into(), deleted: "hel".into() }));
+         assert_eq!(t.word(), "");
+     }
++
++    // ---- contractions and "i" ----
++
++    fn contraction_engine() -> Engine {
++        let lex = Lexicon::parse("I 1000\nthe 100\nI'm 90\nI'll 90\nI've 90\nI'd 90\nwell 80\nit's 70\nits 60\n\
++            so 50\na 50\nis 50\nsee 50\nthink 50\ngood 50\nown 50\nbut 50\nlet's 40\ngo 40\nid 9\nill 9\nshell 9\nlets 9\n");
++        Engine::new(lex, None, Personal::load(None))
++    }
++
++    /// An app that reports its text `lag` commits late (GTK3, Qt6: 0,
++    /// Chromium 159: 1), or never (None). '<' is Backspace.
++    fn app(e: &mut Engine, lag: Option<usize>, keys: &str) -> String {
++        let mut t = Tracker::new();
++        t.adopt("");
++        let mut states = vec![String::new()];
++        let mut last: Option<String> = None;
++        for c in keys.chars() {
++            let report = lag.map(|l| states[states.len().saturating_sub(1 + l)].clone());
++            t.note_commit(last.as_deref());
++            let mut shown = states.last().unwrap().clone();
++            let k = c.to_string();
++            let edit = if c == '<' { t.on_erase(e) } else { t.on_text(&k, e, true, report.as_deref()) };
++            match edit {
++                Some(ed) => {
++                    assert!(shown.ends_with(&ed.deleted), "{:?} does not end with {:?}", shown, ed.deleted);
++                    assert_eq!(ed.deleted.len(), ed.delete_bytes as usize);
++                    shown.truncate(shown.len() - ed.deleted.len());
++                    shown.push_str(&ed.insert);
++                    last = Some(ed.insert);
++                }
++                None if c == '<' => { shown.pop(); }
++                None => { shown.push(c); last = Some(k); }
++            }
++            states.push(shown);
++        }
++        states.pop().unwrap()
++    }
++
++    #[test]
++    fn contractions_and_i_as_typed() {
++        let e = &mut contraction_engine();
++        for (keys, want) in [
++            ("so i think i dont, but i cant ", "so I think I don't, but I can't "),
++            ("i'm so i'll see. i've ", "I'm so I'll see. I've "),
++            ("Dont Im ", "Don't I'm "),
++            ("hes dont dont ", "he's don't don't "),
++            ("its own ", "its own "),
++            ("it's own let's a I'm ", "it's own let's a I'm "),
++            ("DONT ", "DONT "),
++        ] {
++            assert_eq!(app(e, Some(0), keys), want);
++            assert_eq!(app(e, Some(1), keys), want, "one commit behind");
++            assert_eq!(app(e, None, keys), want, "no surrounding text");
++        }
++    }
++
++    #[test]
++    fn next_word_decides_only_with_the_apps_text() {
++        let e = &mut contraction_engine();
++        for lag in [0, 1] {
++            assert_eq!(app(e, Some(lag), "so its a good "), "so it's a good ");
++            assert_eq!(app(e, Some(lag), "Lets go "), "Let's go ");
++            assert_eq!(app(e, Some(lag), "so well see "), "so we'll see ");
++            assert_eq!(app(e, Some(lag), "its good its own "), "its good its own ");
++        }
++        assert_eq!(app(e, None, "so its a good "), "so its a good ");
++        // two commits behind: not enough to be sure
++        assert_eq!(app(e, Some(2), "so its a good "), "so its a good ");
++        // only Space decides
++        assert_eq!(app(e, Some(0), "so its a, "), "so its a, ");
++    }
++
++    #[test]
++    fn backspace_restores_and_is_not_learned() {
++        let e = &mut contraction_engine();
++        assert_eq!(app(e, Some(0), "so i <"), "so i ");
++        assert_eq!(app(e, Some(0), "dont <"), "dont ");
++        assert_eq!(app(e, Some(0), "dont,<"), "dont,");
++        assert_eq!(app(e, Some(0), "so its a <"), "so its a ");
++        assert_eq!(app(e, Some(1), "so its a <"), "so its a ");
++        // declined for this field
++        assert_eq!(app(e, Some(0), "i <i dont <dont "), "i i dont dont ");
++        assert_eq!(app(e, Some(0), "its a <its a "), "its a its a ");
++        // and back in the next one
++        assert_eq!(app(e, Some(0), "i dont "), "I don't ");
++    }
++
++    #[test]
++    fn i_is_left_alone_inside_tokens() {
++        let e = &mut contraction_engine();
++        for keys in ["i.e. ", "x/i ", "a-i ", "i.", "i: ", "v.i ", "example.i "] {
++            let got = app(e, Some(0), keys);
++            assert_eq!(got, keys, "{:?}", keys);
++        }
++        assert_eq!(app(e, Some(0), "so is i. "), "so is I. ");
++        assert_eq!(app(e, Some(0), "so is i. <"), "so is i. ");
++        assert_eq!(app(e, Some(0), "(i think "), "(I think ");
++    }
++
++    #[test]
++    fn strip_offers_the_other_form() {
++        let mut e = contraction_engine();
++        for (typed, other) in [("its", "it's"), ("Its", "It's"), ("it's", "its"), ("well", "we'll"),
++                               ("ill", "I'll"), ("id", "I'd"), ("shell", "she'll"), ("Lets", "Let's")] {
++            let mut t = Tracker::new();
++            type_str(&mut t, &e, typed);
++            let s = t.strip(&e, true, None);
++            assert!(s.contains(&Some(Pick::Word(other.into()))), "{} {:?}", typed, s);
++            let ed = t.pick(&Pick::Word(other.into()), &mut e).unwrap();
++            assert_eq!((ed.deleted.as_str(), ed.insert), (typed, format!("{} ", other)));
++        }
++    }
+ }
+diff --git a/src/submission.rs b/src/submission.rs
+index 7dbff9f..fc8c604 100644
+--- a/src/submission.rs
++++ b/src/submission.rs
+@@ -176,7 +176,7 @@ impl AutoCorrect {
+     fn sync(&mut self, imservice: &IMService) {
+         if imservice.activations() != self.activations {
+             self.activations = imservice.activations();
+-            self.tracker.reset();
++            self.tracker.new_field();
+             self.our_serial = None;
+             self.last_commit = None;
+             // a newly focused field: where its text leaves the cursor
+@@ -392,6 +392,7 @@ impl Submission {
+         ac.sync(imservice);
+         let (want_ac, _) = ac.wanted(imservice);
+         let before = imservice.text_before_cursor();
++        ac.tracker.note_commit(ac.last_commit.as_deref());
+         ac.tracker.on_key_time(time.0, before.is_some());
+         let edit = match data {
+             SubmitData::Text(text) => match text.to_str() {
+diff --git a/tests/autocorrect/corpus.txt b/tests/autocorrect/corpus.txt
+index 1540b16..f9cb11f 100644
+--- a/tests/autocorrect/corpus.txt
++++ b/tests/autocorrect/corpus.txt
+@@ -113,3 +113,49 @@ ok so -> =
+ lol -> =
+ idk -> =
+ btw -> =
++# Contractions, both ways (osk-contractions, KV 2026-12-22)
++ive -> I've
++Im -> I'm
++youre -> you're
++theyre -> they're
++thats -> that's
++Thats -> That's
++weve -> we've
++hes -> he's
++whos -> who's
++itll -> it'll
++isnt -> isn't
++wouldve -> would've
++i dont know and they dont -> don't
++that wont -> won't
++as was his wont -> =
++don't -> =
++it's -> =
++Let's -> =
++we're -> =
++# Both spellings are words: one word is never enough
++its -> =
++Its -> =
++lets -> =
++Lets -> =
++well -> =
++were -> =
++ill -> =
++id -> =
++hell -> =
++shell -> =
++shed -> =
++wed -> =
++whore -> =
++DONT -> =
++# Standalone i (osk-capital-i, KV 2026-12-22)
++when i think i -> I
++i'm -> I'm
++i'll -> I'll
++i've -> I've
++i'd -> I'd
++(i -> I
++a/i -> =
++foo.i -> =
++x-i -> =
++I -> =
+diff --git a/tests/autocorrect/sentences.txt b/tests/autocorrect/sentences.txt
+new file mode 100644
+index 0000000..c093f59
+--- /dev/null
++++ b/tests/autocorrect/sentences.txt
+@@ -0,0 +1,50 @@
++# Whole sentences typed key by key: "<typed> -> <what the app shows>", "=" means unchanged.
++# Contractions and "i" (KV 2026-12-22). Every line ends as if Space followed.
++# Corrected
++i think its a good idea -> I think it's a good idea
++its not working -> it's not working
++Its the best one -> It's the best one
++lets go -> let's go
++Lets see what happens -> Let's see what happens
++ok lets try again -> ok let's try again
++i dont know if well be there -> I don't know if we'll be there
++so well see you tomorrow -> so we'll see you tomorrow
++i think were going to be late -> I think we're going to be late
++Were not coming -> We're not coming
++ill be there soon -> I'll be there soon
++ok ill call you later -> ok I'll call you later
++id like that -> I'd like that
++i think shell be fine -> I think she'll be fine
++hope hell be ok -> hope he'll be ok
++i said i cant and i wont -> I said I can't and I won't
++im sure youre right but thats not what i meant -> I'm sure you're right but that's not what I meant
++i'm sure i'll do it when i've eaten -> I'm sure I'll do it when I've eaten
++so do i. -> so do I.
++# Both spellings are words and nothing settles it: left for the strip
++the dog wagged its tail -> =
++its own fault -> =
++its possible uses -> =
++Well see for yourself -> =
++Well be careful -> =
++all is well -> =
++as well be ready -> =
++they were going home -> =
++Were you there -> =
++if they were not late -> =
++she was ill just before -> =
++the old and ill have to wait -> =
++the id like all others -> =
++the door lets you in -> =
++she opens it and lets go -> =
++what the hell be careful -> =
++the shell be damned -> =
++a garden shed not a house -> =
++as was his wont -> =
++# Written with the apostrophe: never touched
++it's a dog and that's its bone -> =
++Let's go, we're late and I'll drive -> =
++he'll say she'll come if we'd ask -> =
++I won't and I can't -> =
++# Not a pronoun
++e.g. this, i.e. that -> =
++file a/i or x-i or foo.i -> =
