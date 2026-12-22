@@ -160,7 +160,7 @@ Item {
                 }
                 SettingsLabel {
                     visible: text !== ""
-                    text: row.raw ? "" : (row.s.summary || "")
+                    text: row.raw ? "" : (row.s.note || row.s.summary || "")
                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; maximumLineCount: 1; Layout.fillWidth: true
                 }
                 Flow {
@@ -491,7 +491,7 @@ Item {
             readonly property bool known: !checking && s.unread !== true
             readonly property var hist: (store.history, store.historyOf(settingId))
             readonly property bool locked: s.locked === true
-            PageHeader { title: dp.s.title || dp.settingId; subtitle: dp.s.summary || "" }
+            PageHeader { title: dp.s.title || dp.settingId; subtitle: [dp.s.note, dp.s.summary].filter(x => x).join("\n") }
 
             Card {
                 // the control, by widget type
