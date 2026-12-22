@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Mobile data that is "connected" with nothing behind it: reconnect.
+# When the network ends the data session, ModemManager removes the interface
+# (qmapmux0.N) and marks that bearer disconnected. NetworkManager looks only at
+# the modem's overall state, and the VoLTE bearer keeps that "connected", so it
+# notices nothing and does not retry (7T, 2026-12-22 18:39; mobile-os regression
+# cell-connected-after-network-end). A udev rule starts this when such an
+# interface goes away; it does nothing if data was turned off, or is up.
+# Waits before each try: 2, 10, 30, 60, 120, then 300 s, so a network that ends
+# every session is not asked constantly. A session of 10 minutes starts over.
+# After 12 tries in a row it stops until an interface goes away again.
+set -u
+run=${OMAMOBILE_RUN:-/run}/omamobile-data-reconnect
+sys=${OMAMOBILE_SYS:-/sys}
+waits=(2 10 30 60 120 300)
+log() { echo "data-reconnect: $*"; }
+
+# the connection's UUID, if NetworkManager calls mobile data connected and its interface is gone
+broken() {
+  local line dev='' type='' state='' uuid='' ip=''
+  while IFS= read -r line; do
+    case $line in
+      GENERAL.DEVICE:*) dev=${line#*:} type='' state='' uuid='' ip='' ;;
+      GENERAL.TYPE:*) type=${line#*:} ;;
+      GENERAL.STATE:*) state=${line#*:} ;;
+      GENERAL.CON-UUID:*) uuid=${line#*:} ;;
+      GENERAL.IP-IFACE:*)
+        ip=${line#*:}
+        [[ $type == gsm && $state == 100* && -n $uuid && -n $dev ]] || continue
+        [[ -n $ip && $ip != -- && -e $sys/class/net/$ip ]] || { echo "$uuid"; return 0; }
+        ;;
+    esac
+  done < <(timeout 10 nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.IP-IFACE device show 2>/dev/null)
+  return 1
+}
+
+now=$(cut -d. -f1 "${OMAMOBILE_UPTIME:-/proc/uptime}")
+tries=0 last=0
+[[ -r $run ]] && read -r tries last <"$run"
+((now - last > 600)) && tries=0
+for ((n = 0; n < 12; n++)); do
+  i=$((tries < ${#waits[@]} ? tries : ${#waits[@]} - 1))
+  sleep "${waits[i]}"
+  uuid=$(broken) || { ((n)) || log "nothing to do"; exit 0; }
+  tries=$((tries + 1))
+  log "the network ended mobile data and NetworkManager still calls it connected: reconnecting (try $tries)"
+  timeout 90 nmcli --wait 60 connection up uuid "$uuid" >/dev/null 2>&1 && log "connected" || log "did not connect"
+  echo "$tries $(cut -d. -f1 "${OMAMOBILE_UPTIME:-/proc/uptime}")" >"$run"
+  # A failed try leaves the device disconnected, and NetworkManager's own autoconnect retries from there. An ended
+  # one looks "connected" again: the next round sees it.
+done
+log "gave up after 12 tries"

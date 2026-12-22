@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# data-reconnect with a fake nmcli, /sys and sleep: who reconnects, when, how often.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { echo "not ok - data-reconnect: $1"; exit 1; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir -p "$t"/{bin,run,sys/class/net}
+export T=$t OMAMOBILE_RUN=$t/run OMAMOBILE_SYS=$t/sys OMAMOBILE_UPTIME=$t/uptime PATH=$t/bin:$PATH
+cat >"$t/bin/sleep" <<'C'
+#!/bin/bash
+echo "$1" >>"$T/sleeps"; u=$(cut -d. -f1 "$T/uptime"); echo "$((u + $1)).0 0" >"$T/uptime"
+C
+cat >"$t/bin/nmcli" <<'C'
+#!/bin/bash
+if [[ $* == *"connection up"* ]]; then
+  echo "$*" >>"$T/ups"; n=$(wc -l <"$T/ups")
+  # GOOD=n: the nth session stays; before that the network ends each one at once
+  if ((n >= ${GOOD:-1})); then mkdir -p "$T/sys/class/net/qmapmux0.0"; fi
+  exit 0
+fi
+printf 'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.STATE:100 (connected)\nGENERAL.CON-UUID:w-1\nGENERAL.IP-IFACE:wlan0\n\n'
+printf 'GENERAL.DEVICE:qrtr0\nGENERAL.TYPE:gsm\nGENERAL.STATE:%s\nGENERAL.CON-UUID:%s\nGENERAL.IP-IFACE:%s\n' "${STATE:-100 (connected)}" "${UUID-c-1}" "${IPIF-qmapmux0.0}"
+C
+chmod +x "$t"/bin/*
+reset() { rm -rf "$t"/{sleeps,ups,run/*,sys/class/net/*}; : >"$t/ups"; : >"$t/sleeps"; echo "1000.0 0" >"$t/uptime"; }
+go() { libexec/data-reconnect >"$t/out" || fail "exit status: $(cat "$t/out")"; }
+ups() { wc -l <"$t/ups"; }
+
+reset; go; [[ $(ups) == 1 && $(cat "$t/ups") == *"up uuid c-1" ]] || fail "reconnects a connection with no interface: $(cat "$t/ups" "$t/out")"
+[[ $(head -1 "$t/sleeps") == 2 ]] || fail "first try after 2 s"
+reset; IPIF=-- go; [[ $(ups) -ge 1 ]] || fail "no interface name counts as gone"
+reset; mkdir "$t/sys/class/net/qmapmux0.0"; go; [[ $(ups) == 0 ]] || fail "data that is up is left alone (the VoLTE link went away)"
+reset; STATE='30 (disconnected)' UUID='' go; [[ $(ups) == 0 ]] || fail "data that was turned off stays off"
+reset; STATE='50 (connecting (configuring))' go; [[ $(ups) == 0 ]] || fail "a connection in progress is left alone"
+reset; GOOD=4 go; [[ $(ups) == 4 && $(head -4 "$t/sleeps" | tr '\n' ' ') == "2 10 30 60 " ]] || fail "back-off: $(tr '\n' ' ' <"$t/sleeps")"
+# the network ends sessions again soon after: go on where the waits were
+rm -rf "$t/sys/class/net/qmapmux0.0"; : >"$t/sleeps"; GOOD=5 go; [[ $(head -1 "$t/sleeps") == 120 ]] || fail "the waits go on after a short session"
+rm -rf "$t/sys/class/net/qmapmux0.0"; : >"$t/sleeps"; echo "9000.0 0" >"$t/uptime"; GOOD=6 go; [[ $(head -1 "$t/sleeps") == 2 ]] || fail "a long session starts the waits over"
+reset; GOOD=99 go; [[ $(ups) == 12 ]] || fail "stops after 12 tries ($(ups))"
+[[ $(sort -n "$t/sleeps" | tail -1) == 300 ]] || fail "never waits over 300 s"
+! command -v udevadm >/dev/null || udevadm verify --resolve-names=never vendor/udev/rules.d/84-omamobile-sm8150-data-reconnect.rules >/dev/null || fail "udev rule"
+echo "ok - data-reconnect: only a dead connection, 2 to 300 s apart, 12 tries"
