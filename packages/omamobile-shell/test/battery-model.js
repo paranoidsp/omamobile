@@ -94,6 +94,15 @@ test("the level line starts at the range's edge, and breaks where the phone was 
   assert.strictEqual(M.levelRuns(t).length, 2)
 })
 
+test("a year's level: each day's range and the average", () => {
+  const from = 1.7e9, level = []
+  for (let h = 0; h < 200 * 24; h++) if (h < 2400 || h > 2640) level.push([from + h * 3600, h % 24 < 12 ? 20 : 80, 1])
+  const t = { from: from, to: from + 200 * 86400, level: level }, d = M.dayRanges(t)
+  assert.ok(M.longRange(t) && !M.longRange({ from: 0, to: 30 * 86400 }))
+  assert.ok(d.length >= 188 && d.length <= 191 && d.slice(0, 90).every((x) => x[1] === 20 && x[2] === 80 && Math.abs(x[3] - 50) < 2), d.length)
+  assert.strictEqual(d.filter((x, i) => i && x[4] - d[i - 1][4] > 1).length, 1)
+})
+
 test("a year: its ticks are the months, and they stay few", () => {
   const to = Date.UTC(2026, 11, 22) / 1000, t = { from: to - 365 * 86400, to: to }
   const k = M.ticks(t)

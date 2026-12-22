@@ -197,6 +197,29 @@ function thinned(run, step) {
   return out
 }
 
+// Over months the line itself would fill the graph. Per day instead: [noon, lowest, highest, mean over about a week].
+function longRange(t) { return t.to - t.from > 60 * DAY }
+
+function dayRanges(t) {
+  var days = [], l = t.level, i, j
+  for (i = 0; i < l.length; i++) {
+    if (l[i][0] < t.from) continue
+    var n = Math.floor((l[i][0] - t.from) / DAY), d = days[days.length - 1]
+    if (!d || d.n !== n) { d = { n: n, lo: l[i][1], hi: l[i][1], sum: 0, secs: 0 }; days.push(d) }
+    d.lo = Math.min(d.lo, l[i][1]); d.hi = Math.max(d.hi, l[i][1])
+    if (i > 0 && l[i][0] - l[i - 1][0] <= DAY) {
+      var s = l[i][0] - l[i - 1][0]
+      d.sum += (l[i][1] + l[i - 1][1]) / 2 * s; d.secs += s
+    }
+  }
+  return days.map(function(d, k) {
+    var sum = 0, secs = 0
+    for (j = Math.max(0, k - 3); j <= Math.min(days.length - 1, k + 3); j++)
+      if (Math.abs(days[j].n - d.n) <= 3) { sum += days[j].sum; secs += days[j].secs }
+    return [Math.min(t.to, t.from + (d.n + 0.5) * DAY), d.lo, d.hi, secs > 0 ? sum / secs : (d.lo + d.hi) / 2, d.n]
+  })
+}
+
 function levelAt(t, time) {
   var l = t.level, v = null
   for (var i = 0; i < l.length; i++) {
@@ -532,7 +555,7 @@ function appFacts(a, s) {
 if (typeof module !== "undefined") {
   module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, appName: appName, wakeName: wakeName, span: span,
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
-                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
+                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, longRange: longRange, dayRanges: dayRanges, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
                      snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,
                      partDetail: partDetail, appFacts: appFacts }
 }

@@ -230,8 +230,22 @@ Item {
               c.stroke()
             }
           }
-          area(view.cCpu)
-          var ch = t.bands.charge
+          var months = Model.longRange(t), ch = months ? [] : t.bands.charge
+          if (months) {
+            // each day from its lowest to its highest, and the average as the line; a day without a record leaves a gap
+            let dr = Model.dayRanges(t), wide = Math.max(1, x(t.from + 86400) - x(t.from))
+            c.fillStyle = Util.alpha(view.cCpu, 0.3)
+            for (i = 0; i < dr.length; i++) c.fillRect(x(dr[i][0]) - wide / 2, y(dr[i][2]), wide, Math.max(1, y(dr[i][1]) - y(dr[i][2])))
+            c.beginPath()
+            for (i = 0; i < dr.length; i++) {
+              if (i && dr[i][4] - dr[i - 1][4] === 1) c.lineTo(x(dr[i][0]), y(dr[i][3])); else c.moveTo(x(dr[i][0]), y(dr[i][3]))
+            }
+            c.strokeStyle = view.cCpu
+            c.lineWidth = 2
+            c.stroke()
+          } else {
+            area(view.cCpu)
+          }
           for (i = 0; i < ch.length; i++) {
             let a = x(ch[i][0]), b = x(ch[i][1])
             if (b - a < 0.5) continue
