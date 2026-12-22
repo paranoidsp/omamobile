@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for the qbootctl package: the PKGBUILD pins the upstream
+# tag tarball and the vendored unit's checksum, and the unit marks the boot
+# successful only after the A/B partition labels exist.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+fail() { echo "not ok - $*" >&2; exit 1; }
+pass() { echo "ok - $*"; }
+(
+  # shellcheck disable=SC1091
+  source ./PKGBUILD
+  [[ $pkgname == qbootctl ]] || exit 1
+  [[ $pkgver == "$(tr -d ' \n' < version)" ]] || exit 2
+  [[ ${#source[@]} == "${#sha256sums[@]}" ]] || exit 3
+  [[ ${source[0]} == *"linux-msm/qbootctl/archive/refs/tags/$pkgver.tar.gz" ]] || exit 4
+  [[ ${sha256sums[1]} == "$(sha256sum qbootctl.service | cut -d' ' -f1)" ]] || exit 5
+) || fail "PKGBUILD pin check failed (exit $?)"
+pass "PKGBUILD pins the upstream tag tarball and the unit's checksum"
+grep -qxF 'ExecStart=/usr/bin/qbootctl -m' qbootctl.service || fail "the unit runs qbootctl -m"
+grep -q 'by-partlabel/boot_a' qbootctl.service || fail "the unit waits for the A/B partition labels"
+grep -qxF 'WantedBy=multi-user.target' qbootctl.service || fail "the unit is wanted by multi-user.target"
+grep -q 'multi-user.target.wants/qbootctl.service' PKGBUILD || fail "the package enables the unit"
+pass "the unit marks the booted slot successful and is enabled"
