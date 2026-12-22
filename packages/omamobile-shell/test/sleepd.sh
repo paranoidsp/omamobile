@@ -64,6 +64,7 @@ reset() {
   printf ' 145:          3          0  s2mpg12-pmic   0 Edge      rtc-alarm0\n' >"$t/proc/interrupts"
   printf ' 111:         76          1  gpa10   0 Edge      KEY_POWER\n' >>"$t/proc/interrupts"
   printf ' 59:         12          0  gpa4   0 Edge      Power\n' >>"$t/proc/interrupts"
+  printf ' 112:          4          0  spmi-arb-irq 0x800 Edge      pm8941_pwrkey\n' >>"$t/proc/interrupts"
   rm -f "$t/wake_irq" "$t/sys/power/pm_wakeup_irq" "$t/on_resume" "$t/now_at" "$t/off_at" "$t/lit_at" "$t/release_at" "$t/woke_at" "$t/active" "$t/home/.local/state/omarchy/indicators/stay-awake"
   : >"$t/lockcalls"
 }
@@ -172,6 +173,9 @@ grep -c 'a power-key wake: lighting the lock screen' "$t/out" >/dev/null || fail
 # The Pixel 9a's device tree labels the key "Power", not KEY_POWER.
 reset; echo 59 >"$t/wake_irq"; printf 'echo 0 >"%s"; echo true >"%s"\n' "$t/sys/class/backlight/panel/bl_power" "$t/dpms" >"$t/on_resume"; watch 700
 grep -c '^omamobile-keys wake' "$t/log" >/dev/null || fail "a power-key wake labelled Power (the 9a) lights the PIN pad"
+# Qualcomm PON (OnePlus 7/7T, SM8150): the key's IRQ is pm8941_pwrkey.
+reset; echo 112 >"$t/wake_irq"; printf 'echo 0 >"%s"; echo true >"%s"\n' "$t/sys/class/backlight/panel/bl_power" "$t/dpms" >"$t/on_resume"; watch 700
+grep -c '^omamobile-keys wake' "$t/log" >/dev/null || fail "a Qualcomm pm8941_pwrkey wake lights the PIN pad"
 # A MediaTek PMIC (mt6358-irq) chains mtk-pmic-keys and mt6397-rtc under one
 # parent wake IRQ: a wake that incremented mtk-pmic-keys lights the PIN pad,
 # while an RTC wake on the same parent IRQ stays dark.
