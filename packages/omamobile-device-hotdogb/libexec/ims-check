@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # IMS registered for voice? If not: restart 81voltd, wait; still not: restart ModemManager once, wait.
-# Run by omamobile-hotdogb-ims-check.timer 5 min after boot. Never during a call, and it FAILS CLOSED
+# Run by omamobile-hotdogb-ims-check.timer 5 min after boot, and when airplane mode is turned off (then the network needs
+# a moment: IMS_SETTLE seconds before anything is restarted). Never during a call, and it FAILS CLOSED
 # (review 2026-12-20 F3): if mmcli cannot answer, or the call daemon's audio.json says in_call, it counts as a call
 # and nothing is restarted. The check is repeated right before each restart. With no SIM / no modem it exits 0
 # (F12), so the unit is not "failed" on every boot of a phone without service.
@@ -21,12 +22,18 @@ in_call() {
   return 1
 }
 if "$ims" --check voice >/dev/null 2>&1; then echo "ims-check: IMS registered (voice)"; exit 0; fi
-# no modem, no SIM or a locked modem: nothing to repair, and not a failure
-if ! kv=$(mmcli -m any -K 2>/dev/null); then echo "ims-check: no modem answers; nothing to repair"; exit 0; fi
-if grep -Eq '^modem\.generic\.sim +: +--$' <<<"$kv"; then echo "ims-check: no SIM; nothing to repair"; exit 0; fi
-if grep -Eq '^modem\.generic\.state +: +(failed|disabled|locked)$' <<<"$kv"; then
-  echo "ims-check: modem state not usable (no service); nothing to repair"; exit 0
-fi
+# no modem, no SIM, airplane mode or a locked modem: nothing to repair, and not a failure
+usable() {
+  local kv
+  if ! kv=$(mmcli -m any -K 2>/dev/null); then echo "ims-check: no modem answers; nothing to repair"; exit 0; fi
+  if grep -Eq '^modem\.generic\.sim +: +--$' <<<"$kv"; then echo "ims-check: no SIM; nothing to repair"; exit 0; fi
+  if grep -Eq '^modem\.generic\.state +: +(failed|disabled|locked)$' <<<"$kv"; then
+    echo "ims-check: modem state not usable (no service); nothing to repair"; exit 0
+  fi
+}
+usable
+if wait_ims "${IMS_SETTLE:-45}"; then echo "ims-check: IMS registered (voice)"; exit 0; fi
+usable
 if in_call; then echo "ims-check: not registered, but a call is up or cannot be ruled out; leaving it"; exit 0; fi
 echo "ims-check: IMS not registered; restarting 81voltd"
 systemctl restart 81voltd.service

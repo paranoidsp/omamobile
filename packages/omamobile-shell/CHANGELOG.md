@@ -9,6 +9,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.5 (unreleased)
 
+- Airplane mode now also turns off the mobile radio on the OnePlus 7 and 7T. Before, the tile said "on" while calls, texts and data went on. During a call it can't be turned on. Wi-Fi or Bluetooth can be turned on again while it is on.
 - With mobile data switched off, the status bar shows only the signal bars. "LTE" appears when mobile data is on.
 - After Settings' Change password, the lock and the password prompts open on letters.
 - The phone goes back to sleep sooner after a background job woke it.

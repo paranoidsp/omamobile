@@ -12,7 +12,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fake=$tmp/bin; basic=$tmp/basic; log=$tmp/log
 mkdir -p "$fake" "$basic" "$tmp/home/.local/state/omarchy/current" "$tmp/state"
-for tool in sh awk sort cat head grep mkdir rm timeout printf tr; do
+for tool in sh awk sort cat head grep mkdir rm timeout printf tr cut sed; do
   ln -s "$(command -v "$tool")" "$basic/$tool"
 done
 : >"$log"
@@ -29,7 +29,7 @@ case $1 in
     new=$([ "$1" = block ] && echo blocked || echo unblocked)
     awk -v t="$2" -v s="$new" '"'"'$1 == t { $2 = s } { print }'"'"' "$f" >"$f.new" && cat "$f.new" >"$f" ;;
 esac'
-stub nmcli 'echo "nmcli $*" >>'"$log"'; [ "$1" = -t ] && cat '"$tmp"'/state/active 2>/dev/null; exit 0'
+stub nmcli 'echo "nmcli $*" >>'"$log"'; case "$*" in "-t -f UUID connection show --active") cut -d: -f1 '"$tmp"'/state/active 2>/dev/null ;; -t*) cat '"$tmp"'/state/active 2>/dev/null ;; esac; exit 0'
 stub powerprofilesctl 'echo balanced'
 stub omarchy-theme-color 'cat '"$tmp"'/state/mode'
 stub omarchy-theme-set 'echo "theme-set $*" >>'"$log"
@@ -309,3 +309,71 @@ run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == quiet ]] || fail "dnd of
 echo silent >"$prof"; rm -f "$tmp/home/.local/state/omamobile/dnd-prev-profile"
 run "$dir/tile-action.sh" dnd on; run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == silent ]] || fail "dnd from silent: off leaves it silent"
 pass "Do not disturb mutes the phone and puts the ringer back"
+
+# Airplane mode with ModemManager's modem and no cellular rfkill switch (the
+# Qualcomm phones): blocked switches alone once said "on" while the modem
+# transmitted. The modem keeps its power and state in files here.
+cat > "$tmp/mm/mmcli" <<EOF
+#!/bin/sh
+s=$tmp/mm; echo "mmcli \$*" >>$log
+case "\$*" in
+  *--voice-list-calls*) cat \$s/calls 2>/dev/null ;;
+  *--set-power-state-low*) [ -e \$s/stuck ] || { echo low >\$s/power; echo disabled >\$s/st; } ;;
+  *--set-power-state-on*) echo on >\$s/power ;;
+  *--enable*) echo on >\$s/power; echo registered >\$s/st ;;
+  *-J*) printf '{"modem":{"generic":{"state":"%s","power-state":"%s"}}}\n' "\$(cat \$s/st)" "\$(cat \$s/power)" ;;
+  *-K*) printf 'modem.generic.state       : %s\nmodem.generic.power-state : %s\n' "\$(cat \$s/st)" "\$(cat \$s/power)" ;;
+esac
+EOF
+mkdir -p "$tmp/root.d"; printf 'mobile_data (on|off) /x\ncellular_back (on) /x\n' >"$tmp/root.d/a.conf"
+printf '#!/bin/sh\necho "root $*" >>%s\n' "$log" >"$tmp/root.sh"; chmod +x "$tmp/root.sh"
+radio() { # SCRIPT ARGS: without omamobile-sit
+  env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_ROOT_ACTIONS="$tmp/root.d" OMAMOBILE_ROOT_SH="$tmp/root.sh" \
+    OMAMOBILE_SIT_STATE="$tmp/state/missing.json" PATH="$tmp/mm:$tmp/mmonly:$basic" sh "$dir/$1" "${@:2}"; }
+air() { radio tile-state.sh | sed -n 's/^airplane=//p'; }
+echo on >"$tmp/mm/power"; echo registered >"$tmp/mm/st"
+printf 'wlan blocked\nbluetooth blocked\n' >"$tmp/state/rfkill"
+[[ $(air) == off ]] || fail "airplane mode is not on while the modem transmits"
+printf 'wlan unblocked\nbluetooth blocked\n' >"$tmp/state/rfkill"; : >"$log"
+radio tile-action.sh airplane on || fail "airplane on"
+[[ $(cat "$tmp/mm/power") == low && $(air) == on ]] || fail "airplane on turns the modem's radio off, and the tile says so"
+grep -cx "nmcli radio wwan off" "$log" >/dev/null || fail "NetworkManager's switch keeps it off over a restart"
+grep -cx "wlan blocked" "$tmp/state/rfkill" >/dev/null || fail "airplane on blocks Wi-Fi too"
+printf 'wlan unblocked\nbluetooth blocked\n' >"$tmp/state/rfkill"
+[[ $(air) == on ]] || fail "Wi-Fi on again leaves airplane mode on while the modem is off"
+printf 'wlan blocked\nbluetooth blocked\n' >"$tmp/state/rfkill"
+radio tile-action.sh airplane on || fail "airplane on twice"
+: >"$log"; radio tile-action.sh airplane off || fail "airplane off"
+[[ $(cat "$tmp/mm/power") == on && $(air) == off ]] || fail "airplane off turns the modem's radio on"
+[[ $(cat "$tmp/state/rfkill") == $'wlan unblocked\nbluetooth blocked' ]] || fail "airplane off restores what was on, also after a second on"
+grep -cx "nmcli radio wwan on" "$log" >/dev/null || fail "NetworkManager's switch is on again"
+grep -cx "root cellular_back on" "$log" >/dev/null || fail "the phone's package is told"
+# a call, a modem that doesn't obey, a modem without a SIM
+echo "    /org/freedesktop/ModemManager1/Call/0 outgoing (active)" >"$tmp/mm/calls"; : >"$log"
+if radio tile-action.sh airplane on 2>/dev/null; then fail "airplane mode is refused during a call"; fi
+[[ $(cat "$tmp/mm/power") == on ]] && ! grep -q "radio wwan\|^rfkill" "$log" || fail "refused: nothing is switched"
+echo "    /org/freedesktop/ModemManager1/Call/0 outgoing ($(printf "\033")[33mterminated$(printf "\033")[0m)" >"$tmp/mm/calls"; : >"$tmp/mm/stuck"; : >"$log"
+if radio tile-action.sh airplane on 2>/dev/null; then fail "a radio that stays on is a failure"; fi
+[[ $(air) == off ]] && ! grep -q "^rfkill" "$log" || fail "the tile stays off, Wi-Fi too is left alone"
+[[ $(grep "radio wwan" "$log" | tail -n1) == "nmcli radio wwan on" ]] || fail "and the mobile switch is put back"
+rm -f "$tmp/mm/stuck" "$tmp/mm/calls"
+# ModemManager is restarting just then: the mobile switch is on again anyway
+mkdir -p "$tmp/dead"; printf '#!/bin/sh\nexit 1\n' >"$tmp/dead/mmcli"; chmod +x "$tmp/dead/mmcli"; : >"$log"
+env -i HOME="$tmp/home" PATH="$tmp/dead:$tmp/mmonly:$basic" sh "$dir/tile-action.sh" airplane off
+grep -cx "nmcli radio wwan on" "$log" >/dev/null || fail "airplane off without an answer from ModemManager still puts the mobile switch on"
+echo failed >"$tmp/mm/st"; echo low >"$tmp/mm/power"; : >"$log"
+radio tile-action.sh airplane off || fail "airplane off without a SIM"
+[[ $(cat "$tmp/mm/power") == on ]] || fail "a modem without a SIM is powered, not enabled"
+pass "airplane mode switches a ModemManager modem's radio and never says on while it transmits"
+
+# Mobile data: the choice is handed to the phone's package, also with nothing connected
+echo registered >"$tmp/mm/st"
+stub nmcli 'echo "nmcli $*" >>'"$log"'; case "$*" in *--active*) cat '"$tmp"'/state/up 2>/dev/null ;; "-t -f UUID,TYPE"*) echo u-1:gsm ;; esac; exit 0'
+echo u-1 >"$tmp/state/up"; : >"$log"; radio tile-action.sh mobile-data off || fail "data off"
+[[ $(grep -n "root mobile_data off\|connection down uuid u-1" "$log" | wc -l) == 2 ]] || fail "data off: kept and brought down"
+: >"$tmp/state/up"; : >"$log"; radio tile-action.sh mobile-data off || fail "data off without a connection is not a failure"
+grep -cx "root mobile_data off" "$log" >/dev/null && ! grep -q "connection down" "$log" || fail "data off without a connection keeps the choice"
+: >"$log"; radio tile-action.sh mobile-data on || fail "data on"
+grep -cx "root mobile_data on" "$log" >/dev/null && grep -cx "nmcli connection up uuid u-1" "$log" >/dev/null || fail "data on: kept and brought up"
+rm -f "$tmp/root.d/a.conf"; : >"$log"; radio tile-action.sh mobile-data on; ! grep -q "^root" "$log" || fail "no package action: none is asked for"
+pass "mobile data's choice is kept by the phone's package"

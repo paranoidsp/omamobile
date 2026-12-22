@@ -54,6 +54,6 @@ case "$verb $key" in
     v=$(tile data); [[ $v == on || $v == off ]] || fail "no mobile data here"; echo "$v" ;;
   "set mobile_data") onoff "$value"; sh "$tiles/tile-action.sh" mobile-data "$value" >/dev/null 2>&1 || { st=$(tile data_status); fail "mobile data did not switch $value${st:+ ($st)}"; } ;;
   "get airplane") v=$(tile airplane); [[ $v == on || $v == off ]] || fail "no radios here"; echo "$v" ;;
-  "set airplane") onoff "$value"; sh "$tiles/tile-action.sh" airplane "$value" >/dev/null 2>&1 || fail "airplane mode did not switch $value" ;;
+  "set airplane") onoff "$value"; why=$(sh "$tiles/tile-action.sh" airplane "$value" 2>&1 >/dev/null) || { why=${why##*tile-action.sh: }; fail "airplane mode did not switch $value${why:+ (${why//[\"\\]/})}"; } ;;
   *) fail "usage: system.sh get|set|choices KEY [VALUE]" ;;
 esac

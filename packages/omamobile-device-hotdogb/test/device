@@ -55,6 +55,7 @@ pass "call audio settings fragment"
 grep -c '^ExecStartPre=/usr/lib/omamobile/hotdogb/wait-mm-modem$' vendor/systemd/system/81voltd.service.d/*.conf >/dev/null \
   || fail "81voltd waits for the modem"
 [[ -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-hotdogb-ims-check.timer ]] || fail "IMS check timer is enabled"
+export IMS_SETTLE=0
 mkdir -p "$tmp/bin"
 printf '#!/bin/sh\necho "systemctl $*" >> %s/calls\n' "$tmp" > "$tmp/bin/systemctl"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
