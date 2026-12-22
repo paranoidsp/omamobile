@@ -44,6 +44,16 @@ CUTS = [
     (MANAGER_PY, '            "/sys/kernel/debug/sync/sw_sync",\n', "debugfs sw_sync chmod"),
 ]
 
+# (file, exact text, what goes there instead, what it does). Waydroid kills Android; this lets Android's init end its
+# apps and services and write to disk first (SIGTERM, lxc.signal.halt in lxc-omamobile.conf), and kills it only after 15 s.
+# A frozen Android wouldn't hear it.
+CLEAN = [
+    (LXC_PY, '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-k"]\n',
+     '    if status(args) == "FROZEN":  # omamobile-waydroid\n        unfreeze(args)\n'
+     '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-t", "15"]\n',
+     "the kill, a clean stop instead"),
+]
+
 # Lines the generated config_nodes must not carry (an older or unpatched
 # generation): debugfs, video and framebuffer binds.
 BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/graphics/fb\d+)\s")
@@ -95,6 +105,14 @@ def patch(root):
             else:
                 print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
                 ok = False
+        for f, text, clean, what in CLEAN:
+            if f == rel and clean not in new:
+                if text in new:
+                    new = new.replace(text, clean, 1)
+                    print(f"{rel}: removed {what}")
+                else:
+                    print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
+                    ok = False
         if new != s:
             tmp = path + ".omamobile-tmp"
             with open(tmp, "w") as fh:
@@ -143,6 +161,10 @@ def verify(root):
     for rel, text, what in CUTS:
         if text in open(os.path.join(root, rel)).read():
             print(f"FAIL {rel}: {what} still active")
+            ok = False
+    for rel, text, clean, what in CLEAN:
+        if clean not in open(os.path.join(root, rel)).read():
+            print(f"FAIL {rel}: Android would be killed, not stopped cleanly")
             ok = False
     d = os.path.join(root, LXC_DIR)
     nodes = os.path.join(d, "config_nodes")
