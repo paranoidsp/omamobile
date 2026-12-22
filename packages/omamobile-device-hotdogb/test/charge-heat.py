@@ -96,8 +96,10 @@ class Sim(unittest.TestCase):
 
     def test_hot(self):
         self.begin(); self.go(60)
+        self.p.temp = 42.9; self.go(60)
+        self.assertEqual(self.p.current, 1_500_000)
         self.p.temp = 44.9; self.go(60)
-        self.assertTrue(self.p.input)
+        self.assertEqual((self.p.input, self.p.current, self.p.notices), (True, 500_000, []))
         self.p.temp = 45.0; self.go(31)
         self.assertFalse(self.p.input)
         self.assertEqual(len(self.p.notices), 1)
@@ -105,7 +107,9 @@ class Sim(unittest.TestCase):
         self.assertFalse(self.p.input)
         self.p.temp = 42.0; self.go(31)
         self.assertTrue(self.p.input)
-        self.go(60)
+        self.go(600)
+        self.assertEqual(self.p.current, 500_000)         # not yet at full speed
+        self.p.temp = 41.0; self.go(60)
         self.assertEqual(self.p.current, 1_500_000)
 
     def test_cold(self):
@@ -118,6 +122,14 @@ class Sim(unittest.TestCase):
         self.assertFalse(self.p.input)
         self.p.temp = 2.0; self.go(31)
         self.assertTrue(self.p.input)
+
+    def test_warm_from_the_start(self):
+        self.begin(temp=44); self.go(300)
+        self.assertEqual((self.p.input, self.p.current, self.p.notices), (True, 500_000, []))
+        self.p.temp = 41.1; self.go(300)
+        self.assertEqual(self.p.current, 500_000)
+        self.p.temp = 41.0; self.go(31)
+        self.assertEqual(self.p.current, 1_500_000)
 
     def test_hot_at_the_start(self):
         self.begin(temp=50)

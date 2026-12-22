@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.2.1 (unreleased)
 
 - New version numbering; nothing else changes from 0.1.0-14.
-- New: the phone watches the battery's temperature while it charges. It stops at 45 °C and goes on at 42 °C, and it doesn't charge a battery below 0 °C. If the temperature can't be read, it charges slowly (500 mA) and says so. While a cable is in and it charges, the phone doesn't go to sleep; the screen still turns off.
+- New: the phone watches the battery's temperature while it charges. From 43 °C it charges slowly, at 45 °C it stops until 42 °C, and it doesn't charge a battery below 0 °C. If the temperature can't be read, it charges slowly (500 mA) and says so. While a cable is in and it charges, the phone doesn't go to sleep; the screen still turns off.
 
 ## 0.1.0-14 (2026-12-21)
 
