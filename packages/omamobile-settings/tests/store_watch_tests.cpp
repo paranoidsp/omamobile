@@ -162,7 +162,7 @@ private slots:
         QFile::remove(d + "/state/app-cache.json");
         {
             SettingsStore store;
-            store.setFirstScope("category:Connectivity");
+            store.begin("category:Connectivity");
             QVERIFY(!store.ready());   // first start: nothing to show yet
             QTRY_VERIFY_WITH_TIMEOUT(store.ready(), 10000);
             QVERIFY(row(store, "net.hung").value("checking").toBool());

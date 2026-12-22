@@ -82,12 +82,11 @@ int main(int argc, char **argv) {
 #endif
     settingsTiming("Qt started");
     SettingsStore store;
-    // read the page the app opens on first (Main.qml maps the same names: journalCategories)
-    if (page == "display") store.setFirstScope("category:Display");
-    else if (page == "battery") store.setFirstScope("category:Power & Battery");
 #ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
     store.setProgram(qEnvironmentVariable("OMAMOBILE_SETTINGS_TEST_CLI", QStringLiteral("/nonexistent/omamobile-set")));
 #endif
+    // the page the app opens on (Main.qml maps the same names: journalCategories)
+    store.begin(page == "display" ? "category:Display" : page == "battery" ? "category:Power & Battery" : "home");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("store", &store);

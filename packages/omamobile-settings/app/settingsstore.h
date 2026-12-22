@@ -78,7 +78,9 @@ public:
     // What is on screen, and so what gets probed: "home" (the values its categories show), "category:NAME", "id:ID"
     // (one setting, with its choices) or "all" (search, Advanced). "" = nothing that needs the phone's state.
     Q_INVOKABLE void show(const QString &scope);
-    void setFirstScope(const QString &scope) { m_scope = scope; }   // before the event loop: what the app opens on
+    // Starts reading, for the page the app opens on, before the QML is loaded: the two take the same time side by side.
+    // Without it the store starts by itself once the event loop runs.
+    void begin(const QString &scope) { m_scope = scope; if (!m_begun) reload(); }
     Q_INVOKABLE QVariantMap setting(const QString &id) const;
     Q_INVOKABLE QVariantMap category(const QString &name) const;
     Q_INVOKABLE QVariantList settingsIn(const QString &category) const;
@@ -134,6 +136,7 @@ private:
     QSet<QString> m_verified, m_unread, m_asked;   // ids: answered; asked and failed; asked by the running stream
     QVariantMap m_saving;                          // id -> the value a running change sets
     bool m_stale = false;       // the rows are the last run's: not even the journal's values are read yet
+    bool m_begun = false;
     bool m_full = true;         // the next build line is followed by history, pending changes, profiles and pattern
     bool m_ownChange = false;   // the next build differs because of our own change, which was read back
     bool m_checking = false;

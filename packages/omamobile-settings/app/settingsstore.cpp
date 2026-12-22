@@ -100,7 +100,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     m_flush.setInterval(40);   // answers that come together are drawn together
     connect(&m_flush, &QTimer::timeout, this, &SettingsStore::changedNow);
     m_cacheFile = env.value("OMAMOBILE_SETTINGS_STATE", env.value("XDG_STATE_HOME", home + "/.local/state") + "/omamobile-settings") + "/app-cache.json";
-    QTimer::singleShot(0, this, &SettingsStore::reload);
+    QTimer::singleShot(0, this, [this] { if (!m_begun) reload(); });
     loadCache();
     QTimer::singleShot(15000, this, [this] { if (m_loading) { m_loading = false; emit changed(); } });
 }
@@ -116,6 +116,13 @@ void SettingsStore::rewatch() {
     QStringList add;
     for (const auto &p : m_watchFiles + m_watchDirs)
         if (!have.contains(p) && QFileInfo::exists(p)) add << p;
+    // no journal yet (nothing was ever set on this phone): the first set, from anywhere, makes the repo
+    if (const auto heads = m_watchDirs.last(); !QFileInfo::exists(heads))
+        for (auto up = QFileInfo(heads).path(); up.size() > QDir::homePath().size() || !up.startsWith(QDir::homePath()); up = QFileInfo(up).path()) {
+            if (!QFileInfo::exists(up)) { if (up == "/") break; continue; }
+            if (!have.contains(up) && !add.contains(up)) add << up;
+            break;
+        }
     if (!add.isEmpty()) m_watch.addPaths(add);
 }
 
@@ -147,7 +154,7 @@ void SettingsStore::reload() { refresh(); }
 
 // Everything again: the journal's values, the live values of the page on screen, and the lists around them.
 void SettingsStore::refresh() {
-    m_full = true;
+    m_begun = m_full = true;
     startStream();
 }
 
