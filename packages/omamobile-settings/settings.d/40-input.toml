@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# Keyboard and privacy: the on-screen keyboard's language, and location for apps. (No on/off for the keyboard itself:
+# omamobile-osk-guard turns it back on whenever it goes off, by design.)
+
+["keyboard.layout"]
+title = "Keyboard language"
+short = ""
+glance = true
+summary = "The on-screen keyboard's layout. The globe key switches between the ones you use."
+page = "System"
+section = "Keyboard"
+order = 10
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/input.sh", "choices", "layout"]
+get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "layout"]
+set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "layout", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-keyboard-languages"]
+apply = "live"
+
+["privacy.location"]
+enforce = false
+title = "Location"
+short = "location"
+glance = true
+summary = "Let apps ask where the phone is (GPS and networks, through geoclue). Off turns every location source off."
+page = "Lock & Security"
+section = "Privacy"
+order = 10
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "location"]
+set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "location", "{value}"]
+requires = ["/usr/bin/test", "-d", "/etc/geoclue"]   # omamobile-gnss, or geoclue sources through the root helper
+apply = "live"
+
+["display.autorotate"]
+enforce = false
+title = "Auto-rotate"
+short = "rotate"
+summary = "Turn the screen with the phone. The lock screen stays upright."
+page = "Display"
+section = "Screen"
+order = 50
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/input.sh", "get", "rotation"]
+set = ["/usr/lib/omamobile-settings/backends/input.sh", "set", "rotation", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-autorotate"]
+apply = "live"

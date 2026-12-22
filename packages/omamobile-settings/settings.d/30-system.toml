@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: MIT
+# Radios, time and updates. Root changes go through the S4 helper (backends/root.sh -> root-helper's allowlist); the
+# radios through the quick settings' own scripts, so a tile and this page never disagree.
+
+["connectivity.airplane"]
+enforce = false
+title = "Airplane mode"
+short = "airplane"
+glance = true
+summary = "Every radio off: Wi-Fi, Bluetooth and mobile. Turning it off brings back the ones that were on."
+page = "Connectivity"
+section = "Radios"
+order = 5
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "airplane"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "airplane", "{value}"]
+requires = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "airplane"]
+apply = "live"
+risk = "lockout"
+
+["connectivity.wifi_powersave"]
+title = "Wi-Fi power saving"
+summary = "Let the Wi-Fi radio doze between beacons: longer battery, a little more latency over ssh."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 30
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "wifi_powersave"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "wifi_powersave", "{value}"]
+requires = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "wifi_powersave"]
+apply = "live"
+advanced = true
+
+["connectivity.hotspot"]
+enforce = false
+title = "Hotspot"
+short = "hotspot"
+glance = true
+summary = "Share mobile data over Wi-Fi as the network \"Hotspot\". The Wi-Fi radio leaves the network it is on."
+page = "Connectivity"
+section = "Sharing"
+order = 40
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "hotspot"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "hotspot", "{value}"]
+requires = ["/usr/bin/test", "-f", "/usr/share/omamobile/shell/plugins/omamobile.quicksettings/tile-action.sh"]
+apply = "live"
+risk = "lockout"
+
+["connectivity.mobile_data"]
+enforce = false
+title = "Mobile data"
+short = "data"
+glance = true
+summary = "Internet over the SIM, when there is a modem and a SIM."
+page = "Connectivity"
+section = "Mobile"
+order = 50
+type = "bool"
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "mobile_data"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "mobile_data", "{value}"]
+requires = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "mobile_data"]
+apply = "live"
+
+["system.timezone"]
+title = "Time zone"
+short = ""
+summary = "The clock's time zone."
+page = "System"
+section = "Date & time"
+order = 10
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/system.sh", "choices", "timezone"]
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "timezone"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "timezone", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/timedatectl"]
+apply = "live"
+
+["updates.channel"]
+title = "Update channel"
+summary = "Where Omamobile's packages come from: stable, development (newer, less tested), or this phone's own repository."
+page = "System"
+section = "Updates"
+order = 30
+type = "enum"
+choices = ["stable", "development", "local"]
+labels = { stable = "stable", development = "development", local = "this phone's repository" }
+get = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "update_channel"]
+set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "update_channel", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-update"]
+apply = "next update"

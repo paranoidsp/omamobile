@@ -1,15 +1,38 @@
 # SPDX-License-Identifier: MIT
-pkgname=omamobile-settings
+# Two packages from one tree: the headless settings core, which agents, a computer that manages phones and
+# the VM twins use without Qt, and the Qt Settings app on top of it.
+pkgbase=omamobile-settings
+pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
-pkgdesc="Native mobile Settings framework and device information"
+pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
-depends=(omarchy bash coreutils systemd brightnessctl polkit python qt6-base qt6-declarative qt6-svg)
-makedepends=(gcc make)
-checkdepends=(dbus python)
+makedepends=(gcc make qt6-base qt6-declarative qt6-svg)
+checkdepends=(dbus python git)
 
-build() { "$startdir/bin/build"; }
+build() {
+  # shown at the bottom of the app: "omamobile-settings 0.2.0-6 (abc1234)"
+  local rev; rev=$(git -C "$startdir" rev-parse --short HEAD 2>/dev/null || true)
+  OMAMOBILE_SETTINGS_BUILD_ID="$pkgver-$pkgrel${rev:++$rev}" "$startdir/bin/build"   # 0.2.0-6+abc1234 (no spaces: a C define)
+}
 check() { "$startdir/test/all"; }
-package() { "$startdir/install" "$pkgdir"; }
+
+package_omamobile-settings() {
+  pkgdesc="Journaled settings core: omamobile-set, schema fragments, rollback units, the agent skill (no GUI)"
+  arch=(any)
+  depends=(bash coreutils git python systemd)
+  install=omamobile-settings.install
+  optdepends=('omarchy: the Omarchy-backed settings (theme, font, idle, night light, ...)'
+              'brightnessctl: display brightness'
+              'polkit: root-backed settings and pattern enrolment'
+              'omamobile-settings-app: the Settings app')
+  "$startdir/install" "$pkgdir" core
+}
+
+package_omamobile-settings-app() {
+  pkgdesc="The omamobile Settings app (Qt): categories, history and undo for every setting"
+  # the app reads through `omamobile-set build --stream` (0.2.0-24)
+  depends=("omamobile-settings>=0.2.0-24" omarchy polkit qt6-base qt6-declarative qt6-svg)
+  "$startdir/install" "$pkgdir" app
+}

@@ -3,6 +3,7 @@
 #include "backend.h"
 #include "deviceinfocontroller.h"
 #include "actionrunner.h"
+#include "settingsstore.h"
 #include <QGuiApplication>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -53,7 +54,15 @@ int main(int argc, char **argv) {
         std::puts(QJsonDocument(QJsonObject{{"ok", errors.isEmpty()}, {"errors", QJsonArray::fromStringList(errors)}}).toJson(QJsonDocument::Compact).constData());
         return errors.isEmpty() ? 0 : 1;
     }
-    if (!backend.catalogProblems().isEmpty() || !backend.navigate(page)) return 2;
+    if (!backend.catalogProblems().isEmpty()) { std::fprintf(stderr, "omamobile-settings: the page catalog has problems (omamobile-settings --check)\n"); return 2; }
+    const auto resolved = backend.resolvePage(page);
+    if (resolved.isEmpty()) {   // was a silent exit 2
+        std::fprintf(stderr, "omamobile-settings: unknown page '%s' (pages: %s)\n", page.toLocal8Bit().constData(),
+                     backend.pageNames().join(", ").toLocal8Bit().constData());
+        return 2;
+    }
+    page = resolved;
+    if (!backend.navigate(page)) return 2;
     if (!preview) {
         auto bus = QDBusConnection::sessionBus();
         if (!bus.isConnected()) return 1;
@@ -71,11 +80,22 @@ int main(int argc, char **argv) {
 #ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
     actions.setBackendDir(testBackends);
 #endif
+    settingsTiming("Qt started");
+    SettingsStore store;
+#ifdef OMAMOBILE_SETTINGS_TEST_DEVICE_INFO
+    store.setProgram(qEnvironmentVariable("OMAMOBILE_SETTINGS_TEST_CLI", QStringLiteral("/nonexistent/omamobile-set")));
+#endif
+    // the page the app opens on (Main.qml maps the same names: journalCategories)
+    store.begin(page == "display" ? "category:Display" : page == "battery" ? "category:Power & Battery" : "home");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("store", &store);
     engine.rootContext()->setContextProperty("deviceInfo", &deviceInfo);
     engine.rootContext()->setContextProperty("actions", &actions);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
+    settingsTiming("QML loaded");
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        QObject::connect(window, &QQuickWindow::frameSwapped, window, [] { settingsTiming("first frame"); }, Qt::SingleShotConnection);
     return app.exec();
 }

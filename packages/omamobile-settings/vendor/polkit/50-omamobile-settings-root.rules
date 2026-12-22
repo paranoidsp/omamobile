@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+// The settings' root helper (S4): let the active local user start
+// omamobile-settings-root@ACTION:VALUE.service, which runs
+// "/usr/lib/omamobile-settings/root-helper ACTION:VALUE" as root; the helper
+// accepts only its allowlisted actions and values. Nothing else.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      subject.local && subject.active &&
+      /^omamobile-settings-root@[a-z][a-z0-9_]{0,31}:[A-Za-z0-9_.:\\-]{1,200}\.service$/.test(action.lookup("unit")) &&
+      action.lookup("verb") == "start") {
+    return polkit.Result.YES;
+  }
+});

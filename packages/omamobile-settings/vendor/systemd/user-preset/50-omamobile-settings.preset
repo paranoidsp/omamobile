@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# The wants links in graphical-session.target.wants start these at login, but `systemctl --user is-enabled`
+# reports "disabled" for a unit that only has vendor links (autobrightness on the 7T, 2026-12-20). The install
+# script runs `systemctl --global preset` on them so the state is "enabled"; mask a unit to keep it off.
+enable omamobile-settings-restore.service
+enable omamobile-settings-tick.timer
+enable omamobile-autobrightness.service

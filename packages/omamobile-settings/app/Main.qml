@@ -7,8 +7,11 @@ import QtQuick.Layouts
 import QtQuick.Window
 ApplicationWindow {
     id: window
-    width: Math.min(420, Screen.width)
-    height: Math.min(880, Screen.height)
+    // Initial size only, as constants. A binding to Screen re-runs when the display scale changes (Screen's logical
+    // size changes) and resizes the window back to it right after the compositor's configure, so the content stayed
+    // at the old size until the next configure. The compositor tiles it.
+    width: 420
+    height: 880
     visible: true
     title: backend.title
     font.family: SettingsStyle.fontFamily
@@ -18,7 +21,36 @@ ApplicationWindow {
     palette.buttonText: SettingsStyle.foreground
     palette.highlight: SettingsStyle.accent
     color: backend.background
+    // The schema-driven, journaled Settings (JournalView) replaces the classic catalogue wherever omamobile-set
+    // answers; About stays the classic page.
+    readonly property bool journal: typeof store !== "undefined" && store.ready
+    // the first seconds after a cold start: neither the journal nor the classic page (OP7 #46 showed the classic
+    // three-category page for a few seconds before the real one)
+    readonly property bool loadingJournal: typeof store !== "undefined" && !store.ready && store.loading
+    property bool journalAbout: false
+    // a catalogue page the journal has no category for (accessibility): drawn by the classic page, as About is
+    property bool journalClassic: false
+    // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
+    // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
+    // only the window title.
+    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery" })
+    function routeJournal() {
+        if (!journal || !journalLoader.item) return
+        const page = backend.page
+        journalAbout = page === "about"
+        journalClassic = page !== "root" && page !== "about" && !journalCategories[page]
+        if (journalAbout) deviceInfo.refresh()
+        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page])
+        else if (page === "root") journalLoader.item.home()
+    }
+    readonly property string drawnView: journalAbout ? "about"
+        : journal ? (journalClassic ? "classic:" + backend.page : "journal:" + (journalLoader.item ? journalLoader.item.drawn : ""))
+        : loadingJournal ? "loading" : "classic:" + backend.page
+    Binding { target: backend; property: "shown"; value: window.drawnView }
     function goBack() {
+        if (journal && journalClassic) { journalClassic = false; backend.back(); return }
+        if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
+        if (journal && journalAbout) { journalAbout = false; return }
         search.focus = false
         Qt.inputMethod.hide()
         if (backend.searching) search.clear()
@@ -26,19 +58,45 @@ ApplicationWindow {
     }
     readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
-    readonly property bool showingAbout: backend.page === "about" && !backend.searching
+    readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
         target: backend
         function onRaiseRequested() { window.show(); window.raise(); window.requestActivate() }
-        function onPageChanged() { search.text = ""; search.focus = false; Qt.inputMethod.hide(); if (backend.page === "about") deviceInfo.refresh() }
+        function onPageChanged() { search.text = ""; search.focus = false; Qt.inputMethod.hide(); if (backend.page === "about") deviceInfo.refresh(); window.routeJournal() }
     }
     Component.onCompleted: if (backend.page === "about") deviceInfo.refresh()
     Shortcut { sequence: "Escape"; onActivated: window.goBack() }
+    Rectangle {
+        id: journalCanvas
+        anchors.fill: parent
+        color: backend.background
+        visible: window.journal && !window.journalAbout && !window.journalClassic
+        Loader {
+            id: journalLoader
+            anchors.fill: parent; anchors.margins: 20
+            active: window.journal
+            source: "JournalView.qml"
+            onLoaded: window.routeJournal()
+        }
+    }
+    Connections {
+        target: journalLoader.item
+        ignoreUnknownSignals: true
+        function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
+    }
+    Column {
+        anchors.centerIn: parent
+        spacing: 16
+        visible: window.loadingJournal
+        BusyIndicator { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
+        SettingsLabel { text: qsTr("Settings"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(20); anchors.horizontalCenter: parent.horizontalCenter }
+    }
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 20
         spacing: 18
+        visible: (!window.journal && !window.loadingJournal) || window.journalAbout || window.journalClassic
         SettingsButton {
-            visible: backend.page !== "root" || backend.searching
+            visible: backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
             Layout.preferredHeight: 52
             leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
             onClicked: window.goBack()
