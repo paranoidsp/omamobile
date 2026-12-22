@@ -35,6 +35,7 @@ grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' vendor/systemd/sy
 PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/tel-log.py >"$tmp/tl" 2>&1 || { cat "$tmp/tl" >&2; fail "call/SMS outcome log (tel-log)"; }
 pass "call/SMS outcome log (tel-log)"
 PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-audio.py >"$tmp/ca" 2>&1 || { cat "$tmp/ca" >&2; fail "call state machine (mocked ModemManager)"; }
+PYTHONDONTWRITEBYTECODE=1 python3 -B -I test/call-gain.py >"$tmp/cg" 2>&1 || { cat "$tmp/cg" >&2; fail "call gain limit"; }
 pass "call state machine (mocked ModemManager)"
 
 # In-call speaker/mute: the session's CallAudio service (op7t-callaudio) is shipped and enabled for every user
