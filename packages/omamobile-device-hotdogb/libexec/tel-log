@@ -172,6 +172,15 @@ class Sys:
                 devs.add(m.group(1))
         return devs
 
+    def data_turned_off(self):
+        """True when mobile data is down because someone (the tile, Settings, nmcli) turned it off"""
+        rc, out = self.run(['nmcli', '-t', '-f', 'GENERAL.TYPE,GENERAL.REASON', 'device', 'show'], timeout=5)
+        for block in out.split('\n\n') if rc == 0 else []:
+            # 39: NM_DEVICE_STATE_REASON_USER_REQUESTED
+            if 'GENERAL.TYPE:gsm' in block and re.search(r'GENERAL\.REASON:39\b', block):
+                return True
+        return False
+
     def data_up_s(self):
         """seconds from boot to 'mobile data up' (journal monotonic stamp), or None"""
         rc, out = self.run(['journalctl', '-b', '-t', 'omamobile-sm8150-mobile-data', '-o', 'json', '--no-pager'], timeout=20)
@@ -204,6 +213,7 @@ class Logger:
         self.sms = {}        # path -> {'t0', 'state'}
         self.routes = None
         self.route_lost_at = None
+        self.data_off = False
         self.ims_state = None
         self.next_ims = None
         self.boot_data_done = False
@@ -313,20 +323,28 @@ class Logger:
         kinds_new = sorted({net_kind(d) for d in devs})
         if not devs:
             self.route_lost_at = now
+            self.data_off = self.s.data_turned_off()
             return self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'info',
                            'reason': 'no default route (was %s)' % '+'.join(kinds_old)})
         rec = None
         if self.route_lost_at is not None:
             gap = round(now - self.route_lost_at, 1)
             self.route_lost_at = None
-            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'ok' if gap <= 15 else 'fail',
-                          'reason': 'default route back via %s after %.1f s' % ('+'.join(kinds_new), gap), 'gap_s': gap})
+            off, self.data_off = self.data_off, False
+            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route',
+                          'result': 'ok' if gap <= 15 else 'info' if off else 'fail',
+                          'reason': 'default route back via %s after %.1f s%s' % (
+                              '+'.join(kinds_new), gap, ' (mobile data was turned off)' if off else ''), 'gap_s': gap})
         elif kinds_old != kinds_new:
             rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'info',
                           'reason': 'default route %s -> %s' % ('+'.join(kinds_old) or 'none', '+'.join(kinds_new))})
         if 'cell' in kinds_old and 'cell' not in kinds_new and self.s.has_sim():
-            rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'fail',
-                          'reason': 'mobile data dropped (no cell default route)'})
+            if self.s.data_turned_off():
+                rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'info',
+                              'reason': 'mobile data turned off'})
+            else:
+                rec = self.w({'kind': 'data', 'dir': '-', 'stage': 'route', 'result': 'fail',
+                              'reason': 'mobile data dropped (no cell default route)'})
         return rec
 
     # ---- timers ----

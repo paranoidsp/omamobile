@@ -12,7 +12,7 @@ export PYTHONDONTWRITEBYTECODE=1  # the dock/touchpad tests import bin/*: no __p
 tmp=$(mktemp -d); [[ -n ${KEEP_TMP:-} ]] || trap 'rm -rf "$tmp"' EXIT; [[ -n ${KEEP_TMP:-} ]] && echo "tmp=$tmp"
 
 bash -n install || fail "install parses"
-for f in libexec/* bin/*; do
+for f in libexec/* bin/* dispatcher.d/* test/links; do
   case $(head -1 "$f") in
     *python*) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses" ;;
     *bash*) bash -n "$f" || fail "$f parses" ;;
@@ -59,6 +59,18 @@ if command -v NetworkManager >/dev/null; then
   grep -c '^wifi\.cloned-mac-address=stable$' <<<"$nmc" >/dev/null || fail "NetworkManager reads wifi.cloned-mac-address=stable (got: $nmc)"
 fi
 pass "Wi-Fi MAC stable across boots (NM drop-in)"
+# Wi-Fi <-> mobile data handover (M2.8 #7): shipped values here, behaviour in test/links
+cc=$r/usr/lib/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf
+[[ $(sed -n 's/^interval=//p' "$cc") == 60 && $(sed -n 's/^timeout=//p' "$cc") == 10 ]] || fail "a dead Wi-Fi is noticed within 60 + 10 s"
+grep -c '^uri=' "$cc" >/dev/null && fail "the connectivity address is Omarchy's to set"
+[[ -z $(grep -rlE '^[[:space:]]*check-connectivity[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no link is left out of the connectivity check (it would get the +20000 metric)"
+sc=$r/usr/lib/sysctl.d/60-omamobile-sm8150-net.conf
+for k in 'net.ipv4.conf.*.ignore_routes_with_linkdown = 1' 'net.ipv6.conf.*.ignore_routes_with_linkdown = 1' 'net.ipv6.conf.default.accept_ra_defrtr = 0'; do
+  grep -cxF "$k" "$sc" >/dev/null || fail "sysctl.d sets $k"
+done
+[[ -x $r/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links ]] || fail "install stages the dispatcher script, executable"
+test/links || fail "Wi-Fi <-> mobile data handover (test/links)"
+pass "Wi-Fi <-> mobile data handover"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
