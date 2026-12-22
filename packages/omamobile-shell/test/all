@@ -1579,3 +1579,4 @@ else
   pass "Back threshold feedback: once per gesture, both edges and retreat"
 fi
 env -u OMAMOBILE_POWER_KEY_ANDROID bash test/power-overlap.sh || fail "overlapping power-key presses"
+bash test/desktop-mode.sh || fail "desktop mode flag in phone.lua"
