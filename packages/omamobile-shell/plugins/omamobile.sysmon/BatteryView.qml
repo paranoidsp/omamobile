@@ -65,7 +65,7 @@ Item {
   // The theme's own hues, which the shell's palette only has a few of. Each
   // part keeps its colour whatever its rank; its name is always beside it.
   property var hues: ({})
-  readonly property color cScreen: hue("yellow", Commons.Color.warning)
+  readonly property color cScreen: hue("yellow", Commons.Color.warning || Commons.Color.accent)   // older shells have no warning
   readonly property color cCpu: hue("accent", Commons.Color.accent)
   readonly property color cGpu: hue("magenta", Commons.Color.accent)
   readonly property color cRadio: hue("cyan", Commons.Color.accent)
@@ -367,8 +367,9 @@ Item {
         onClicked: function(mouse) {
           if (mode !== "") return
           var at = Model.timeAt(view.timeline, mouse.x, plot.width), s = Model.stretchAt(view.timeline, at)
-          // a second tap on the same stretch goes back to everything
-          if (s && s.from === view.selFrom && s.to === view.selTo) view.clearChoice()
+          // a tap on what is chosen goes back to everything, and so does one that would choose everything
+          if (view.chosen && at >= view.selFrom && at <= view.selTo) view.clearChoice()
+          else if (s && s.from <= view.timeline.from && s.to >= view.timeline.to) view.clearChoice()
           else view.choose(s)
         }
       }

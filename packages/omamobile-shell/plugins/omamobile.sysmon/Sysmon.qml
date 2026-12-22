@@ -61,7 +61,7 @@ Item {
   readonly property var procs: Model.procRows(sample, sortBy, 6)
 
   function levelColor(level) {
-    return level === "crit" ? Commons.Color.urgent : level === "warn" ? Commons.Color.warning : Commons.Color.accent
+    return level === "crit" ? Commons.Color.urgent : level === "warn" ? (Commons.Color.warning || Commons.Color.urgent) : Commons.Color.accent
   }
 
   // ---------------------------------------------------------------- host API
