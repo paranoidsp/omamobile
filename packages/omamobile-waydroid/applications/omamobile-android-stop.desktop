@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Stop Android
+Comment=Closes all Android apps and turns Android off
+Exec=omamobile-waydroid close
+Icon=process-stop
+Categories=Utility;X-WayDroid-App;
+X-Purism-FormFactor=Workstation;Mobile;

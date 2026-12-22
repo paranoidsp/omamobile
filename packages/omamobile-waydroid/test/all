@@ -368,4 +368,21 @@ echo 'ANDROID_LINKS="wlan0; accept"' > "$t/links.conf"
 if OMAMOBILE_WAYDROID_CONF=$t/links.conf python3 -I lib/omamobile-waydroid-fence rules >/dev/null 2>&1; then fail "a bad interface name gets into the rules"; fi
 test/fence || fail "what Android can reach"
 
+# The two icons: open says that it starts, close says if it didn't stop; a fake waydroid
+mkdir -p "$t/fake" "$t/work"
+cat > "$t/fake/waydroid" <<'W'
+#!/bin/bash
+echo "$*" >> "$FAKE/calls"
+case $1 in status) echo "Session:	$(cat "$FAKE/state")" ;; session) [[ -e $FAKE/stuck ]] || echo STOPPED > "$FAKE/state" ;; esac
+W
+printf '#!/bin/bash\necho "$*" >> "$FAKE/calls"\n' > "$t/fake/notify-send"; chmod +x "$t/fake/"*
+sed "s|^WORK=.*|WORK=$t/work|" bin/omamobile-waydroid > "$t/ow"
+ow() { : > "$t/fake/calls"; if [[ $EUID -eq 0 ]]; then echo skip; return; fi; FAKE=$t/fake PATH=$t/fake:$PATH bash "$t/ow" "$1" >/dev/null 2>&1 && echo "rc 0 $(grep -c "$2" "$t/fake/calls")" || echo "rc 1 $(grep -c "$2" "$t/fake/calls")"; }
+want() { local got; got=$(ow "$1" "$2"); [[ $got == skip || $got == "$3" ]] || fail "$1, '$2': $got, want $3"; }
+echo STOPPED > "$t/fake/state"; want open 'not set up' "rc 1 1"; touch "$t/work/waydroid.cfg"
+want open 'Starting Android' "rc 0 1"; want open 'show-full-ui' "rc 0 1"
+echo RUNNING > "$t/fake/state"; want open 'Starting Android' "rc 0 0"
+want close 'Android is off' "rc 0 1"; echo RUNNING > "$t/fake/state"; touch "$t/fake/stuck"; want close 'did not stop' "rc 1 1"
+if command -v desktop-file-validate >/dev/null; then for f in applications/*.desktop; do desktop-file-validate "$f" || fail "$f"; done; fi
+
 echo "omamobile-waydroid: all tests passed"
