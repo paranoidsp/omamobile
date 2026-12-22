@@ -5,6 +5,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next (unreleased)
 
 - In a call the screen and touch go off while the phone is at your ear, and come back when you take it away.
+- Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
+- Battery page: a tap inside a chosen stretch shows everything again.
 
 ## 0.2.185-1.8 (unreleased)
 
