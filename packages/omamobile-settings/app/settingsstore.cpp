@@ -195,6 +195,10 @@ void SettingsStore::fetchPending() {
                 st.remove("pending");
                 v = st;
                 wentBack = true;
+                // and the quick reload must keep that live value: m_justSet would drop it ("the journal has it
+                // now"), but a change that went back left nothing in the journal (Wi-Fi: off and missing from the
+                // page summary until the next probe, OP7 0.2.0-18)
+                if (m_justSet == id) m_justSet.clear();
             }
         }
         if (!m_pending.isEmpty() || wentBack) rebuildCategories();
