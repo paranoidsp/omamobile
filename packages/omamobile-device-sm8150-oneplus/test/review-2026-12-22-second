@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Failing test from the second review of 2026-12-22, for mike/modem-guard. Not called by test/all.
+# guard-busy must say "unsafe" while the updater says boot_b is not whole.
+set -uo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir "$t/bin"
+printf '#!/bin/bash\nexit 0\n' >"$t/bin/mmcli"; printf '#!/bin/bash\nexit 1\n' >"$t/bin/pgrep"; chmod +x "$t/bin"/*
+echo state=boot-b-failed >"$t/pending"; rc=0
+PATH=$t/bin:$PATH GB_UPDATE_MARKER=$t/pending GB_PACMAN_LOCK=$t/none libexec/guard-busy || rc=$?
+if (( rc == 0 )); then echo "ok - guards do not reboot while boot_b is not whole"; else echo "not ok - guard-busy exit $rc: a guard would reboot onto a boot_b that is not whole"; exit 1; fi
