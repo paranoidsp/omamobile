@@ -86,3 +86,12 @@ rm -f "$tmp/calls" "$tmp/bin/sleep"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mmcli"
 WAIT_MM_MODEM_TIMEOUT=0 PATH="$tmp/bin:$PATH" libexec/wait-mm-modem >/dev/null || fail "wait-mm-modem never fails its unit"
 pass "IMS after boot: 81voltd waits for the modem, the check repairs only when needed"
+
+# the battery temperature guard: simulated battery and sensor, then the program itself killed
+for t in charge-heat charge-heat-review; do
+  python3 test/$t.py >/dev/null 2>"$tmp/ch" || { cat "$tmp/ch" >&2; fail "battery temperature guard (test/$t.py)"; }
+done
+u=vendor/systemd/system/omamobile-hotdogb-charge-heat.service
+for l in Restart=always StartLimitIntervalSec=0 WatchdogSignal=SIGKILL Type=notify; do grep -qxF "$l" "$u" || fail "charge-heat unit: $l"; done
+grep -q '^ExecStopPost=.*echo 500000 > current_max.*echo Charging > status' "$u" || fail "charge-heat: 500 mA and charging after every end"
+pass "battery temperature guard: hot and cold stop the charge, no sensor means 500 mA"
