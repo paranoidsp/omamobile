@@ -1,0 +1,456 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline tests for omamobile-device-sm8150-oneplus: scripts parse, the
+# staged layout, the modem safety invariants, and the pieces that run
+# without a phone (GNSS parser self-test, battery tool, display scale, the
+# modem guard).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+export PYTHONDONTWRITEBYTECODE=1  # the dock/touchpad tests import bin/*: no __pycache__ in the package dir
+tmp=$(mktemp -d); [[ -n ${KEEP_TMP:-} ]] || trap 'rm -rf "$tmp"' EXIT; [[ -n ${KEEP_TMP:-} ]] && echo "tmp=$tmp"
+
+bash -n install || fail "install parses"
+for f in libexec/* bin/*; do
+  case $(head -1 "$f") in
+    *python*) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses" ;;
+    *bash*) bash -n "$f" || fail "$f parses" ;;
+    *sh*) sh -n "$f" || fail "$f parses" ;;
+    *) fail "$f has no known interpreter" ;;
+  esac
+  sed -n 2p "$f" | grep -c 'SPDX-License-Identifier' >/dev/null || fail "$f has no SPDX header"
+done
+pass "scripts parse and carry SPDX headers"
+
+grep -c '\.\./\.\.' install >/dev/null && fail "install reaches outside the package directory"
+./install "$tmp/root"
+r=$tmp/root
+for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-oneplus/firmware-loader \
+         usr/lib/systemd/system/omamobile-sm8150-modem.service usr/lib/systemd/system/omamobile-sm8150-rmtfs.service \
+         usr/lib/systemd/system/rmtfs.service.d/50-omamobile-sm8150-never.conf \
+         usr/lib/udev/rules.d/90-omamobile-sm8150-ipa.rules usr/lib/udev/rules.d/60-omamobile-sm8150-bt-no-wake.rules \
+         usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
+         usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
+         usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
+         usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer usr/lib/systemd/system/omamobile-sm8150-heartbeat.service \
+         usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
+         etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
+         usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
+  [[ -f $r/$f ]] || fail "install stages $f"
+done
+[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: 2026-12-20)"
+for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
+  [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
+done
+grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" >/dev/null || fail "qcom_pd_mapper loads before the remoteprocs"
+# Wi-Fi power save stays off: Omarchy's /etc/NetworkManager/conf.d/omarchy-wifi-powersave.conf (wifi.powersave = 2)
+# decides. Our zz file that turned it on (0.1.0-10..20) made the OP7 link stall 75/200 pings vs 0/200 with it off
+[[ -z $(grep -rlE '^[[:space:]]*wifi\.powersave[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no NetworkManager conf in the package sets wifi.powersave"
+[[ ! -e $r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf ]] || fail "the zz power-save-on file is gone"
+# Wi-Fi MAC stable across boots: NM default cloned MAC = stable
+wm=$r/usr/lib/NetworkManager/conf.d/91-omamobile-sm8150-wifi-mac.conf
+[[ -f $wm ]] || fail "install stages the Wi-Fi MAC drop-in"
+grep -c '^wifi\.cloned-mac-address=stable$' "$wm" >/dev/null || fail "Wi-Fi cloned MAC defaults to stable"
+[[ -z $(grep -rlE '^[[:space:]]*wifi\.cloned-mac-address[[:space:]]*=[[:space:]]*random' "$r" 2>/dev/null) ]] || fail "no NetworkManager conf in the package randomises the Wi-Fi MAC"
+if command -v NetworkManager >/dev/null; then
+  : > "$tmp/nm.conf"; mkdir -p "$tmp/nm-empty"; nmc=$(NetworkManager --print-config --config="$tmp/nm.conf" --config-dir="$tmp/nm-empty" --system-config-dir="$r/usr/lib/NetworkManager/conf.d" --intern-config="$tmp/nm-intern.conf" 2>&1) || fail "NetworkManager parses the package conf.d"
+  grep -c '^wifi\.cloned-mac-address=stable$' <<<"$nmc" >/dev/null || fail "NetworkManager reads wifi.cloned-mac-address=stable (got: $nmc)"
+fi
+pass "Wi-Fi MAC stable across boots (NM drop-in)"
+test/data-reconnect || fail "mobile data comes back after the network ended it (test/data-reconnect)"
+grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
+[[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
+grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
+# heartbeat profiles write a drop-in and the hold
+hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"
+grep -c '^OnCalendar=\*:0/15$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat lab is every 15 min"
+grep -c '^OMAMOBILE_HEARTBEAT_HOLD=60$' "$hb/omamobile/heartbeat.conf" >/dev/null || fail "heartbeat lab holds 60 s"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" carry >/dev/null; grep -c '^OnCalendar=\*-\*-\* 0/1:00:00$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat carry is hourly"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" 7 >/dev/null 2>&1 && fail "heartbeat refuses 7 min"
+[[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == carry ]] || fail "heartbeat get reads carry"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == lab ]] || fail "heartbeat get reads lab"
+OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" off >/dev/null; [[ $(OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" get) == off ]] || fail "heartbeat get reads off"
+[[ $(OMAMOBILE_ETC=$tmp/hb0 "$r/usr/bin/omamobile-sm8150-heartbeat" get) == carry ]] || fail "heartbeat get: nothing written is carry"
+cl=$tmp/cl
+[[ $(OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" get) == '{"available":true,"limit":"off"}' ]] || fail "charge limit off by default"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 80 >/dev/null && [[ $(cat "$cl/omamobile/charge-limit") == 80 ]] || fail "charge limit set 80"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set 81 >/dev/null 2>&1 && fail "charge limit refuses 81"
+OMAMOBILE_ETC=$cl "$r/usr/bin/omamobile-sm8150-charge-limit" set off >/dev/null && [[ ! -e $cl/omamobile/charge-limit ]] || fail "charge limit off removes the file"
+[[ -f $r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml ]] || fail "install stages the settings fragment"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","power.charge_limit"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
+pass "heartbeat get, charge-limit setting backend, settings fragment"
+command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
+grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "heartbeat hold defaults to 30 s"
+# heartbeat-hold retries while logind refuses inhibitors right after a resume (OperationInProgress)
+hh=$tmp/hh; mkdir -p "$hh"; printf '#!/bin/sh\nn=$(cat %s/n 2>/dev/null || echo 0); echo $((n + 1)) > %s/n\n[ "$n" -ge 3 ] || exit 1\necho held >> %s/held\n' "$hh" "$hh" "$hh" > "$hh/inhibit"; chmod +x "$hh/inhibit"
+SYSTEMD_INHIBIT=$hh/inhibit OMAMOBILE_HEARTBEAT_HOLD=0 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" || fail "heartbeat-hold retries until logind takes the inhibitor"
+[[ $(cat "$hh/n") == 4 && -s $hh/held ]] || fail "heartbeat-hold took the inhibitor on the 4th try"
+printf '#!/bin/sh\nexit 1\n' > "$hh/never"; chmod +x "$hh/never"
+SYSTEMD_INHIBIT=$hh/never OMAMOBILE_HEARTBEAT_TRIES=3 "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" 2>/dev/null && fail "heartbeat-hold gives up"
+# sim-watch: asks the modem every 15 s until the SIM is provisioned, then every 60 s
+sw=$tmp/sw; mkdir -p "$sw"
+printf '#!/bin/sh\nn=$(cat %s/n); echo $((n + 1)) >%s/n; cat %s/card$n 2>/dev/null || exit 1\n' "$sw" "$sw" "$sw" >"$sw/qmicli"
+printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 4 ] || kill $PPID\n' "$sw" "$sw" >"$sw/sleep"
+printf '#!/bin/sh\nshift; exec "$@"\n' >"$sw/timeout"; printf '#!/bin/sh\n' >"$sw/logger"; chmod +x "$sw"/*
+echo 0 >"$sw/n"; echo "Card state: absent" >"$sw/card0"
+printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:01:01:01:FF\nPrimary GW: slot 1\n' | tee "$sw/card1" >"$sw/card2"
+PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
+[[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
+grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
+pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
+# charge limit: holds the input at the limit, resumes below limit-5, restores charging on exit
+cl=$tmp/cl; mkdir -p "$cl/pm8150b-charger" "$cl/qcom-battery"; echo 82 > "$cl/qcom-battery/capacity"; echo Charging > "$cl/pm8150b-charger/status"; echo 80 > "$cl/limit"
+CHARGE_LIMIT_CONF=$cl/limit BATTERY_SYSFS=$cl CHARGE_LIMIT_INTERVAL=0.2 "$r/usr/lib/omamobile/sm8150-oneplus/charge-limit" >/dev/null & clp=$!
+# poll (up to 15 s) instead of a fixed 0.6 s: under qemu at load 20 the first tick came later (device -28 build, 2026-12-21)
+cl_status() { local i; for ((i = 0; i < 150; i++)); do [[ $(cat "$cl/pm8150b-charger/status" 2>/dev/null) == "$1" ]] && return 0; sleep 0.1; done; return 1; }
+cl_status Unknown || fail "charge-limit suspends the input at the limit"
+echo 74 > "$cl/qcom-battery/capacity"; cl_status Charging || fail "charge-limit charges below limit-5"
+echo 90 > "$cl/qcom-battery/capacity"; cl_status Unknown || fail "charge-limit suspends again above the limit"; kill $clp; wait $clp 2>/dev/null
+[[ $(cat "$cl/pm8150b-charger/status") == Charging ]] || fail "charge-limit restores charging when stopped"
+grep -c '^ConditionPathExists=/etc/omamobile/charge-limit$' "$r/usr/lib/systemd/system/omamobile-sm8150-charge-limit.service" >/dev/null || fail "charge-limit is opt-in"
+grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-omamobile-sm8150-restart.conf" >/dev/null || fail "iio-sensor-proxy restarts on failure"
+grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
+grep -c 'nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data leaves NetworkManager reconnecting (in memory only)"
+grep -c "'absent'" "$r/usr/lib/omamobile/sm8150-oneplus/cellular-prep" >/dev/null || fail "cellular-prep stops waiting without a SIM"
+if grep -rqs '^FD_MESA_DEBUG=' "$r/usr/lib/environment.d" "$r/usr/lib/omamobile"; then fail "FD_MESA_DEBUG is not forced (sysmem broke Chromium's MSRTT: CCU write faults)"; fi
+
+# mesa guard: a Mali-only mesa from the first repository is refused, one with
+# freedreno passes, and so does anything else (fake sync dbs and cache).
+if command -v bsdtar >/dev/null; then
+  g=$tmp/guard; mkdir -p "$g"/{bin,sync,cache,mk/oma/usr/lib/dri,mk/fd/usr/lib/dri,db/mesa-1:26.2.4-1.4,db2/mesa-1:26.3.2-1}
+  : > "$g/mk/oma/usr/lib/dri/panfrost_dri.so"; : > "$g/mk/fd/usr/lib/dri/msm_dri.so"
+  (cd "$g/mk/oma" && bsdtar -cf "$g/cache/mesa-1:26.2.4-1.4-aarch64.pkg.tar.zst" usr)
+  (cd "$g/mk/fd" && bsdtar -cf "$g/cache/mesa-1:26.3.2-1-aarch64.pkg.tar.zst" usr)
+  printf '%%NAME%%\nmesa\n\n%%FILENAME%%\nmesa-1:26.2.4-1.4-aarch64.pkg.tar.zst\n' > "$g/db/mesa-1:26.2.4-1.4/desc"
+  printf '%%NAME%%\nmesa\n\n%%FILENAME%%\nmesa-1:26.3.2-1-aarch64.pkg.tar.zst\n' > "$g/db2/mesa-1:26.3.2-1/desc"
+  (cd "$g/db" && bsdtar -czf "$g/sync/omamobile.db" mesa-*); (cd "$g/db2" && bsdtar -czf "$g/sync/extra.db" mesa-*)
+  cat > "$g/bin/pacman-conf" <<STUB
+#!/bin/sh
+case \$1 in
+  DBPath) echo "$g" ;;
+  CacheDir) echo "$g/cache/" ;;
+  --repo-list) cat "$g/repos" ;;
+esac
+STUB
+  chmod +x "$g/bin/pacman-conf"
+  guard=$r/usr/lib/omamobile/sm8150-oneplus/mesa-adreno-guard
+  printf 'omamobile\nomarchy\nextra\n' > "$g/repos"
+  echo mesa-utils | PATH=$g/bin:$PATH "$guard" || fail "mesa guard ignores other packages"
+  if echo mesa | PATH=$g/bin:$PATH "$guard" 2>/dev/null; then fail "mesa guard refuses a Mali-only mesa"; fi
+  echo mesa | OMAMOBILE_MESA_GUARD=off PATH=$g/bin:$PATH "$guard" || fail "mesa guard can be overridden"
+  printf 'extra\nomamobile\n' > "$g/repos"
+  echo mesa | PATH=$g/bin:$PATH "$guard" || fail "mesa guard passes a mesa with freedreno"
+  [[ -f $r/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook ]] || fail "mesa guard hook is staged"
+  grep -qx 'AbortOnFail' "$r/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook" || fail "mesa guard hook aborts"
+  pass "mesa guard keeps an Adreno driver without pinning a version"
+fi
+pass "install stages the layout"
+
+# Every wants link names a unit the package ships; every unit's program exists
+while IFS= read -r -d '' l; do
+  [[ -f $(dirname "$l")/$(readlink "$l") ]] || fail "dangling wants link $l"
+done < <(find "$r/usr/lib/systemd" -type l -print0)
+for u in "$r"/usr/lib/systemd/system/*.service "$r"/usr/lib/systemd/user/*.service; do
+  while read -r p; do
+    [[ -x $r$p ]] || fail "${u##*/} runs $p, which is not staged"
+  done < <(grep -o '/usr/lib/omamobile/sm8150-oneplus/[a-z-]*' "$u" || true)
+  grep -c '^\[Service\]' "$u" >/dev/null || fail "${u##*/} has no [Service]"
+done
+for u in multi-user.target.wants/omamobile-sm8150-modem.service sysinit.target.wants/omamobile-sm8150-firmware.service; do
+  [[ -L $r/usr/lib/systemd/system/$u ]] || fail "$u is enabled"
+done
+for u in cellular-prep mobile-data sim-watch; do
+  [[ ! -e $r/usr/lib/systemd/system/multi-user.target.wants/omamobile-sm8150-$u.service ]] || fail "$u is off by default"
+  grep -c '^ConditionPathExists=/etc/omamobile/sm8150-cellular$' "$r/usr/lib/systemd/system/omamobile-sm8150-$u.service" >/dev/null || fail "$u needs cellular on"
+done
+pass "units: wants links resolve, programs are staged, cellular is opt-in"
+
+# Units needing programs from other packages are gated, so a missing one never breaks boot
+grep -c '^ConditionPathExists=/usr/bin/rmtfs$' "$r/usr/lib/systemd/system/omamobile-sm8150-modem.service" >/dev/null || fail "modem gated on rmtfs"
+grep -c '^ConditionPathExists=/usr/bin/tqftpserv$' "$r/usr/lib/systemd/system/omamobile-sm8150-modem.service" >/dev/null || fail "modem gated on tqftpserv"
+for u in slpi sensors sensors-ready; do
+  grep -c '^ConditionPathExists=/usr/bin/hexagonrpcd$' "$r/usr/lib/systemd/system/omamobile-sm8150-$u.service" >/dev/null || fail "$u gated on hexagonrpcd"
+done
+grep -c '^ConditionPathExists=/usr/bin/btmgmt$' "$r/usr/lib/systemd/system/omamobile-sm8150-bt-addr.service" >/dev/null || fail "bt-addr gated on btmgmt"
+pass "units that need other packages' programs are gated"
+
+# Modem safety: rmtfs only with -r on files, never partitions, never rmtfs.service
+u=$r/usr/lib/systemd/system/omamobile-sm8150-rmtfs.service
+grep -c '^ExecStart=/usr/bin/rmtfs -r -v -o /var/lib/rmtfs$' "$u" >/dev/null || fail "rmtfs runs read-only on /var/lib/rmtfs"
+grep -E '^ExecStart=.* -(P|s)( |$)' "$u" && fail "rmtfs never gets -P or -s"
+grep -c 'must be masked' "$u" >/dev/null || fail "rmtfs refuses when rmtfs.service is not masked"
+grep -c 'systemctl mask rmtfs.service' omamobile-device-sm8150-oneplus.install >/dev/null || fail "the install script masks rmtfs.service"
+grep -c 'mount -o ro,nodev,nosuid,noexec' libexec/firmware-loader >/dev/null || fail "firmware partitions are mounted read-only"
+for p in '"modem$slot"' '"bluetooth$slot"' '"dsp$slot"' '"vendor$slot"'; do
+  grep -c "$p" libexec/firmware-loader >/dev/null || fail "the loader mounts $p"
+done
+grep -E '^for p in ' libexec/firmware-loader | grep -E 'persist|modemst|fsg|fsc' && fail "the loader mounts a modem NV or persist partition"
+grep -c 'debugfs -c' libexec/sensors-prepare >/dev/null || fail "persist is read with debugfs -c only"
+grep -E 'mount .*persist' libexec/* && fail "nothing mounts persist"
+pass "modem and persist partitions are never written or mounted"
+
+# The modem guard refuses without the rmtfs mask, before touching anything
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\n[ "$1" = is-enabled ] && echo enabled\nexit 0\n' >"$tmp/bin/systemctl"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/logger"
+chmod +x "$tmp/bin/"*
+if PATH=$tmp/bin:$PATH libexec/modem-start >"$tmp/out" 2>&1; then fail "modem-start refuses without the rmtfs mask"; fi
+grep -c "must be masked" "$tmp/out" >/dev/null || fail "modem-start says why it refused"
+pass "modem-start refuses unless rmtfs.service is masked"
+
+python3 libexec/gnss-bridge --selftest >/dev/null || fail "GNSS bridge self-test"
+pass "GNSS NMEA parser self-test"
+rc=0; BATTERY_SYSFS=$tmp/none python3 bin/omamobile-sm8150-battery now >/dev/null 2>&1 || rc=$?
+[[ $rc == 1 ]] || fail "battery tool reports no battery offline (rc $rc)"
+BATTERY_LOG_DIR=$tmp/bat python3 bin/omamobile-sm8150-battery summary >/dev/null 2>&1 || true
+pass "battery tool runs offline"
+
+# Display scale: seeds monitors.lua once and claims omamobile-setup-user's marker
+h=$tmp/home/u; mkdir -p "$h/.config/hypr"
+printf 'local omarchy_gdk_scale = 2\nlocal omarchy_monitor_scale = "auto"\n' >"$h/.config/hypr/monitors.lua"
+printf 'u:x:1000:1000::%s:/bin/bash\n' "$h" >"$tmp/passwd"
+printf '#!/bin/sh\n[ "$1" = passwd ] && grep "^$2:" "%s"\n' "$tmp/passwd" >"$tmp/bin/getent"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/chown"
+chmod +x "$tmp/bin/getent" "$tmp/bin/chown"
+DISPLAY_SCALE=2.25 OMAMOBILE_PASSWD=$tmp/passwd OMAMOBILE_SM8150_SCALE_DONE=$tmp/done PATH=$tmp/bin:$PATH \
+  libexec/display-scale >/dev/null || fail "display-scale runs"
+grep -c '^local omarchy_monitor_scale = 2.25$' "$h/.config/hypr/monitors.lua" >/dev/null || fail "display-scale writes the scale"
+[[ -e $h/.local/state/omarchy/done/omamobile-monitor-scale && -e $tmp/done ]] || fail "display-scale claims the marker"
+pass "display scale is seeded once"
+grep -c '^SyncIntervalSec=10s$' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null || fail "journald syncs every 10 s"
+grep -c '^MaxLevelStore' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null && fail "journald keeps debug logs (no MaxLevelStore)"
+grep -c 'rfkill_blocked && blocked_exit' libexec/bt-addr >/dev/null || fail "bt-addr respects the rfkill soft block"
+[[ $(grep -c 'btmgmt --index 0 power off' libexec/bt-addr) == 1 ]] || fail "bt-addr powers the controller off only once, before changing a wrong address"
+grep -c '^\[where-am-i\]' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null || fail "geoclue allows where-am-i"
+for u in systemd-userdbd.service systemd-logind.service user-runtime-dir@.service systemd-homed.service user@.service; do
+  f=vendor/systemd/system/$u.d/50-omamobile-no-secrets.conf
+  [[ $(grep -c '^LogFilterPatterns=~hashedPassword|\[\$\](y|gy|7|5|6|2\[abxy\])\[\$\]$' "$f") == 1 ]] || fail "$u drops password-hash lines from the journal"
+  [[ -f $r/usr/lib/systemd/system/$u.d/50-omamobile-no-secrets.conf ]] || fail "install stages the $u no-secrets drop-in"
+done
+pass "journald, bt-addr rfkill and geoclue checks"
+# USB gadget fallback: builds g1 on the UDC when no gadget is bound, leaves a bound one alone
+cg=$tmp/cfs; mkdir -p "$cg" "$tmp/udc/a600000.usb"
+printf 'USB_PRODUCT="OnePlus 7T"\nUSB_SERIAL=mobileos-op7t\nUSB_HOST_ADDR=02:00:00:00:07:02\n' >"$tmp/usbenv"
+cp libexec/usb-gadget "$tmp/usb-gadget"; sed -i "s#/etc/omamobile/sm8150-oneplus.conf#$tmp/usbenv#" "$tmp/usb-gadget"
+OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" >/dev/null || fail "usb-gadget runs"
+[[ $(<"$cg/g1/UDC") == a600000.usb && $(<"$cg/g1/strings/0x409/serialnumber") == mobileos-op7t && -L $cg/g1/configs/c.1/ncm.usb0 ]] || fail "usb-gadget binds ncm.usb0 with the device serial"
+[[ $(<"$cg/g1/functions/ncm.usb0/host_addr") == 02:00:00:00:07:02 ]] || fail "usb-gadget keeps the host MAC"
+OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" | grep -c 'already bound' >/dev/null || fail "usb-gadget leaves a bound gadget alone"
+[[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-usb-gadget.service ]] || fail "usb-gadget is enabled"
+pass "USB gadget fallback"
+# reboot-required: a restart marker for each regular user, none for system accounts or nologin
+rr=$tmp/rr; mkdir -p "$rr/home/kv" "$rr/home/sys"
+printf 'root:x:0:0::/root:/bin/bash\nkv:x:%s:%s::/home/kv:/bin/bash\nsvc:x:1001:1001::/home/sys:/usr/bin/nologin\n' "$(id -u)" "$(id -g)" > "$rr/passwd"
+OMAMOBILE_PASSWD=$rr/passwd OMAMOBILE_HOME_ROOT=$rr bash libexec/reboot-required >/dev/null || fail "reboot-required runs"
+[[ -f $rr/home/kv/.local/state/omarchy/reboot-required ]] || fail "reboot-required marks the user"
+[[ ! -e $rr/home/sys/.local ]] || fail "reboot-required skips nologin accounts"
+grep -c '^Type = Path' hooks/omamobile-sm8150-reboot-required.hook >/dev/null || fail "reboot-required hook is path-triggered"
+pass "reboot-required marker"
+# reboot-required-clear: a marker from before this boot goes, one from after it stays
+st=$tmp/st; mkdir -p "$st"; touch -d @1000 "$st/reboot-required"
+OMAMOBILE_STATE_DIR=$st OMAMOBILE_BTIME=2000 sh libexec/reboot-required-clear >/dev/null || fail "reboot-required-clear runs"
+[[ ! -e $st/reboot-required ]] || fail "a marker older than the boot is cleared"
+touch -d @3000 "$st/reboot-required"; OMAMOBILE_STATE_DIR=$st OMAMOBILE_BTIME=2000 sh libexec/reboot-required-clear >/dev/null
+[[ -e $st/reboot-required ]] || fail "a marker from this boot stays"
+[[ -L vendor/systemd/user/default.target.wants/omamobile-sm8150-reboot-required-clear.service ]] || fail "reboot-required-clear runs at login"
+pass "reboot-required marker cleared after a restart"
+# desktop mode: dock settings backend, the pure layout plan, touchpad gesture model, units
+dk=$tmp/dock; mkdir -p "$dk"; export MOBILE_OS_DOCK_CONF=$dk/dock.json MOBILE_OS_DOCK_STATE=$dk/state
+[[ $(python3 bin/omamobile-sm8150-dock get internal) == off ]] || fail "dock: default internal is off"
+python3 bin/omamobile-sm8150-dock set internal touchpad && python3 bin/omamobile-sm8150-dock set enabled false
+[[ $(python3 bin/omamobile-sm8150-dock get internal) == touchpad && $(python3 bin/omamobile-sm8150-dock get enabled) == false ]] || fail "dock: set/get round trip"
+python3 - bin/omamobile-sm8150-dock <<'PY' || fail "dock: layout plan"
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("dock", sys.argv[1]); s = importlib.util.spec_from_loader("dock", l); d = importlib.util.module_from_spec(s); l.exec_module(d)
+c = dict(d.DEFAULTS)
+p = d.plan("desktop", ["DSI-1", "DP-1"], c)
+assert p[0].startswith('hl.monitor({output="DP-1"') and 'output="DSI-1", disabled=true' in p[1], p
+assert d.want(["DSI-1"], c) == "phone" and d.want(["DSI-1", "DP-1"], c) == "desktop"
+assert d.want(["DSI-1", "DP-1"], dict(c, enabled=False)) == "phone"
+assert all('scale=2' in x for x in d.plan("phone", ["DSI-1"], c))
+PY
+unset MOBILE_OS_DOCK_CONF MOBILE_OS_DOCK_STATE
+bash test/guard-lib || fail "guard-lib host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-lib ]] || fail "install stages guard-lib"
+bash test/guard-busy || fail "guard-busy host tests"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/guard-busy ]] || fail "install stages guard-busy"
+grep -lE "pgrep -x .?omamobile" libexec/* && fail "pgrep -x never matches a name longer than 15 characters"
+bash test/modem-guard || fail "modem-guard host tests"
+gu=$r/usr/lib/udev/rules.d/83-omamobile-sm8150-modem-guard.rules
+grep -c 'ENV{REMOTEPROC_EVENT}=="crash".*start omamobile-sm8150-modem-guard.service"$' "$gu" >/dev/null || fail "udev starts the modem guard on a crash uevent"
+[[ -f $r/usr/lib/systemd/system/omamobile-sm8150-modem-guard.service && -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-modem-guard-ok.timer ]] || fail "install stages the modem guard units"
+grep -c '^echo disabled > "$RP/recovery"$' libexec/modem-start >/dev/null || fail "modem-start keeps kernel recovery off (the guard restarts once instead)"
+grep -E 'echo enabled *>.*recovery' libexec/* && fail "nothing turns automatic modem recovery on"
+grep -c '^RESTART=${MG_RESTART:-0}' libexec/modem-guard >/dev/null || fail "modem restarts are off by default"
+pass "modem-guard: one guarded reboot per crash, modem restarts off by default; kernel recovery stays off"
+bash test/bt-guard || fail "bt-guard host tests"
+[[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"
+pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, never twice in a row"
+
+# systemd log level (0.1.0-36): the bootloader's "debug" on the cmdline put systemd at debug (3 GB journal)
+[[ -L vendor/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "log-level unit is enabled by a vendor wants link"
+[[ -f $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service && -L $r/usr/lib/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "install stages the log-level unit and its link"
+grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit sets PID 1 to info"
+grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
+grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
+grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 2G"
+grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
+[[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"
+command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }
+pass "systemd debug by default (carry switch to info), journal cap 2G + vacuum on upgrade"
+python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
+grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-alert-slider.service ]] || fail "the alert slider handler is enabled in the graphical session"
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-notify-feedback.service ]] || fail "the notification bridge is enabled in the graphical session"
+[[ ! -e vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-touchpad.service ]] || fail "touchpad is started only by the dock"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert all(k.startswith("desktop.") and v["get"][0]=="/usr/bin/omamobile-sm8150-dock" for k,v in d.items())' settings.d/desktop-mode.toml || fail "desktop-mode settings fragment"
+# every fragment here passes the settings core's own validation (omamobile-settings beside this package)
+set_cli=../omamobile-settings/bin/omamobile-set
+if [[ -f $set_cli ]]; then
+	sc=$(mktemp -d); git init -q "$sc/repo"
+	OMAMOBILE_SETTINGS_TEST=1 OMAMOBILE_SETTINGS_REPO="$sc/repo" OMAMOBILE_SETTINGS_STATE="$sc/state" OMAMOBILE_PROFILE=lab OMAMOBILE_USER_PHONE=op7 \
+		OMAMOBILE_SETTINGS_SCHEMA_DIRS="$PWD/settings.d" OMAMOBILE_SETTINGS_TRUST_DIRS="$PWD/settings.d" HOME="$sc" \
+		python3 -B "$set_cli" build --check >"$sc/out" 2>&1 || { cat "$sc/out"; rm -rf "$sc"; fail "settings fragments pass omamobile-set build --check"; }
+	rm -rf "$sc"
+fi
+[[ -f $r/usr/lib/udev/rules.d/70-omamobile-sm8150-uinput.rules ]] || fail "uinput rule staged"
+[[ -f $r/usr/share/omamobile/settings.d/desktop-mode.toml && -x $r/usr/bin/omamobile-sm8150-dock ]] || fail "desktop mode staged"
+pass "desktop mode (dock, touchpad, settings fragment)"
+# modem-stop is bounded (OP7 shutdown hang, 2026-12-20): no modem -> immediate; a stop that never completes is
+# waited for at most OMAMOBILE_MODEM_STOP_WAIT seconds; a normal stop is logged as offline
+ms=$tmp/ms; mkdir -p "$ms/rp/remoteproc0" "$ms/rp/remoteproc1" "$ms/ath"
+echo adsp >"$ms/rp/remoteproc0/name"; echo running >"$ms/rp/remoteproc0/state"
+echo modem >"$ms/rp/remoteproc1/name"; echo offline >"$ms/rp/remoteproc1/state"
+msrun() { OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=2 sh libexec/modem-stop; }
+out=$(msrun) || fail "modem-stop exits 0 with no modem running"
+grep -c 'nothing to stop' <<<"$out" >/dev/null || fail "modem-stop returns at once with no modem running (got: $out)"
+[[ $(<"$ms/rp/remoteproc0/state") == running ]] || fail "modem-stop never touches the ADSP"
+echo running >"$ms/rp/remoteproc1/state"; s=$SECONDS
+out=$(msrun) || fail "modem-stop exits 0 when the modem does not stop"
+# 12 s, not 4: the bound (WAIT=2) is what matters; under qemu at load 20 the forks around it took longer (device -28 build, 2026-12-21; flaked at load 47 on -25 too)
+((SECONDS - s <= 12)) || fail "modem-stop waits at most OMAMOBILE_MODEM_STOP_WAIT for a stuck modem"
+grep -c 'still .* after 2s' <<<"$out" >/dev/null || fail "modem-stop says it stopped waiting (got: $out)"
+# the fake modem goes offline 1 s after modem-stop writes "stop" (a fixed 1 s from the start raced the Wi-Fi step
+# under qemu load: modem-stop then wrote "stop" over "offline", device -28 build 2026-12-21)
+echo running >"$ms/rp/remoteproc1/state"
+(for ((i = 0; i < 300; i++)); do [[ $(<"$ms/rp/remoteproc1/state") == stop ]] && break; sleep 0.1; done
+ sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+OMAMOBILE_MODEM_STOP_WAIT=10 out=$(OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_NO_NM=1 OMAMOBILE_MODEM_STOP_WAIT=10 sh libexec/modem-stop); wait
+grep -c 'remoteproc1 (modem) offline after' <<<"$out" >/dev/null || fail "modem-stop logs a completed stop (got: $out)"
+# While the system goes down the NetworkManager disconnect is skipped (it waited on a stopping NM: shutdown-slow);
+# on a live stop it runs
+mkdir -p "$ms/bin"; printf '#!/bin/sh\necho "$*" >> "%s/nmcli.log"\n' "$ms" > "$ms/bin/nmcli"; chmod +x "$ms/bin/nmcli"
+echo running >"$ms/rp/remoteproc1/state"; : >"$ms/nmcli.log"
+out=$(PATH=$ms/bin:$PATH OMAMOBILE_SYSTEM_STATE=stopping OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_WAIT=1 sh libexec/modem-stop)
+[ ! -s "$ms/nmcli.log" ] && grep -c 'skip the NetworkManager disconnect' <<<"$out" >/dev/null || fail "modem-stop skips nmcli while the system stops"
+echo running >"$ms/rp/remoteproc1/state"
+out=$(PATH=$ms/bin:$PATH OMAMOBILE_SYSTEM_STATE=running OMAMOBILE_RP_CLASS=$ms/rp OMAMOBILE_ATH10K_DRV=$ms/ath OMAMOBILE_DM_FILE=$ms/dm OMAMOBILE_MODEM_STOP_WAIT=1 sh libexec/modem-stop)
+grep -c 'dev disconnect wlan0' "$ms/nmcli.log" >/dev/null || fail "modem-stop disconnects wlan0 through NetworkManager on a live stop"
+grep -c '^TimeoutStopSec=' vendor/systemd/system/omamobile-sm8150-modem.service >/dev/null || fail "modem unit has a stop timeout"
+pass "modem-stop is bounded"
+mkdir -p "$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power"; we="$ms/rp/remoteproc1/4080000.remoteproc:glink-edge/power/wakeup"
+# offline only after modem-stop writes "stop" (a fixed 1 s timer let the modem go offline first under qemu load,
+# so modem-stop found nothing running and never reached the wakeup step: device -28 build, 2026-12-21)
+echo enabled >"$we"; echo running >"$ms/rp/remoteproc1/state"
+(for ((i = 0; i < 300; i++)); do [[ $(<"$ms/rp/remoteproc1/state") == stop ]] && break; sleep 0.1; done
+ sleep 1; echo offline >"$ms/rp/remoteproc1/state.new"; mv "$ms/rp/remoteproc1/state.new" "$ms/rp/remoteproc1/state") &
+msrun >/dev/null 2>&1; wait
+[[ $(<"$we") == disabled ]] || fail "modem-stop turns the modem GLINK edge's wakeup off before the stop (7T r8 reboot panic)"
+pass "modem-stop clears the modem edge wakeup first"
+u=vendor/systemd/system/omamobile-sm8150-modem.service
+for dep in omamobile-sm8150-rmtfs.service tqftpserv.service; do
+  grep -E "^After=.*\b$dep\b" "$u" >/dev/null || fail "modem unit: After=$dep (so it stops before $dep on shutdown)"
+  grep -E "^Wants=.*\b$dep\b" "$u" >/dev/null || fail "modem unit: Wants=$dep"
+done
+grep -E "^(After|Requires|Wants|BindsTo)=.*omamobile-sm8150-modem" vendor/systemd/system/omamobile-sm8150-rmtfs.service >/dev/null && fail "rmtfs unit must not order after the modem (cycle)"
+if command -v systemd-analyze >/dev/null; then
+  d=$(mktemp -d); cp vendor/systemd/system/omamobile-sm8150-modem.service "$d/"
+  for x in omamobile-sm8150-rmtfs tqftpserv omamobile-sm8150-firmware; do printf '[Service]\nExecStart=/bin/true\n' >"$d/$x.service"; done
+  sed -i '/^Condition/d; s#^ExecStart=.*#ExecStart=/bin/true#; s#^ExecStop=.*#ExecStop=/bin/true#' "$d/omamobile-sm8150-modem.service"
+  SYSTEMD_LOG_LEVEL=err systemd-analyze verify --man=no "$d/omamobile-sm8150-modem.service" 2>&1 | grep -v "^$" | grep -iE "error|invalid|cycle" && fail "systemd-analyze verify modem unit"
+  rm -rf "$d"
+fi
+pass "modem unit stops before rmtfs and tqftpserv"
+# pacman.conf: at most 3 parallel downloads and no low-speed abort (OP7 Wi-Fi stalls), edited in place, idempotent
+pc=$tmp/pacman.conf
+printf '[options]\nHoldPkg = pacman glibc\nParallelDownloads = 5\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^ParallelDownloads = 3$' "$pc") == 1 && $(grep -c '^DisableDownloadTimeout$' "$pc") == 1 ]] || fail "pacman.conf: ParallelDownloads 3 + DisableDownloadTimeout once (got: $(tr '\n' '|' <"$pc"))"
+awk '/^\[core\]/{c=1} c&&/DisableDownloadTimeout/{exit 1}' "$pc" || fail "pacman.conf: the options stay in [options]"
+printf '[options]\n#ParallelDownloads = 5\nParallelDownloads = 2\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
+grep -c '^ParallelDownloads = 2$' "$pc" >/dev/null && grep -c '^DisableDownloadTimeout$' "$pc" >/dev/null || fail "pacman.conf: a lower ParallelDownloads is kept"
+printf '[options]\nHoldPkg = pacman\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads'
+[[ $(sed -n 2p "$pc") == 'ParallelDownloads = 3' && $(sed -n 3p "$pc") == DisableDownloadTimeout ]] || fail "pacman.conf: added under [options] when missing (got: $(tr '\n' '|' <"$pc"))"
+grep -c '^  tune_pacman_downloads' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade tune pacman.conf"
+grep -cx 'XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u' "$pc" >/dev/null || fail "pacman.conf: pacman-fetch XferCommand (got: $(tr '\n' '|' <"$pc"))"
+printf '[options]\nParallelDownloads = 3\nDisableDownloadTimeout\nXferCommand = /usr/bin/curl -L -C - -f --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 -o %%o %%u\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -cx 'XferCommand = /usr/lib/omamobile/sm8150-oneplus/pacman-fetch %o %u' "$pc" >/dev/null || fail "pacman.conf: the old curl XferCommand is replaced by pacman-fetch (got: $(tr '\n' '|' <"$pc"))"
+# pacman-fetch: an HTTP error (22) returns at once; a dropped transfer (18) is retried until it succeeds
+printf '#!/bin/bash\necho x >>"%s"; n=$(wc -l <"%s"); [[ $FAKE == 404 ]] && exit 22; ((n < 3)) && exit 18; exit 0\n' "$tmp/fc.log" "$tmp/fc.log" >"$tmp/fcurl"; chmod +x "$tmp/fcurl"
+rm -f "$tmp/fc.log"; rc=0; FAKE=404 OMAMOBILE_FETCH_CURL=$tmp/fcurl OMAMOBILE_FETCH_DELAY=0 bash libexec/pacman-fetch "$tmp/o" http://x/core.db.sig || rc=$?
+[[ $rc == 22 && $(wc -l <"$tmp/fc.log") == 1 ]] || fail "pacman-fetch: HTTP error returns 22 without retrying (rc=$rc, tries $(wc -l <"$tmp/fc.log"))"
+rm -f "$tmp/fc.log"; rc=0; OMAMOBILE_FETCH_CURL=$tmp/fcurl OMAMOBILE_FETCH_DELAY=0 bash libexec/pacman-fetch "$tmp/o" http://x/core.db || rc=$?
+[[ $rc == 0 && $(wc -l <"$tmp/fc.log") == 3 ]] || fail "pacman-fetch: a dropped transfer is retried (rc=$rc, tries $(wc -l <"$tmp/fc.log"))"
+printf '[options]\nXferCommand = /usr/bin/wget -c -O %%o %%u\n' >"$pc"
+OMAMOBILE_PACMAN_CONF=$pc bash -c 'source ./omamobile-device-sm8150-oneplus.install; tune_pacman_downloads; tune_pacman_downloads'
+[[ $(grep -c '^XferCommand' "$pc") == 1 ]] && grep -c 'wget' "$pc" >/dev/null || fail "pacman.conf: a user's own XferCommand stays"
+pass "pacman.conf download tuning"
+ml=$tmp/mirrorlist
+printf '# Arch Linux ARM\n## Geo-IP based mirror selection and load balancing\nServer = http://mirror.archlinuxarm.org/$arch/$repo\n' >"$ml"
+OMAMOBILE_MIRRORLIST=$ml bash -c 'source ./omamobile-device-sm8150-oneplus.install; add_mirror_fallbacks; add_mirror_fallbacks'
+[[ $(grep -c '^Server' "$ml") == 4 && $(sed -n 3p "$ml") == 'Server = http://mirror.archlinuxarm.org/$arch/$repo' && $(sed -n 5p "$ml") == 'Server = http://de.mirror.archlinuxarm.org/$arch/$repo' ]] || fail "mirrorlist: 3 direct fallbacks after the redirector, once (got: $(tr '\n' '|' <"$ml"))"
+printf 'Server = http://my.mirror/$arch/$repo\n' >"$ml"
+OMAMOBILE_MIRRORLIST=$ml bash -c 'source ./omamobile-device-sm8150-oneplus.install; add_mirror_fallbacks'
+[[ $(grep -c '^Server' "$ml") == 1 ]] || fail "mirrorlist: a user's own list stays"
+grep -c '^  add_mirror_fallbacks' omamobile-device-sm8150-oneplus.install | grep -cx 2 >/dev/null || fail "post_install and post_upgrade add the fallback mirrors"
+pass "mirrorlist fallback mirrors"
+
+# User units enabled at login: a preset ships and the install script applies it globally
+[[ -f vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset ]] || fail "a user preset ships"
+grep -q '^enable omamobile-sm8150-alert-slider.service' vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset || fail "preset enables the alert slider"
+grep -q '^enable omamobile-sm8150-notify-feedback.service' vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset || fail "preset enables the notification bridge"
+printf '#!/bin/sh\necho "$*" >>%s\n' "$tmp/sctl.log" >"$tmp/sctl"; chmod +x "$tmp/sctl"
+OMAMOBILE_SYSTEMCTL=$tmp/sctl bash -c 'source ./omamobile-device-sm8150-oneplus.install; preset_user_units'
+grep -q -- '--global preset omamobile-sm8150-alert-slider.service omamobile-sm8150-notify-feedback.service' "$tmp/sctl.log" || fail "install presets the user units globally"
+[ "$(grep -c 'preset_user_units' omamobile-device-sm8150-oneplus.install)" = 3 ] || fail "post_install and post_upgrade preset the user units"
+pass "user units enabled at login (preset + systemctl --global preset)"
+
+# Notification bridge: notifications -> feedbackd events (mapping, DND, burst, end to end on a private bus)
+python3 test/notify-feedback.py "$r/usr/lib/omamobile/sm8150-oneplus/notify-feedback" 2>&1 | grep -v '^dbus-daemon' || fail "notify-feedback"
+pass "notification bridge"
+
+# Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
+t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log
+for c in gsettings qs omamobile-sound-osd; do printf '#!/bin/sh\necho "%s $*" >>%s\n' "$c" "$log" >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
+python3 - "$t/ev" <<'PY'
+import struct, sys
+with open(sys.argv[1], "wb") as f:
+    for v in (1, 0, 2, 0, 1):
+        f.write(struct.pack("llHHi", 0, 0, 3, 0x22, v)); f.write(struct.pack("llHHi", 0, 0, 0, 0, 0))
+    f.write(struct.pack("llHHi", 0, 0, 3, 0x01, 9))
+PY
+: >"$t/state/dnd-prev-profile"
+SLIDER_DEV=$t/ev SLIDER_BIN=$t/bin SLIDER_STATE=$t/state python3 "$r/usr/lib/omamobile/sm8150-oneplus/alert-slider" >/dev/null || fail "alert-slider runs"
+exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile full\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd ring\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate'
+[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,0,2,0,1 to quiet/silent+dnd/full/silent+dnd/quiet, with the sound OSD on each move (the boot read, an ioctl on the real device, shows none) (got: $(<"$log"))"
+[[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
+rm -rf "$t"
+pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
+
+# Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
+t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
+[[ $("$dl" get) == on ]] || fail "debug logging is on by default"
+"$dl" set off; [[ $("$dl" get) == off ]] || fail "debug logging off"
+marker=$(sed -n 's/^ConditionPathExists=//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
+grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' "$t$marker" >/dev/null || fail "off writes the file the log-level unit waits for ($marker)"
+grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.conf" >/dev/null || fail "off lowers the journal's cap"
+"$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
+"$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
+unset DEBUG_LOG_ROOT; rm -rf "$t"
+pass "debug logging switch"

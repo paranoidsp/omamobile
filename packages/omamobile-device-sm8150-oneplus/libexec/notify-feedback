@@ -1,0 +1,156 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Desktop notifications -> feedbackd (user service).
+
+Nothing passes a notification the shell shows (org.freedesktop.Notifications.Notify, served by the Omarchy shell)
+on to feedbackd, so notifications made no sound and no buzz in any sound mode. This watches the session bus as a
+passive monitor (org.freedesktop.DBus.Monitoring.BecomeMonitor: it sees the calls, owns no name, changes nothing)
+and fires a feedbackd event for each new notification. feedbackd's profile then decides what is heard:
+full = sound + vibration, quiet = vibration only, silent = nothing (the alert slider and the tiles set it).
+
+  event by notification                              not fired for
+  category im.received / app is a chat app           an update (replaces_id != 0, progress bars, OSDs)
+      message-new-instant                            urgency low, hint suppress-sound / transient OSD tags
+  category email.arrived  message-new-email          Do not disturb on (qs ipc notifications isDnd)
+  category sms / omamessages  message-new-sms        more than one in BURST seconds
+  anything else  notification-new-generic
+
+Env (tests): NOTIFYFB_BIN (dir of fake fbcli/qs), NOTIFYFB_SHELL (shell dir for qs ipc), NOTIFYFB_LOG (append the
+fired event names to this file), NOTIFYFB_ADDRESS (bus address instead of the session bus).
+"""
+import os, subprocess, sys, time
+
+BIN = os.environ.get("NOTIFYFB_BIN", "")
+SHELL = os.environ.get("NOTIFYFB_SHELL", "/usr/share/omarchy/shell")
+LOG = os.environ.get("NOTIFYFB_LOG", "")
+BURST = 1.0
+CHAT = ("im.received", "im")
+MAIL = ("email.arrived", "email")
+SMS = ("sms.received", "sms", "x-gnome.sms")
+CHAT_APPS = ("signal", "telegram", "whatsapp", "element", "discord", "slack", "fractal", "chatty")
+SMS_APPS = ("omamessages", "messages", "sms", "omatel")
+SYNC_HINTS = ("x-canonical-private-synchronous", "x-dunst-stack-tag", "synchronous", "x-canonical-private-icon-only")
+
+
+def exe(name, default):
+    return os.path.join(BIN, name) if BIN else default
+
+
+def event_for(app, replaces_id, hints):
+    """The feedbackd event for one Notify call, or None for no feedback. hints: plain dict of the hint values."""
+    if replaces_id:
+        return None
+    if hints.get("suppress-sound") in (True, 1, "true"):
+        return None
+    if any(k in hints for k in SYNC_HINTS):
+        return None
+    urgency = hints.get("urgency", 1)
+    if urgency == 0:
+        return None
+    cat = str(hints.get("category", "")).lower()
+    a = (app or "").lower()
+    if cat in SMS or a in SMS_APPS:
+        return "message-new-sms"
+    if cat in MAIL:
+        return "message-new-email"
+    if cat in CHAT or a in CHAT_APPS:
+        return "message-new-instant"
+    return "notification-new-generic"
+
+
+def dnd_on():
+    for m in ("isDnd", "dndState"):
+        try:
+            r = subprocess.run([exe("qs", "/usr/bin/qs"), "ipc", "-p", SHELL, "call", "notifications", m],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        v = r.stdout.strip()
+        if v in ("on", "off"):
+            return v == "on"
+    return False
+
+
+TRIGGER = None  # set by main(): a callable(event) calling feedbackd over D-Bus on a long-lived connection
+
+
+def fire(event):
+    print(f"fired {event}", flush=True)  # the journal line the conformance test (tools/phone-sound-modes.sh) counts
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(event + "\n")
+    if TRIGGER and not BIN:
+        TRIGGER(event)
+        return
+    # fallback: fbcli ends the feedback when it exits (without -t it returns at once on a closed stdin), so hold it
+    # for -t 3 s, longer than any notification pattern; Popen so the monitor never waits on a sound
+    subprocess.Popen([exe("fbcli", "/usr/bin/fbcli"), "-E", event, "-t", "3"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Bridge:
+    def __init__(self):
+        self.last = 0.0
+
+    def on_notify(self, app, replaces_id, hints):
+        event = event_for(app, replaces_id, hints)
+        if event is None:
+            return None
+        now = time.monotonic()
+        if now - self.last < BURST:
+            return None
+        if dnd_on():
+            return None
+        self.last = now
+        fire(event)
+        return event
+
+
+def main():
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+    addr = os.environ.get("NOTIFYFB_ADDRESS") or Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+    conn = Gio.DBusConnection.new_for_address_sync(
+        addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    bridge = Bridge()
+    global TRIGGER
+    try:
+        # feedbackd ends a feedback when the client that asked for it goes away: keep this connection for good
+        fb = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+        def trigger(event):
+            # timeout -1: run to the event's natural end (notification patterns and sounds are finite)
+            fb.call("org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback", "TriggerFeedback",
+                    GLib.Variant("(ssa{sv}i)", ("org.omamobile.notify-feedback", event, {}, -1)), None,
+                    Gio.DBusCallFlags.NONE, 5000, None, None, None)
+
+        TRIGGER = trigger
+    except Exception as e:
+        print("notify-feedback: no feedbackd D-Bus client, using fbcli:", e, file=sys.stderr, flush=True)
+
+    def unpack(v):
+        return v.unpack() if hasattr(v, "unpack") else v
+
+    def flt(connection, message, incoming):
+        if (incoming and message.get_message_type() == Gio.DBusMessageType.METHOD_CALL
+                and message.get_interface() == "org.freedesktop.Notifications" and message.get_member() == "Notify"):
+            try:
+                body = message.get_body().unpack()
+                bridge.on_notify(body[0], body[1], dict(body[6]))
+            except Exception as e:  # never let a malformed call stop the monitor
+                print("notify-feedback:", e, file=sys.stderr, flush=True)
+        # drop every call we are shown: a monitor must never send, and GIO would answer a call with an error
+        return None if incoming and message.get_message_type() == Gio.DBusMessageType.METHOD_CALL else message
+
+    conn.add_filter(flt)
+    conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Monitoring", "BecomeMonitor",
+                   GLib.Variant("(asu)", ([
+                       "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"], 0)),
+                   None, Gio.DBusCallFlags.NONE, -1, None)
+    print("notify-feedback: watching org.freedesktop.Notifications", flush=True)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

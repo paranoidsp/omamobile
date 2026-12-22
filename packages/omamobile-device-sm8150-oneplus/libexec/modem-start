@@ -1,0 +1,202 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Start the OnePlus SM8150 modem (MPSS), which also runs the WCN399x Wi-Fi
+# firmware, behind its guards. ExecStart of omamobile-sm8150-modem.service.
+# Joins the OnePlus 7's op7-start-wifi.sh and the OnePlus 7T's
+# earlier per-phone scripts; the per-phone differences come
+# from the device package's device.env:
+#   WLAN_BOARD          board data file in the firmware target (board.bin)
+#   WLANMDSP_OVERRIDE   wlanmdsp.mbn to serve instead of the phone's own
+#   WLANMDSP_SHA8       its sha256, first 8 hex digits (required with it)
+#   REQUIRE_DLOAD_NODE  1: refuse unless the DTB has the TCSR dload-mode node
+#   MODEM_LOAD_IPA      always | cellular | never: modprobe ipa before start
+#   EFS_SEED            always | cellular | never: start from the EFS seed
+# Guards (never relaxed):
+#   - rmtfs.service is masked: only omamobile-sm8150-rmtfs (file-backed,
+#     rmtfs -r) serves the modem's EFS; modemst1/2, fsg and fsc are never
+#     opened.
+#   - qcom_scm download_mode is off/0/N, unless the crash-dump override file
+#     has a future expires=<epoch> line.
+#   - remoteproc recovery is disabled before the start.
+# Never writes a partition.
+set -eu
+
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+	# shellcheck source=/dev/null
+	[ -r "$f" ] && . "$f"
+done
+WLAN_BOARD=${WLAN_BOARD:-bdwlan.bin}
+MODEM_LOAD_IPA=${MODEM_LOAD_IPA:-cellular}
+EFS_SEED=${EFS_SEED:-cellular}
+CELLULAR_MARK=/etc/omamobile/sm8150-cellular
+
+DM_FILE=/sys/module/qcom_scm/parameters/download_mode
+TGT=/run/msm-firmware-loader/target
+ATH_DIR=/usr/lib/firmware/ath10k/WCN3990/hw1.0
+SEED=/var/lib/mobile-os/efs-seed
+EFS=/var/lib/rmtfs
+
+log() {
+	T=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo "?")
+	logger -t omamobile-sm8150-modem "[$T] $*" 2>/dev/null || true
+	echo "omamobile-sm8150-modem [$T]: $*"
+}
+die() { log "ERROR: $*; modem NOT started"; exit 1; }
+wanted() { # wanted always|cellular|never
+	case $1 in
+	always) return 0 ;;
+	cellular) [ -e "$CELLULAR_MARK" ] ;;
+	*) return 1 ;;
+	esac
+}
+
+# 1. guards
+state=$(systemctl is-enabled rmtfs.service 2>/dev/null || true)
+[ "$state" = masked ] || die "rmtfs.service is '$state', must be masked (it would serve the real modemst partitions)"
+[ -r "$DM_FILE" ] || die "missing $DM_FILE"
+DM=$(cat "$DM_FILE")
+# Crash-dump override: MPSS may start with download_mode on ONLY while the
+# override file exists with a future expires=<epoch> line (written by the
+# owner's crash-dump runbook while a dump watcher is armed).
+EXP=""
+dload_override_ok() {
+	for ovr in /etc/omamobile/sm8150-allow-modem-with-dload /etc/mobile-os/allow-modem-with-dload; do
+		[ -r "$ovr" ] || continue
+		EXP=$(sed -n 's/^expires=\([0-9][0-9]*\)$/\1/p' "$ovr" | head -n1)
+		[ -n "$EXP" ] && [ "$(date +%s)" -lt "$EXP" ] && return 0
+	done
+	return 1
+}
+case "$DM" in
+off|N|n|0) ;;
+*)
+	dload_override_ok || die "download_mode=$DM (not off) and no valid crash-dump override"
+	log "download_mode=$DM but the crash-dump override is valid until $EXP; starting the modem"
+	;;
+esac
+if [ "${REQUIRE_DLOAD_NODE:-0}" = 1 ]; then
+	[ -e /proc/device-tree/firmware/scm/qcom,dload-mode ] || die "TCSR qcom,dload-mode guard missing from the DTB"
+fi
+
+RP=""
+for d in /sys/class/remoteproc/remoteproc*; do
+	[ -r "$d/name" ] || continue
+	case "$(cat "$d/name" 2>/dev/null)" in
+	modem | *mpss* | *4080000*) RP=$d ;;
+	esac
+done
+[ -n "$RP" ] && [ -e "$RP/state" ] || { log "no modem remoteproc (DTB without MPSS?); nothing to do"; exit 0; }
+[ -d "$TGT" ] || die "$TGT missing (omamobile-sm8150-firmware.service did not run)"
+
+# 2. Wi-Fi firmware: an optional replacement wlanmdsp, served through a tmpfs
+# copy (no partition is written), and the board data
+if [ -n "${WLANMDSP_OVERRIDE:-}" ]; then
+	[ -n "${WLANMDSP_SHA8:-}" ] || die "WLANMDSP_OVERRIDE without WLANMDSP_SHA8"
+	[ -r "$WLANMDSP_OVERRIDE" ] || die "$WLANMDSP_OVERRIDE missing; not falling back to the phone's own wlanmdsp"
+	[ "$(sha256sum "$WLANMDSP_OVERRIDE" | cut -c1-8)" = "$WLANMDSP_SHA8" ] || die "$WLANMDSP_OVERRIDE sha256 is not $WLANMDSP_SHA8..."
+	install -m 644 "$WLANMDSP_OVERRIDE" /run/omamobile-sm8150-wlanmdsp.mbn
+	ln -sfn /run/omamobile-sm8150-wlanmdsp.mbn "$TGT/wlanmdsp.mbn"
+	[ "$(sha256sum "$TGT/wlanmdsp.mbn" | cut -c1-8)" = "$WLANMDSP_SHA8" ] || die "target/wlanmdsp.mbn does not read back as the override"
+	log "wlanmdsp.mbn -> $WLANMDSP_OVERRIDE ($WLANMDSP_SHA8)"
+fi
+# ath10k asks for board-2.bin before board.bin, and the generic one in
+# linux-firmware is not this phone's: move it aside (again after every
+# linux-firmware upgrade). board.bin is this phone's own board data, put
+# into the firmware search path (tmpfs), which the kernel reads first.
+if [ -d "$ATH_DIR" ]; then
+	for f in "$ATH_DIR"/board-2.bin*; do
+		[ -e "$f" ] || continue
+		mkdir -p "$ATH_DIR/board-2.bin.disabled"
+		mv "$f" "$ATH_DIR/board-2.bin.disabled/"
+	done
+fi
+if [ -e "$TGT/$WLAN_BOARD" ]; then
+	mkdir -p "$TGT/ath10k/WCN3990/hw1.0"
+	cp -L "$TGT/$WLAN_BOARD" "$TGT/ath10k/WCN3990/hw1.0/board.bin"
+	chmod 644 "$TGT/ath10k/WCN3990/hw1.0/board.bin"
+	log "board.bin from $WLAN_BOARD"
+else
+	log "WARNING: $TGT/$WLAN_BOARD missing: Wi-Fi has no board data"
+fi
+
+# 3. the modem's EFS: this phone's own seed copies when wanted, otherwise a
+# clean slate. Only files inside $EFS, never a block device or a link.
+systemctl stop omamobile-sm8150-rmtfs.service 2>/dev/null || true
+mkdir -p "$EFS"
+if wanted "$EFS_SEED" && [ -s "$SEED/modem_fs1" ] && [ -s "$SEED/modem_fsg" ]; then
+	for f in modem_fs1 modem_fs2 modem_fsg modem_fsc; do
+		[ -L "$EFS/$f" ] || [ -b "$EFS/$f" ] && die "refusing block device or link $EFS/$f"
+		[ -e "$SEED/$f" ] && install -m 600 "$SEED/$f" "$EFS/$f"
+	done
+	log "EFS seeded from $SEED"
+else
+	for f in modem_fs1 modem_fs2 modem_fsg modem_fsc; do
+		[ -L "$EFS/$f" ] || [ -b "$EFS/$f" ] && die "refusing block device or link $EFS/$f"
+		: > "$EFS/$f"
+		chmod 600 "$EFS/$f"
+	done
+	log "EFS clean slate (Wi-Fi only; the modem stays offline for cellular)"
+fi
+# IPA (mobile data) must probe before the modem starts; autoload is
+# blacklisted (omamobile-sm8150-ipa.conf). Harmless on a kernel without it.
+if wanted "$MODEM_LOAD_IPA"; then
+	if [ -r "$TGT/ipa_fws.mdt" ]; then
+		mkdir -p "$TGT/qcom/sm8150"
+		for f in "$TGT"/ipa_fws.mdt "$TGT"/ipa_fws.b0*; do
+			[ -e "$f" ] && ln -sfn "$f" "$TGT/qcom/sm8150/$(basename "$f")"
+		done
+	fi
+	if modprobe ipa 2>/dev/null; then log "ipa loaded"; else log "ipa not loaded (no IPA in this kernel?)"; fi
+fi
+
+# 4. the modem's file services, and the protection-domain mapper (the
+# kernel's when it has one, else the pd-mapper daemon)
+systemctl start omamobile-sm8150-rmtfs.service tqftpserv.service || die "rmtfs or tqftpserv failed to start"
+if ! modprobe qcom_pd_mapper 2>/dev/null && [ -x /usr/bin/pd-mapper ]; then
+	systemctl start pd-mapper.service || log "WARNING: pd-mapper failed to start"
+fi
+ok=0
+i=0
+while [ "$i" -lt 20 ]; do
+	L=$(qrtr-lookup 2>/dev/null || true)
+	if printf '%s\n' "$L" | grep -qE '^ *14 ' && printf '%s\n' "$L" | grep -qE '^ *4096 '; then
+		ok=1
+		break
+	fi
+	i=$((i + 1))
+	sleep 1
+done
+[ "$ok" = 1 ] || die "QRTR services 14 (RMTFS) and 4096 (TFTP) not registered after 20 s"
+log "QRTR 14 and 4096 registered after ${i} s; settling 4 s"
+sleep 4
+
+# 5. start the modem
+echo disabled > "$RP/recovery"
+[ "$(cat "$RP/recovery")" = disabled ] || die "could not set recovery=disabled"
+case "$(cat "$RP/state")" in
+offline)
+	log "starting $(basename "$RP") (download_mode=$DM, recovery=disabled)"
+	echo start > "$RP/state"
+	;;
+*) log "modem already $(cat "$RP/state")" ;;
+esac
+
+# 6. let the modem's GLINK edge wake the phone from suspend-to-idle (incoming
+# SMS and calls), on kernels that make the edge wakeup-capable (the
+# glink-smem RX wake patch; off by default there). Only the modem's edge: the
+# sensor hub and audio DSP edges talk several times a second. The edge device
+# appears once the modem runs, and has no subsystem, so no udev rule can do it.
+if [ "${OMAMOBILE_SM8150_MODEM_WAKE:-1}" = 1 ]; then
+	i=0
+	while [ "$i" -lt 30 ]; do
+		W=$(ls -d "$RP"/*:glink-edge/power/wakeup "$RP"/*/*:glink-edge/power/wakeup 2>/dev/null | head -n 1)
+		[ -n "$W" ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+	if [ -n "$W" ]; then
+		echo enabled > "$W" && log "modem GLINK edge may wake the phone ($W)"
+	else
+		log "no wakeup-capable modem GLINK edge (kernel without the RX wake patch): SMS/calls wake the phone only with another wake"
+	fi
+fi

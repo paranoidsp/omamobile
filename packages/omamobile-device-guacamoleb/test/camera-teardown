@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host tests for libexec/camera-teardown: fake lsmod/rmmod, /proc and /sys.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - camera-teardown: %s\n' "$1" >&2; exit 1; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+S=$t/sys/bus/platform/drivers/qcom-camss/x/power
+mkdir -p "$t/bin" "$t/proc/42/fd" "$S"; echo wireplumber >"$t/proc/42/comm"
+printf '#!/bin/bash\ncat "%s/mods"\n' "$t" >"$t/bin/lsmod"
+printf '#!/bin/bash\necho "$1" >>"%s/removed"; sed -i "/^$1 /d" "%s/mods"\n' "$t" "$t" >"$t/bin/rmmod"
+printf '#!/bin/bash\necho "modprobe $*" >>"%s/removed"\n' "$t" >"$t/bin/modprobe"
+printf '#!/bin/bash\nexit 0\n' >"$t/bin/loginctl"; chmod +x "$t/bin"/*
+run() {
+  printf '%s 1 0\n' camcc_sm8150 i2c_qcom_cci qcom_camss imx586 imx471 imx481 snd_soc >"$t/mods"; : >"$t/removed"
+  PATH=$t/bin:$PATH CT_PROC=$t/proc CT_SYS=$t/sys CT_SETTLE=0 CT_TRIES=1 libexec/camera-teardown >"$t/out" 2>&1
+}
+echo suspended >"$S/runtime_status"
+run || fail "idle camera: unloads and succeeds ($(<"$t/out"))"
+[[ $(sort "$t/removed" | xargs) == "imx471 imx481 imx586 qcom_camss" && $(tail -n1 "$t/removed") == qcom_camss ]] || fail "removes the sensors, then camss, nothing else (got: $(xargs <"$t/removed"))"
+grep -q '^camcc_sm8150 ' "$t/mods" && grep -q '^i2c_qcom_cci ' "$t/mods" || fail "camcc and CCI stay loaded"
+echo active >"$S/runtime_status"; ! run && [[ ! -s $t/removed ]] || fail "a powered camera: refuse, unload nothing"
+echo suspended >"$S/runtime_status"; ln -s /dev/video0 "$t/proc/42/fd/7"; ! run && [[ ! -s $t/removed ]] || fail "a held camera: refuse, unload nothing"
+echo "ok - camera-teardown: sensors and camss only (never camcc or CCI), refuses while the camera is in use"

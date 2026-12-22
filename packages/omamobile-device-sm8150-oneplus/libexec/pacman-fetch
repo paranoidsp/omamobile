@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# pacman's XferCommand (pacman.conf, set by this package's install script): pacman-fetch %o %u
+# curl with resume, retrying what a Wi-Fi stall breaks (dropped connections, partial bodies, timeouts) but not an
+# HTTP error: ALARM publishes no database signatures, so every sync asks for 4 .db.sig files that 404, and
+# `curl --retry-all-errors` spent ~14 s on each per mirror (pacman -Sy over 4 mirrors could take minutes). On an
+# HTTP error pacman moves to the next Server at once. OMAMOBILE_FETCH_CURL / _DELAY override for the test.
+out=${1:?usage: pacman-fetch <output> <url>} url=${2:?usage: pacman-fetch <output> <url>}
+curl=${OMAMOBILE_FETCH_CURL:-/usr/bin/curl} rc=1
+for _ in 1 2 3 4 5 6; do
+  "$curl" -L -C - -f --connect-timeout 20 -o "$out" "$url"; rc=$?
+  ((rc == 0)) && exit 0
+  ((rc == 22)) && exit 22 # HTTP >= 400: not a transient failure
+  sleep "${OMAMOBILE_FETCH_DELAY:-2}"
+done
+exit "$rc"

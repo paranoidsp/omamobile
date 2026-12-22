@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# WCN3998 boots unconfigured, without a fused address: give hci0 a stable,
+# locally administered address derived from /etc/machine-id.
+[Unit]
+Description=OnePlus SM8150 Bluetooth address (WCN3998)
+After=bluetooth.service omamobile-sm8150-firmware.service
+Wants=bluetooth.service
+ConditionPathExists=/usr/bin/btmgmt
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/bt-addr
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# hexagonrpcd for the SLPI's sensors PD, serving /var/lib/fastrpc/hexagonrpc
+# (sensors-prepare). Started by udev (82-omamobile-sm8150-sensors.rules) when
+# /dev/fastrpc-sdsp appears; it must attach within about 40 s of the SLPI
+# start or the sensors PD dies. hexagonrpc's own hexagonrpcd-sdsp.service
+# serves the same node, so the two conflict.
+[Unit]
+Description=OnePlus SM8150 sensors: hexagonrpcd for the SLPI
+ConditionPathExists=/usr/bin/hexagonrpcd
+ConditionPathExists=/dev/fastrpc-sdsp
+After=omamobile-sm8150-firmware.service omamobile-sm8150-slpi.service
+Conflicts=hexagonrpcd-sdsp.service
+
+[Service]
+User=fastrpc
+Group=fastrpc
+ExecStartPre=+/usr/lib/omamobile/sm8150-oneplus/sensors-prepare
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /var/lib/fastrpc/hexagonrpc
+Restart=on-failure
+RestartSec=2
+LogRateLimitIntervalSec=10s
+LogRateLimitBurst=40

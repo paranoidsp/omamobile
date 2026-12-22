@@ -1,0 +1,2 @@
+# Auto-brightness default for this device family (read by omamobile-settings' autobrightness daemon when the user has not chosen).
+on=1

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+# OnePlus 7T call audio settings for omamobile-set; installed in /usr/share/omamobile/settings.d.
+# Both write /etc/default/op7t-call through `sudo -n` for now (S4's polkit-gated helper replaces that), refuse
+# while a call is up, and restart op7t-call-audio so the value applies from the next call.
+
+["calls.mute_amp"]
+title = "Bottom speaker during calls"
+page = "Calls"
+section = "Echo"
+summary = "Which speaker amp is switched off in earpiece calls, so the far end doesn't hear itself. 0x35 is the one tested against echo (2026-12-20). The speakerphone button turns it back on for that call."
+type = "enum"
+choices = ["off", "0x34", "0x35"]
+default = "0x35"
+scope = "system"
+set = ["sudo", "-n", "/usr/lib/omamobile/hotdogb/op7t-call-audio", "setting", "mute_amp", "set", "{value}"]
+get = ["/usr/lib/omamobile/hotdogb/op7t-call-audio", "setting", "mute_amp", "get"]
+risk = "lockout"      # a wrong amp mutes the earpiece: confirm only after a test call
+apply = "live"
+
+["calls.tx_topology"]
+title = "Microphone processing (DSP)"
+page = "Calls"
+section = "Echo"
+summary = "The ADSP's voice TX topology. none: no processing (default, works). sm-ecns: experimental, silences the uplink without voice calibration (the far end hears nothing). dm-fluence: experimental, dual-mic, untested."
+type = "enum"
+choices = ["none", "sm-ecns", "dm-fluence"]
+default = "none"
+scope = "system"
+advanced = true
+set = ["sudo", "-n", "/usr/lib/omamobile/hotdogb/op7t-call-audio", "setting", "tx_topology", "set", "{value}"]
+get = ["/usr/lib/omamobile/hotdogb/op7t-call-audio", "setting", "tx_topology", "get"]
+risk = "lockout"
+apply = "live"

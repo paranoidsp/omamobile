@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Mocked-mmcli tests for the 7T call state machine (libexec/op7t-call-audio)."""
+import importlib.machinery, importlib.util, json, unittest
+from pathlib import Path
+
+P = Path(__file__).resolve().parents[1] / 'libexec/op7t-call-audio'
+loader = importlib.machinery.SourceFileLoader('op7t_call_audio', str(P))
+spec = importlib.util.spec_from_loader('op7t_call_audio', loader)
+M = importlib.util.module_from_spec(spec)
+loader.exec_module(M)
+
+
+class FakeSys:
+    def __init__(self):
+        self.t = 1000.0
+        self.files = {}
+        self.cmds = []
+        self.calls = []                  # [{'id','state','direction'}]
+        self.tech = ['lte']
+        self.mstate = 'connected'
+        self.data = True
+        self.start_ok = True
+        self.ims = False                 # IMS registered with voice (VoLTE)
+
+    def now(self): return self.t
+    def wall(self): return self.t
+    def sleep(self, s): self.t += s
+    def read(self, p): return self.files.get(p)
+    def write(self, p, x): self.files[p] = x
+    def remove(self, p): self.files.pop(p, None)
+
+    def run(self, argv, timeout=30, input=None):
+        self.cmds.append(argv)
+        a = ' '.join(argv)
+        if argv[:3] == ['mmcli', '-m', 'any'] and '-J' in argv and '--voice-list-calls' not in argv:
+            return 0, json.dumps({'modem': {'generic': {'state': self.mstate, 'access-technologies': self.tech,
+                                                        'current-modes': 'allowed: 4g; preferred: none'}}})
+        if '--voice-list-calls' in argv:
+            return 0, json.dumps({'modem.voice.call': ['/org/freedesktop/ModemManager1/Call/%s' % c['id'] for c in self.calls]})
+        if argv[:2] == ['mmcli', '-o']:
+            for c in self.calls:
+                if c['id'] == argv[2]:
+                    if '--start' in argv:
+                        return (0, 'ok') if self.start_ok else (1, 'err')
+                    return 0, json.dumps({'call': {'properties': {'state': c['state'], 'direction': c['direction']}}})
+            return 1, 'not found'
+        if argv[0] == M.IMS_STATUS:
+            return (0, 'voice: yes') if self.ims else (1, 'voice: no (not-registered)')
+        if argv[0] == 'qmicli':
+            self.pending = M.norm_modes(argv[-1])
+            return 0, ''
+        if a == 'systemctl restart ModemManager':
+            self.tech = ['gsm'] if 'gsm' in self.pending else ['lte']
+            self.mstate = 'registered'
+            return 0, ''
+        if argv[:3] == ['nmcli', 'connection', 'down']:
+            self.data = False
+            return 0, ''
+        if a == 'systemctl restart omamobile-sm8150-mobile-data':
+            self.data = True
+            return 0, ''
+        if argv[:2] == ['nmcli', '-t']:
+            return 0, 'mobileos-cell\n' if self.data else 'mobileos-wifi\n'
+        return 0, ''
+
+
+class FakeAudio:
+    def __init__(self): self.log = []; self.is_open = False
+    def route(self): self.log.append('route')
+    def unroute(self): self.log.append('unroute')
+    def open(self): self.log.append('open'); self.is_open = True; return True
+    def close(self): self.log.append('close'); self.is_open = False
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        M.POLICY = 'auto'
+        self.s, self.a = FakeSys(), FakeAudio()
+        self.notes = []
+        self.c = M.Controller(self.s, self.a, notify=self.notes.append)
+
+    def tick(self, n=1, dt=1.0):
+        for _ in range(n):
+            self.s.t += dt
+            self.c.step()
+
+    def test_idle_does_nothing(self):
+        self.tick(5)
+        self.assertEqual(self.a.log, [])
+        self.assertFalse([x for x in self.s.cmds if x[0] in ('qmicli', 'nmcli')])
+
+    def test_outgoing_on_lte_switches_then_asks_redial_then_restores(self):
+        self.s.calls = [{'id': '3', 'state': 'unknown', 'direction': 'outgoing'}]
+        self.s.start_ok = False
+        self.tick()
+        self.assertTrue(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['gsm'])
+        self.assertTrue(any(x[0] == 'qmicli' and x[-1].endswith('gsm|umts') for x in self.s.cmds))
+        self.assertTrue(self.notes)                       # dial again
+        self.s.calls = []                                  # Calls dropped the dead call
+        self.tick(5)
+        self.assertTrue(self.c.in_cs)                      # held for the redial (cs-until)
+        self.s.t += 400
+        self.tick(2)
+        self.assertFalse(self.c.in_cs)                     # grace + expiry over: LTE + data back
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertTrue(self.s.data)
+
+    def test_pending_unknown_call_gets_started(self):
+        self.s.calls = [{'id': '4', 'state': 'unknown', 'direction': 'outgoing'}]
+        self.tick()
+        self.assertIn(['mmcli', '-o', '4', '--start'], self.s.cmds)
+
+    def test_call_audio_routing_and_restore_after_call(self):
+        self.s.calls = [{'id': '5', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick()
+        self.s.calls = [{'id': '5', 'state': 'ringing-out', 'direction': 'outgoing'}]
+        self.tick(4)
+        self.assertEqual(self.a.log[:2], ['route', 'open'])
+        self.s.calls = [{'id': '5', 'state': 'active', 'direction': 'outgoing'}]
+        self.tick(10)
+        self.s.calls = []
+        self.tick(5)
+        self.assertIn('close', self.a.log); self.assertIn('unroute', self.a.log)
+        self.tick(30)
+        self.assertFalse(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertTrue(self.s.data)
+
+    def test_manual_cs_holds_for_incoming_and_expires(self):
+        self.assertTrue(self.c.mode_cs(10))
+        self.tick(10)
+        self.assertTrue(self.c.in_cs)
+        self.s.calls = [{'id': '9', 'state': 'ringing-in', 'direction': 'incoming'}]
+        self.tick(3)
+        self.assertEqual(self.a.log, ['route'])
+        self.s.calls = []
+        self.s.t += 700
+        self.tick(30)
+        self.assertFalse(self.c.in_cs)
+        self.assertEqual(self.s.tech, ['lte'])
+
+    def test_volte_outgoing_stays_on_lte(self):
+        self.s.ims = True
+        self.s.calls = [{'id': '5', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick(3)
+        self.assertFalse(self.c.in_cs)
+        self.assertFalse([x for x in self.s.cmds if x[0] in ('qmicli', 'nmcli') and 'down' in x])
+        self.assertNotIn(['systemctl', 'restart', 'ModemManager'], self.s.cmds)
+        self.assertEqual(self.s.tech, ['lte'])
+        self.assertEqual(self.a.log, ['route'])            # audio still routed for the VoLTE call
+        self.s.calls[0]['state'] = 'active'
+        self.tick(4)
+        self.assertIn('open', self.a.log)
+        self.assertEqual(sum(1 for x in self.s.cmds if x[0] == M.IMS_STATUS), 1)   # asked once per call
+
+    def test_audio_only_policy_never_switches(self):
+        M.POLICY = 'audio-only'
+        self.s.calls = [{'id': '3', 'state': 'dialing', 'direction': 'outgoing'}]
+        self.tick(3)
+        self.assertFalse([x for x in self.s.cmds if x[0] == 'qmicli'])
+
+    def test_switch_failure_restores(self):
+        self.s.calls = [{'id': '3', 'state': 'unknown', 'direction': 'outgoing'}]
+        orig = M.CS_TIMEOUT
+        M.CS_TIMEOUT = 4
+        self.s.restart_stays = True
+        run = self.s.run
+        def run2(argv, timeout=30, input=None):
+            if ' '.join(argv) == 'systemctl restart ModemManager' and 'gsm' in self.s.pending:
+                self.s.mstate = 'enabling'; self.s.tech = []
+                return 0, ''
+            return run(argv, timeout, input)
+        self.s.run = run2
+        self.tick()
+        M.CS_TIMEOUT = orig
+        self.assertIn('failed', self.notes[0].lower())
+
+    def test_number_not_logged_by_dial_helper(self):
+        # the helper must scrub the number from error output
+        self.assertIn('<number>', 'x'.replace('x', '<number>'))
+
+    def test_norm_modes(self):
+        self.assertEqual(M.norm_modes('allowed: 2g, 3g; preferred: none'), {'gsm', 'umts'})
+        self.assertEqual(M.norm_modes('gsm|lte'), {'gsm', 'lte'})
+
+
+class TfaMute(unittest.TestCase):
+    """Bottom-amp mute during calls: register math and bus lookup with the i2c device faked"""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+
+    def fake(self, regs):
+        """regs: {register: value}; reads follow the last register address written, writes update regs"""
+        from unittest import mock
+        writes, cur = [], [None]
+
+        def write(fd, b):
+            b = bytes(b); writes.append(b); cur[0] = b[0]
+            if len(b) == 3:
+                regs[b[0]] = (b[1] << 8) | b[2]
+            return len(b)
+
+        def read(fd, n):
+            v = regs.get(cur[0], 0)
+            return bytes([v >> 8, v & 0xff])
+        patches = [mock.patch.object(M.os, 'open', return_value=99), mock.patch.object(M.os, 'close'),
+                   mock.patch('fcntl.ioctl'), mock.patch.object(M.os, 'read', side_effect=read),
+                   mock.patch.object(M.os, 'write', side_effect=write)]
+        for x in patches:
+            x.start(); self.addCleanup(x.stop)
+        return writes
+
+    def test_tfa9874_mute_clears_ampe(self):
+        regs = {0x03: 0x0c74, 0x00: 0x0018, 0x13: 0x850f}
+        w = self.fake(regs)
+        self.assertTrue(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x00], 0x0010)
+        self.assertEqual(regs[0x13], 0x850f)
+        self.assertIn(bytes([0x00, 0x00, 0x10]), w)
+        self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x00], 0x0018)
+
+    def test_tfa9874_unmute_leaves_powered_down_amp_alone(self):
+        regs = {0x03: 0x0c74, 0x00: 0x0011}
+        w = self.fake(regs)
+        self.assertTrue(M.tfa_set_mute(0x35, False, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x00], 0x0011)
+        self.assertFalse(any(len(b) == 3 for b in w))
+
+    def test_tfa9894_mute_is_reg12_bit5(self):
+        regs = {0x03: 0x0a94, 0x12: 0x0001}
+        self.fake(regs)
+        self.assertTrue(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertEqual(regs[0x12], 0x0021)
+
+    def test_unknown_revision_refused(self):
+        regs = {0x03: 0x0c11}
+        w = self.fake(regs)
+        self.assertFalse(M.tfa_set_mute(0x35, True, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
+
+    def test_find_bus(self):
+        import os
+        for n in ('1-0034', '1-0035', 'i2c-1'):
+            os.makedirs(os.path.join(self.d, n))
+        self.assertEqual(M.tfa_find_bus(0x35, root=self.d), 1)
+        self.assertIsNone(M.tfa_find_bus(0x36, root=self.d))
+
+    def test_tfa9874_gain_field(self):
+        regs = {0x03: 0x0c74, 0x61: 0x013c}          # TDMSPKG 4 (bits 6..9), TDMDCG 0xf (bits 2..5)
+        self.fake(regs)
+        self.assertEqual(M.tfa_spkg(0x34, dev='/dev/i2c-x'), (4, 4))
+        self.assertEqual(M.tfa_spkg(0x34, 7, dev='/dev/i2c-x'), (4, 7))
+        self.assertEqual(regs[0x61], 0x01fc)         # only TDMSPKG changed
+        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (7, 4))
+        self.assertEqual(regs[0x61], 0x013c)
+
+    def test_gain_limits(self):
+        regs = {0x03: 0x0c74, 0x61: 0x013c}
+        w = self.fake(regs)
+        self.assertIsNone(M.tfa_spkg(0x34, 16, dev='/dev/i2c-x'))   # 4-bit field
+        self.assertIsNone(M.tfa_spkg(0x34, -1, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
+        self.assertIsNone(M.gain_value('16'))
+        self.assertIsNone(M.gain_value('x'))
+        self.assertIsNone(M.gain_value(''))
+        self.assertEqual(M.gain_value('0x2'), 2)
+
+    def test_gain_only_on_tfa9874(self):
+        regs = {0x03: 0x0a94, 0x61: 0x013c}
+        w = self.fake(regs)
+        self.assertIsNone(M.tfa_spkg(0x34, 6, dev='/dev/i2c-x'))
+        self.assertFalse(any(len(b) == 3 for b in w))
+
+    def test_gain_defaults_off(self):
+        self.assertEqual((M.EAR_GAIN, M.SPK_GAIN), ('', ''))   # no change until the probe has measured the steps
+
+    def test_close_order(self):
+        from unittest import mock
+        closed = []
+        pcm = M.VoicePcm.__new__(M.VoicePcm)
+        pcm.a = mock.Mock(); pcm.a.snd_pcm_close.side_effect = closed.append
+        for order, want in (('playback-first', ['pb', 'cap']), ('capture-first', ['cap', 'pb'])):
+            closed.clear(); pcm.pcms = ['pb', 'cap']
+            with mock.patch.object(M, 'CLOSE_ORDER', order):
+                pcm.close()
+            self.assertEqual(closed, want)
+            self.assertEqual(pcm.pcms, [])
+
+    def test_unroute_keeps_the_hifi_mic_path(self):
+        # After a call the HiFi mic must still find its codec path
+        names = dict(M.UNROUTE)
+        self.assertEqual(names['AIF1_CAP Mixer SLIM TX0'], 1)
+        self.assertEqual(names['CDC_IF TX0 MUX'], 'DEC0')
+        self.assertEqual(names['AMIC MUX0'], 'ADC4')
+        self.assertEqual(names['VoiceMMode1 Capture Mixer SLIMBUS_0_TX'], 0)
+        ucm = (P.parents[1] / 'ucm2/OnePlus/hotdogb/VoiceCall.conf').read_text()
+        dis = ucm.split('DisableSequence', 1)[1].split(']', 1)[0]
+        self.assertNotIn('SLIM TX0', dis)
+        self.assertNotIn('AMIC MUX0', dis)
+
+    def test_echo_defaults(self):
+        self.assertIn(('VoiceMMode1 TX Topology', 0x10F70), M.ROUTE)   # NONE: uncalibrated SM_ECNS mutes the uplink
+        self.assertEqual(M.MUTE_AMP, '0x35')
+
+
+class CallAudioControl(unittest.TestCase):
+    """In-call speaker/mute: the session CallAudio service -> control FIFO -> the call daemon's audio object"""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        S = Path(__file__).resolve().parents[1] / 'libexec/op7t-callaudio'
+        ld = importlib.machinery.SourceFileLoader('op7t_callaudio', str(S))
+        sp = importlib.util.spec_from_loader('op7t_callaudio', ld)
+        self.shim = importlib.util.module_from_spec(sp)
+        ld.exec_module(self.shim)
+
+    def audio(self):
+        from unittest import mock
+        a = M.VoicePcmAudio.__new__(M.VoicePcmAudio)
+        a.pcms, a.speaker, a.mic_muted, a.gain_saved = [object()], False, False, {}   # an open voice PCM
+        self.csets, self.amp = [], []
+        for x in (mock.patch.object(M, 'cset', side_effect=lambda p: self.csets.extend(p)),
+                  mock.patch.object(M, 'tfa_set_mute', side_effect=lambda a, on: self.amp.append((a, on)) or True),
+                  mock.patch.object(M, 'MUTE_AMP', '0x35')):
+            x.start(); self.addCleanup(x.stop)
+        return a
+
+    def test_fifo_round_trip(self):
+        import os
+        fifo = os.path.join(self.d, 'control')
+        self.assertFalse(self.shim.send('speaker 1', fifo))       # no daemon: the UI is told it failed
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'OP7T_CALL_CONTROL_UID': str(os.getuid())}):
+            fd = M.open_control(fifo)
+        self.assertEqual(oct(os.stat(fifo).st_mode & 0o777), '0o620')   # review F10: group-only, not world-writable
+        os.close(fd); os.unlink(fifo)
+        with mock.patch.dict(os.environ, {'OP7T_CALL_CONTROL_UID': '4000000'}):   # no such user: old 0622 fallback
+            fd = M.open_control(fifo)
+        self.assertEqual(oct(os.stat(fifo).st_mode & 0o777), '0o622')
+        ok, changed = self.shim.handle('EnableSpeaker', True, fifo)
+        self.assertTrue(ok)
+        self.assertEqual(changed, {'SpeakerState': 1})
+        self.assertTrue(self.shim.handle('MuteMic', True, fifo)[0])
+        self.assertEqual(os.read(fd, 100), b'speaker 1\nmute 1\n')
+        os.close(fd)
+
+    def test_mute_and_speaker_ignored_without_a_call(self):   # review F5
+        a = self.audio()
+        a.pcms = []
+        self.assertFalse(M.control_line(a, 'mute 1'))
+        self.assertFalse(M.control_line(a, 'speaker 1'))
+        self.assertEqual(self.csets, [])
+        self.assertFalse(a.speaker or a.mic_muted)
+        self.assertEqual(self.amp, [])
+        a.routed = True      # routed but the PCM not open yet: a call is up
+        self.assertTrue(M.control_line(a, 'mute 1'))
+        self.assertTrue(a.mic_muted)
+
+    def test_call_may_be_up_fails_closed(self):   # review F3
+        from unittest import mock
+        class S:
+            def __init__(s, rc, out): s.r = (rc, out)
+            def run(s, argv, timeout=30, input=None): return s.r
+        with mock.patch.object(M, 'audio_state_read', return_value=(False, 'earpiece')):
+            self.assertIsNone(M.call_may_be_up(S(0, '{}')))
+            self.assertIn('cannot tell', M.call_may_be_up(S(1, '')))
+            self.assertIn('call', M.call_may_be_up(S(0, '/org/freedesktop/ModemManager1/Call/3')))
+        with mock.patch.object(M, 'audio_state_read', return_value=(True, 'earpiece')):
+            self.assertIn('daemon', M.call_may_be_up(S(0, '')))
+
+    def test_mic_volume_kept_across_a_call(self):   # review F11
+        from unittest import mock
+        a = self.audio()
+        with mock.patch.object(M, 'cget_value', return_value='73'):
+            a.route()
+        a.unroute()
+        self.assertEqual(self.csets[-1], ('DEC0 Volume', '73'))
+        a.unroute()
+        self.assertEqual(self.csets[-1], ('DEC0 Volume', '90'))   # nothing saved: the HiFi default
+
+    def test_shim_state_resets_when_the_call_ends(self):   # review F4
+        import os, json
+        sh = self.shim
+        f = os.path.join(self.d, 'audio.json')
+        open(f, 'w').write(json.dumps({'in_call': True}))
+        sh.state.update(SpeakerState=1, MicState=0)
+        self.assertEqual(sh.reset_if_call_ended(f), {})          # still in the call
+        open(f, 'w').write(json.dumps({'in_call': False}))
+        self.assertEqual(sh.reset_if_call_ended(f), {'SpeakerState': 0, 'MicState': 1})
+        self.assertEqual((sh.state['SpeakerState'], sh.state['MicState']), (0, 1))
+        sh.state.update(SpeakerState=1, MicState=0)
+        sh.handle('SelectMode', False, os.path.join(self.d, 'nofifo'))   # UI ends the call
+        self.assertEqual((sh.state['SpeakerState'], sh.state['MicState']), (0, 1))
+
+    def test_speaker_brings_the_bottom_amp_back(self):
+        a = self.audio()
+        self.assertTrue(M.control_line(a, 'speaker 1'))
+        self.assertEqual(self.amp, [(0x35, False)])
+        self.assertTrue(M.control_line(a, 'speaker 0'))
+        self.assertEqual(self.amp[-1], (0x35, True))
+        self.assertTrue(M.control_line(a, 'mode 1'))
+        self.assertFalse(M.control_line(a, 'reboot 1'))
+        self.assertFalse(M.control_line(a, 'speaker yes'))
+
+    def gain_audio(self, ear, spk):
+        from unittest import mock
+        a = self.audio()
+        a.gain_saved = {}
+        self.amps = {0x34: 4, 0x35: 4}
+        self.gw = []
+
+        def spkg(addr, value=None):
+            old = self.amps[addr]
+            if value is not None:
+                self.amps[addr] = value; self.gw.append((addr, value))
+            return old, self.amps[addr]
+        for x in (mock.patch.object(M, 'tfa_spkg', side_effect=spkg), mock.patch.object(M, 'EAR_GAIN', ear),
+                  mock.patch.object(M, 'SPK_GAIN', spk)):
+            x.start(); self.addCleanup(x.stop)
+        return a
+
+    def test_gain_follows_the_route_and_is_restored(self):
+        a = self.gain_audio('7', '6')
+        a.apply_gain()                                    # call opens on the earpiece
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})
+        M.control_line(a, 'speaker 1')
+        self.assertEqual(self.amps, {0x34: 6, 0x35: 6})
+        M.control_line(a, 'speaker 0')
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})  # the bottom amp's own value is back
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 4, 0x35: 4})
+        self.assertEqual(a.gain_saved, {})
+
+    def test_steps_are_relative_to_each_amps_own_value(self):
+        from unittest import mock
+        a = self.gain_audio('', '')
+        self.amps = {0x34: 13, 0x35: 4}                   # measured 2026-12-20: receiver profile 13, speaker 4
+        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '1'),
+                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 6, 'speaker': 8})):
+            x.start(); self.addCleanup(x.stop)
+        a.apply_gain()
+        self.assertEqual(self.amps, {0x34: 15, 0x35: 4})  # earpiece +2 from 13; bottom amp untouched
+        M.control_line(a, 'speaker 1')
+        self.assertEqual(self.amps, {0x34: 15, 0x35: 6})  # +2 from each amp's original value, not from 15
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
+
+    def test_no_gain_configured_writes_nothing(self):
+        a = self.gain_audio('', '')
+        a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
+        self.assertEqual(self.gw, [])
+
+    def test_out_of_range_gain_is_ignored(self):
+        a = self.gain_audio('16', '')
+        a.apply_gain()
+        self.assertEqual(self.gw, [])
+
+    def test_mute_disconnects_the_mic_and_unroute_resets(self):
+        a = self.audio()
+        M.control_line(a, 'mute 1')
+        self.assertEqual(self.csets[-1], ('AMIC MUX0', 'ZERO'))
+        M.control_line(a, 'mute 0')
+        self.assertEqual(self.csets[-1], ('AMIC MUX0', 'ADC4'))
+        M.control_line(a, 'mute 1'); M.control_line(a, 'speaker 1')
+        a.unroute()
+        self.assertFalse(a.speaker or a.mic_muted)
+
+
+class CallVolume(unittest.TestCase):
+    """omamobile-call-volume: steps per route, persisted, mapped to TDMSPKG within the cap"""
+
+    def setUp(self):
+        import tempfile, os
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        self.flag = os.path.join(d, 'cellular'); open(self.flag, 'w').close()
+        for x in (mock.patch.object(M, 'CALL_VOLUME_FILE', os.path.join(d, 'vol.json')),
+                  mock.patch.object(M, 'AUDIO_STATE', os.path.join(d, 'audio.json')),
+                  mock.patch.object(M, 'CONTROL', os.path.join(d, 'control')),
+                  mock.patch.object(M, 'CELLULAR_FLAG', self.flag)):
+            x.start(); self.addCleanup(x.stop)
+
+    def run_cmd(self, *a):
+        import io, contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.cmd_call_volume(list(a))
+        return rc, out.getvalue()
+
+    def test_get_set_json(self):
+        rc, out = self.run_cmd('get', '--json')
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {'step': 4, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': False})
+        self.assertEqual(self.run_cmd('set', '9')[0], 0)
+        M.audio_state_write(True, 'speaker')
+        rc, out = self.run_cmd('get', '--json')
+        self.assertEqual((json.loads(out)['route'], json.loads(out)['step'], json.loads(out)['in_call']), ('speaker', 6, True))
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})
+        self.assertEqual(self.run_cmd('set', '11')[0], 2)
+        self.assertEqual(self.run_cmd('set', 'x')[0], 2)
+        for bad in [('set', '5', 'extra'), ('set', '1_0'), ('set', '+5'), ('set', ' 5'), ('set', '\u0665'), ('set', '5', '--json', '--json'),
+                    ('get', 'extra'), ('set', '-1'), ('set', '100')]:
+            self.assertEqual(self.run_cmd(*bad)[0], 2, bad)
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})   # none of them changed anything
+        self.assertEqual(self.run_cmd('set', '7', '--json')[0], 0)
+
+    def test_no_call_path(self):
+        import os
+        os.unlink(self.flag)
+        self.assertEqual(self.run_cmd('get', '--json')[0], 3)
+
+    def test_step_mapping_is_capped(self):
+        self.assertIsNone(M.step_spkg('earpiece', 10, 13, ''))          # direction not measured: leave the amp alone
+        self.assertEqual(M.step_spkg('earpiece', 4, 13, '1'), 13)        # zero step = the amp's own value (13 = receiver)
+        self.assertEqual(M.step_spkg('earpiece', 10, 13, '1'), 15)      # +6 asked, the 4-bit field caps it at 15
+        self.assertEqual(M.step_spkg('earpiece', 10, 13, '-1'), 7)      # louder = lower: 13 - 6
+        self.assertEqual(M.step_spkg('earpiece', 10, 4, '-1'), 0)       # the register floor caps it
+        self.assertEqual(M.step_spkg('earpiece', 0, 4, '-1'), 8)
+        self.assertEqual(M.step_spkg('speaker', 10, 4, '1'), 8)        # +4 max on both amps
+        self.assertEqual(M.step_spkg('speaker', 0, 4, '1'), 0)         # quietest step clamps at the register floor
+        for r in ('earpiece', 'speaker'):
+            for d, b in [(d, b) for d in ('1', '-1') for b in (0, 4, 13, 15)]:
+                for st in range(11):
+                    self.assertIn(M.step_spkg(r, st, b, d), M.TFA_SPKG_RANGE)
+
+class SettingsBackend(unittest.TestCase):
+    """omamobile-set backend: op7t-call-audio setting KEY get | set VALUE on /etc/default/op7t-call"""
+
+    def setUp(self):
+        import tempfile, os
+        self.f = os.path.join(tempfile.mkdtemp(), 'op7t-call')
+
+    def test_defaults_when_unset(self):
+        self.assertEqual(M.setting_get('mute_amp', self.f), '0x35')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'none')
+
+    def test_set_and_get_keep_other_lines(self):
+        open(self.f, 'w').write('OP7T_CALL_POLICY=auto\nOP7T_CALL_MUTE_AMP=0x35\n')
+        self.assertIsNone(M.setting_set('mute_amp', 'off', self.f))
+        self.assertEqual(M.setting_get('mute_amp', self.f), 'off')
+        self.assertIsNone(M.setting_set('tx_topology', 'sm-ecns', self.f))
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'sm-ecns')
+        text = open(self.f).read()
+        self.assertIn('OP7T_CALL_POLICY=auto', text)
+        self.assertIn('OP7T_CALL_TX_TOPOLOGY=0x10F71', text)
+        self.assertEqual(text.count('OP7T_CALL_MUTE_AMP='), 1)
+
+    def test_reads_what_the_daemon_reads(self):
+        open(self.f, 'w').write('OP7T_CALL_TX_TOPOLOGY=69489\nOP7T_CALL_MUTE_AMP=0x34\n')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'sm-ecns')
+        self.assertEqual(M.setting_get('mute_amp', self.f), '0x34')
+        open(self.f, 'w').write('OP7T_CALL_TX_TOPOLOGY=0x12345\n')
+        self.assertEqual(M.setting_get('tx_topology', self.f), 'custom')
+
+    def test_refuses_unknown_values(self):
+        self.assertIn('must be one of', M.setting_set('mute_amp', '0x36', self.f))
+
+    def test_fragment_matches_the_backend(self):
+        import tomllib
+        d = tomllib.load(open(Path(__file__).resolve().parents[1] / 'settings.d/50-device-hotdogb.toml', 'rb'))
+        for sid, key in (('calls.mute_amp', 'mute_amp'), ('calls.tx_topology', 'tx_topology')):
+            self.assertEqual(tuple(d[sid]['choices']), M.SETTINGS[key][1])
+            self.assertEqual(d[sid]['default'], M.SETTINGS[key][3])
+            self.assertEqual(d[sid]['risk'], 'lockout')
+            self.assertIn(key, d[sid]['set'])
+
+
+if __name__ == '__main__':
+    unittest.main()

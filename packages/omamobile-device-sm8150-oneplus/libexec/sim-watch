@@ -1,0 +1,41 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# SIM hot-insert watcher (OnePlus 7 and 7T).
+# omamobile-sm8150-cellular-prep opens the UIM provisioning session once at boot; a SIM inserted
+# LATER (phone on, tray opened) needs the same session or the modem never registers (7T lesson 2026-12-12).
+# Polls the card status; when a USIM application shows up with no primary GW session, activates it, restarts
+# ModemManager once (so it re-reads the SIM) and starts omamobile-sm8150-mobile-data. Reads/changes modem state only; no partition writes.
+# Every poll starts qmicli and makes the modem answer (a quarter of all modem messages on an idle 7T, 2026-12-21), and
+# an answer that lands while the phone goes to sleep ends that sleep. So: every 15 s while a SIM may still appear,
+# every 60 s once it is provisioned (then only a swap or a modem restart is left to notice).
+set -u
+fast=${SIM_WATCH_FAST:-15}
+slow=${SIM_WATCH_SLOW:-60}
+log() { logger -t omamobile-sm8150-sim-watch "$*" 2>/dev/null || true; echo "omamobile-sm8150-sim-watch: $*"; }
+qmi() { timeout 20 qmicli -d qrtr://0 "$@"; }
+
+last=""
+while :; do
+	out=$(qmi --uim-get-card-status 2>/dev/null) || { last=""; sleep "$fast"; continue; }
+	AID=$(printf '%s\n' "$out" | grep -A1 "Application ID:" | grep -m1 -oE "([0-9A-F]{2}:){15}[0-9A-F]{2}" || true)
+	if [ -z "$AID" ]; then
+		[ "$last" = none ] || log "no USIM application (no SIM inserted)"
+		last=none
+	elif printf '%s\n' "$out" | grep -q "Primary GW:.*session doesn't exist"; then
+		log "USIM application found without a provisioning session: activating"
+		if qmi "--uim-change-provisioning-session=activate=yes,session-type=primary-gw-provisioning,slot=1,aid=$AID" >/dev/null 2>&1; then
+			log "provisioning session active"
+			last=prov
+			sleep 3
+			systemctl restart ModemManager.service 2>/dev/null && log "ModemManager restarted"
+			systemctl start --no-block omamobile-sm8150-mobile-data.service 2>/dev/null || true
+		else
+			log "provisioning session failed"
+			last=fail
+		fi
+	else
+		[ "$last" = ok ] || log "USIM provisioned (no action)"
+		last=ok
+	fi
+	if [ "$last" = ok ]; then sleep "$slow"; else sleep "$fast"; fi
+done

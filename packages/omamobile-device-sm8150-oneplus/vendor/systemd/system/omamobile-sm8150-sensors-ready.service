@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Boot gate: iio-sensor-proxy enumerates sensors once, at its start, so it
+# waits (at most 45 s, never failing the boot) for the accelerometer.
+[Unit]
+Description=Wait for the SLPI accelerometer before iio-sensor-proxy
+ConditionPathExists=/usr/bin/hexagonrpcd
+After=omamobile-sm8150-slpi.service omamobile-sm8150-sensors.service
+Before=iio-sensor-proxy.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=70
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/sensors-wait-ready
+
+[Install]
+WantedBy=multi-user.target

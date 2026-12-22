@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# OnePlus SM8150: mount the phone's own firmware partitions (modem, bluetooth,
+# dsp, vendor of the booted slot) read-only and point the kernel's firmware
+# search path at them. Never mounts persist, modemst1/2, fsg or fsc.
+[Unit]
+Description=OnePlus SM8150 firmware partitions (read-only)
+DefaultDependencies=no
+RequiresMountsFor=/sys /dev /run
+Before=systemd-udevd.service systemd-udev-trigger.service sysinit.target omamobile-sm8150-rmtfs.service tqftpserv.service omamobile-sm8150-modem.service bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/firmware-loader
+
+[Install]
+WantedBy=sysinit.target

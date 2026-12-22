@@ -1,0 +1,31 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The opt-in charge limit as a setting (omamobile-set's power.charge_limit). Prints one line of JSON.
+#   omamobile-sm8150-charge-limit get          {"available":true,"limit":"80"} or {"available":true,"limit":"off"}
+#   omamobile-sm8150-charge-limit set off      (root) remove /etc/omamobile/charge-limit, stop the service: charges to 100 %
+#   omamobile-sm8150-charge-limit set N        (root) N is 50 to 95 in steps of 5: write it, restart the service
+# The service (libexec/charge-limit) suspends the pm8150b USB input at N % and charges below N-5 or 20 %.
+# Drain tests need it off. OMAMOBILE_ETC (tests) points at a scratch /etc and skips systemctl.
+set -euo pipefail
+ETC=${OMAMOBILE_ETC:-/etc}
+F=$ETC/omamobile/charge-limit
+fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
+get() {
+  local v; v=$(tr -dc 0-9 <"$F" 2>/dev/null || true)
+  if [[ ! -e $F ]]; then printf '{"available":true,"limit":"off"}\n'; else printf '{"available":true,"limit":"%s"}\n' "${v:-80}"; fi
+}
+case ${1:-get} in
+  get) get ;;
+  set)
+    v=${2:-}
+    case $v in off|50|55|60|65|70|75|80|85|90|95) ;; *) fail "the limit is off or 50 to 95 in steps of 5" ;; esac
+    if [[ $v == off ]]; then
+      rm -f "$F"
+      [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl stop omamobile-sm8150-charge-limit.service || fail "could not stop the service"
+    else
+      mkdir -p "${F%/*}"; printf '%s\n' "$v" >"$F.new"; mv -f "$F.new" "$F"
+      [[ -n ${OMAMOBILE_ETC:-} ]] || systemctl restart omamobile-sm8150-charge-limit.service || fail "could not start the service"
+    fi
+    get ;;
+  *) fail "usage: get | set off|N" ;;
+esac

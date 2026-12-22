@@ -1,0 +1,176 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Mount OnePlus SM8150 (7, 7T) Qualcomm firmware partitions read-only and expose their firmware files
+# via /run/msm-firmware-loader/target + /sys/module/firmware_class/parameters/path.
+# Same layout as msm-firmware-loader (github.com/msm-firmware-loader), in POSIX sh.
+# Safety: mounts ONLY modem/bluetooth/dsp/vendor read-only (ro,nodev,nosuid,noexec).
+# Never mounts persist, modemst1, modemst2, fsg, or fsc.
+set -eu
+
+MNT_BASE=/run/msm-firmware-loader/mnt
+TGT=/run/msm-firmware-loader/target
+FW_PARAM=/sys/module/firmware_class/parameters/path
+
+log() {
+	logger -t omamobile-sm8150-firmware "$*" 2>/dev/null || true
+	echo "omamobile-sm8150-firmware: $*"
+}
+
+slot=$(sed -n 's/.*androidboot\.slot_suffix=\([_a-zA-Z0-9]*\).*/\1/p' /proc/cmdline 2>/dev/null || true)
+case "$slot" in
+	_a|_b) ;;
+	*) slot=_b ;;
+esac
+
+mkdir -p "$MNT_BASE" "$TGT"
+
+# Link only top-level regular files (as msm-firmware-loader; never link modem_pr
+# dir, which causes tqftpserv to serve MCFG at boot and trigger an intentional MPSS crash).
+link_dir() {
+	src=$1
+	[ -d "$src" ] || return 0
+	for f in "$src"/*; do
+		[ -f "$f" ] || continue
+		base=${f##*/}
+		[ -e "$TGT/$base" ] || ln -s "$f" "$TGT/$base"
+	done
+}
+
+find_part_dev() {
+	part=$1
+	dev="/dev/disk/by-partlabel/$part"
+	if [ -b "$dev" ]; then
+		printf '%s\n' "$dev"
+		return 0
+	fi
+	for sys in /sys/block/mmcblk*/mmcblk*p* /sys/block/sd*/sd*; do
+		[ -r "$sys/uevent" ] || continue
+		dname=""
+		pname=""
+		while IFS='=' read -r k v; do
+			case "$k" in
+				DEVNAME) dname=$v ;;
+				PARTNAME) pname=$v ;;
+			esac
+		done < "$sys/uevent"
+		if [ "$pname" = "$part" ] && [ -n "$dname" ] && [ -b "/dev/$dname" ]; then
+			printf '/dev/%s\n' "$dname"
+			return 0
+		fi
+	done
+	return 1
+}
+
+mount_part() {
+	part=$1
+	dev=$(find_part_dev "$part" || true)
+	mp="$MNT_BASE/$part"
+	[ -n "$dev" ] && [ -b "$dev" ] || return 0
+	mkdir -p "$mp"
+	if ! mountpoint -q "$mp"; then
+		if ! mount -o ro,nodev,nosuid,noexec "$dev" "$mp" 2>/dev/null; then
+			log "could not mount $part ($dev) read-only; skipping"
+			return 0
+		fi
+	fi
+	log "mounted $part read-only at $mp"
+}
+
+for p in "modem$slot" "bluetooth$slot" "dsp$slot" "vendor$slot"; do
+	mount_part "$p"
+done
+
+# Precedence: modem -> bluetooth -> dsp -> vendor (as msm-firmware-loader)
+link_dir "$MNT_BASE/modem$slot/image"
+link_dir "$MNT_BASE/bluetooth$slot/image"
+link_dir "$MNT_BASE/dsp$slot"
+link_dir "$MNT_BASE/vendor$slot/firmware"
+link_dir "$MNT_BASE/vendor$slot/firmware_mnt/image"
+
+# Bluetooth WCN399x firmware lives under qca/ (as msm-firmware-loader)
+if [ -d "$MNT_BASE/bluetooth$slot/image" ]; then
+	mkdir -p "$TGT/qca"
+	for f in "$MNT_BASE/bluetooth$slot/image"/*; do
+		[ -e "$f" ] || continue
+		base=${f##*/}
+		[ -e "$TGT/qca/$base" ] || ln -s "$f" "$TGT/qca/$base"
+	done
+fi
+
+# Venus video encoder/decoder subdirs (as msm-firmware-loader)
+if [ -e "$TGT/venus.mdt" ] && [ ! -d "$TGT/qcom/venus-x" ]; then
+	mkdir -p "$TGT/qcom/venus-x"
+	for f in "$TGT"/venus.*; do
+		[ -e "$f" ] || continue
+		ln -s "$f" "$TGT/qcom/venus-x/${f##*/}"
+	done
+fi
+for vdir in venus-1.8 venus-3.0 venus-4.2 venus-4.4 venus-5.2 venus-5.4 vpu-1.0 vpu-2.0; do
+	if [ -e "$TGT/venus.mdt" ] && [ ! -e "$TGT/qcom/$vdir" ]; then
+		mkdir -p "$TGT/qcom"
+		ln -s "$TGT/qcom/venus-x" "$TGT/qcom/$vdir"
+	fi
+done
+
+# Provide .mbn aliases for .mdt blobs (as msm-firmware-loader)
+for mdt in "$TGT"/*.mdt "$TGT"/qcom/venus-x/*.mdt; do
+	[ -e "$mdt" ] || continue
+	mbn="${mdt%.mdt}.mbn"
+	[ -e "$mbn" ] || ln -s "$mdt" "$mbn"
+done
+
+# Link devicetree firmware-name directory prefixes (e.g. qcom/sm8150/oneplus7/modem.mdt).
+# Leaf prefixes symlink directly to $TGT; parent prefixes become real dirs with top-level
+# blob symlinks so parent/child prefixes (qcom/sm8150 vs qcom/sm8150/oneplus7) don't loop.
+link_dt_prefixes() {
+	[ -d /sys/firmware/devicetree ] || return 0
+	prefixes=$(find /sys/firmware/devicetree -name "firmware-name" -exec cat {} + 2>/dev/null \
+		| tr '\0' '\n' \
+		| while IFS= read -r fw; do
+			case "$fw" in
+				/*|'') ;;
+				*/*) printf '%s\n' "${fw%/*}" ;;
+			esac
+		done \
+		| sort -u)
+	[ -n "$prefixes" ] || return 0
+
+	nl=$(printf '\n_')
+	nl=${nl%_}
+	nl_prefixes="${nl}${prefixes}${nl}"
+
+	printf '%s\n' "$prefixes" | while IFS= read -r p; do
+		[ -n "$p" ] || continue
+		case "$nl_prefixes" in
+			*"${nl}${p}/"*) continue ;;
+		esac
+		case "$p" in
+			*/*) mkdir -p "$TGT/${p%/*}" ;;
+		esac
+		[ -e "$TGT/$p" ] || ln -s "$TGT" "$TGT/$p"
+	done
+
+	printf '%s\n' "$prefixes" | while IFS= read -r p; do
+		[ -n "$p" ] || continue
+		case "$nl_prefixes" in
+			*"${nl}${p}/"*) ;;
+			*) continue ;;
+		esac
+		mkdir -p "$TGT/$p"
+		for f in "$TGT"/*; do
+			[ -e "$f" ] || continue
+			[ -d "$f" ] && continue
+			base=${f##*/}
+			[ -e "$TGT/$p/$base" ] || ln -s "$f" "$TGT/$p/$base"
+		done
+	done
+}
+
+link_dt_prefixes
+
+if [ -w "$FW_PARAM" ]; then
+	printf '%s' "$TGT" > "$FW_PARAM"
+	log "firmware_class.path set to $TGT"
+else
+	log "WARNING: cannot write $FW_PARAM"
+fi

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+["system.debug_log"]
+title = "Debug logging"
+summary = "Keep detailed system logs, up to 2 GB, for finding out why something broke. Off keeps the usual ones, up to 300 MB."
+page = "System"
+section = "Housekeeping"
+order = 80
+type = "bool"
+default = true               # 2026-12-20: on while the phones are lab devices
+scope = "system"
+get = ["/usr/bin/omamobile-sm8150-debug-log", "get"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "debug_log", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/lib/omamobile-settings/backends/root.sh"]
+risk = "safe"
+apply = "reboot"

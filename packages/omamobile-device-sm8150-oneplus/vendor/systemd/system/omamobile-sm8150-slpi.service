@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# The SLPI (sensor DSP), started from userspace with the stock slot's
+# firmware (modem_a, mounted read-only), then the FastRPC root it reads.
+# hexagonrpcd itself is omamobile-sm8150-sensors.service, started by udev
+# when /dev/fastrpc-sdsp appears.
+[Unit]
+Description=OnePlus SM8150 SLPI (sensor DSP) start
+ConditionPathExists=/usr/bin/hexagonrpcd
+After=omamobile-sm8150-firmware.service
+Wants=omamobile-sm8150-firmware.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStartPre=/usr/lib/omamobile/sm8150-oneplus/sensors-prepare
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/slpi-start
+# No ExecStop: stopping a running SLPI at shutdown only risks a hang.
+
+[Install]
+WantedBy=multi-user.target

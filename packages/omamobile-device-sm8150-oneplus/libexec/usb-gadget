@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# USB networking to the host when the initramfs did not set it up. The
+# postmarketOS-style initramfs makes the configfs NCM gadget only if a UDC
+# exists at that moment; the DWC3 controller sometimes registers a moment
+# later ("No UDC found, skipping gadget setup"), and then usb0 never appears
+# (OnePlus 7T, 2026-12-19: 1 boot in 5 after kernel r27). This builds the same
+# gadget from the rootfs once the UDC is there. A gadget already bound to a
+# UDC is left alone. Values: USB_PRODUCT, USB_SERIAL, USB_HOST_ADDR (optional),
+# USB_ID_VENDOR, USB_ID_PRODUCT in the device package's device.env
+# (/etc/omamobile/sm8150-oneplus.conf overrides).
+set -euo pipefail
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+  # shellcheck source=/dev/null
+  [[ -r $f ]] && . "$f"
+done
+CONFIGFS=${OMAMOBILE_USB_CONFIGFS:-/sys/kernel/config/usb_gadget}
+UDC_CLASS=${OMAMOBILE_UDC_CLASS:-/sys/class/udc}
+WAIT=${OMAMOBILE_UDC_WAIT:-30}
+
+for g in "$CONFIGFS"/*/; do
+  [[ -r ${g}UDC && -n $(<"${g}UDC") ]] && { echo "usb-gadget: ${g%/} already bound to $(<"${g}UDC")"; exit 0; }
+done
+[[ -d $CONFIGFS ]] || modprobe libcomposite 2>/dev/null || true
+[[ -d $CONFIGFS ]] || { echo "usb-gadget: no $CONFIGFS (libcomposite missing)" >&2; exit 1; }
+
+udc=""
+for ((i = 0; i < WAIT * 2; i++)); do
+  for u in "$UDC_CLASS"/*; do [[ -e $u ]] && { udc=${u##*/}; break; }; done
+  [[ -n $udc ]] && break
+  sleep 0.5
+done
+[[ -n $udc ]] || { echo "usb-gadget: no UDC after ${WAIT}s" >&2; exit 1; }
+
+g=$CONFIGFS/g1
+mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409"
+echo "${USB_ID_VENDOR:-0x18D1}" >"$g/idVendor"
+echo "${USB_ID_PRODUCT:-0xD001}" >"$g/idProduct"
+echo "${USB_MANUFACTURER:-OnePlus}" >"$g/strings/0x409/manufacturer"
+echo "${USB_SERIAL:-postmarketOS}" >"$g/strings/0x409/serialnumber"
+echo "${USB_PRODUCT:-OnePlus}" >"$g/strings/0x409/product"
+echo "USB network" >"$g/configs/c.1/strings/0x409/configuration"
+fn=ncm.usb0
+mkdir -p "$g/functions/$fn" 2>/dev/null || { fn=rndis.usb0; mkdir -p "$g/functions/$fn"; }
+if [[ -n ${USB_HOST_ADDR:-} ]]; then
+  echo "$USB_HOST_ADDR" >"$g/functions/$fn/host_addr" 2>/dev/null || true
+fi
+[[ -e $g/configs/c.1/$fn ]] || ln -s "$g/functions/$fn" "$g/configs/c.1/$fn"
+echo "$udc" >"$g/UDC"
+echo "usb-gadget: gadget $fn bound to $udc (the initramfs had not set it up)"

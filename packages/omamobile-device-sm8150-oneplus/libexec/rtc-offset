@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# rtc-offset save|restore: keep wall-clock time across reboots on Qualcomm PMICs whose RTC
+# counts (also while off) but can't be set from Linux (RTC_SET_TIME -> ENODEV).
+# save:    store (system time - RTC) in seconds
+# restore: system time = RTC + stored offset (only if an offset exists)
+set -euo pipefail
+F=/var/lib/rtc-offset
+RTC=/sys/class/rtc/rtc0/since_epoch
+[ -r "$RTC" ] || exit 0
+case "${1:-}" in
+save)
+	r=$(cat "$RTC")
+	echo $(( $(date +%s) - r )) > "$F.tmp" && mv "$F.tmp" "$F"
+	;;
+restore)
+	[ -s "$F" ] || exit 0
+	t=$(( $(cat "$RTC") + $(cat "$F") ))
+	[ "$t" -gt "$(date +%s)" ] && date -s "@$t" >/dev/null
+	;;
+*)
+	echo "usage: $0 save|restore" >&2
+	exit 2
+	;;
+esac
