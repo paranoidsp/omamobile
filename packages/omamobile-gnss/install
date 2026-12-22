@@ -16,7 +16,13 @@ chmod 644 "$v/omamobile-gnss-conf"	# sourced, not run
 install -Dm644 profiles/gnss.conf "$v/profiles/gnss.conf"
 install -Dm644 profiles/gnss-slsi.conf "$v/profiles/gnss-slsi.conf"
 install -Dm644 gnss/props.conf "$v/gnss/props.conf"
-install -Dm644 bionic/prebuilt/omamobile-fp-shim.so "$v/omamobile-fp-shim.so"
+# The Android (bionic) files are for the Pixels' vendor chroot. A Qualcomm
+# phone uses none of them, so a build without them still packages.
+if [[ -f bionic/prebuilt/omamobile-fp-shim.so ]]; then
+  install -Dm644 bionic/prebuilt/omamobile-fp-shim.so "$v/omamobile-fp-shim.so"
+else
+  echo "omamobile-gnss: no bionic/prebuilt/omamobile-fp-shim.so, packaged without it (Pixels need it; Qualcomm phones don't)" >&2
+fi
 # The 9a's HAL client is optional: a build without it (bionic/ not rebuilt
 # since 0.2.3) still packages, and the gnss-slsi profile's check names it.
 if [[ -f bionic/prebuilt/omamobile-gnss-client ]]; then
@@ -24,9 +30,10 @@ if [[ -f bionic/prebuilt/omamobile-gnss-client ]]; then
 else
   echo "omamobile-gnss: no bionic/prebuilt/omamobile-gnss-client, packaged without it (Pixel 9a only)" >&2
 fi
-for f in bionic/prebuilt/stubs/*.so; do install -Dm644 "$f" "$v/stubs/${f##*/}"; done
+for f in bionic/prebuilt/stubs/*.so; do [[ -f $f ]] || continue; install -Dm644 "$f" "$v/stubs/${f##*/}"; done
 for f in vendor/systemd/system/*; do install -Dm644 "$f" "$d/usr/lib/systemd/system/${f##*/}"; done
 install -Dm644 vendor/systemd/user/omamobile-geoclue-agent.service "$d/usr/lib/systemd/user/omamobile-geoclue-agent.service"
+install -Dm644 vendor/systemd/geoclue.service.d/10-omamobile-gnss.conf "$d/usr/lib/systemd/system/geoclue.service.d/10-omamobile-gnss.conf"
 # geoclue's own XDG autostart of its demo agent would run it at every login,
 # Location on or off, and then our agent unit exits as a second instance:
 # mask the unit systemd-xdg-autostart-generator makes of it (generator.late

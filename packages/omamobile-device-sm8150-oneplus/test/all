@@ -201,8 +201,12 @@ if PATH=$tmp/bin:$PATH libexec/modem-start >"$tmp/out" 2>&1; then fail "modem-st
 grep -c "must be masked" "$tmp/out" >/dev/null || fail "modem-start says why it refused"
 pass "modem-start refuses unless rmtfs.service is masked"
 
-python3 libexec/gnss-bridge --selftest >/dev/null || fail "GNSS bridge self-test"
-pass "GNSS NMEA parser self-test"
+# Location: omamobile-gnss's Qualcomm path, off until its switch is on, and the modem's lock is left alone
+[[ $(grep -v '^#' gnss/qmi-loc.conf) == ENGINE_UNLOCK=0 ]] || fail "qmi-loc.conf never clears the modem's lock"
+grep -c 'nmea-socket' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null && fail "omamobile-gnss's own socket must win"
+grep -A1 -xF '[modem-gps]' geoclue/92-omamobile-sm8150-oneplus.conf | grep -cxF 'enable=false' >/dev/null || fail "GeoClue's modem source is off"
+[[ -z $(find vendor -iname '*gnss*') ]] || fail "no GNSS unit starts at boot"
+pass "Location is off by default and reads the modem through omamobile-gnss"
 rc=0; BATTERY_SYSFS=$tmp/none python3 bin/omamobile-sm8150-battery now >/dev/null 2>&1 || rc=$?
 [[ $rc == 1 ]] || fail "battery tool reports no battery offline (rc $rc)"
 BATTERY_LOG_DIR=$tmp/bat python3 bin/omamobile-sm8150-battery summary >/dev/null 2>&1 || true
