@@ -1,0 +1,163 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-version: which omamobile release is this phone on?
+
+Prints a headline, then every omamobile package with its version, the kernel, the update channel, the last update
+time and the number of pending updates. All local: it never syncs (no network) and never needs root.
+  omamobile-version          text for people and bug reports
+  omamobile-version --json   the same as JSON (what the Settings About page shows)
+Test hooks (env): OMV_PACMAN, OMV_PACMAN_LOG, OMV_MIRRORLISTS (colon-separated), OMV_UNAME, OMV_MODEL_FILE, OMV_ENV_GLOB.
+"""
+import glob, json, os, re, subprocess, sys
+
+PKG_RE = re.compile(r"^(omamobile-|squeekboard-omamobile|linux-omamobile)")
+PACMAN = os.environ.get("OMV_PACMAN", "/usr/bin/pacman")
+LOG = os.environ.get("OMV_PACMAN_LOG", "/var/log/pacman.log")
+LISTS = os.environ.get("OMV_MIRRORLISTS",
+                       "/etc/pacman.d/omamobile-sm8150-mirrorlist:/etc/pacman.d/omamobile-mirrorlist").split(":")
+MODEL_FILES = [os.environ["OMV_MODEL_FILE"]] if "OMV_MODEL_FILE" in os.environ else \
+    ["/sys/firmware/devicetree/base/model", "/proc/device-tree/model", "/sys/devices/virtual/dmi/id/product_name"]
+ENV_GLOB = os.environ.get("OMV_ENV_GLOB", "/usr/share/omamobile/*/device.env")
+
+
+def run(args):
+    try:
+        env = dict(os.environ, LC_ALL="C")
+        p = subprocess.run(args, capture_output=True, text=True, timeout=10, env=env)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+
+
+def read(path, limit=65536, tail=False):
+    try:
+        with open(path, "rb") as f:
+            if tail:  # the end of a long log: the last few MB are enough
+                f.seek(0, 2); f.seek(max(0, f.tell() - limit))
+            return f.read(limit).replace(b"\0", b"").decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def installed():
+    rc, out = run([PACMAN, "-Q"])
+    pk = {}
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 2:
+            pk[p[0]] = p[1]
+    return pk
+
+
+def channel_of(path):
+    """(channel, url) from the first active Server line: .../testing/... or .../stable/..."""
+    for line in read(path).splitlines():
+        m = re.match(r"\s*Server\s*=\s*(\S+)", line)
+        if m:
+            url = m.group(1)
+            ch = re.search(r"/(testing|stable)(?:/|$)", url)
+            return (ch.group(1) if ch else "custom"), url
+    return None
+
+
+def channels():
+    out = {}
+    for path in LISTS:
+        c = channel_of(path)
+        if c:
+            # omamobile-sm8150-mirrorlist -> omamobile-sm8150; omamobile-mirrorlist -> omamobile
+            out[os.path.basename(path).replace("-mirrorlist", "")] = c[0]
+    return out
+
+
+def last_update():
+    last = ""
+    text = read(LOG, 4 << 20, tail=True)
+    for line in text.splitlines():
+        m = re.match(r"\[([^\]]+)\] \[ALPM\] transaction completed", line)
+        if m:
+            last = m.group(1)
+    if not last:  # old logs: fall back to the last package action
+        for line in text.splitlines():
+            m = re.match(r"\[([^\]]+)\] \[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ", line)
+            if m:
+                last = m.group(1)
+    return last
+
+
+def human_time(t):
+    m = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d)?([+-]\d{4}|Z)?", t)
+    return f"{m.group(1)} {m.group(2)}" + (f" {m.group(3)}" if m.group(3) else "") if m else (t or "unknown")
+
+
+def pending():
+    rc, out = run([PACMAN, "-Qu"])
+    if rc is None or rc not in (0, 1):
+        return None
+    return len([line for line in out.splitlines() if line.strip()])
+
+
+def codename():
+    for path in sorted(glob.glob(ENV_GLOB)):
+        m = re.search(r"^DEVICE=(\S+)", read(path), re.M)
+        if m:
+            return m.group(1).strip("\"'")
+    return ""
+
+
+def collect():
+    every = installed()
+    pk = {k: v for k, v in every.items() if PKG_RE.match(k)}
+    uname = os.environ.get("OMV_UNAME") or (run(["/usr/bin/uname", "-r"])[1].strip())
+    tag = re.search(r"-(r\d+)$", uname)
+    model = next((read(p) for p in MODEL_FILES if read(p)), "") or "Unknown device"
+    code = codename()
+    devs = {k: v for k, v in pk.items() if k.startswith("omamobile-device-")}
+    glue = [k for k in devs if k != f"omamobile-device-{code}"]  # the shared glue (-sm8150-oneplus) over the per-board package
+    dev = devs.get(glue[0] if glue else f"omamobile-device-{code}", next(iter(devs.values()), ""))
+    shell = pk.get("omamobile-shell", "")
+    kern = tag.group(1) if tag else (uname or "unknown")
+    chans = channels()
+    chan = chans.get("omamobile-sm8150") or chans.get("omamobile") or (next(iter(chans.values()), "unknown"))
+    head = f"omamobile on {model}" + (f" ({code})" if code else "") + ":"
+    head += " " + " · ".join(p for p in (f"device {dev}" if dev else "", f"shell {shell}" if shell else "", f"kernel {kern}") if p)
+    n = pending()
+    rec = {
+        "headline": head, "model": model, "codename": code, "device": dev, "shell": shell,
+        "settings": pk.get("omamobile-settings", ""),
+        "kernel": uname, "kernel_tag": kern, "channel": chan, "channels": chans,
+        "last_update": last_update(), "pending": n, "packages": dict(sorted(pk.items())),
+    }
+    # omarchy itself is not an omamobile- package but the About page shows it
+    rec["omarchy"] = every.get("omarchy", "")
+    rec["text"] = render(rec)
+    return rec
+
+
+def render(r):
+    ch = ", ".join(f"{v} ({k})" for k, v in r["channels"].items()) or r["channel"]
+    n = r["pending"]
+    lines = [r["headline"], "",
+             f"Kernel    {r['kernel']}",
+             f"Channel   {ch}",
+             f"Updated   {human_time(r['last_update'])}",
+             f"Pending   " + ("unknown" if n is None else "up to date" if n == 0 else f"{n} update" + ("s" if n != 1 else "")),
+             "", "Packages"]
+    w = max([len(k) for k in r["packages"]] + [1])
+    lines += [f"  {k:<{w}}  {v}" for k, v in r["packages"].items()]
+    return "\n".join(lines)
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print("usage: omamobile-version [--json]"); return 0
+    r = collect()
+    if "--json" in argv:
+        print(json.dumps(r, indent=2, sort_keys=True))
+    else:
+        print(r["text"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
