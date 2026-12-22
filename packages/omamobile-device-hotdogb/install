@@ -37,3 +37,6 @@ for name in op7t-call-mode op7t-call-verify op7t-dial omamobile-call-volume; do
 done
 # The call/SMS outcome log (M2.8 #4)
 ln -sfn /usr/lib/omamobile/hotdogb/tel-log "$destination/usr/bin/omamobile-tel-log"
+# Suspend (s2idle) wakes on the power key, the RTC, a call and an SMS on the 7T
+# (2026-12-22): omamobile-setup-user turns auto-sleep on once at the next login.
+install -Dm644 /dev/null "$destination/usr/share/omamobile/auto-sleep-default"
