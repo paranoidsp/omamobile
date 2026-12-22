@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# OnePlus 7T call/SMS/IMS/data outcome log (M2.8 #4): follows ModemManager's call
+# OnePlus 7T call/SMS/IMS/data outcome log: follows ModemManager's call
 # and SMS signals and the default route, appends one JSON line per outcome to
 # /var/lib/omamobile/telephony/events.jsonl (no numbers, no message text).
 # `omamobile-tel-log failures` reads it; the fleet collects it. Idle, it blocks on

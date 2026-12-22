@@ -137,7 +137,7 @@ case $tile in
     exit 0
     ;;
   dnd)
-    # Do not disturb also silences the phone (KV: "dnd just needs to mute the
+    # Do not disturb also silences the phone ("dnd just needs to mute the
     # speakers/vibrate"): on remembers the ringer and goes silent, off puts it
     # back unless something else (the alert slider, Settings) moved it since.
     # The banners themselves are Omarchy's setDnd, called by the sheet.

@@ -35,7 +35,7 @@ while [ "$i" -lt 120 ]; do
 	i=$((i + 1))
 	sleep 1
 done
-# From here on NetworkManager keeps the link up by itself (M2.8 #7: data back after a drop, a call's RAT change or an
+# From here on NetworkManager keeps the link up by itself (data back after a drop, a call's RAT change or an
 # out-of-coverage spell, so Wi-Fi -> LTE needs no manual step): autoconnect on, in memory only (--temporary), so the
 # saved profile keeps autoconnect=no and the next boot again waits for registration. A user's "Mobile data off"
 # (nmcli connection down) still blocks NetworkManager's autoconnect until it is turned on again.

@@ -50,7 +50,7 @@ pass "in-call speaker and mute (CallAudio -> op7t-call-audio)"
 python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) == {"calls.mute_amp","calls.tx_topology"}' "$r/usr/share/omamobile/settings.d/50-device-hotdogb.toml" || fail "settings fragment parses"
 pass "call audio settings fragment"
 
-# IMS after boot (mobile-os regression ims-after-boot): 81voltd waits for MM's modem; a timer repairs once
+# IMS after boot: 81voltd waits for MM's modem; a timer repairs once
 [[ -f $r/usr/lib/systemd/system/81voltd.service.d/10-omamobile-hotdogb-wait-modem.conf ]] || fail "81voltd wait drop-in is staged"
 grep -c '^ExecStartPre=/usr/lib/omamobile/hotdogb/wait-mm-modem$' vendor/systemd/system/81voltd.service.d/*.conf >/dev/null \
   || fail "81voltd waits for the modem"

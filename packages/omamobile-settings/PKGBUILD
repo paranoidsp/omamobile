@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Two packages from one tree (KV, 2026-12-20): the headless settings core, which agents, the fleet hub (daresso) and
+# Two packages from one tree: the headless settings core, which agents, a computer that manages phones and
 # the VM twins use without Qt, and the Qt Settings app on top of it.
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)

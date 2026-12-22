@@ -36,7 +36,7 @@ install -Dm755 "$source_dir/libexec/charge-limit" "$dest/usr/lib/omamobile-setti
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-charge-limit@.service" "$dest/usr/lib/systemd/system/omamobile-charge-limit@.service"
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-charge-limit.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-charge-limit.rules"
 # omamobile-set is a module with its bytecode beside it and a three-line command: Python compiles a script it is given
-# anew at every start (70 ms on daresso, more on a phone), and Settings starts it several times
+# anew at every start (70 ms on a PC, more on a phone), and Settings starts it several times
 pydir=$dest/usr/lib/omamobile-settings/python
 install -Dm644 "$source_dir/bin/omamobile-set" "$pydir/omamobile_set.py"
 python3 -m compileall -q -s "$dest" -p / --invalidation-mode unchecked-hash "$pydir"

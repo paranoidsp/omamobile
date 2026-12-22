@@ -46,7 +46,7 @@ for bad in "keypress 101" "keypress x" "max -1" "profile loud" "nope 1"; do
 done
 ok "bad values are refused"
 # A theme from an older version (no full-profile sounds) is rewritten at session start, a current one is left alone
-# (KV's 7T, 2026-12-20: silent in ring mode after settings -12; regression stale-feedback-theme)
+# (a OnePlus 7T, 2026-12-20: silent in ring mode after settings -12)
 tf=$t/conf/feedbackd/themes/omamobile-settings.json
 python3 - "$tf" <<'P'
 import json, sys

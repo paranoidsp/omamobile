@@ -88,7 +88,7 @@ run() {
 }
 run
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
-# System > Boot previous snapshot (R13a): one row, gated on the device's tool
+# System > Boot previous snapshot: one row, gated on the device's tool
 bp=$(python3 -I - "$ext" <<'PY3'
 import json, re, sys
 text = open(sys.argv[1]).read()
@@ -101,7 +101,7 @@ PY3
 [[ $bp == "Previous snapshot|omamobile-boot-previous|command -v omamobile-boot-previous >/dev/null && omamobile-boot-previous available" ]] ||
   fail "the Boot previous snapshot row runs omamobile-boot-previous, shown when it has a snapshot ($bp)"
 [[ $(grep -c '"system.boot-previous"' "$ext") == 1 ]] || fail "the Boot previous snapshot row is added once"
-pass "System > Boot previous snapshot (R13a)"
+pass "System > Boot previous snapshot"
 # Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
 when='grep -qsx Relogin=true '"$t"'/sddm/*.conf'

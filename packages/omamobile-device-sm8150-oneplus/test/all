@@ -39,17 +39,16 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
-[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: KV, 2026-12-20)"
+[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: 2026-12-20)"
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
 grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" >/dev/null || fail "qcom_pd_mapper loads before the remoteprocs"
 # Wi-Fi power save stays off: Omarchy's /etc/NetworkManager/conf.d/omarchy-wifi-powersave.conf (wifi.powersave = 2)
 # decides. Our zz file that turned it on (0.1.0-10..20) made the OP7 link stall 75/200 pings vs 0/200 with it off
-# (mobile-os runs/op7/wifi-ab-20261220T162418; regression wifi-stall).
 [[ -z $(grep -rlE '^[[:space:]]*wifi\.powersave[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no NetworkManager conf in the package sets wifi.powersave"
 [[ ! -e $r/etc/NetworkManager/conf.d/zz-omamobile-sm8150-wifi-powersave.conf ]] || fail "the zz power-save-on file is gone"
-# Wi-Fi MAC stable across boots (regression wlan-mac-stable-across-boots): NM default cloned MAC = stable
+# Wi-Fi MAC stable across boots: NM default cloned MAC = stable
 wm=$r/usr/lib/NetworkManager/conf.d/91-omamobile-sm8150-wifi-mac.conf
 [[ -f $wm ]] || fail "install stages the Wi-Fi MAC drop-in"
 grep -c '^wifi\.cloned-mac-address=stable$' "$wm" >/dev/null || fail "Wi-Fi cloned MAC defaults to stable"

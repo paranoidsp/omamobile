@@ -85,7 +85,7 @@ def parent_theme():
 def device_tap(parent):
     """(magnitude, duration ms) of the device theme's own key-pressed tap, or None. The AW8697 (7T) is driven in its
     continuous mode, which needs ~15 ms to ring up the actuator: the 8 ms / 0.3 taps the generic formula gave were
-    rough ticks (KV 2026-12-20), where the hotdogb theme's 0.8 / 18 ms is the tuned one."""
+    rough ticks, where the hotdogb theme's 0.8 / 18 ms is the tuned one."""
     if parent == "default":
         return None
     try:
@@ -192,8 +192,8 @@ def set_(key, value):
 
 def refresh():
     """A theme written by an older version (no ring sounds, other parent) overrides the new one for good, since it is
-    only rewritten when a strength changes: KV's 7T was silent in ring mode after settings -12 (2026-12-20,
-    regression stale-feedback-theme). Rewrite it when it differs; leave feedbackd's own theme alone if ours is unused."""
+    only rewritten when a strength changes: a OnePlus 7T was silent in ring mode after an update (2026-12-20).
+    Rewrite it when it differs; leave feedbackd's own theme alone if ours is unused."""
     try:
         with open(THEME_FILE) as f:
             current = f.read()

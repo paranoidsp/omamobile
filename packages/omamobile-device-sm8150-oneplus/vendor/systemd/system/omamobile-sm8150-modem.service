@@ -2,7 +2,7 @@
 # The modem (MPSS), which also runs the Wi-Fi firmware, started behind its
 # guards (/usr/lib/omamobile/sm8150-oneplus/modem-start). Needs rmtfs and tqftpserv.
 # Ordered after them so that on shutdown it stops BEFORE them: with rmtfs already gone the MPSS never acks the
-# stop and remoteproc waits out a 10 s timeout (docs/problems/2026-12-20-op7-modem-stop-ack-and-reset.md).
+# stop and remoteproc waits out a 10 s timeout.
 [Unit]
 Description=OnePlus SM8150 modem and Wi-Fi (guarded start)
 After=omamobile-sm8150-firmware.service omamobile-sm8150-rmtfs.service tqftpserv.service

@@ -6,7 +6,7 @@
 
 The world is the packages' real schema fragments with every backend replaced by a stand-in that sleeps, then prints a
 plausible value; backends/system.sh is the real one, over a slow quick settings script. COST is each command's time
-as measured on daresso (2026-12-22), scaled so that reading everything one by one, as 0.2.0-23 did, takes
+as measured on a PC (2026-12-22), scaled so that reading everything one by one, as 0.2.0-23 did, takes
 SEQUENTIAL_S: what the OP7 took. So the total is the phone's, but the split between commands is an estimate, and
 sleeping stand-ins do not compete for the CPU as real ones do.
 Prints one line per page: when the journal's rows and the last live value came, and any row that took no answer.

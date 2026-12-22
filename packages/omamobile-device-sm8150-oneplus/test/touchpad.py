@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""Gesture model tests for mobile-os-touchpad (no hardware). Run: python3 test/touchpad.py"""
+"""Gesture model tests for omamobile-sm8150-touchpad (no hardware). Run: python3 test/touchpad.py"""
 import os, unittest, importlib.machinery, importlib.util
 P = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin/omamobile-sm8150-touchpad")
 l = importlib.machinery.SourceFileLoader("tp", P); s = importlib.util.spec_from_loader("tp", l); tp = importlib.util.module_from_spec(s); l.exec_module(tp)

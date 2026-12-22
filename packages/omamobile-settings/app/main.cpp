@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
     }
     if (!backend.catalogProblems().isEmpty()) { std::fprintf(stderr, "omamobile-settings: the page catalog has problems (omamobile-settings --check)\n"); return 2; }
     const auto resolved = backend.resolvePage(page);
-    if (resolved.isEmpty()) {   // was a silent exit 2 (regression settings-page-arg-exits)
+    if (resolved.isEmpty()) {   // was a silent exit 2
         std::fprintf(stderr, "omamobile-settings: unknown page '%s' (pages: %s)\n", page.toLocal8Bit().constData(),
                      backend.pageNames().join(", ").toLocal8Bit().constData());
         return 2;

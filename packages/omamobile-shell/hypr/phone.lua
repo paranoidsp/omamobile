@@ -2,7 +2,7 @@
 -- Omamobile's Hyprland rules for a phone, loaded after Omarchy's defaults
 -- (from the user's looknfeel.lua). Package updates reach them.
 
--- Desktop mode (mobile-os-dock, an external monitor on USB-C): the flag file makes
+-- Desktop mode (an external monitor on USB-C): the flag file makes
 -- this file skip the phone-only window layout below (maximize, no gaps, opaque,
 -- sheets), so Omarchy's own desktop rules apply. Hardware keys etc. stay.
 local desktop_mode = false

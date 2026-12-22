@@ -14,7 +14,7 @@ export XDG_RUNTIME_DIR="$t/run" T="$t"
 QEMU_SECURE=
 [[ $(tr '\0' ' ' 2>/dev/null </proc/$$/cmdline) =~ ^/[^\ ]*/qemu-aarch64(-static)?\  ]] && QEMU_SECURE=1
 # The same slowdown happens natively on a loaded host (load 18 on 16 threads made the polls overrun and the second
-# press was dropped, 2 of 3 runs; mobile-os tests/regressions.yaml shell-power-overlap-flaky): when the 1-minute
+# press was dropped, 2 of 3 runs; seen on a busy host): when the 1-minute
 # load is above half the CPUs, take the same short path. POWER_OVERLAP_FULL_POLL=1 forces the full 3 s polling.
 if [[ -z $QEMU_SECURE && -z ${POWER_OVERLAP_FULL_POLL:-} && -r /proc/loadavg ]]; then
   read -r load _ </proc/loadavg; cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)

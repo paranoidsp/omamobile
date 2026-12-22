@@ -292,7 +292,7 @@ class TfaMute(unittest.TestCase):
             self.assertEqual(pcm.pcms, [])
 
     def test_unroute_keeps_the_hifi_mic_path(self):
-        # regression mic-no-stream: after a call the HiFi mic must still find its codec path
+        # After a call the HiFi mic must still find its codec path
         names = dict(M.UNROUTE)
         self.assertEqual(names['AIF1_CAP Mixer SLIM TX0'], 1)
         self.assertEqual(names['CDC_IF TX0 MUX'], 'DEC0')

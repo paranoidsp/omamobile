@@ -253,7 +253,7 @@ for rel in ("terminal/ru.yaml", "terminal/ru_wide.yaml"):
 print("ok - the Russian terminal layouts have the Russian letters, the terminal row and a Latin view")
 
 
-# English (KV 2026-12-20): a comma where the globe was in the letters views, a
+# English: a comma where the globe was in the letters views, a
 # 0-9 key one tap away that opens a phone-style number pad, and the globe kept
 # on the 123 and symbols views; the changed rows as wide as the widest row.
 for rel in ("us.yaml", "us_wide.yaml"):

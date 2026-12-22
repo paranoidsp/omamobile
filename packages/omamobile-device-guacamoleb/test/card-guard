@@ -26,7 +26,7 @@ M
 cat >"$t/bin/loginctl" <<M
 #!/bin/bash
 case \$1 in
-  list-sessions) [[ -f "$t/session" ]] && echo "c1 1000 karvi seat0 tty1" ;;
+  list-sessions) [[ -f "$t/session" ]] && echo "c1 1000 user seat0 tty1" ;;
   show-session) [[ -f "$t/session" ]] && cat "$t/session" ;;
 esac
 exit 0

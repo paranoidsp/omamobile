@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The open app follows changes made elsewhere: a profile switch from the fleet (current.json replaced by rename)
-// and a set from a shell (the repo's branch head moves). Regression settings-profile-stale (claude-persona, #41).
+// and a set from a shell (the repo's branch head moves).
 #include "settingsstore.h"
 #include <QDateTime>
 #include <QDir>
@@ -66,7 +66,7 @@ private slots:
         QVERIFY(on);
         QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);   // let the chained probe finish before the store goes
     }
-    // The sheet lists exactly what `omamobile-profile list` prints (regression profile-list-mismatch, 2026-12-20: the
+    // The sheet lists exactly what `omamobile-profile list` prints (2026-12-20: the
     // sheet offered a hard-coded lab/carry on a phone whose tool had none).
     void profileListIsTheToolsList() {
         const auto script = [&](const QString &name, const QString &body) {
@@ -93,7 +93,7 @@ private slots:
         qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
     }
     // A risky change that is not kept goes back without a commit, so nothing moves the branch head: the banner has
-    // to look again after its deadline (regression settings-revert-banner-stuck, OP7 2026-12-22: "Going back to On..."
+    // to look again after its deadline (OP7 2026-12-22: "Going back to On..."
     // stayed 10 s to over a minute after Wi-Fi was back on).
     void pendingBannerClearsAfterDeadline() {
         const auto flag = m_dir.path() + "/pending-until";

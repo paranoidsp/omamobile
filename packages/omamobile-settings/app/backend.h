@@ -25,7 +25,7 @@ class Backend : public QObject {
     Q_PROPERTY(int radius READ radius NOTIFY themeChanged)
     // What the window draws, as Main.qml reports it: "journal:<category>" / "journal:home" (the schema-driven
     // Settings), "about", "classic:<page>", or "loading". --page and Open() name a catalogue page; this says
-    // whether that page is what's on screen (regression settings-page-arg-exits: the journal covered the
+    // whether that page is what's on screen (the journal covered the
     // catalogue, so --page changed only the window title).
     Q_PROPERTY(QString shown READ shown WRITE setShown NOTIFY shownChanged)
 public:
