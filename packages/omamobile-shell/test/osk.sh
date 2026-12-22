@@ -12,17 +12,19 @@ F=$t/fakes; H=$t/home; mkdir -p "$F" "$H"
 fake() { printf '#!/bin/bash\n%s\n' "$2" >"$F/$1"; chmod +x "$F/$1"; }
 # Only the fakes and the few real tools the script and the fakes use: a keyboard installed on the
 # machine that runs the tests (tactus in /usr/bin) must not count
-for tool in bash head tr id mkdir mv seq sleep sed rm; do ln -s "$(command -v "$tool")" "$F/$tool"; done
+for tool in bash head tr id mkdir mv seq sleep sed rm cat touch; do ln -s "$(command -v "$tool")" "$F/$tool"; done
 fake squeekboard 'echo "squeekboard runs"'
 # pgrep: a keyboard runs while $T/running-NAME exists; pkill stops it
 fake pgrep 'name=${!#}; [[ -e $T/running-$name ]]'
 fake pkill 'name=${!#}; echo "pkill $name" >>"$T/calls"; rm -f "$T/running-$name"'
-fake hyprctl 'echo "hyprctl $*" >>"$T/calls"'
+# A started keyboard runs unless $T/no-hyprctl / $T/no-setsid say that way of starting it fails
+fake hyprctl 'echo "hyprctl $* [sig=${HYPRLAND_INSTANCE_SIGNATURE:-} wl=${WAYLAND_DISPLAY:-}]" >>"$T/calls"; [[ -e $T/no-hyprctl ]] || touch "$T/running-$(cat "$HOME/.config/omamobile/keyboard")"'
 fake uwsm-app 'echo "uwsm-app $*" >>"$T/calls"'
-fake setsid 'echo "setsid $*" >>"$T/calls"'
+fake setsid 'echo "setsid $* [sig=${HYPRLAND_INSTANCE_SIGNATURE:-} wl=${WAYLAND_DISPLAY:-}]" >>"$T/calls"; [[ -e $T/no-setsid ]] || touch "$T/running-$(cat "$HOME/.config/omamobile/keyboard")"'
 # systemctl: the keyboard's unit is active while $T/unit-active exists
 fake systemctl 'echo "systemctl $*" >>"$T/calls"; [[ $* != *is-active* || -e $T/unit-active ]]'
-osk() { env -i HOME="$H" T="$t" PATH="$F" "${EXTRA[@]}" bash bin/omamobile-osk "$@"; }
+mkdir -p "$t/run"
+osk() { env -i HOME="$H" T="$t" PATH="$F" XDG_RUNTIME_DIR="$t/run" OMAMOBILE_OSK_WAIT=3 "${EXTRA[@]}" bash bin/omamobile-osk "$@"; }
 EXTRA=(X=1)
 calls() { cat "$t/calls" 2>/dev/null || true; }
 
@@ -43,7 +45,7 @@ EXTRA=(HYPRLAND_INSTANCE_SIGNATURE=x)
 osk use tactus
 [[ $(cat "$H/.config/omamobile/keyboard") == tactus && $(osk which) == tactus ]] || fail "the choice is kept"
 grep -cx 'pkill -u [0-9]* -x squeekboard\|pkill squeekboard' "$t/calls" >/dev/null || fail "the keyboard that ran is stopped: $(calls)"
-grep -cxF 'hyprctl dispatch hl.dsp.exec_cmd("uwsm-app -- omamobile-osk")' "$t/calls" >/dev/null || fail "the other is started through Hyprland, as the autostart starts it: $(calls)"
+grep -cF 'hyprctl dispatch hl.dsp.exec_cmd("uwsm-app -- omamobile-osk")' "$t/calls" >/dev/null || fail "the other is started through Hyprland, as the autostart starts it: $(calls)"
 if grep -c 'pkill.*tactus\|systemctl --user restart' "$t/calls" >/dev/null; then fail "nothing else is stopped or restarted: $(calls)"; fi
 [[ $(osk) == "tactus runs" ]] || fail "run: the chosen keyboard"
 pass "a change of keyboard: the choice kept, the old one stopped, the new one started through Hyprland"
@@ -52,9 +54,33 @@ pass "a change of keyboard: the choice kept, the old one stopped, the new one st
 touch "$t/running-tactus"; : >"$t/calls"
 EXTRA=(X=1)
 osk use squeekboard
-grep -cx 'setsid -f uwsm-app -- omamobile-osk' "$t/calls" >/dev/null || fail "without Hyprland it is started detached: $(calls)"
+grep -cF 'setsid -f uwsm-app -- omamobile-osk' "$t/calls" >/dev/null || fail "without Hyprland it is started detached: $(calls)"
 [[ $(osk which) == squeekboard ]] || fail "back to squeekboard"
 pass "without Hyprland the keyboard is started detached"
+
+# Called from outside the session (ssh): the environment is found, and the keyboard comes back
+# (2026-12-20: `use squeekboard` over ssh stopped the keyboard and started nothing)
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$t/run/wayland-1"
+mkdir -p "$t/run/hypr/oldsig" "$t/run/hypr/newsig"; touch -d '2020-01-01' "$t/run/hypr/oldsig"
+rm -f "$t/running-"* "$t/no-"*; : >"$t/calls"; EXTRA=(X=1); printf 'tactus\n' >"$H/.config/omamobile/keyboard"
+touch "$t/running-tactus"
+osk use squeekboard
+grep -cF 'hyprctl dispatch' "$t/calls" >/dev/null && grep -cF 'sig=newsig wl=wayland-1' "$t/calls" >/dev/null || fail "the session's Hyprland signature and display are found: $(calls)"
+[[ -e $t/running-squeekboard ]] || fail "a keyboard is running afterwards"
+pass "over ssh: the session environment is discovered and the keyboard is restarted"
+
+# Starting through Hyprland fails: the keyboard is started directly instead
+rm -f "$t/running-"*; : >"$t/calls"; touch "$t/no-hyprctl" "$t/running-squeekboard"
+osk use tactus 2>"$t/err"
+[[ -e $t/running-tactus ]] && grep -cF 'did not come up' "$t/err" >/dev/null && grep -c '^setsid -f omamobile-osk' "$t/calls" >/dev/null || fail "a keyboard that did not come up is started directly: $(calls) $(cat "$t/err")"
+pass "no keyboard after the first start: started again directly"
+
+# Nothing can start it: a failure, never a silent success
+rm -f "$t/running-"*; : >"$t/calls"; touch "$t/no-hyprctl" "$t/no-setsid" "$t/running-tactus"
+rc=0; osk use squeekboard 2>"$t/err" || rc=$?
+[[ $rc == 1 ]] && grep -cF 'no keyboard is running' "$t/err" >/dev/null || fail "no keyboard at all is reported: rc=$rc $(cat "$t/err")"
+rm -f "$t/no-"*
+pass "no keyboard can be started: exit 1 with a message"
 
 # A session that runs the keyboard as squeekboard's user unit
 touch "$t/unit-active" "$t/running-squeekboard"; : >"$t/calls"
