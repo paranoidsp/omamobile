@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.185-1.1 (unreleased)
+## 0.2.185-1.5 (unreleased)
 
 - With mobile data switched off, the status bar shows only the signal bars. "LTE" appears when mobile data is on.
 - The phone goes back to sleep sooner after a background job woke it.
