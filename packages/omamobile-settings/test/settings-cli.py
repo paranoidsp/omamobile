@@ -546,6 +546,11 @@ def stream(*a):
     p.wait()
     return got
 def probes(): return open(os.path.join(fake, "probes")).read().split()
+def gone(pid):   # killed, and collected by whoever adopted it: not at once on a busy machine
+    end = time.monotonic() + 5
+    while alive(pid) and time.monotonic() < end:
+        time.sleep(.05)
+    return not alive(pid)
 def alive(pid):
     try:
         # killed but not collected yet (a container whose first process doesn't) is dead too
@@ -570,8 +575,7 @@ ok("live" not in at["s.hung"][1] and "no answer" in at["s.hung"][1]["error"] and
 ok(at["s.gone"][1]["available"] is False and "boom" in at["s.broken"][1]["error"] and "live" not in at["s.broken"][1],
    "stream: not on this phone, and failed, are told apart")
 ok(sorted(probes()) == ["broken", "gone", "hang", "pair", "quick", "slow"], "stream: each command runs once, whoever needs it", str(probes()))
-time.sleep(.2)
-ok(not alive(int(open(os.path.join(fake, "hang.pid")).read())), "stream: the hung command is killed")
+ok(gone(int(open(os.path.join(fake, "hang.pid")).read())), "stream: the hung command is killed")
 got = stream("--page", "Sound & Haptics")
 ok([x["id"] for _, x in got if x["type"] == "live"] == ["s.list"] and "list" not in probes(), "stream: short page names count, choices are not listed for a page")
 ok([x["id"] for _, x in stream("--page", "System") if x["type"] == "live"] == ["s.odd"], "stream: an unknown page is System's")
@@ -583,8 +587,7 @@ p = subprocess.Popen([sys.executable, CLI, "build", "--stream", "--page", "Displ
 while not os.path.exists(os.path.join(fake, "hang.pid")) or not open(os.path.join(fake, "hang.pid")).read().strip():
     time.sleep(.05)
 p.terminate(); p.wait(5)
-time.sleep(.2)
-ok(not alive(int(open(os.path.join(fake, "hang.pid")).read())), "stream: stopped by the app, it leaves no probe running")
+ok(gone(int(open(os.path.join(fake, "hang.pid")).read())), "stream: stopped by the app, it leaves no probe running")
 
 # --- as installed: a small command and a module with its bytecode, the same tool
 stage = os.path.join(tmp, "stage")

@@ -1448,6 +1448,7 @@ class Prober:
         self.slots = threading.Semaphore(PROBE_JOBS)
         self.lock = threading.Lock()
         self.results, self.procs = {}, set()
+        self.starting, self.stopped = 0, False   # commands between fork and self.procs: kill_all waits for them
 
     def run(self, argv):
         """(rc, stdout, stderr); rc None = no answer within the limit."""
@@ -1469,13 +1470,21 @@ class Prober:
         self.slots.acquire()
         held = True
         try:
+            with self.lock:
+                if self.stopped:
+                    return None, "", "stopped"
+                self.starting += 1
+            p = None
             try:
                 p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, errors="replace", env=self.env, start_new_session=True)
             except OSError as e:
                 return 127, "", str(e)
-            with self.lock:
-                self.procs.add(p)
+            finally:
+                with self.lock:
+                    self.starting -= 1
+                    if p:
+                        self.procs.add(p)
             end = time.monotonic() + PROBE_S
             try:
                 try:
@@ -1503,6 +1512,10 @@ class Prober:
             pass
 
     def kill_all(self):
+        self.stopped = True
+        end = time.monotonic() + 1
+        while self.starting and time.monotonic() < end:
+            time.sleep(.005)
         for p in list(self.procs):
             self.kill(p)
 
