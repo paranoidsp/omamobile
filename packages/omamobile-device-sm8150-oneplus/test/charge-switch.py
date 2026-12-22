@@ -21,7 +21,7 @@ class Both(unittest.TestCase):
                      'other-battery/voltage_now': '4000000', 'mouse/type': 'Battery', 'mouse/scope': 'Device',
                      'mouse/capacity': '10', 'etc/omamobile/charge-limit': '80'}.items():
             self.put(f, v)
-        self.put('bin/systemd-inhibit', '#!/bin/sh\nexec sleep 1000')
+        self.put('bin/systemd-inhibit', '#!/bin/sh\nwhile case $1 in --*) ;; *) false ;; esac; do shift; done\nexec "$@"')
         os.chmod(d + '/bin/systemd-inhibit', 0o755)
         # quick looks; the decisions are the same
         self.prog = {}
@@ -50,9 +50,14 @@ class Both(unittest.TestCase):
         os.replace(self.d + '/' + f + '.t', self.d + '/' + f)
 
     def get(self, f):
-        try:
-            with open(self.d + '/' + f) as h: return h.read().strip()
-        except OSError: return ''
+        text = ''
+        for _ in range(20):             # empty between a program's open and its write; sysfs has no such moment
+            try:
+                with open(self.d + '/' + f) as h: text = h.read().strip()
+            except OSError: return ''
+            if text: break
+            time.sleep(0.005)
+        return text
 
     def start(self, name):
         d = self.d
