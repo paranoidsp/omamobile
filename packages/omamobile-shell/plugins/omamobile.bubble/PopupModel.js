@@ -52,8 +52,7 @@ function runArgv(plan, confirmed) {
 
 // ---------------------------------------------------------------- what to do with the words
 //
-// KV 2026-12-21 ~19:20: "should work more like squeekboard - it has a drop down that asks what to do with the
-// text". The keyboard's dictation (the voice bar, plugins/omamobile.voice) has a destination chip with a
+// What to do with the words: as in the keyboard's dictation (the voice bar, plugins/omamobile.voice), a chip with a
 // chevron; a tap drops down the choices (name + what it does) and the primary button says "Done · <verb>".
 // The bubble uses the same chip and list, with its own destinations. Choosing only selects; the primary button
 // acts, so Ask Claude still runs only from an explicit tap on a button that says "Ask Claude".
@@ -172,7 +171,7 @@ var CATEGORY_LABELS = {
   phone: "Phone",
   unmatched: "No local match",
   type: "Type into app",
-  work: "Agent on daresso",
+  work: "Agent on your computer",
   feedback: "Feedback issue",
   other: "Agent on this phone"
 }
@@ -215,7 +214,7 @@ function afterRun(text, code) {
   if (code !== 0) return { phase: "error", message: r.error || r.err || "It didn't work (exit " + code + ")." }
   var did = r.did || ""
   var msg = did === "feedback" ? "Issue filed" + (r.url ? ": " + r.url : ".")
-          : did === "work" ? "Started on daresso. It's in its own window."
+          : did === "work" ? "Started on your computer. It's in its own window."
           : did === "agent" ? "Asked the agent. Tap the bubble's dot to see it."
           : did === "type" ? "Typed."
           : did === "copy" ? "Copied. Paste it anywhere."

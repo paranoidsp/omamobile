@@ -10,7 +10,7 @@ The bubble (tap):
                                      (bubble v2's voice popup, category "other"); an open agent window is reused
   omamobile-bubble window --app-id ID --title T -- ARGV...
                                      run ARGV in a new foot window on its own workspace, silently
-                                     (bubble v2: the daresso work session)
+                                     (bubble v2: the work session on your computer)
 
 The agent's tools (Claude Code runs these through Bash; see AGENT_PROMPT):
   omamobile-bubble screenshot        screenshot of the target app's screen, prints its path and size
