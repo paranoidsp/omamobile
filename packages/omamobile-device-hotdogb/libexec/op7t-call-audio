@@ -57,9 +57,8 @@ TFA_MANMUTE = {0x74: (0x00, 1 << 3, False), 0x94: (0x12, 1 << 5, True)}
 # wcd9340 RX/EAR volumes are not in that path. The only stage left is the TFA9874's TDMSPKG field (register 0x61 bits
 # 6..9, "total gain depending on INPLEV", internal name ctrl_att_spkr). The stock container (tfa98xx.cnt sha256 6326d292)
 # sets 4 in the 'speaker' profile both amps run now (music and calls), and 0xd with INPLEV=1 (-6 dB input) and the DC-DC
-# boost off in the top amp's 'receiver' profile. Which direction is louder and the dB per step are measured by
-# `op7t-call-audio amp-gain` + a measurement before a default is set; empty = the container's
-# value (no change). No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
+# boost off in the top amp's 'receiver' profile. A lower field is louder (see the call volume below);
+# empty = the volume step decides. No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
 # range around the amp's own value, and the original value is put back when the call ends or the route changes.
 EAR_AMP = os.environ.get('OP7T_CALL_EAR_AMP', '0x34')            # top amp = earpiece
 EAR_GAIN = os.environ.get('OP7T_CALL_EAR_GAIN', '')              # TDMSPKG for the top amp in earpiece calls
@@ -72,24 +71,27 @@ TFA_SPKG_RANGE = range(0, 16)                                    # the 4-bit fie
 # in TDMSPKG steps from the amp's own value when the call starts (measured 2026-12-20: top amp 13 = the container's
 # 'receiver' profile, bottom amp 4 = 'speaker'; the driver does not rewrite it per stream, so the value read is the
 # base, not a constant): offset = step - CALL_STEP_ZERO, held to the route's
-# [min, max] (earpiece -4..+6, speaker -6..+4: no speaker protection runs, so at most +6 above music on the small top
-# unit and +4 on both). Which TDMSPKG direction is louder is set by OP7T_CALL_GAIN_DIRECTION (+1 or -1) once
-# tools/op7t-amp-gain-probe.sh has measured it; until then (empty) steps are stored but the amps are left alone.
+# [min, max]: earpiece -4..+6, so never more than field 7 (OnePlus's own 'speaker' profile runs the same amp at 4);
+# loudspeaker -6..0, so never louder than without the steps: no speaker protection runs, and it isn't measured there.
+# A LOWER field is louder, about 1 dB a step: measured on the top amp 2026-12-22 with three tones and the phone's own
+# microphone, field 9 against 13 = +3.5, +4.0 and +4.0 dB. OP7T_CALL_GAIN_DIRECTION (-1 or +1) sets the direction;
+# 'off' stores steps and leaves the amps alone.
 # OP7T_CALL_EAR_GAIN / OP7T_CALL_SPK_GAIN (raw TDMSPKG) override the steps for measurements.
 # Low power mode of the earpiece amp in calls (register 0x64 bits 14..15, LPM1MODE). In its 'receiver' profile the top amp
 # runs 0 (it may drop into low power mode 1 at a low level and reports itself there: LP1 set, its own sensors stopped,
 # 2026-12-22); the 'speaker' profile both by OnePlus and here uses 2, which the bottom amp runs and which never shows
-# that state. 2 = keep the earpiece amp out of it for the length of a call; empty = leave it alone. Not proven to matter.
+# that state. 2 = keep the earpiece amp out of it for the length of a call; empty = leave it alone. It doesn't change how
+# loud a steady tone is (at most 0.3 dB, 2026-12-22): the amp plays in that mode too.
 EAR_LPM = os.environ.get('OP7T_CALL_EAR_LPM', '')
 TFA_LPM = (0x64, 14, 2)
 CALL_STEPS = 10
 CELLULAR_FLAG = os.environ.get('OP7T_CALL_CELLULAR_FLAG', '/etc/omamobile/sm8150-cellular')   # the service's condition
 CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the container's level (offset 0)
-CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
+CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 0)}
 # The base of the steps: each amp's own setting from the container, not what the register holds. After a daemon that died
 # in a call the register can still hold a raised value, and steps counted from there would add up past the limit.
 CONTAINER_GAIN = {0x34: 13, 0x35: 4}
-GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
+GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '-1')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
 AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
                                                                     'audio.json'))

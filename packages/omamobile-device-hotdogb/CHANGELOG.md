@@ -5,7 +5,9 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.2.1 (unreleased)
 
-- New version numbering; nothing else changes from 0.1.0-14.
+- The volume keys now change the earpiece volume during a call, up to about 6 dB louder than before. On the loudspeaker
+  they can only make a call quieter for now.
+- New version numbering.
 
 ## 0.1.0-14 (2026-12-21)
 
