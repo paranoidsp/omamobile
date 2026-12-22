@@ -123,4 +123,32 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
 - Each committed change runs `omarchy hook setting-set ID VALUE ACTOR`. `omarchy setting ...` is the same
   command (`/usr/bin/omarchy-setting`).
 
+### Adding a setting
+
+For behaviour someone could reasonably want different. Timeouts, counters and size limits are not settings. The
+package that owns the behaviour ships the entry, in its own `settings.d/NN-name.toml`; the app needs no change.
+
+```toml
+["system.debug_log"]                       # the id: dotted, lower case, for good (it is in people's history)
+title = "Debug logging"                    # plain words, no file or service names
+summary = "Keep detailed system logs."     # one line: what changes for the person
+page = "System"                            # Display, Sound & Haptics, Power & Battery, Connectivity, Calls,
+section = "Housekeeping"                   # Lock & Security, Desktop mode or System
+type = "bool"                              # bool, int, float, enum (with choices) or string
+default = true
+get = ["/usr/bin/my-tool", "get"]          # prints on/off, a number or the word; quick, read-only, no root
+set = ["/usr/bin/my-tool", "set", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/my-tool"]   # exits non-zero: the row is not shown
+apply = "live"                             # live, session (next login) or reboot
+```
+
+- A GSettings key needs no code: `backends/gsettings.sh get|set SCHEMA KEY {value}` (`requires`: `gsettings range`).
+- Root: `set = [".../backends/root.sh", "my_action", "{value}"]` and one line in the package's
+  `settings-root.d/*.conf`: `my_action (on|off) /usr/bin/my-tool set {value}`. Never a second way to root.
+- Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
+- `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
+- `test/settings-backends.py` checks every package's entries: the commands exist and the root action is declared.
+
+`omamobile-set build --stream --all` shows what each `get` answers on a phone and how long it took (`ms`).
+
 Offline tests: `test/settings-cli.py` (71 checks: fake backends, a scratch repo, no hardware).

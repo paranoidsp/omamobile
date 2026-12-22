@@ -139,7 +139,7 @@ def now_iso():
 
 BACKEND_KEYS = ("set", "get", "get_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
                 "choices_from", "enforce")
-PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels")
+PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
 SCHEMA_ERRORS = []
 
 
