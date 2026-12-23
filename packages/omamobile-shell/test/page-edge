@@ -22,8 +22,10 @@ Item {
   Loader {
     id: page
     source: "PageEdge.qml"
-    onLoaded: { item.close = function() { top.closed++ }; item.active = Qt.binding(function() { return top.opened }) }
   }
+  // As the pages do it.
+  Connections { target: page.item; function onSwiped() { top.closed++ } }
+  Binding { target: page.item; property: "active"; value: top.opened }
   TestCase {
     name: "PageEdge"
     when: windowShown

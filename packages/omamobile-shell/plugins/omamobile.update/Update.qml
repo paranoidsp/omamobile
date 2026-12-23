@@ -298,11 +298,12 @@ Item {
   Loader {
     id: pageEdge
     source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
-    onLoaded: {
-      item.close = function() { root.dismiss() }
-      item.active = Qt.binding(function() { return root.opened && root.page !== "auth" })
-    }
   }
+  Connections {
+    target: pageEdge.item
+    function onSwiped() { root.dismiss() }
+  }
+  Binding { target: pageEdge.item; property: "active"; value: root.opened && root.page !== "auth" }
 
   PanelWindow {
     id: sheetWindow

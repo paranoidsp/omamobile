@@ -13,11 +13,12 @@ import qs.Commons
 //   Loader {
 //     id: pageEdge
 //     source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
-//     onLoaded: {
-//       item.close = function() { root.dismiss() }
-//       item.active = Qt.binding(function() { return root.opened })
-//     }
 //   }
+//   Connections {
+//     target: pageEdge.item
+//     function onSwiped() { root.dismiss() }
+//   }
+//   Binding { target: pageEdge.item; property: "active"; value: root.opened }
 //
 // and ends its content `band` above the screen's bottom, so the end of a
 // list never lies under it. It is off while the keyboard is wanted: the edge
@@ -26,7 +27,7 @@ Item {
   id: edge
 
   property bool active: false
-  property var close: null
+  signal swiped()
   // As tall as the launcher's home strip (Launcher.qml's touch).
   readonly property int band: Math.max(56, Style.space(56))
 
@@ -52,7 +53,7 @@ Item {
         onActiveTranslationChanged: swipeY = activeTranslation.y
         onActiveChanged: {
           if (active) swipeY = 0
-          else if (swipeY < -24 && typeof edge.close === "function") edge.close()
+          else if (swipeY < -24) edge.swiped()
         }
       }
     }
