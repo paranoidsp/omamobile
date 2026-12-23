@@ -25,6 +25,7 @@ class Tailscale(unittest.TestCase):
             self.dns = importlib.util.module_from_spec(importlib.util.spec_from_loader("dns", loader))
             loader.exec_module(self.dns)
         os.makedirs(self.d.name + "/run")
+        self.index, self.bound = 4, None
         self.accepts, self.up, self.set_works, self.prefs_work = True, True, True, True
         for name, fake in {"run": self.run_, "answers": lambda *a: True, "connectivity": lambda: "full", "connected": lambda: True,
                            "only_ipv6": lambda: False, "https_open": lambda *a: True, "notice": lambda *a: None}.items():
@@ -40,6 +41,8 @@ class Tailscale(unittest.TestCase):
             return 0, json.dumps({"BackendState": "Running" if self.up else "Stopped", "MagicDNSSuffix": "tail1.ts.net"})
         if argv == ("resolvectl", "domain", "tailscale0"):
             return 0, "Link 4 (tailscale0): tail1.ts.net" + (" ~." if self.accepts and self.up else "")
+        if argv[:2] == ("systemctl", "reload") and os.path.exists(self.dns.DELEGATE):
+            self.bound = self.index     # resolved turns "%tailscale0" into the interface's number when it reads the file
         if argv[:2] == ("tailscale", "set"):
             if not self.set_works:
                 return 1, ""
@@ -97,6 +100,22 @@ class Tailscale(unittest.TestCase):
         self.up = False
         self.dns.check()
         self.assertFalse(os.path.exists(self.dns.DELEGATE), "names of the owner's devices are asked over the open network")
+
+    def test_a_new_tailscale0_after_a_restart(self):
+        # the file is still there from before: resolved read it when there was no tailscale0 yet, and dropped the server
+        self.always()
+        self.assertEqual(self.bound, 4)
+        self.index, self.bound = 7, None
+        self.dns.check(joined=True)
+        self.assertEqual(self.bound, 7, "resolved has no server for the names of the owner's devices")
+
+    def test_the_ten_minutes_end_although_tailscale_holds_on(self):
+        self.always()
+        self.dns.write(self.dns.PAUSED, json.dumps({"why": "login", "networks": [], "until": 0}))
+        self.dns.turn_off()
+        self.accepts, self.set_works = True, False
+        self.dns.check()
+        self.assertTrue(self.dns.is_on(), "the network's own server stays in use")
 
 
 unittest.main()
