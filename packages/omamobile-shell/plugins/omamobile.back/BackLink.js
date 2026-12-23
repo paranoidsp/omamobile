@@ -29,7 +29,10 @@
 // script has one instance per engine for every file that imports it by the
 // same URL: Back.qml imports it here, and the other plugins load
 // BackLinkClient.qml from this folder, as the home screen reaches the drawer
-// through omamobile.launcher's DrawerLink.js. Nothing depends on it: a
+// through omamobile.launcher's DrawerLink.js. The same URL is the catch: in
+// Omarchy's shell a component used by name has another one (qs:, not file:),
+// so load the client by Qt.resolvedUrl and from a plugin's main file
+// (test/one-list.py). Nothing depends on it: a
 // plugin that can't load the client keeps what it did before.
 
 var TIERS = { "on-keyboard": 3, keyboard: 2, surface: 1 }
