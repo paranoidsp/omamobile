@@ -315,6 +315,46 @@ class Notice(unittest.TestCase):
         self.assertEqual((a.go(9000).asked, a.checked), (0, 0))
 
 
+class Again(Slow):
+    """NetworkManager 1.58 as measured (2026-12-23): after a loss it checks again by itself, each wait twice the last (1, 2, 4 .. 300 s)"""
+    span = 1
+
+    def look(self):
+        was = self.believes
+        super().look()
+        self.span = 300 if self.believes == 'ok' else 1 if was == 'ok' else min(self.span * 2, 300)
+
+    def state(self):
+        if hasattr(self, 'log') and self.on == self.conn and self.t - self.looked >= self.span:
+            self.look()
+        return super().state()
+
+
+class Back(unittest.TestCase):
+    """review: the internet is back before it leaves; NetworkManager only hasn't looked since"""
+    def left(self, dur):
+        out = []
+        for start in range(1000, 1060, 3):
+            a = Again(a={'net': lambda t: 'none' if start < t < start + dur else 'ok'}, b={}).go(4000)
+            out += [int(a.moves[0][0] - start - dur) for _ in a.moves[:1] if a.moves[0][0] > start + dur + 9]   # 3 s scan, 5 s to join
+        return out
+
+    def test_a_wifi_that_works_again_is_not_left(self):
+        self.assertEqual({d: self.left(d) for d in (30, 45, 60, 75, 90)}, {d: [] for d in (30, 45, 60, 75, 90)})
+
+    def test_it_came_back_in_sleep(self):
+        a = Again(a={'net': lambda t: 'none' if 1000 < t < 1200 else 'ok'}, b={})
+        wait, slept = a.wait, []
+        def sleeps(seconds):                # the phone sleeps for an hour soon after the loss: no timer runs, no check is made
+            if a.log and a.log[-1][1] == 'none' and not slept:
+                slept.append(1)
+                a.t += 3600
+                a.looked += 3600
+            wait(seconds)
+        a.wait = sleeps
+        self.assertEqual(a.go(9000).moves, [])
+
+
 class Messages(unittest.TestCase):
     def test_which_signals_wake_it(self):
         m = lambda **k: json.dumps({'payload': {'data': [W.NM_DEV, {n: {'type': 'u', 'data': v} for n, v in k.items()}, []]}}).encode()
