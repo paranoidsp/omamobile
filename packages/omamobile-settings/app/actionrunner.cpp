@@ -27,6 +27,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"charge", {}},
         {"accessibility", {}},
         // the list names every app on the phone; an app's id has capitals, dots and dashes
+        // state reads pacman's database, stop waits for the app to close
+        {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
     };
     return table;

@@ -21,6 +21,7 @@ install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settin
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
 install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
+install -Dm755 "$source_dir/backends/appmgr.sh" "$dest/usr/lib/omamobile-settings/backends/appmgr.sh"
 install -Dm755 "$source_dir/backends/apps.py" "$dest/usr/lib/omamobile-settings/backends/apps.py"
 install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-store.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-store.gschema.override"
 install -Dm755 "$source_dir/backends/omarchy.sh" "$dest/usr/lib/omamobile-settings/backends/omarchy.sh"
