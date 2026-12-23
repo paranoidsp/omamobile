@@ -339,6 +339,12 @@ at=$(first_at); [[ -n $at ]] && ((at >= 1008 && at <= 1012)) || fail "a power-ke
 reset; echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"; echo 1004 >"$t/now_at"; watch 60
 [[ $(suspends) == 0 ]] || fail "a power-key request with SSH open: no sleep"
 
+# The power key during a download (400 kB/s until 1200): it stays awake until the download ends.
+reset; echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"; echo 1004 >"$t/now_at"; echo 1004 >"$t/off_at"
+net wlan0 400000 1200; watch 300; at=$(first_at)
+[[ -n $at ]] && ((at >= 1200)) || fail "the power key doesn't cut a download off (slept at ${at:-never})"
+rm -rf "$t/sys/class/net" "$t"/net_*
+
 # "now" from the key handler: nothing with the toggle off; a signal to the
 # watcher when it runs; one checked attempt of its own when it doesn't.
 reset; rm -f "$t/toggle"; sleepd now
