@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-QT += core gui testlib qml quick quickcontrols2 svg
+QT += core gui testlib qml quick quickcontrols2 dbus svg
 CONFIG += testcase c++17 console no_include_pwd
 TARGET = settings-core-tests
 TEMPLATE = app
