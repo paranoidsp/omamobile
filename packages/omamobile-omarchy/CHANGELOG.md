@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.
+
 ## 0.1.66-1.23 (unreleased)
 
 - A ringing alarm has two big buttons on the lock screen, Snooze and Dismiss: no need to unlock. The screen stays lit while it rings. With "Hide notification text" on, the alarm's name isn't shown.
