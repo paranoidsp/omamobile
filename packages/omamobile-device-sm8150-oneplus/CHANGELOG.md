@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.4.0 (unreleased)
+
+- On a Wi-Fi with several access points, the phone no longer wastes seconds on ones that never let it in. It still moves to a better one.
+
 ## 0.3.0 (unreleased)
 
 - New: Settings > Connectivity > USB connection. Network is how the phone always starts. Network and console adds a text login over the cable that asks for your password. Charging only shows the computer nothing.
