@@ -265,6 +265,18 @@ ok(json.load(open(JOB))["text"] == "from a pipe", "a text from standard input")
 put("clip", " \n")
 ok(run("--clipboard")[0] == 1, "an empty one")
 
+# An entry of the clipboard page, by its number
+page = t + "/.local/state/omarchy/clipboard-history.json"
+os.makedirs(os.path.dirname(page), exist_ok=True)
+with open(page, "w") as f:
+    json.dump([{"type": "text", "text": "first"}, {"type": "image", "path": t + "/s.png", "mime": "image/png"},
+               {"type": "text", "text": "file://" + t + "/s.png\n"}, {"type": "image", "path": t + "/none"}, "x"], f)
+ok(shown(run("--history", "0")[1])["title"] == "first", "a text from the clipboard page")
+ok(shown(run("--history", "1")[1])["copy"] == "picture", "a picture from the clipboard page")
+ok(shown(run("--history", "2")[1])["copy"] == "picture", "a copied file from the clipboard page")
+ok(all(run("--history", n)[0] == 1 for n in ("3", "4", "5")), "an entry whose picture is gone, a broken one, none")
+ok(run("--history", "-1")[0] == 2 and run("--history")[0] == 2, "only a number")
+
 # ---------------------------------------------------------------- not at all
 two = shown(run(photo, "file://" + t + "/s.png")[1])
 ok(two["title"] == "2 files" and two["copy"] == "", "two files, one as a link")
