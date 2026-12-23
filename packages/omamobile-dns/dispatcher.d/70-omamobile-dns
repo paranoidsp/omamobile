@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# NetworkManager: a network came or went, or the internet check changed. Nothing to do while DNS is the network's own.
+[ -e /etc/omamobile/dns.json ] || exit 0
+grep -q '"provider": "automatic"' /etc/omamobile/dns.json && ! grep -q '"tailscale": true' /etc/omamobile/dns.json &&
+  [ ! -e /etc/systemd/resolved.conf.d/95-omamobile-dns.conf ] && exit 0
+case $2 in
+  up|down) [ "$1" = tailscale0 ] || : >/run/omamobile-dns.event ;;
+  connectivity-change) ;;
+  *) exit 0 ;;
+esac
+exec systemctl start --no-block omamobile-dns-check.service

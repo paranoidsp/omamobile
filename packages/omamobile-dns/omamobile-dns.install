@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+pre_remove() {
+  # back to the network's own server (and Tailscale's setting as it was) before the files go
+  /usr/bin/omamobile-dns root provider automatic 2>/dev/null || true
+}

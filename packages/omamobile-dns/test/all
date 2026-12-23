@@ -1,0 +1,7 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+sh -n install; sh -n dispatcher.d/70-omamobile-dns
+python3 -B test/words.py
+bash test/dns-nm
