@@ -11,6 +11,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "StatusModel.js" as StatusModel
+import "TimerModel.js" as TimerModel
 import "WakeLink.js" as WakeLink
 
 // Phone status bar, a full `bar` option that replaces omarchy.bar.
@@ -222,7 +223,7 @@ Item {
   Timer {
     interval: 1000
     repeat: true
-    running: root.callChip !== "" || root.recStarted > 0
+    running: root.callChip !== "" || root.recStarted > 0 || root.timerChip !== ""
     onTriggered: root.nowMs = Date.now()
   }
 
@@ -247,6 +248,25 @@ Item {
     repeat: true
     running: true
     onTriggered: recFile.reload()
+  }
+
+  // A running timer (quick settings' Timer tile): its time left in a chip
+  // beside the clock; a tap opens the timer's page. The file is watched, and
+  // read again as the clock's minute changes, in case its directory is new.
+  property double timerEnd: 0
+  readonly property string timerChip: TimerModel.left(timerEnd, nowMs)
+  FileView {
+    id: timerFile
+    path: Quickshell.env("HOME") + TimerModel.FILE
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { root.nowMs = Date.now(); root.timerEnd = TimerModel.endOf(text()) }
+    onLoadFailed: root.timerEnd = 0
+  }
+  Connections {
+    target: clock
+    function onDateChanged() { timerFile.reload() }
   }
 
   // A recording whose watchers were killed leaves its chip and sound link.
@@ -643,6 +663,36 @@ Item {
             width: parent.width
             height: Math.max(parent.height, root.barSize)
             onClicked: Quickshell.execDetached(["omamobile-screenrecord", "stop"])
+          }
+        }
+
+        Rectangle {
+          id: timerChipPill
+          objectName: "timerChip"
+          visible: root.timerChip !== ""
+          z: 2
+          anchors.left: recChipPill.visible ? recChipPill.right : unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          height: Math.round(root.barSize * 0.66)
+          width: timerRow.implicitWidth + Style.spacing.lg * 2
+          radius: height / 2
+          color: timerTap.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+
+          Row {
+            id: timerRow
+            anchors.centerIn: parent
+            spacing: Style.spacing.xs
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: String.fromCodePoint(0xF051B); color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.timerChip; color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+          }
+
+          MouseArea {
+            id: timerTap
+            anchors.centerIn: parent
+            width: parent.width
+            height: Math.max(parent.height, root.barSize)
+            onClicked: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{\"page\":\"timer\"}"])
           }
         }
 
