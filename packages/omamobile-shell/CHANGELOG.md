@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
-- Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms".
+- Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms". Do not disturb says it too, also on its tile.
 
 ## 0.2.185-1.11 (unreleased)
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# omamobile-sound-osd ring|vibrate|silent  (also feedbackd's full|quiet|silent)
+# omamobile-sound-osd ring|vibrate|silent|dnd  (also feedbackd's full|quiet|silent)
 # The sound-mode counterpart of the volume OSD: the same Omarchy on-screen card
 # (same place, style and 1.2 s timing), an icon and a label instead of a bar.
 # Called when the alert slider moves and when the Sound tile or Settings changes
@@ -11,11 +11,12 @@ case ${1:-} in
   ring | full) glyph="󰕾"; label=Ring ;;
   vibrate | quiet) glyph="󰕦"; label=Vibrate ;;
   silent) glyph="󰖁"; label=Silent ;;
-  *) echo "usage: omamobile-sound-osd ring|vibrate|silent" >&2; exit 2 ;;
+  dnd) glyph="󰂛"; label="Do not disturb" ;;
+  *) echo "usage: omamobile-sound-osd ring|vibrate|silent|dnd" >&2; exit 2 ;;
 esac
 case $label in
-  Vibrate | Silent)
-    mode=vibrate; [ "$label" = Vibrate ] || mode=silent
+  Vibrate | Silent | Do*)
+    case $label in Vibrate) mode=vibrate ;; Silent) mode=silent ;; *) mode=dnd ;; esac
     case $(omamobile-alarm-ring --how "$mode" 2>/dev/null) in
       loud) label="$label, alarms ring" ;;
       vibrate) label="$label, alarms vibrate" ;;
