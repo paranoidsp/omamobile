@@ -64,6 +64,9 @@ ln -sfn ../omamobile-sleepd.service "$destination/usr/lib/systemd/user/graphical
 # every user's graphical session.
 install -Dm644 systemd/user/omamobile-doubletap.service "$destination/usr/lib/systemd/user/omamobile-doubletap.service"
 ln -sfn ../omamobile-doubletap.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-doubletap.service"
+# Wi-Fi with a login page: the notice and what a tap on it does.
+install -Dm644 systemd/user/omamobile-wifi-login.service "$destination/usr/lib/systemd/user/omamobile-wifi-login.service"
+ln -sfn ../omamobile-wifi-login.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-wifi-login.service"
 # Long press for the context menu in Chromium-family browsers, for every
 # user's graphical session; it runs only once the owner turns it on in
 # Settings > Accessibility (its toggle file).
