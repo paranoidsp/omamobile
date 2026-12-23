@@ -504,7 +504,7 @@ class CallAudioControl(unittest.TestCase):
         from unittest import mock
         a = self.audio()
         done = []
-        with mock.patch.object(M.time, 'sleep'), mock.patch.object(a, 'close', side_effect=lambda: done.append('close')), \
+        with mock.patch.object(M.time, 'sleep'), mock.patch.object(a, 'stop_path', side_effect=lambda: done.append('close')), \
                 mock.patch.object(a, 'open', side_effect=lambda: done.append(('open', a.speaker)) or True):
             a.speaker = True
             self.assertTrue(M.control_line(a, 'reopen 1'))
