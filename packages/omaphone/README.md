@@ -15,6 +15,11 @@ its own repository, [omaphone](https://github.com/omamobile/omaphone)
   updated phone has it. Without a modem it opens and keeps its data; the
   agent reports `ModemState` "no-modem".
 
+- `0001-in-call-bluetooth-button.patch`: a Bluetooth button on the in-call page while a
+  headset can take the call. The device package's CallAudio service says so
+  (`org.omamobile.CallHeadset1`, see [omamobile-device-hotdogb](../omamobile-device-hotdogb));
+  other phones show no button.
+
 ## Releases
 
 1. Tag the release `vX.Y.Z` in omaphone and push the tag. The omatel tag its

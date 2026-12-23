@@ -1,0 +1,196 @@
+Subject: [PATCH] in-call page: a Bluetooth button
+
+Shown while a Bluetooth headset is connected that can take the call. The
+device's call-audio service says so on org.omamobile.CallHeadset1, next to
+callaudiod's own interface, which has no headset route. A service without that
+interface, or none, leaves the page as it was.
+
+The button shows where the sound is, not what was asked for: opening the link
+to a headset takes seconds and can fail. The Speaker button follows the same
+service, since a call can move to and from a headset without the agent.
+
+diff --git i/src/app.rs w/src/app.rs
+index 3cd82a5..9ea8636 100644
+--- i/src/app.rs
++++ w/src/app.rs
+@@ -109,6 +109,26 @@ pub fn run() -> glib::ExitCode {
+     app.run_with_args(&args)
+ }
+ 
++/// The call-audio service's second interface, on phones that can put a call
++/// on a Bluetooth headset (next to callaudiod's own, which has no such
++/// route). Without it the Bluetooth button stays hidden.
++#[zbus::proxy(
++    interface = "org.omamobile.CallHeadset1",
++    default_service = "org.mobian_project.CallAudio",
++    default_path = "/org/mobian_project/CallAudio"
++)]
++trait CallHeadset1 {
++    /// To the headset, or back to the earpiece.
++    #[zbus(name = "Use")]
++    fn use_headset(&self, headset: bool) -> zbus::Result<bool>;
++    /// A headset is connected and the present call can use it.
++    #[zbus(property)]
++    fn available(&self) -> zbus::Result<bool>;
++    /// Where the call's sound is: earpiece, speaker or bluetooth, or empty.
++    #[zbus(property)]
++    fn route(&self) -> zbus::Result<String>;
++}
++
+ /// The widgets of the in-call page.
+ pub struct CallPage {
+     pub root: gtk::Box,
+@@ -118,6 +138,8 @@ pub struct CallPage {
+     pub status: gtk::Label,
+     pub mute: gtk::ToggleButton,
+     pub speaker: gtk::ToggleButton,
++    pub headset: gtk::ToggleButton,
++    pub headset_box: gtk::Box,
+     pub keypad: gtk::ToggleButton,
+     pub dtmf: gtk::Revealer,
+     pub dtmf_digits: gtk::Label,
+@@ -170,6 +192,7 @@ pub struct Ui {
+     pub region: String,
+     pub phone: RefCell<Option<Phone1Proxy<'static>>>,
+     pub messages: RefCell<Option<Messages1Proxy<'static>>>,
++    headset: RefCell<Option<CallHeadset1Proxy<'static>>>,
+     pub available: Cell<bool>,
+     pub emergency_numbers: RefCell<Vec<String>>,
+     /// Every call the agent told us about, by ID.
+@@ -301,6 +324,7 @@ impl Ui {
+             blocked,
+             region,
+             phone: RefCell::new(None),
++            headset: RefCell::new(None),
+             messages: RefCell::new(None),
+             available: Cell::new(false),
+             emergency_numbers: RefCell::new(Vec::new()),
+@@ -603,6 +627,37 @@ impl Ui {
+                 }
+             }
+         });
++        // The headset comes and goes, and the call moves to and from it,
++        // without the agent.
++        let headset = CallHeadset1Proxy::builder(&conn)
++            .cache_properties(zbus::proxy::CacheProperties::No)
++            .build()
++            .await;
++        if let Ok(h) = headset {
++            *ui.headset.borrow_mut() = Some(h);
++            let u = ui.clone();
++            let c = conn.clone();
++            glib::spawn_future_local(async move {
++                let props = async {
++                    zbus::fdo::PropertiesProxy::builder(&c)
++                        .destination("org.mobian_project.CallAudio")?
++                        .path("/org/mobian_project/CallAudio")?
++                        .build()
++                        .await
++                };
++                let Ok(props) = props.await else { return };
++                let Ok(mut s) = props.receive_properties_changed().await else {
++                    return;
++                };
++                u.refresh_headset().await;
++                while let Some(sig) = s.next().await {
++                    let Ok(a) = sig.args() else { continue };
++                    if a.interface_name().as_str() == "org.omamobile.CallHeadset1" {
++                        u.refresh_headset().await;
++                    }
++                }
++            });
++        }
+         let u = ui.clone();
+         let p = phone.clone();
+         glib::spawn_future_local(async move {
+@@ -947,6 +1002,30 @@ impl Ui {
+             }
+         });
+         let ui = self.clone();
++        self.call.headset.connect_toggled(move |b| {
++            if ui.updating.get() {
++                return;
++            }
++            let on = b.is_active();
++            let headset = ui.headset.borrow().clone();
++            if let (Some(p), Some(h)) = (ui.agent_call(), headset) {
++                let ui2 = ui.clone();
++                glib::spawn_future_local(async move {
++                    if let Err(e) = h.use_headset(on).await {
++                        tracing::warn!(error = %e, "headset failed");
++                    }
++                    // The agent only keeps the route's name.
++                    let route = if on { "bluetooth" } else { "earpiece" };
++                    if let Err(e) = p.set_route(route).await {
++                        tracing::warn!(error = %e, "route failed");
++                    }
++                    // Opening the link takes seconds: the button shows where
++                    // the sound is, not what was asked for.
++                    ui2.refresh_headset().await;
++                });
++            }
++        });
++        let ui = self.clone();
+         self.call.keypad.connect_toggled(move |b| {
+             ui.call.dtmf.set_reveal_child(b.is_active());
+         });
+@@ -978,6 +1057,25 @@ impl Ui {
+         self.updating.set(false);
+     }
+ 
++    /// Show the Bluetooth button while a headset can take the call, and
++    /// which of it and the speaker has the sound.
++    async fn refresh_headset(&self) {
++        let Some(h) = self.headset.borrow().clone() else {
++            return;
++        };
++        // No such service or interface: no button.
++        let available = h.available().await.unwrap_or(false);
++        let route = h.route().await.unwrap_or_default();
++        let on = route == "bluetooth";
++        self.call.headset_box.set_visible(available || on);
++        self.updating.set(true);
++        self.call.headset.set_active(on);
++        self.updating.set(false);
++        if !route.is_empty() {
++            self.show_speaker(route == "speaker");
++        }
++    }
++
+     /// The proxy for a request about the shown call, unless it's a fake.
+     fn agent_call(&self) -> Option<Phone1Proxy<'static>> {
+         if self.fake.get() {
+@@ -1056,6 +1154,7 @@ impl Ui {
+         self.call.hangup.set_sensitive(live);
+         self.call.mute.set_sensitive(live);
+         self.call.speaker.set_sensitive(live);
++        self.call.headset.set_sensitive(live);
+         self.call.keypad.set_sensitive(c.state == "active");
+         if !live {
+             self.updating.set(true);
+@@ -1641,6 +1740,8 @@ fn build_call_page() -> CallPage {
+         .build();
+     let (mute_box, mute) = round_toggle("microphone-sensitivity-high-symbolic", "Mute");
+     let (speaker_box, speaker) = round_toggle("audio-volume-high-symbolic", "Speaker");
++    let (headset_box, headset) = round_toggle("bluetooth-active-symbolic", "Bluetooth");
++    headset_box.set_visible(false);
+     let (keypad_box, keypad) = round_toggle("input-dialpad-symbolic", "Keypad");
+     let row = gtk::Box::builder()
+         .orientation(gtk::Orientation::Horizontal)
+@@ -1650,6 +1751,7 @@ fn build_call_page() -> CallPage {
+         .build();
+     row.append(&mute_box);
+     row.append(&speaker_box);
++    row.append(&headset_box);
+     row.append(&keypad_box);
+     let route_note = gtk::Label::builder()
+         .label("Audio routing arrives with call audio support")
+@@ -1687,6 +1789,8 @@ fn build_call_page() -> CallPage {
+         status,
+         mute,
+         speaker,
++        headset,
++        headset_box,
+         keypad,
+         dtmf,
+         dtmf_digits,
