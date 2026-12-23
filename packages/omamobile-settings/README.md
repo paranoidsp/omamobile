@@ -129,7 +129,8 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
 - Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.
 - `risk = "lockout"` settings ask to be kept (`omamobile-set confirm ID`). If they are not confirmed, they revert
   after `confirm_seconds` (15) and leave no commit. With `confirm = "remote"` only a change from elsewhere (ssh, an
-  agent, the command line) is asked about, not a tap in Settings: airplane mode.
+  agent, the command line) is asked about, not a tap in Settings: airplane mode. `undo` from elsewhere asks too; `rollback` from
+  elsewhere leaves it as it is. A newer change of the same setting answers an open question.
 - Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
   `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
   without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last
