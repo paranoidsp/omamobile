@@ -56,7 +56,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
@@ -83,6 +83,7 @@ ApplicationWindow {
         target: journalLoader.item
         ignoreUnknownSignals: true
         function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
+        function onAppsRequested() { backend.navigate("apps") }
     }
     Column {
         anchors.centerIn: parent
