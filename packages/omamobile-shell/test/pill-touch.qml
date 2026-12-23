@@ -332,6 +332,25 @@ Item {
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
     }
 
+    // `ms` between moves, then `rest` ms with the finger down, shaking a little.
+    function up(dy, ms, rest) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) { t.move(0, item, x, y - dy * i / 12).commit(); wait(ms) }
+      for (var r = 0; r < rest; r += 40) { t.move(0, item, x, y - dy + (r / 40 % 2) * 3).commit(); wait(40) }
+      t.release(0, item, x, y - dy).commit()
+      wait(30)
+    }
+    function test_a_long_swipe_goes_home_and_a_rest_opens_recents() {
+      zones({ app: true })
+      up(280, 10, 0)
+      compare(calls("hl.dsp.focus"), 1, "long: home"); compare(calls("omamobile.switcher"), 0)
+      Quickshell.executed = []
+      up(200, 10, 600)
+      compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
+    }
+
     // Open windows for the slides: a, then b, then c came to the front.
     function openApps(names) {
       ToplevelManager.activeToplevel = null
