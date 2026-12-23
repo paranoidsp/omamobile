@@ -1,0 +1,64 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.3"
+
+[[feature]]
+id = "alarms"
+text = "Set and change alarms by touch."
+try = "page:alarms"
+
+[[feature]]
+id = "alarm-lock"
+text = "Stop or snooze an alarm without unlocking."
+how = "Set an alarm for two minutes from now and lock the phone."
+
+[[feature]]
+id = "share"
+text = "Share a screenshot or recording, or copy text and open QR codes from a picture."
+how = "Take a screenshot, then tap Share on its notice."
+
+[[feature]]
+id = "screen-record"
+text = "Record the screen, with sound if you like, and stop with the red chip in the status bar."
+how = "Tap Screen record in quick settings. If it isn't there, add it with the pencil."
+
+[[feature]]
+id = "apps-page"
+text = "See your apps, with size, publisher and permissions for those from the store, and stop one that runs."
+try = "page:apps"
+
+[[feature]]
+id = "app-data"
+text = "See how much data each app used, and which apps wake the phone."
+try = "category:Power & Battery"
+
+[[feature]]
+id = "call-volume"
+text = "Change the volume in a call with the volume keys."
+how = "Press a volume key during a call."
+
+[[feature]]
+id = "back-page"
+text = "Swipe from the edge to go back a page in the browser and in web apps."
+how = "Open two pages, then swipe in from the left or right edge."
+
+[[feature]]
+id = "tailscale-tile"
+text = "Connect or disconnect Tailscale from quick settings."
+how = "Add the tile with the pencil in quick settings, then tap it. Hold it for your devices."
+
+[[feature]]
+id = "dns"
+text = "Choose which DNS server the phone uses."
+try = "category:Connectivity"
+how = "Look for DNS server."
+
+[[feature]]
+id = "keyboard-swipe"
+text = "Type by swiping over the letters."
+try = "category:System"
+how = "It is off: turn on Swipe to type first."
+
+[[feature]]
+id = "sms-code"
+text = "Put a code from a text message in with one tap above the keyboard."
+how = "Tap a code field when the message has arrived."

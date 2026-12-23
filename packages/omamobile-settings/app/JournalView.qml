@@ -14,6 +14,7 @@ Item {
     signal aboutRequested()
     signal appsRequested()
     signal alarmsRequested()
+    signal whatsNewRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
     Timer {
@@ -338,6 +339,21 @@ Item {
                     }
                 }
 
+                SettingsItemDelegate {
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, news.implicitHeight + 24)
+                    onClicked: root.whatsNewRequested()
+                    contentItem: RowLayout {
+                        id: news
+                        spacing: 14
+                        Icon { name: "pinned" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("What's new"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                            SettingsLabel { text: qsTr("Try what this release brought and say how it is"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
                 Caption { text: qsTr("Categories") }
                 Repeater {
                     model: root.split(hp.categoryKey)
