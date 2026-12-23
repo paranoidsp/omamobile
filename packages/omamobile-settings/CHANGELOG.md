@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-40 (unreleased)
+
+- Settings > System > Keyboard: the height of the keys and the one-handed keyboard can be chosen. Before, they were refused.
+
 ## 0.2.0-39 (unreleased)
 
 - New: Settings > What's new. Each feature of the release has one line, with a way to try it. You can mark it good or not good and add a note.
