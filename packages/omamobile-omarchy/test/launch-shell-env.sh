@@ -15,16 +15,17 @@ src=$package_root/usr/share/omarchy
 [[ -f $package_root/.PKGINFO ]] || fail "the extracted package has no .PKGINFO version"
 version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
 case $version in
-  4.5.0-*) ;;
+  4.5.0-*) series=patches ;;
+  4.6.2-*) series=patches-4.6 ;;
   *) pass "the shell's device environment (0034) # SKIP not in the $version family"; exit 0 ;;
 esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 
 mkdir -p "$t/omarchy/bin" "$t/fake" "$t/home" "$t/env.d" "$t/empty.d"
 cp "$src/bin/omarchy-launch-shell" "$t/omarchy/bin/"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0034-launch-shell-a-device-environment-for-the-shell.patch \
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0034-launch-shell-a-device-environment-for-the-shell.patch \
   || fail "0034 applies to the real omarchy-launch-shell"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0045-launch-shell-software-wayland-frame-callback-timeout.patch \
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0045-launch-shell-software-wayland-frame-callback-timeout.patch \
   || fail "0045 applies to the real omarchy-launch-shell"
 launch=$t/omarchy/bin/omarchy-launch-shell
 

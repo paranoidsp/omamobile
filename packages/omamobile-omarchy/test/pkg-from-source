@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# An omarchy package for the tests, from Omarchy's own git tag instead of a
+# download: the tree under /usr/share/omarchy, its commands in /usr/bin with
+# absolute links back, .PKGINFO and .MTREE. Not for installing.
+#   test/pkg-from-source CLONE v4.6.2 OUT.pkg.tar && OMARCHY_PKG=OUT.pkg.tar test/all
+set -euo pipefail
+clone=$1 tag=$2 out=$(realpath -m -- "$3")
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/p/usr/share/omarchy" "$t/p/usr/bin"
+git -C "$clone" archive "$tag" | tar x -C "$t/p/usr/share/omarchy"
+for f in "$t/p/usr/share/omarchy/bin/"*; do
+  [[ -f $f && ! -L $f ]] || continue
+  mv "$f" "$t/p/usr/bin/"
+  ln -s "/usr/bin/${f##*/}" "$f"
+done
+printf 'pkgname = omarchy\npkgver = %s-0\narch = any\n' "${tag#v}" >"$t/p/.PKGINFO"
+cd "$t/p"
+bsdtar -czf .MTREE --format=mtree --options='!all,use-set,type,link,sha256' usr
+bsdtar -cf "$out" .PKGINFO .MTREE usr

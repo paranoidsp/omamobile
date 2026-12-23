@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Rehearse the actual 4.5 package without executing its hooks or scripts."""
+"""Rehearse the actual 4.5 or 4.6 package without executing its hooks or scripts."""
 import glob
 import json
 import os
@@ -10,8 +10,9 @@ import sys
 
 
 def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml):
+    label = 'real' + version[:3]
     root, _ = make_root('real45', os.path.join(ex, '.MTREE'))
-    for folder in ('patches', 'legacy-4.0.6'):
+    for folder in ('patches', 'patches-4.6', 'legacy-4.0.6'):
         shutil.copytree(
             os.path.join(package, folder),
             os.path.join(root, 'usr/share/omamobile/omarchy', folder),
@@ -25,7 +26,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     auth_before = read(root, auth)
 
     rc, output = run(root, 'apply')
-    ok(rc == 0, 'real4.5: version-selected runtime series applies to signed aarch64 package')
+    ok(rc == 0, f'{label}: version-selected runtime series applies to signed aarch64 package')
     if rc:
         print(output)
         return
@@ -35,7 +36,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
          os.path.join(root, 'usr/bin/omarchy-apply-lock')],
         capture_output=True, text=True,
     )
-    ok(pam.returncode == 0, 'real4.5: actual PAM preservation guard passes isolated behavioral tests')
+    ok(pam.returncode == 0, f'{label}: actual PAM preservation guard passes isolated behavioral tests')
     if pam.returncode:
         print(pam.stdout + pam.stderr)
 
@@ -43,36 +44,36 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     status = json.loads(status_path.read_text())
     count = len(glob.glob(os.path.join(series, '*.patch')))
     ok(len(status['applied']) == count and not status['upstream'],
-       'real4.5: every shipped runtime patch applied')
-    ok(status['series'].endswith('/patches'), 'real4.5: selects the 4.5 family')
-    ok(policy_fixture.read_text() == sentinel, 'real4.5: external policy fixture untouched')
+       f'{label}: every shipped runtime patch applied')
+    ok(status['series'].endswith('/' + os.path.basename(series)), f'{label}: selects its own family')
+    ok(policy_fixture.read_text() == sentinel, f'{label}: external policy fixture untouched')
     ok('omamobile-update' in read(root, 'usr/bin/omarchy-update'),
-       'real4.5: packaged absolute bin symlink routes updater handoff correctly')
+       f'{label}: packaged absolute bin symlink routes updater handoff correctly')
 
     notifications = 'usr/share/omarchy/shell/plugins/notifications/'
     ok('inlineReplySupported: true' in read(root, notifications + 'Service.qml'),
-       'real4.5: live-only reply capability present')
+       f'{label}: live-only reply capability present')
     toast = read(root, notifications + 'Toast.qml')
     ok('card.replyOpen' in toast and 'PointerDevice.TouchScreen' in toast,
-       'real4.5: scene toast touch/reply controls present')
+       f'{label}: scene toast touch/reply controls present')
     ok(os.path.isfile(os.path.join(root, notifications + 'components/NotificationCard.qml'))
        and os.path.isfile(os.path.join(root, notifications + 'NotificationLogic.js')),
-       'real4.5: lock-glance presentation imports remain compatible')
+       f'{label}: lock-glance presentation imports remain compatible')
 
     lock = 'usr/share/omarchy/shell/plugins/lock/'
     ok('notifications/quiet.json' in read(root, lock + 'LockGlance.qml'),
-       'real4.5: DND follows the keyed quiet store')
+       f'{label}: DND follows the keyed quiet store')
     ok('Preserving existing mobile lock PAM' in read(root, 'usr/bin/omarchy-apply-lock'),
-       'real4.5: setup preserves existing mobile PAM and recovery hooks')
+       f'{label}: setup preserves existing mobile PAM and recovery hooks')
     ok('OverlayWindow {' in read(root, 'usr/share/omarchy/shell/plugins/menu/Menu.qml')
        and 'contentReady' in read(root, 'usr/share/omarchy/shell/Ui/OverlayWindow.qml'),
-       'real4.5: first-frame bridge replaced by upstream geometry/scale guard')
+       f'{label}: first-frame bridge replaced by upstream geometry/scale guard')
     parse_qml(root, series)
 
     rc, _ = run(root, 'verify')
-    ok(rc == 0, 'real4.5: verify patched package state')
+    ok(rc == 0, f'{label}: verify patched package state')
     rc, output = run(root, 'apply')
-    ok(rc == 0 and 'already applied' in output, 'real4.5: apply is idempotent')
+    ok(rc == 0 and 'already applied' in output, f'{label}: apply is idempotent')
 
     env = dict(os.environ)
     env['OMARCHY_SHELL_DIR'] = os.path.join(root, 'usr/share/omarchy/shell')
@@ -83,13 +84,13 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ]
     for script, arguments, label in node_tests:
         if not node:
-            print(f'ok - real4.5: {label} # SKIP no node')
+            print(f'ok - {label}: {label} # SKIP no node')
             continue
         result = subprocess.run(
             [node, os.path.join(package, 'test', script), *arguments],
             env=env, capture_output=True, text=True,
         )
-        ok(result.returncode == 0, f'real4.5: {label}')
+        ok(result.returncode == 0, f'{label}: {label}')
         if result.returncode:
             print(result.stdout + result.stderr)
 
@@ -97,22 +98,22 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok('function darkTapWakes()' in view
        and 'if (root.displayDark && !root.darkTapWakes()) return' in view
        and 'if (lock.darkTapWakes()) {' in read(root, lock + 'LockGlance.qml'),
-       'real4.5: a dark touch-only lock leaves the double tap to omamobile-doubletap (0029)')
+       f'{label}: a dark touch-only lock leaves the double tap to omamobile-doubletap (0029)')
     # The lock sets these three in Service.qml; its lock surface's view only
     # hears of a wake or a dark screen if they are passed in.
     lock_wiring = read(root, lock + 'Service.qml')
     ok('wakeSerial: root.wakeSerial' in lock_wiring
        and 'blankSerial: root.blankSerial' in lock_wiring
        and 'displayDark: root.displayDark' in lock_wiring,
-       'real4.5: the lock passes its wake, blank and dark state to the lock view (0023)')
+       f'{label}: the lock passes its wake, blank and dark state to the lock view (0023)')
     glance = read(root, lock + 'LockGlance.qml')
     ok('objectName: "lockGlanceClock"' in glance
        and 'enabled: !glance.lock || !glance.lock.displayDark' in glance,
-       'real4.5: the glance\'s clock is off while dark and on at a wake (0038)')
+       f'{label}: the glance\'s clock is off while dark and on at a wake (0038)')
     scrim = glance.find('objectName: "lockGlanceScrim"')
     ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
        and 'Qt.rgba(0, 0, 0, 0.55)' in glance,
-       'real4.5: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
+       f'{label}: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
     gate = lock_wiring.find('id: testUnlockCheck')
     ok(gate > 0 and 'function testUnlock(): string {' in lock_wiring
        and '"$(stat -c %u:%a -- "$t")" = 0:600' in lock_wiring
@@ -120,35 +121,35 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
        and '"$(stat -c %u -- "$f")" = 0' in lock_wiring
        and '-le 30 ] && echo granted' in lock_wiring
        and lock_wiring.find('root.finishUnlock()', gate) > gate,
-       'real4.5: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
+       f'{label}: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
     menu = read(root, 'usr/share/omarchy/shell/plugins/menu/Menu.qml')
     ok('if (!root.touchOnly) Qt.callLater(function() { filterInput.forceActiveFocus() })' in menu
        and 'if (!root.touchOnly || mode === "input") Qt.callLater' in menu
        and '/.local/state/omarchy/toggles/lock-keypad"' in menu
        and 'Quickshell.env("OMAMOBILE_TOUCH_ONLY") === "1"' in menu
        and 'touchOnly: touchOnlyEnv || lockKeypad' in menu,
-       'real4.5: the menu opens without the keyboard on touch-only devices, a text dmenu still focuses (0052, 0054)')
+       f'{label}: the menu opens without the keyboard on touch-only devices, a text dmenu still focuses (0052, 0054)')
     about = read(root, 'usr/bin/omarchy-launch-about')
     ok('layout_room()' in about and 'about_fastfetch "${logo_args[@]}"' in about
        and 'about_fastfetch "${measure_args[@]}" --pipe false' in about,
-       'real4.5: About picks its layout by terminal size, and the sheen measures what was drawn (0030)')
+       f'{label}: About picks its layout by terminal size, and the sheen measures what was drawn (0030)')
     # Refuse externally changed package files instead of overwriting them.
     lock_service = Path(root) / (lock + 'Service.qml')
     patched = lock_service.read_text()
     lock_service.write_text(patched + '\n// synthetic external edit\n')
     rc, _ = run(root, 'apply')
     ok(rc != 0 and lock_service.read_text().endswith('// synthetic external edit\n'),
-       'real4.5: external lock edits cause refusal and remain unchanged')
+       f'{label}: external lock edits cause refusal and remain unchanged')
     lock_service.write_text(patched)
     rc, _ = run(root, 'restore')
-    ok(rc == 0, 'real4.5: restore original packaged files')
+    ok(rc == 0, f'{label}: restore original packaged files')
     ok(read(root, auth) == auth_before and policy_fixture.read_text() == sentinel,
-       'real4.5: restore leaves authentication store and external fixture unchanged')
+       f'{label}: restore leaves authentication store and external fixture unchanged')
 
     # An unsupported future version must not borrow either family's contexts.
     future_root, database = make_root('real-unknown', os.path.join(ex, '.MTREE'))
     description = Path(database) / 'desc'
-    description.write_text(description.read_text().replace(version, '4.6.0-1'))
+    description.write_text(description.read_text().replace(version, '4.7.0-1'))
     rc, output = run(future_root, 'apply')
     ok(rc != 0 and 'no qualified mobile patch series' in output,
        'unknown Omarchy family refuses before patch writes')

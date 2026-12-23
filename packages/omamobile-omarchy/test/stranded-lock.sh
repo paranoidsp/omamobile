@@ -12,7 +12,11 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 package_root=${OMARCHY_PKG_ROOT:?an extracted omarchy package}
-[[ $(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO") == 4.5.0-* ]] || { pass "stranded lock (0037) # SKIP not Omarchy 4.5"; exit 0; }
+case $(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO") in
+  4.5.0-*) series=patches ;;
+  4.6.2-*) series=patches-4.6 ;;
+  *) pass "stranded lock (0037) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
+esac
 t=$(mktemp -d)
 pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$t"; }
@@ -20,9 +24,9 @@ trap cleanup EXIT
 
 mkdir -p "$t/omarchy/bin" "$t/fake" "$t/procs"
 cp "$package_root/usr/bin/omarchy-hyprland-session-lock-stranded" "$t/omarchy/bin/"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0037-lock-recover-a-stranded-lock-after-a-shell-crash.patch \
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0037-lock-recover-a-stranded-lock-after-a-shell-crash.patch \
   || fail "0037 applies to the real omarchy-hyprland-session-lock-stranded"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0051-lock-ipc-clients-dont-strand-a-lock.patch \
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0051-lock-ipc-clients-dont-strand-a-lock.patch \
   || fail "0051 applies after 0037"
 helper=$t/omarchy/bin/omarchy-hyprland-session-lock-stranded
 

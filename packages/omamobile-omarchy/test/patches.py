@@ -321,7 +321,7 @@ def real_package(t):
     subprocess.run(["bsdtar", "-xf", pkg, "-C", ex], check=True)
     info = dict(l.split(" = ", 1) for l in open(os.path.join(ex, ".PKGINFO")).read().splitlines() if " = " in l)
     version = info["pkgver"]
-    selected_series = os.path.join(PKG, "legacy-4.0.6") if version.startswith("4.0.6-") else SERIES
+    selected_series = os.path.join(PKG, {"4.0.6": "legacy-4.0.6", "4.6.2": "patches-4.6"}.get(version.rsplit("-", 1)[0], "patches"))
 
     def make_root(name, mtree_from):
         root = os.path.join(t, name)
@@ -335,20 +335,21 @@ def real_package(t):
             shutil.copy(mtree_from, os.path.join(entry, "mtree"))
         return root, entry
 
-    if version.startswith("4.5.0-"):
+    if version.startswith(("4.5.0-", "4.6.2-")):
         import port45
+        label = "real" + version[:3]
         port45.actual(t, ex, version, make_root, run, ok, read, selected_series, PKG, qml_parse)
-        # About's layouts by terminal size (0030), run on the patched 4.5
+        # About's layouts by terminal size (0030), run on the patched
         # files (port45 ends by restoring its own root)
         root45, _ = make_root("real45-about", os.path.join(ex, ".MTREE"))
         rc, out = run(root45, "apply", series=selected_series)
-        ok(rc == 0, "real4.5: the series applies to a second root (%s)" % out.strip().splitlines()[-1])
+        ok(rc == 0, label + ": the series applies to a second root (%s)" % out.strip().splitlines()[-1])
         show_logo(t, root45, centred=True)
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
         # The glance under qmltestrunner, on the family phones run
-        lock_glance_run(root45, ex, "real4.5")
+        lock_glance_run(root45, ex, label)
         # The swipe pattern's view (0053), on the same patched root
-        lock_pattern_view_run(root45, "real4.5")
+        lock_pattern_view_run(root45, label)
         return
 
     root, _ = make_root("real", os.path.join(ex, ".MTREE"))
