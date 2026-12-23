@@ -39,6 +39,7 @@ jobs:
             BASE=HEAD~1
           fi
           tools/pr-check "$BASE"
+          tools/public-words "$BASE..HEAD"   # reasons in our own words, nobody quoted
 
   tests:
     name: Tests (tests/all, every package)
