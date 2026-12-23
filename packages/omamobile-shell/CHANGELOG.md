@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.21 (unreleased)
 
 - New widget for the home screen: Agent limits. It shows how much of the 5-hour and weekly limits of Claude Code and Codex is used, and when they start over, for the ones you are signed in to on the phone. It is off until you add it and turn it on. Old numbers show their age. The numbers and the look come from Omarchy's Agents panel.
+- Agent limits can also show the numbers of another computer of yours, with its name and their age, while the phone's own sign-in has lapsed. That computer has to leave them on the phone; how is in plugins/README.md.
 
 ## 0.2.185-1.20 (unreleased)
 

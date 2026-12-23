@@ -21,7 +21,7 @@ Item {
 
   readonly property bool configured: !!entry && !!entry.config && entry.config.enabled === true
   readonly property var usage: home && home.agentUsage ? home.agentUsage : null
-  readonly property var agents: usage ? AgentLimits.COLLECTORS.map(function(c) { return usage.agents[c.id] }).filter(AgentLimits.visible) : []
+  readonly property var agents: usage ? AgentLimits.COLLECTORS.map(function(c) { return AgentLimits.best(usage.agents[c.id], usage.others[c.id]) }).filter(AgentLimits.visible) : []
   readonly property color fg: home ? home.foreground : "white"
   readonly property color dim: home ? home.dimForeground : "white"
   readonly property bool lightCard: Commons.Color.menu.background.hslLightness >= 0.5
@@ -42,6 +42,7 @@ Item {
   Connections {
     target: widget.usage
     function onAgentsChanged() { widget.now = Date.now() }
+    function onOthersChanged() { widget.now = Date.now() }
   }
 
   function duration(ms) {
@@ -54,6 +55,7 @@ Item {
       : title === "Monthly" ? Commons.I18n.t("agents.windowMonthly", title) : title
   }
   function age(agent) {
+    if (agent.from) return "from " + agent.from + ", " + (now - agent.measuredAt < 60000 ? "just now" : duration(now - agent.measuredAt) + " ago")
     if (!(agent.measuredAt > 0)) return Commons.I18n.t("agents.lastUpdatedUnknown", "Last updated time unavailable")
     if (now - agent.measuredAt < 60000) return Commons.I18n.t("agents.lastUpdatedJustNow", "Last updated less than a minute ago")
     return Commons.I18n.t("agents.lastUpdatedAgo", "Last updated %1 ago").arg(duration(now - agent.measuredAt))
@@ -142,7 +144,7 @@ Item {
             text: section.modelData.limits.length === 0
               ? (section.modelData.status === "Limits paused" ? Commons.I18n.t("agents.limitsPaused", "Limits paused")
                 : section.modelData.status === "Sign-in expired" ? Commons.I18n.t("agents.signInExpired", "Sign-in expired") : section.modelData.status)
-              : section.old || widget.tapped ? widget.age(section.modelData) : ""
+              : section.old || widget.tapped || section.modelData.from ? widget.age(section.modelData) : ""
             color: widget.dim
             font.family: Style.font.family
             font.pixelSize: content.small

@@ -42,6 +42,9 @@ ShellRoot {
     function() { fakeHome.agentUsage.askedAt -= 300000; widget.look() },                 // five minutes on: asks
     function() { console.log("MARK later"); shot("old") },
     function() { widget.anchors.bottomMargin = 150; shot("short") },
+    function() { widget.anchors.bottomMargin = 6; Quickshell.execDetached(["cp", Quickshell.env("OTHER"), Quickshell.env("HOME") + "/.local/state/omamobile/agent-limits.json"]) },
+    function() { widget.look() },
+    function() { console.log("MARK from:" + widget.agents.map(function(a) { return a.from || "phone" }).join("+")); shot("other") },
     function() { Qt.quit() }
   ]
   function shot(name) {

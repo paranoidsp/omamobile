@@ -39,6 +39,17 @@ assert.ok(!A.visible(A.merge(read({ limits }), read({ usageStatusText: "Waiting 
 assert.ok(A.visible(read({ usageStatusText: "Limits paused" })))
 assert.ok(!A.visible(read({ ready: false, usageStatusText: "Codex limits unavailable" }, codex)), "never used here")
 for (const bad of ["", "[]", "null", "{"]) assert.strictEqual(A.parse(bad, claude, NOW), null)
+// another computer's numbers
+const file = (o) => JSON.stringify({ from: "desk", agents: { claude: Object.assign({ fetchedAt: NOW - 20 * 60000, limits, accountName: "never" }, o) } })
+const desk = A.parseOther(file(), NOW).claude
+assert.ok(desk.from === "desk" && !A.old(desk, NOW) && A.old(desk, NOW + 30 * 60000) && !JSON.stringify(desk).includes("never"))
+const paused = read({ usageStatusText: "Limits paused" })
+assert.strictEqual(A.best(paused, desk), desk); assert.strictEqual(A.best(undefined, desk), desk)
+assert.strictEqual(A.best(read({ limits }), desk).from, undefined, "the phone's own are newer")
+assert.strictEqual(A.best(paused, undefined), paused, "no other computer: as before")
+assert.strictEqual(A.rows(A.parseOther(file({ limits: [{ label: "Session (5-hour)", percent: 0.4, resetsAt: iso(NOW - 1) }] }), NOW).claude, NOW)[0].percent, -1)
+for (const bad of ["", "{", "[]", "null", file({ fetchedAt: 0 }), file({ fetchedAt: NOW + H }), file({ limits: "x" }), file({ limits: [] })])
+  assert.deepStrictEqual(A.parseOther(bad, NOW), {})
 // at most every five minutes
 assert.ok(A.due(0, NOW) && !A.due(NOW, NOW + 299999) && A.due(NOW, NOW + 300000) && A.due(NOW, NOW - 1))
 assert.deepStrictEqual([90000, 2 * H + 60000, 50 * H].map((d) => A.duration(d).values), [[1], [2, 1], [2, 2]])

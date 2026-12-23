@@ -8,6 +8,8 @@
 var ASK_EVERY = 5 * 60 * 1000
 // Numbers older than this are shown with their age.
 var CURRENT = 10 * 60 * 1000
+// Another computer's come at its own pace, and always show their age.
+var CURRENT_OTHER = 45 * 60 * 1000
 var COLLECTORS = [
   { id: "claude", name: "Claude", app: "Claude Code" },
   { id: "codex", name: "Codex", app: "Codex" }
@@ -64,6 +66,32 @@ function merge(before, answer) {
   return Object.assign({}, answer, { used: true, limits: before.limits, measuredAt: before.measuredAt, stale: true })
 }
 
+// Numbers another computer of yours left on the phone (AgentUsage.qml):
+// { "from": "desk", "agents": { "claude": { "fetchedAt": ms, "limits": [
+//   { "label", "title", "percent", "resetsAt" } ] } } }. Anything else in it is
+// ignored. Returns { id: agent }, empty when there is nothing usable.
+function parseOther(text, now) {
+  var raw, out = {}
+  try { raw = JSON.parse(String(text || "")) } catch (e) { return out }
+  if (!raw || typeof raw !== "object" || !raw.agents || typeof raw.agents !== "object") return out
+  COLLECTORS.forEach(function(collector) {
+    var entry = raw.agents[collector.id]
+    var at = entry ? Number(entry.fetchedAt) || 0 : 0
+    if (!at || at > now + ASK_EVERY) return
+    var agent = parse(JSON.stringify({ limits: entry.limits, limitsFetchedAt: at }), collector, now)
+    if (!agent || !agent.limits.length) return
+    agent.from = String(raw.from || "").slice(0, 30) || "another computer"
+    out[collector.id] = agent
+  })
+  return out
+}
+
+// The phone's own numbers, unless the other computer's are newer.
+function best(own, other) {
+  if (!other) return own
+  return own && own.limits.length && own.measuredAt >= other.measuredAt ? own : other
+}
+
 // Signed in, or was: an agent never used on this phone has no place here.
 function visible(agent) {
   return !!agent && agent.used && !(agent.status === "Waiting for auth" && agent.limits.length === 0)
@@ -76,7 +104,7 @@ function rows(agent, now) {
   var list = agent.limits.map(function(l) {
     var over = l.resetAt > 0 && l.resetAt <= now
     var renewed = over || (l.resetAt === 0 && l.percent === 0)
-    return { title: l.title, percent: renewed ? (aged ? -1 : 0) : l.percent, left: over || !l.resetAt ? 0 : l.resetAt - now, scoped: [] }
+    return { title: l.title, percent: renewed ? (aged || (over && agent.from) ? -1 : 0) : l.percent, left: over || !l.resetAt ? 0 : l.resetAt - now, scoped: [] }
   })
   var out = list.filter(function(l) { return !scopedPart(l.title) })
   list.forEach(function(l) {
@@ -90,7 +118,7 @@ function rows(agent, now) {
 }
 
 function old(agent, now) {
-  return agent.stale || !(agent.measuredAt > 0) || now - agent.measuredAt > CURRENT
+  return agent.stale || !(agent.measuredAt > 0) || now - agent.measuredAt > (agent.from ? CURRENT_OTHER : CURRENT)
 }
 
 function duration(ms) {
@@ -101,6 +129,6 @@ function duration(ms) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { ASK_EVERY: ASK_EVERY, CURRENT: CURRENT, COLLECTORS: COLLECTORS, due: due, parse: parse, merge: merge,
+  module.exports = { ASK_EVERY: ASK_EVERY, CURRENT: CURRENT, COLLECTORS: COLLECTORS, due: due, parse: parse, parseOther: parseOther, best: best, merge: merge,
     visible: visible, rows: rows, old: old, duration: duration }
 }

@@ -632,6 +632,16 @@ don't renew a sign-in, and neither do we: Claude Code's lapses some hours after
 it last ran, and then the last numbers stay, fainter and with their age, with a
 line saying to start it. A limit that has started over since shows a dash.
 
+Another computer that is signed in too can fill in meanwhile: whatever it
+leaves in `~/.local/state/omamobile/agent-limits.json` is shown when it is newer
+than the phone's own numbers, always with the computer's name and the age.
+How the file gets there is up to you (over SSH, say); the phone asks nobody.
+Send only this, no credentials or account names, and write it whole (a new file
+moved over the old one):
+
+    { "from": "desk", "agents": { "claude": { "fetchedAt": 1893499200000, "limits": [
+      { "label": "Session (5-hour)", "percent": 0.4, "resetsAt": "2030-01-01T14:00:00Z" } ] } } }
+
 Idle. Widgets run only while someone can see them: their page is the one on
 screen (the neighbours too while you swipe), the screen is on, and no app,
 app drawer, recent apps or call card covers the home screen (Hyprland's
