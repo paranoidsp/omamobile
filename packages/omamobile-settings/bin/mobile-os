@@ -411,6 +411,29 @@ def fire_alarm(ident):
     sync(quiet=True)                                                     # a repeating alarm's snooze too
 
 
+def notification_service():
+    """Who shows notifications now: its name on the bus, or "" """
+    r = run(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+             "s", "org.freedesktop.Notifications"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def show_until_gone(argv, end):
+    """Show a notification until it is closed, and return the button. When the shell restarts, notify-send waits on for an
+    answer that can't come any more: another service than before means that it is gone."""
+    by = notification_service()
+    p = subprocess.Popen(argv, env=env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    while True:
+        try:
+            return p.communicate(timeout=1)[0].strip()
+        except subprocess.TimeoutExpired:
+            now = notification_service()
+            if time.monotonic() >= end or (by and now and now != by):
+                p.kill()
+                return p.communicate()[0].strip()
+            by = by or now
+
+
 def ring(d, ident, label):
     # hold the phone awake while the alarm rings (delay is not enough: block)
     inh = subprocess.Popen(inhibit_cmd("alarm %s ringing" % label) + ["sleep", "330"], env=env())
@@ -431,18 +454,17 @@ def ring(d, ident, label):
         subprocess.Popen(["sh", "-c", d["cmd"]], env=env(), start_new_session=True)
     action = ""
     end = time.monotonic() + 300
+    # No app name of ours: with Do not disturb on, or an app in full screen, Omarchy's shell shows a critical notification
+    # only from "notify-send" itself, and closes any other at once.
+    argv = ["notify-send", "-u", "critical", "-i", "alarm-symbolic", "-w", "-t", "0", "-A", "dismiss=Dismiss",
+            "-A", "snooze=Snooze 5 min", "Alarm: " + label, dt.datetime.now().strftime("%H:%M")]
     try:
-        # a failure is no answer: an alarm due while the phone starts comes before the notification service is up
-        while (r := run(["notify-send", "-a", "Alarm", "-u", "critical", "-i", "alarm-symbolic", "-w", "-t", "0",
-                 "-A", "dismiss=Dismiss", "-A", "snooze=Snooze 5 min", "Alarm: " + label, dt.datetime.now().strftime("%H:%M")], capture_output=True, text=True, timeout=max(1, end - time.monotonic()))).returncode:
+        # Only its two buttons answer an alarm. However else the notification goes away, it rings on and is shown again:
+        # the shell reports what it closes by itself just as it does a swipe.
+        while (action := show_until_gone(argv, end)) not in ("dismiss", "snooze"):
             if time.monotonic() >= end:          # it has rung; a service still running would keep the next day's alarm from starting
-                action = "timeout"
                 break
             time.sleep(2)
-        else:
-            action = r.stdout.strip()
-    except subprocess.TimeoutExpired:
-        action = "timeout"
     except FileNotFoundError:                    # nothing to show it with: it still rings
         time.sleep(max(0, end - time.monotonic()) if fb else 0)
     if fb:

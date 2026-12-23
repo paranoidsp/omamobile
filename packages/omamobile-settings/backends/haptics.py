@@ -29,7 +29,7 @@ import sys
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
-ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}      # KV, 2026-12-23
+ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 KEY_EVENTS = ("key-pressed", "button-pressed")

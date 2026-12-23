@@ -50,7 +50,7 @@ does() {                                                                    # wh
   echo "${s:-off}"
 }
 
-# KV's defaults, 2026-12-23
+# The defaults
 for m in ring:loud vibrate:loud silent:off; do
   "$b" set profile ${m%:*}; rings; [[ $(does) == ${m#*:} && $("$ring" --how) == ${m#*:} ]] || no "default on ${m%:*}: $(does)"
 done
@@ -123,6 +123,20 @@ def() { printf 'id=%s\nlabel=Up\nrepeat=%s\ncalendar=%s\n' "$1" "$2" "$3" >"$t/m
 def a once "$(date '+%F %T')"; fire a dismiss
 [[ $(paste -sd' ' "$t/log") == "start stop" && $(wc -l <"$t/tries") == 3 && ! -e $t/mo/alarms/a.alarm ]] || no "a one-time alarm: rings until Dismiss, then gone"
 ok "the alarm rings until Dismiss, also when the notification service comes up late"
+# However it goes away without a button (put away at once, swiped or cleared later, an error): it rings on and is shown again
+cat >"$t/cmd/notify-send" <<F
+#!/bin/sh
+echo x >>"$t/tries"
+case \$(wc -l <"$t/tries") in 1) exit 0 ;; 2) sleep 4; exit 0 ;; 3) sleep 1; exit 1 ;; 4) echo closed; exit 0 ;; esac
+echo "stops so far: \$(grep -c stop "$t/log")" >>"$t/log"; cat "$t/answer"
+F
+def a once "$(date '+%F %T')"; fire a dismiss
+[[ $(paste -sd' ' "$t/log") == "start stops so far: 0 stop" && $(wc -l <"$t/tries") == 5 ]] || no "only Dismiss or Snooze ends it"
+ok "only Dismiss or Snooze ends an alarm, however else its notification goes away"
+cat >"$t/cmd/notify-send" <<F
+#!/bin/sh
+sleep 1; cat "$t/answer"
+F
 def a once "$(date '+%F %T')"; fire a snooze; [[ -e $t/mo/alarms/a-snz.alarm && ! -e $t/mo/alarms/a.alarm ]] || no snooze
 sed -i "s/^calendar=.*/calendar=$(date '+%F %T')/" "$t/mo/alarms/a-snz.alarm"; fire a-snz snooze
 [[ -e $t/mo/alarms/a-snz.alarm ]] || no "snoozed a second time, it is lost"
