@@ -272,8 +272,9 @@ class TfaMute(unittest.TestCase):
         self.assertEqual(M.tfa_spkg(0x34, dev='/dev/i2c-x'), (4, 4))
         self.assertEqual(M.tfa_spkg(0x34, 7, dev='/dev/i2c-x'), (4, 7))
         self.assertEqual(regs[0x61], 0x01fc)         # only TDMSPKG changed
-        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (7, 4))
-        self.assertEqual(regs[0x61], 0x013c)
+        self.assertEqual(M.tfa_spkg(0x34, 13, dev='/dev/i2c-x'), (7, 13))
+        self.assertEqual(regs[0x61], 0x037c)
+        self.assertEqual(M.tfa_spkg(0x34, 4, dev='/dev/i2c-x'), (13, 7))   # louder than the limit: the limit
 
     def test_gain_limits(self):
         regs = {0x03: 0x0c74, 0x61: 0x013c}
@@ -457,19 +458,69 @@ class CallAudioControl(unittest.TestCase):
         from unittest import mock
         a = self.gain_audio('', '')
         self.amps = {0x34: 13, 0x35: 4}                   # measured 2026-12-20: receiver profile 13, speaker 4
-        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '1'),
-                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 6, 'speaker': 8})):
+        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '-1'),
+                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 6, 'speaker': 4})):
             x.start(); self.addCleanup(x.stop)
         a.apply_gain()
-        self.assertEqual(self.amps, {0x34: 15, 0x35: 4})  # earpiece +2 from 13; bottom amp untouched
+        self.assertEqual(self.amps, {0x34: 11, 0x35: 4})  # earpiece 2 louder than 13; bottom amp untouched
         M.control_line(a, 'speaker 1')
-        self.assertEqual(self.amps, {0x34: 15, 0x35: 6})  # +2 from each amp's original value, not from 15
+        self.assertEqual(self.amps, {0x34: 15, 0x35: 6})  # 2 quieter than each amp's own value, not than 11
         a.restore_gain()
         self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
 
-    def test_no_gain_configured_writes_nothing(self):
+    def test_a_raised_gain_left_by_a_dead_daemon_does_not_add_up(self):
+        from unittest import mock
         a = self.gain_audio('', '')
-        a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
+        self.amps = {0x34: 7, 0x35: 4}                    # the last daemon died in a call at the loudest step
+        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '-1'),
+                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 6})):
+            x.start(); self.addCleanup(x.stop)
+        a.apply_gain()
+        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})   # 13 - 6, not 7 - 6
+        a.restore_gain()
+        self.assertEqual(self.amps, {0x34: 13, 0x35: 4})  # and the container's value comes back
+
+    def test_ear_amp_kept_awake_for_the_call_only(self):
+        from unittest import mock
+        a = self.audio()
+        lpm = {'v': 0}
+
+        def field(addr, f, value=None, dev=None, name=''):
+            self.assertEqual((addr, f), (0x34, (0x64, 14, 2)))
+            old = lpm['v']
+            lpm['v'] = old if value is None else value
+            return old, lpm['v']
+        with mock.patch.object(M, 'tfa_field', side_effect=field), mock.patch.object(M, 'audio_state_write'), \
+                mock.patch.object(M.VoicePcm, 'close', return_value=None):
+            self.assertTrue(M.control_line(a, 'ear-low-power 0'))
+            self.assertTrue(M.control_line(a, 'ear-low-power 0'))   # twice: the saved value stays the amp's own
+            self.assertEqual(lpm['v'], 2)
+            a.close()
+            self.assertEqual(lpm['v'], 0)
+        self.assertEqual(M.EAR_LPM, '')
+
+    def test_silent_call_fixes_need_an_open_voice_path(self):
+        from unittest import mock
+        a = self.audio()
+        done = []
+        with mock.patch.object(M.time, 'sleep'), mock.patch.object(a, 'close', side_effect=lambda: done.append('close')), \
+                mock.patch.object(a, 'open', side_effect=lambda: done.append(('open', a.speaker)) or True):
+            a.speaker = True
+            self.assertTrue(M.control_line(a, 'reopen 1'))
+            self.assertEqual(done, ['close', ('open', True)])   # the route is kept
+            n = len(self.amp)
+            self.assertTrue(M.control_line(a, 'restart-ear-amp 1') is not False)
+            self.assertEqual(self.amp[n:], [(0x34, True), (0x34, False)])
+            a.pcms = []
+            self.assertFalse(M.control_line(a, 'reopen 1'))
+            self.assertFalse(M.control_line(a, 'restart-ear-amp 1'))
+        self.assertEqual(len(done), 2)
+
+    def test_no_gain_configured_writes_nothing(self):
+        from unittest import mock
+        a = self.gain_audio('', '')
+        with mock.patch.object(M, 'GAIN_DIRECTION', 'off'):
+            a.apply_gain(); M.control_line(a, 'speaker 1'); a.restore_gain()
         self.assertEqual(self.gw, [])
 
     def test_out_of_range_gain_is_ignored(self):
@@ -565,7 +616,7 @@ class CallVolume(unittest.TestCase):
     def test_get_set_json(self):
         rc, out = self.run_cmd('get', '--json')
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out), {'step': 4, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': False})
+        self.assertEqual(json.loads(out), {'step': 4, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': True})
         self.assertEqual(self.run_cmd('set', '9')[0], 0)
         M.audio_state_write(True, 'speaker')
         rc, out = self.run_cmd('get', '--json')
@@ -579,19 +630,62 @@ class CallVolume(unittest.TestCase):
         self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})   # none of them changed anything
         self.assertEqual(self.run_cmd('set', '7', '--json')[0], 0)
 
+    def test_steps_stored_while_the_keys_did_nothing_do_not_count(self):
+        from unittest import mock
+        with mock.patch.object(M, 'GAIN_DIRECTION', ''):
+            self.assertEqual(self.run_cmd('set', '10')[0], 0)           # direction unset: stored, not applied
+        with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
+            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
+            self.assertEqual(self.run_cmd('set', '7')[0], 0)
+            self.assertEqual(M.volume_load(), {'earpiece': 7, 'speaker': 6})
+        open(M.CALL_VOLUME_FILE, 'w').write('{"earpiece": 10, "speaker": 6}')   # the file of older versions
+        with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
+            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
+
     def test_no_call_path(self):
         import os
         os.unlink(self.flag)
         self.assertEqual(self.run_cmd('get', '--json')[0], 3)
 
+    def test_nothing_writes_a_louder_gain_than_the_limit(self):
+        import contextlib, io
+        from unittest import mock
+        reg, wrote = {0x34: 13, 0x35: 4}, []
+
+        def field(addr, f, value=None, dev=None, name=''):
+            old = reg[addr]
+            if value is not None:
+                reg[addr] = value; wrote.append((addr, value))
+            return old, reg[addr]
+        with mock.patch.object(M, 'tfa_field', side_effect=field), mock.patch.object(M.ctypes, 'CDLL'):
+            for addr in reg:
+                for v in range(16):
+                    M.tfa_spkg(addr, v)
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.cmd_amp_gain(['0x34', '0'])
+            for ear in ('0', '4', ''):                                  # the raw override and the loudest step
+                with mock.patch.object(M, 'EAR_GAIN', ear), mock.patch.object(M, 'SPK_GAIN', ear), \
+                        mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 10}):
+                    a = M.VoicePcmAudio(); a.apply_gain(); a.speaker = True; a.apply_gain(); a.restore_gain()
+            self.assertGreater(len(wrote), 32)
+            self.assertEqual(min(v for a, v in wrote if a == 0x34), 7)
+            self.assertEqual(min(v for a, v in wrote if a == 0x35), 4)
+            reg.update({0x34: 7, 0x35: 4})                              # a daemon or a test was killed in a call
+            M.amps_own_gain()
+            self.assertEqual(reg, {0x34: 13, 0x35: 4})
+            n = len(wrote); M.amps_own_gain()
+            self.assertEqual(len(wrote), n)                             # nothing to put back: nothing written
+
     def test_step_mapping_is_capped(self):
         self.assertIsNone(M.step_spkg('earpiece', 10, 13, ''))          # direction not measured: leave the amp alone
+        self.assertEqual(M.GAIN_DIRECTION, '-1')                        # measured: a lower field is louder
+        self.assertEqual(min(M.step_spkg('earpiece', x, 13) for x in range(11)), 7)   # never more than 6 steps louder
         self.assertEqual(M.step_spkg('earpiece', 4, 13, '1'), 13)        # zero step = the amp's own value (13 = receiver)
         self.assertEqual(M.step_spkg('earpiece', 10, 13, '1'), 15)      # +6 asked, the 4-bit field caps it at 15
         self.assertEqual(M.step_spkg('earpiece', 10, 13, '-1'), 7)      # louder = lower: 13 - 6
         self.assertEqual(M.step_spkg('earpiece', 10, 4, '-1'), 0)       # the register floor caps it
         self.assertEqual(M.step_spkg('earpiece', 0, 4, '-1'), 8)
-        self.assertEqual(M.step_spkg('speaker', 10, 4, '1'), 8)        # +4 max on both amps
+        self.assertEqual(M.step_spkg('speaker', 10, 4, '-1'), 4)       # the loudspeaker never gets louder than its own value
         self.assertEqual(M.step_spkg('speaker', 0, 4, '1'), 0)         # quietest step clamps at the register floor
         for r in ('earpiece', 'speaker'):
             for d, b in [(d, b) for d in ('1', '-1') for b in (0, 4, 13, 15)]:
