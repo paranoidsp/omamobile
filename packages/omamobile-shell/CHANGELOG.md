@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves, also after a failed try or a restart, unless you turned mobile data off yourself.
+
 ## 0.2.185-1.20 (unreleased)
 
 - Screen recording: a red chip with the time in the status bar while it records; a tap on it stops. Record the whole screen or an area you draw, with the phone's sound, your voice, both or none.

@@ -13,6 +13,7 @@ depends=(omarchy omamobile-apps 'omamobile-omarchy>=0.1.11' 'omamobile-owl-widge
                 # is answered "ok" and never reaches the app); voice input types with it too
          pipewire-audio pipewire-pulse pipewire-alsa wireplumber
          inotify-tools qt6-declarative
+         networkmanager libnotify  # omamobile-wifi-login
          iproute2 jq  # omamobile-sleepd: ss for SSH sessions; jq also for omamobile-keys
          # Both are in Omarchy's base package list, which root images install.
          dnsmasq  # the Hotspot tile: NetworkManager's shared mode hands out addresses with it

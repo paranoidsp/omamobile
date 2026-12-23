@@ -1602,6 +1602,12 @@ if ! out=$(dbus-run-session -- python3 -B test/sms-code.py 2>&1); then
   fail "omamobile-sms-code"
 fi
 pass "omamobile-sms-code: which messages carry a code, the offer, its end, and nothing in the log"
+python3 -B test/wifi-login.py >/dev/null || { python3 -B test/wifi-login.py | grep -v '^ok'; fail "omamobile-wifi-login"; }
+python3 -B test/wifi-login-review.py >/dev/null || { python3 -B test/wifi-login-review.py | grep -v "^ok"; fail "omamobile-wifi-login: something stays off"; }
+if command -v dbus-run-session >/dev/null && python3 -c 'import dbus, gi' 2>/dev/null; then
+  out=$(dbus-run-session -- python3 -B test/wifi-login-watch.py . 2>&1) || { grep -v "^ok" <<<"$out"; fail "omamobile-wifi-login: the running service"; }
+fi
+pass "omamobile-wifi-login: mobile data and Tailscale's names come back after every kind of login"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
 python3 -B test/longpress-menu.py >/dev/null || { python3 -B test/longpress-menu.py | grep -v '^ok'; fail "omamobile-longpress-menu"; }
 pass "omamobile-longpress-menu: long presses, the screen transform and where a press lands"
@@ -1694,6 +1700,8 @@ grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doublet
   && grep -qx 'ConditionPathExists=/usr/share/omamobile/keyboard-sms-code' "$u/omamobile-sms-code.service" \
   && grep -qx 'LimitCORE=0' "$u/omamobile-sms-code.service" \
   || fail "codes from messages: staged, off without the keyboard's file, no core file"
+[[ -x $tmp/root/usr/bin/omamobile-wifi-login && -f $u/omamobile-wifi-login.service &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-wifi-login.service") == ../omamobile-wifi-login.service ]] || fail "the Wi-Fi login notice is not staged"
 # Long press for the context menu: staged for every session, but off until
 # the owner's toggle file exists (Settings > Accessibility).
 [[ -x $tmp/root/usr/bin/omamobile-longpress-menu && -f $u/omamobile-longpress-menu.service &&

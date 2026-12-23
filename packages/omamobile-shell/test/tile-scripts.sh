@@ -410,6 +410,10 @@ echo registered >"$tmp/mm/st"
 stub nmcli 'echo "nmcli $*" >>'"$log"'; case "$*" in *--active*) cat '"$tmp"'/state/up 2>/dev/null ;; "-t -f UUID,TYPE"*) echo u-1:gsm ;; esac; exit 0'
 echo u-1 >"$tmp/state/up"; : >"$log"; radio tile-action.sh mobile-data off || fail "data off"
 [[ $(grep -n "root mobile_data off\|connection down uuid u-1" "$log" | wc -l) == 2 ]] || fail "data off: kept and brought down"
+stub omamobile-wifi-login 'echo "wifi-login $*" >>'"$log"
+ln -sf "$fake/omamobile-wifi-login" "$tmp/mmonly/"
+: >"$log"; radio tile-action.sh mobile-data off; radio tile-action.sh mobile-data on
+[[ $(grep "wifi-login" "$log") == "wifi-login data-off" ]] || fail "data off: a Wi-Fi login must not bring it back"
 : >"$tmp/state/up"; : >"$log"; radio tile-action.sh mobile-data off || fail "data off without a connection is not a failure"
 grep -cx "root mobile_data off" "$log" >/dev/null && ! grep -q "connection down" "$log" || fail "data off without a connection keeps the choice"
 : >"$log"; radio tile-action.sh mobile-data on || fail "data on"
