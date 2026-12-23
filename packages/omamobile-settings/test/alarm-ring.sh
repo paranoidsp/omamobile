@@ -184,7 +184,17 @@ ok "without a notification it can be answered too"
 # What a full disk leaves of one alarm doesn't cost the others theirs
 def b daily "*-*-* 07:00:00"; : >"$t/mo/alarms/a-snz.alarm"; "$m" sync >/dev/null 2>&1
 [[ -e $t/home/.config/systemd/user/mobile-os-alarm-b.timer ]] || no "an empty alarm file: the other alarms are still set"
-rm "$t/mo/alarms/"*; ok "a broken alarm file doesn't stop the others"
+rm "$t/mo/alarms/"*; "$m" sync >/dev/null; ok "a broken alarm file doesn't stop the others"
+# Its own timer stays too, until the file is really gone: a daily alarm must not go silent because its file was damaged
+tm() { local x; for x; do [[ -e $t/home/.config/systemd/user/mobile-os-alarm-$x.timer ]] || return 1; done; }
+def a daily "*-*-* 06:00:00"; def b daily "*-*-* 07:00:00"; "$m" sync >/dev/null; tm a b || no "two alarms, two timers"
+for bad in "" 'id=a\n' '\xff\xfe\x00'; do
+  printf "$bad" >"$t/mo/alarms/a.alarm"; "$m" sync >/dev/null 2>&1 || no "sync ends well with a file of '$bad'"
+  tm a b || no "a file of '$bad': both timers stay"
+  "$m" alarm list 2>/dev/null | grep -c 07:00 >/dev/null || no "a file of '$bad': the list still shows the other alarm"
+done
+rm "$t/mo/alarms/a.alarm"; "$m" sync >/dev/null; tm b && ! tm a || no "the file is gone: so is its timer, and only that"
+rm "$t/mo/alarms/"*; "$m" sync >/dev/null; ok "a damaged alarm keeps its timer until its file is gone"
 # However it goes away without a button (put away at once, swiped or cleared later, an error): it rings on and is shown again
 cat >"$t/cmd/notify-send" <<F
 #!/bin/sh
@@ -218,4 +228,12 @@ def d daily "*-*-* 07:00:00"; fire d snooze
 [[ -e $t/mo/alarms/d.alarm && -e $t/home/.config/systemd/user/mobile-os-alarm-d-snz.timer ]] || no "a daily alarm's snooze gets its timer"
 grep -q "^WakeSystem=true" "$t/home/.config/systemd/user/mobile-os-alarm-d-snz.timer" || no "it wakes the phone"
 ok "Snooze works again and again, and for a daily alarm"
+rm "$t/mo/alarms/"*
+for bad in "" 'id=a\nlabel=Up\ncalendar=*-*-* 0' '\xff\xfe\x00'; do
+  printf "$bad" >"$t/mo/alarms/a.alarm"; fire a dismiss 2>/dev/null
+  [[ $(paste -sd' ' "$t/log") == "start stop" && -e $t/mo/alarms/a.alarm ]] || no "a file of '$bad': it rings, and stays"
+  printf "$bad" >"$t/mo/alarms/a-snz.alarm"; fire a-snz dismiss 2>/dev/null
+  [[ $(paste -sd' ' "$t/log") == "start stop" && ! -e $t/mo/alarms/a-snz.alarm ]] || no "a snooze of '$bad': it rings once"
+done
+ok "a damaged alarm still rings"
 echo "1..$n"
