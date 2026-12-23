@@ -139,6 +139,25 @@ Item {
       verify(!findChild(view, "limitButton").visible, "no limit button where none can be set")
     }
 
+    function test_data_per_app_and_its_hours() {
+      var b = findChild(view, "list-data")
+      tap(b.mapToItem(top, b.width / 2, b.height / 2))
+      compare(view.list, "data")
+      verify(/^Not measured yet/.test(findChild(view, "useNote").text), findChild(view, "useNote").text)
+      view.timeline = Fixture.APPS
+      wait(60)
+      var row = findChild(view, "row-" + view.use.data.rows[0].id)
+      verify(row, "the biggest has a row")
+      page.contentY = page.contentHeight - page.height
+      wait(60)
+      tap(row.mapToItem(top, row.width / 2, 20))
+      verify(row.open)
+      var hours = findChild(row, "hours")
+      verify(hours && hours.visible && hours.steps >= 24 && hours.height > 50)
+      view.list = "wakes"
+      verify(view.use.wake.rows.length > 0)
+    }
+
     function test_new_data_keeps_the_choice_and_an_empty_day_is_fine() {
       drag(on(0.6), on(0.8))
       var from = view.selFrom

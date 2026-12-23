@@ -19,8 +19,9 @@ var RANGES = {
   year: { title: "The whole year", argv: ["-H", "8760", "--bucket", "86400"] }
 }
 
-function rangeArgv(range) {
-  return ["omamobile-battery", "timeline"].concat((RANGES[range] || RANGES.day).argv, ["--json"])
+// perApp: with data use and wake-ups per app. Battery stats before 0.4 don't know --use and print their help instead.
+function rangeArgv(range, perApp) {
+  return ["omamobile-battery", "timeline"].concat((RANGES[range] || RANGES.day).argv, perApp ? ["--use"] : [], ["--json"])
 }
 
 function parse(text) {
@@ -51,7 +52,8 @@ var APP = {
   "com.anthropic.Claude": "Claude", "org.chromium.Chromium": "Chromium", "ModemManager": "Mobile network service",
   "NetworkManager": "Network service", "tailscaled": "Tailscale", "systemd-journald": "System log",
   "omamobile-sleepd": "Sleep service", "omatel-agent": "Phone service", "pipewire": "Sound service",
-  "omamobile-battery-stats": "These battery stats"
+  "omamobile-battery-stats": "These battery stats", "init/kernel": "Linux kernel", "(ended)": "Programs that ran only briefly",
+  "Android": "Android itself", "sshd": "Remote login (SSH)", "systemd-resolved": "Name lookup service", "systemd-timesyncd": "Clock service"
 }
 
 function appName(id, lookup) {
@@ -326,16 +328,9 @@ function summary(t, from, to, lookup) {
     }
     for (k = 0; b.a && k < b.a.length; k++) {
       x = b.a[k]
-      if (!apps[x[0]]) apps[x[0]] = { mAh: 0, cpuS: 0, gpuS: 0, offS: 0, wifi: 0, cell: 0, net: false }
+      if (!apps[x[0]]) apps[x[0]] = { mAh: 0, cpuS: 0, gpuS: 0, offS: 0 }
       var a = apps[x[0]]
       a.mAh += x[1]; a.cpuS += x[2]; a.gpuS += x[3]; a.offS += x[4]
-    }
-    for (k = 0; b.n && k < b.n.length; k++) {
-      x = b.n[k]
-      if (!apps[x[0]]) apps[x[0]] = { mAh: 0, cpuS: 0, gpuS: 0, offS: 0, wifi: 0, cell: 0, net: false }
-      apps[x[0]].net = true
-      apps[x[0]].wifi += x[1] + x[2]
-      apps[x[0]].cell += x[3] + x[4]
     }
     for (k = 0; b.w && k < b.w.length; k++) {
       x = b.w[k]
@@ -369,16 +364,14 @@ function summary(t, from, to, lookup) {
                    mAh: s.unexplained * cap / 100 })
 
   // Apps on their own rows; services and the system behind one row that opens.
-  var sys = { id: "system", name: "System", kind: "group", use: 0, mAh: 0, cpuS: 0, gpuS: 0, offS: 0, wifi: 0, cell: 0,
-              net: false, items: [] }
+  var sys = { id: "system", name: "System", kind: "group", use: 0, mAh: 0, cpuS: 0, gpuS: 0, offS: 0, items: [] }
   for (k in apps) {
     var info = t.apps[k], v = apps[k]
     var row = { id: info[0], name: appName(info[0], lookup), kind: info[1], use: share(v.mAh), mAh: v.mAh * f, cpuS: v.cpuS,
-                gpuS: v.gpuS, offS: v.offS, wifi: v.wifi, cell: v.cell, net: v.net }
+                gpuS: v.gpuS, offS: v.offS }
     if (info[1] === "app") { s.apps.push(row); continue }
     sys.items.push(row)
     sys.use += row.use; sys.mAh += row.mAh; sys.cpuS += row.cpuS; sys.gpuS += row.gpuS; sys.offS += row.offS
-    sys.wifi += row.wifi; sys.cell += row.cell; sys.net = sys.net || row.net
   }
   var byUse = function(p, q) { return (q.use - p.use) || (q.cpuS - p.cpuS) }
   sys.items.sort(byUse)
@@ -393,6 +386,121 @@ function summary(t, from, to, lookup) {
   s.wakes.sort(function(p, q) { return (q.count - p.count) || (q.secs - p.secs) })
   s.rate = s.batS >= 600 ? s.used * HOUR / s.batS : null
   return s
+}
+
+// ---------------------------------------------------------------- data use and wake-ups per app
+
+// Data use is in kB, by the way it left the phone. "vpn" is what an app sent through a VPN or a cable: it leaves
+// the phone again under the VPN's own name, so only Wi-Fi and mobile add up to a total.
+// Wake-ups: how often an app took the processor out of idle while the screen was off, which is when it costs.
+function perApp(t, from, to, lookup) {
+  var data = { rows: [], seen: 0, cover: 0, wifi: 0, cell: 0, note: "" }, wake = { rows: [], seen: 0, cover: 0, count: 0, note: "" }
+  if (!t) return { data: data, wake: wake }
+  var d = {}, w = {}, i, k, x
+  for (i = 0; i < t.buckets.length; i++) {
+    var b = t.buckets[i], mid = (b.t0 + b.t1) / 2
+    if (mid < from || mid > to) continue
+    data.cover += b.t1 - b.t0; wake.cover += b.t1 - b.t0
+    if (b.seen) { data.seen += b.seen[0]; wake.seen += b.seen[1] }
+    for (k = 0; b.n && k < b.n.length; k++) {
+      x = b.n[k]
+      if (!d[x[0]]) d[x[0]] = { user: x[0], wifi: 0, cell: 0, vpn: 0 }
+      d[x[0]].wifi += x[1]; d[x[0]].cell += x[2]; d[x[0]].vpn += x[3]
+    }
+    for (k = 0; b.c && k < b.c.length; k++) {
+      x = b.c[k]
+      if (!w[x[0]]) w[x[0]] = { user: x[0], all: 0, count: 0 }
+      w[x[0]].all += x[1]; w[x[0]].count += x[2]
+    }
+  }
+  var named = function(r) { r.id = t.users[r.user][0]; r.name = appName(r.id, lookup); return r }
+  for (k in d) {
+    x = named(d[k]); x.size = x.wifi + x.cell + x.vpn
+    data.wifi += x.wifi; data.cell += x.cell
+    if (x.size > 0) data.rows.push(x)
+  }
+  for (k in w) { x = named(w[k]); x.size = x.count; wake.count += x.count; if (x.count > 0) wake.rows.push(x) }
+  // the biggest first; "Everything smaller" is a sum, so it comes last
+  var bySize = function(p, q) { return (p.id === "(other)") - (q.id === "(other)") || q.size - p.size }
+  data.rows.sort(bySize); wake.rows.sort(bySize)
+  data.note = measuredNote(t, 0, data, "Data use per app", "No app used data here.")
+  wake.note = measuredNote(t, 1, wake, "Wake-ups per app", "No app woke the processor here with the screen off.")
+  return { data: data, wake: wake }
+}
+
+// Nothing used and nothing measured look the same in a list, so this says which it is. "" = all of it was measured.
+function measuredNote(t, i, part, setting, none) {
+  if (part.seen > 0) {
+    var gap = part.seen < part.cover * 0.9 ? "Measured for " + roughly(part.seen) + " of these " + roughly(part.cover) + "." : ""
+    return part.rows.length ? gap : none + (gap ? " " + gap : "")
+  }
+  var state = t.per_app ? t.per_app[i] : null
+  if (state === null) return "Not measured yet. It needs newer battery stats (0.4)."
+  if (state === "on") return "Not measured yet in these hours."
+  if (state === "off") return "Not measured: \"" + setting + "\" is off in Settings > Power & Battery."
+  return state ? "Not measured: this phone's system can't count it." : "Not measured yet: the battery stats aren't running."
+}
+
+// One app over the chosen time: by the hour up to two days, by the day up to two months, then by the month. Never finer
+// than the data: a month comes in steps of 4 hours and a year in days, so a day chosen there has 6 bars or one.
+// key: "n" or "c". a = Wi-Fi and VPN in kB, or wake-ups; b = mobile data. seen: whether anything was measured in that step.
+function series(t, from, to, key, user) {
+  // the usual length of a step in the data: the middle one, since one night asleep can be a single long step
+  var lens = t.buckets.map(function(b) { return b.t1 - b.t0 }).sort(function(p, q) { return p - q })
+  var own = lens.length ? lens[lens.length >> 1] : 0, len = own > 1.5 * HOUR ? 4 * HOUR : HOUR
+  var days = (to - from) / DAY, unit = days <= 2 && own <= 6 * HOUR ? "hour" : days <= 62 ? "day" : "month"
+  var d = new Date(from * 1000), steps = [], i, k, j = 0, max = 0, most = null
+  if (unit === "hour" && len > HOUR) d.setTime(Math.floor(from / len) * len * 1000)      // where the recorder cuts them
+  else d.setMinutes(0, 0, 0)
+  if (unit !== "hour") d.setHours(0)
+  if (unit === "month") d.setDate(1)
+  for (i = 0; i < 100 && d.getTime() / 1000 < to; i++) {
+    var s = { t0: d.getTime() / 1000, a: 0, b: 0, seen: false }
+    // adding hours to the time itself: a local hour comes twice when the clocks go back
+    if (unit === "hour") d.setTime(d.getTime() + len * 1000)
+    else if (unit === "day") d.setDate(d.getDate() + 1)
+    else d.setMonth(d.getMonth() + 1)
+    s.t1 = d.getTime() / 1000
+    steps.push(s)
+  }
+  for (i = 0; i < t.buckets.length; i++) {
+    var b = t.buckets[i], mid = (b.t0 + b.t1) / 2, list = b[key]
+    if (mid < from || mid > to) continue
+    while (j < steps.length - 1 && mid >= steps[j].t1) j++
+    if (!steps.length) break
+    if (b.seen && b.seen[key === "n" ? 0 : 1] > 0)
+      steps.forEach(function(s) { if (s.t0 < b.t1 - 60 && s.t1 > b.t0 + 60) s.seen = true })
+    for (k = 0; list && k < list.length; k++) {
+      if (list[k][0] !== user) continue
+      steps[j].a += key === "n" ? list[k][1] + list[k][3] : list[k][2]
+      steps[j].b += key === "n" ? list[k][2] : 0
+    }
+  }
+  steps.forEach(function(s) { if (s.a + s.b > max) { max = s.a + s.b; most = s } })
+  var amount = function(v) { return key === "n" ? bytes(v * 1000) : times(v) }
+  return { unit: unit, steps: steps, max: max, mobile: steps.some(function(s) { return s.b > 0 }), gaps: steps.some(function(s) { return !s.seen }),
+           most: !most ? "" : "Most " + (unit === "hour" ? dayWord(most.t0, t.to).replace(/^(Today|Yesterday)/, function(c) { return c.toLowerCase() }) + " " + clock(most.t0) + " - " + clock(most.t1)
+             : unit === "day" ? "on " + new Date(most.t0 * 1000).getDate() + " " + MO[new Date(most.t0 * 1000).getMonth()] : "in " + MO[new Date(most.t0 * 1000).getMonth()]) + ": " + amount(max) }
+}
+
+// The label under the first and the last bar.
+function stepText(what, i) {
+  var s = what.steps[i], d = new Date(s.t0 * 1000)
+  return what.unit === "hour" ? clock(i ? s.t1 : s.t0) : (what.unit === "day" ? d.getDate() + " " : "") + MO[d.getMonth()]
+}
+
+function times(n) {
+  if (n === 1) return "once"
+  return (n < 10000 ? String(n) : n < 1e6 ? Math.round(n / 1000) + " 000" : (n / 1e6).toFixed(1) + " million") + " times"
+}
+
+function useFacts(r, list) {
+  if (list === "wakes") return r.all > r.count ? [["With the screen on as well", times(r.all)]] : []
+  var out = []
+  if (r.wifi > 0) out.push(["Wi-Fi", bytes(r.wifi * 1000)])
+  if (r.cell > 0) out.push(["Mobile data", bytes(r.cell * 1000)])
+  if (r.vpn > 0) out.push(["Through a VPN or cable", bytes(r.vpn * 1000)])
+  return out
 }
 
 // The same hours one day earlier, or null without enough of a record, or over a longer range.
@@ -554,11 +662,6 @@ function appFacts(a, s) {
   var out = [["Processor time", span(a.cpuS)]]
   if (a.offS >= 30) out.push(["of that, screen off", span(a.offS)])
   if (a.gpuS >= 30) out.push(["Graphics time", span(a.gpuS)])
-  if (a.net) {
-    if (a.wifi > 0) out.push(["Wi-Fi data", bytes(a.wifi)])
-    if (a.cell > 0) out.push(["Mobile data", bytes(a.cell)])
-    if (!(a.wifi > 0) && !(a.cell > 0)) out.push(["Network", "none"])
-  }
   out.push(["Energy, estimated", ofBattery(a)])
   return out
 }
@@ -568,5 +671,5 @@ if (typeof module !== "undefined") {
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
                      timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, longRange: longRange, dayRanges: dayRanges, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
                      snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,
-                     partDetail: partDetail, appFacts: appFacts }
+                     partDetail: partDetail, appFacts: appFacts, perApp: perApp, series: series, times: times, stepText: stepText, useFacts: useFacts }
 }

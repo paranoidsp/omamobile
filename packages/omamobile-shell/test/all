@@ -1472,6 +1472,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 # The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+  node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
 fi
 rc=0; out=$(bash test/battery-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
