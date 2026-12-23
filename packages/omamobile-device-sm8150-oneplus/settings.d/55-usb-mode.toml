@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# The USB port's mode is the state of the port and is saved nowhere: every restart is Network again. So the journal's
+# value is never put back (enforce = false), and after a session start the answer may differ from what was asked
+# (verify = false: the command itself checks that the mode came up, and fails with the reason).
+["connectivity.usb_mode"]
+title = "USB connection"
+summary = "What a computer on the cable sees. Network again after a restart. Charging only needs Wi-Fi or Tailscale."
+page = "Connectivity"
+section = "USB"
+order = 60
+type = "enum"
+choices = ["network", "console", "charging"]
+labels = { network = "network", console = "network and console", charging = "charging only" }
+default = "network"
+scope = "system"
+per_device = true
+enforce = false
+verify = false
+get = ["/usr/bin/omamobile-sm8150-usb-mode", "get"]
+set = ["/usr/bin/omamobile-sm8150-usb-mode", "ask", "{value}"]
+requires = ["/usr/bin/omamobile-sm8150-usb-mode", "get"]
+risk = "safe"
+apply = "live"
