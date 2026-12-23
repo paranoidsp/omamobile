@@ -49,6 +49,7 @@ Item {
                                     : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openPassword() { stack.push(passwordPage) }
+    function openDeleteHistory() { stack.push(deleteHistoryPage) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
 
@@ -532,6 +533,23 @@ Item {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
+                    SettingsItemDelegate {
+                        objectName: "deleteHistory"
+                        visible: cp.category === "Power & Battery" && section.modelData === "Battery history" && (store.revision, store.historyDeletable)
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, deleteBody.implicitHeight + 24)
+                        onClicked: root.openDeleteHistory()
+                        contentItem: RowLayout {
+                            id: deleteBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Delete history"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("Battery, screen time and data use. It asks first."); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
+                    }
                 }
             }
         }
@@ -768,6 +786,55 @@ Item {
             Repeater {
                 model: root.split(ap.rowKey)
                 delegate: SettingRow { required property var modelData; settingId: modelData; raw: true }
+            }
+        }
+    }
+
+    // ---- delete the battery history ---------------------------------------------------------------------------------
+    Component {
+        id: deleteHistoryPage
+        PageScroll {
+            id: dh
+            objectName: "deleteHistoryPage"
+            readonly property string scope: "category:Power & Battery"
+            property bool working: false
+            property bool finished: false
+            property string problem: ""
+            Connections {
+                target: store
+                function onHistoryDeleted(ok, why) { dh.working = false; dh.finished = ok; dh.problem = why }
+            }
+            PageHeader { title: dh.finished ? qsTr("History deleted") : qsTr("Delete the whole history?") }
+            SettingsLabel { visible: dh.problem !== ""; text: dh.problem; color: SettingsStyle.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Card {
+                visible: !dh.finished
+                spacing: 10
+                Repeater {
+                    model: [qsTr("This deletes everything recorded on this phone: battery and charges, and for each app screen time, battery, data, memory and wake-ups. It can't be undone."),
+                            qsTr("If a copy was sent to another computer, it isn't touched. A system snapshot made earlier can still hold the history until that snapshot is removed."),
+                            qsTr("What the phone learned about its battery stays, so time left stays right. Recording goes on, from zero.")]
+                    delegate: SettingsLabel { required property string modelData; text: modelData; color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                }
+            }
+            SettingsLabel {
+                visible: dh.finished
+                text: qsTr("Recording has started again from zero. If a copy was sent to another computer, it is still there.")
+                color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+            }
+            SettingsButton {
+                objectName: "deleteHistoryNo"
+                Layout.fillWidth: true; Layout.preferredHeight: 52
+                highlighted: true; enabled: !dh.working
+                text: dh.finished ? qsTr("Done") : qsTr("Keep it")
+                onClicked: root.back()
+            }
+            SettingsButton {
+                objectName: "deleteHistoryYes"
+                visible: !dh.finished
+                Layout.fillWidth: true; Layout.preferredHeight: 52
+                enabled: !dh.working
+                text: dh.working ? qsTr("Deleting…") : qsTr("Delete everything")
+                onClicked: { dh.problem = ""; dh.working = true; store.deleteHistory() }
             }
         }
     }
@@ -1112,6 +1179,10 @@ Item {
                     names.forEach((n, i) => { find(page.contentItem, n).text = w[i] })
                     if (w[3] === "go") page.submit(); else page.shown = w[3] !== "masked"
                 }
+            }
+            else if (r.startsWith("delete-history")) {   // review render: the question, or after a yes (:go)
+                root.openCategory("Power & Battery"); root.openDeleteHistory()
+                if (arg === "go") { stack.currentItem.working = true; store.deleteHistory() }
             }
             else if (r === "profile") sheet.open()
             else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching
