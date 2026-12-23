@@ -1330,8 +1330,10 @@ Item {
       property int step: 0
       // One tick for each gesture, also when the finger goes back and forth.
       property bool ticked: false
+      property var samples: []
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
+        samples = LauncherModel.addSample(samples, Date.now(), swipeY)
         var x = activeTranslation.x
         if (!recents && !root.opened && root.appOnScreen && Math.abs(x) > 1.5 * Math.abs(swipeY)) {
           hold.stop()
@@ -1358,9 +1360,10 @@ Item {
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; swipeArea.follow(); return }
+        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; samples = []; swipeArea.follow(); return }
         hold.stop()
-        if (!recents) appFollow.end(step, step === 0 && swipeY < -24)
+        var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
+        if (!recents) appFollow.end(step, home)
         swipeArea.pillX = 0
         if (step !== 0) {
           console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
@@ -1378,7 +1381,7 @@ Item {
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && swipeY < -24) root.goHome()
+        } else if (!recents && home) root.goHome()
       }
     }
 

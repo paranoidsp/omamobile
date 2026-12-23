@@ -351,6 +351,13 @@ Item {
       compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
     }
 
+    function test_letting_go_early_stays_and_a_flick_goes_home() {
+      zones({ app: true })
+      up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")
+      up(36, 2, 0); compare(calls("hl.dsp.focus"), 1, "a flick as short: home")
+      up(120, 8, 0); compare(calls("hl.dsp.focus"), 2)
+    }
+
     // Open windows for the slides: a, then b, then c came to the front.
     function openApps(names) {
       ToplevelManager.activeToplevel = null
