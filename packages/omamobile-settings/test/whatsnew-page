@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The What's new page by touch, and the way back from "Try it", offscreen: whatsnew-page [PICTURES_DIR]
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - What's new page # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"
+sed "s#readonly property string shots: \"\"#readonly property string shots: \"${1:-}\"#" "$here/whatsnew-page.qml" >"$t/test/whatsnew-page.qml"
+"$runner" -input "$t/test/whatsnew-page.qml"
+# Main.qml itself, with stand-ins for the two views that need the phone
+cp "$here/whatsnew-back.qml" "$t/test/"
+cat >"$t/app/JournalView.qml" <<'Q'
+import QtQuick
+Item {
+    signal aboutRequested(); signal appsRequested(); signal alarmsRequested(); signal whatsNewRequested()
+    property var open: []
+    readonly property string drawn: open.length ? open[open.length - 1] : "home"
+    function home() { open = [] }
+    function showCategory(n) { open = [n] }
+    function deeper() { open = open.concat("other") }
+    function back() { if (!open.length) return false; open = open.slice(0, -1); return true }
+}
+Q
+printf 'import QtQuick\nItem { property var controller; property var colors }\n' >"$t/app/AboutPage.qml"
+"$runner" -input "$t/test/whatsnew-back.qml"
