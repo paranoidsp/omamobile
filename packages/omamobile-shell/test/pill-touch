@@ -21,6 +21,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/launcher"
+cp "$plugin/"{LastApps.qml,LauncherModel.js} "$work/launcher/"
 python3 -B - "$plugin/Launcher.qml" "$work/launcher/PillHarness.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
@@ -82,6 +83,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "LauncherModel.js" as LauncherModel
 
 Item {
   id: root
@@ -109,6 +111,7 @@ Item {
   // No omamobile.voice here: voiceCall goes through its IPC.
   // Tests set voice settings through a stand-in with no methods.
   property var voice: null
+  LastApps { id: lastApps; appOnScreen: root.appOnScreen }
   // What the dock's search pill reads, and its tap (the drawer opening,
   // recorded as a command so the tests can count it).
   readonly property bool hasAgent: false

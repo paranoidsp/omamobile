@@ -182,6 +182,30 @@ function speedOf(samples, now) {
   return dt >= 8 ? (b.pos - a.pos) / dt * 1000 : 0
 }
 
+// Slides along the home pill (LastApps.qml): the open windows by last use,
+// one for each screen, since two apps side by side are left together. A window
+// the shell hasn't seen in use comes last, the newest first.
+function appRun(open, used, workspaceOf) {
+  var rest = open.filter(function(w) { return used.indexOf(w) < 0 }).reverse()
+  var seen = []
+  return used.filter(function(w) { return open.indexOf(w) >= 0 }).concat(rest).filter(function(w) {
+    var ws = workspaceOf(w)
+    if (ws === null || ws === undefined) return true
+    if (seen.indexOf(ws) >= 0) return false
+    seen.push(ws)
+    return true
+  })
+}
+
+// How far along the pill (logical px) counts as a slide, and that it goes
+// clearly sideways: a thumb's way up is never quite straight.
+var SLIDE = 48
+// 1: to the app used before (a slide to the right), -1: forward again, 0: none.
+function slideStep(x, y) {
+  if (Math.abs(x) < SLIDE || Math.abs(x) <= 1.5 * Math.abs(y)) return 0
+  return x > 0 ? 1 : -1
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     cornerRadius: cornerRadius,
@@ -204,6 +228,9 @@ if (typeof module !== "undefined") {
     drawerEndsOpen: drawerEndsOpen,
     settleMs: settleMs,
     addSample: addSample,
-    speedOf: speedOf
+    speedOf: speedOf,
+    appRun: appRun,
+    SLIDE: SLIDE,
+    slideStep: slideStep
   }
 }
