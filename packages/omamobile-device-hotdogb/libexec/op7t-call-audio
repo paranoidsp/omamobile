@@ -41,6 +41,11 @@ MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
 # neither his echo nor anything from the phone (23:45 and 00:05 calls), so NONE stays the default; ECNS is opt-in
 # until voice calibration is loaded.
 TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
+# Echo cancellation for one call, a test ('echo 1' in the control FIFO, off again at the next call): the canceller mutes the
+# microphone without a calibration, so it needs a kernel that can load one and the file's name in ECHO_CAL (a kernel
+# parameter). On a headset it stays off: the calibration is for the phone's own microphone and earpiece.
+ECHO_TOPOLOGY, NO_TOPOLOGY = 0x10F71, 0x10F70
+ECHO_CAL = os.environ.get('OP7T_CALL_ECHO_CAL', '/sys/module/q6voice/parameters/tx_cal')
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
 # (default 0x35; on the 9874 by turning its amplifier stage off); empty = off. Volatile amp state only.
@@ -128,7 +133,7 @@ CS_TIMEOUT = float(os.environ.get('OP7T_CALL_CS_TIMEOUT', '75'))
 LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
 # In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
 # talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
-# For tests during a call: 'reopen 1' (new voice session), 'restart-ear-amp 1' (the earpiece amp's output stage),
+# For tests during a call: 'reopen 1' (new voice session), 'echo 0|1' (echo canceller, see ECHO_TOPOLOGY), 'restart-ear-amp 1' (the earpiece amp's output stage),
 # 'ear-low-power 0' (keep that amp out of its low power mode; 1 = its own setting back).
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
 # the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
@@ -277,6 +282,16 @@ UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SL
 # The ports of a headset call. A mixer put also sets the port the next voice session uses, so "off" goes before "on".
 PHONE_PORTS = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 1)]
 BT_PORTS = [('SLIMBUS_7_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_7_TX' % VOICE_PCM, 1)]
+
+
+def echo_calibration():
+    """name of the canceller's calibration file, '' if this kernel can't load one or none is set"""
+    try:
+        with open(ECHO_CAL) as f:
+            name = f.read().strip()
+    except OSError:
+        return ''
+    return '' if name == '(null)' else name
 
 
 def ports_off(ports):
@@ -1124,8 +1139,8 @@ def volume_load(path=None):
     try:
         with open(path or CALL_VOLUME_FILE) as f:
             d = json.load(f)
-        # Steps chosen while the keys did nothing say nothing about loudness (the user pressed "louder" five times in a silent
-        # call, which stored the loudest step), so they don't count once the steps work, nor after a direction change.
+        # Steps stored while the keys did nothing say nothing about loudness (pressing on without an effect ends at the
+        # loudest), so they don't count once the steps work, nor after a direction change.
         if d.get('direction', '') != GAIN_DIRECTION:
             return v
         for r in v:
@@ -1326,6 +1341,7 @@ class VoicePcmAudio(VoicePcm):
             self.lpm_saved = r[0]
         return bool(r) and r[1] == mode
 
+    echo = False           # echo canceller switched on for this call
     mic_vol_saved = None
     trace_id = 0
 
@@ -1364,7 +1380,7 @@ class VoicePcmAudio(VoicePcm):
         cset([('DEC0 Volume', self.mic_vol_saved or MIC_VOLUME_HIFI_DEFAULT)])
         self.mic_vol_saved = None
         self.routed = False
-        self.speaker = self.mic_muted = False   # every call starts on the earpiece, unmuted
+        self.speaker = self.mic_muted = self.echo = False   # every call starts on the earpiece, unmuted
 
     def open(self):
         if self.bluetooth:
@@ -1433,13 +1449,29 @@ class VoicePcmAudio(VoicePcm):
         if not self.is_open:
             log('reopen ignored: no voice path')
             return False
-        speaker = self.speaker
-        self.close()
+        self.stop_path()   # not close(): the call goes on
         time.sleep(0.3)
-        self.speaker = speaker
         ok = self.open()   # on failure the call loop tries again by itself
         log('voice path reopened' if ok else 'voice path reopen failed')
         return ok
+
+    def topology(self):
+        """Mixer setting for the microphone's processing on the present route"""
+        t = ECHO_TOPOLOGY if self.echo else TX_TOPOLOGY
+        return [('%s TX Topology' % VOICE_PCM, NO_TOPOLOGY if self.bluetooth else t)]
+
+    def set_echo(self, on):
+        """Test: echo canceller on or off in the running call, with a new voice session (about half a second of silence)"""
+        if not self.is_open or self.bluetooth:
+            log('echo canceller ignored: no call on the phone itself')
+            return False
+        if on and not echo_calibration():
+            log('echo canceller refused: no calibration, it would mute the microphone')
+            return False
+        self.echo = on
+        cset(self.topology())
+        log('echo canceller %s' % ('on' if on else 'off'))
+        return self.reopen()
 
     def restart_ear_amp(self):
         """Test of a silent call: only the earpiece amp's output stage off and on again; the voice path stays up"""
@@ -1466,11 +1498,11 @@ class VoicePcmAudio(VoicePcm):
         """Mixer settings for the present route. A muted headset call takes its microphone from the phone's, which is
         disconnected: there is no mute for the headset's own microphone that we know to work."""
         if not self.bluetooth:
-            return ports_off(BT_PORTS) + PHONE_PORTS
+            return self.topology() + ports_off(BT_PORTS) + PHONE_PORTS
         rx, tx = BT_PORTS
         if self.mic_muted:
-            return ports_off([PHONE_PORTS[0], tx]) + [rx, PHONE_PORTS[1]]
-        return ports_off(PHONE_PORTS) + [(BT_RATE, str(BT_HZ)), rx, tx]
+            return self.topology() + ports_off([PHONE_PORTS[0], tx]) + [rx, PHONE_PORTS[1]]
+        return self.topology() + ports_off(PHONE_PORTS) + [(BT_RATE, str(BT_HZ)), rx, tx]
 
     def move(self, bluetooth, speaker=False):
         """Put the call on another route: stop the voice session, move the ports, start a new one."""
@@ -1551,6 +1583,8 @@ def control_line(audio, line):
         return True   # call mode follows ModemManager's calls here
     if parts[0] == 'reopen':
         return on and audio.reopen()
+    if parts[0] == 'echo':
+        return audio.set_echo(on)
     if parts[0] == 'ear-low-power':   # 0 = keep the earpiece amp awake, 1 = its own setting back
         return audio.is_open and audio.ear_low_power(None if on else 2)
     if parts[0] == 'restart-ear-amp':
