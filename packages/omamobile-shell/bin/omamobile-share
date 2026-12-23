@@ -338,7 +338,9 @@ def upright(path, *more):
 
 def text_in(path):
     r = subprocess.run(["tesseract", "stdin", "stdout", "--oem", "1", "--psm", "3", "-l", os.environ.get("OMARCHY_OCR_LANGS") or "eng", "--dpi", "300"],
-                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+                       # One thread: on a busy machine its threads wait on each other, up to minutes for a second's work.
+                       env=dict(os.environ, OMP_THREAD_LIMIT="1"))
     text = r.stdout.decode("utf-8", "replace").replace("\f", "").strip()
     if r.returncode or not text:
         raise Problem("There is no text to read in this picture.")
