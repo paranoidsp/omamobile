@@ -48,6 +48,16 @@ Item {
     return test.overlay ? walk(test.overlay.contentItem) : 0
   }
 
+  // The cards' copies that are live ones.
+  function liveCopies() {
+    function walk(item) {
+      var n = item.captureSource !== undefined && item.captureSource !== null && item.live === true ? 1 : 0
+      for (var i = 0; i < item.children.length; i++) n += walk(item.children[i])
+      return n
+    }
+    return test.overlay ? walk(test.overlay.contentItem) : 0
+  }
+
   function drop(w) {
     ToplevelManager.toplevels.values = ToplevelManager.toplevels.values.filter(function(x) { return x !== w })
   }
@@ -350,6 +360,102 @@ Item {
     // window closed, the card that took its place when the current one did.
     // root.windows is a new array on every change, and the new model used to
     // drop recents back to the newest card.
+    // A swipe to the left: the finger down right of the middle, moved by
+    // step px every 16 ms, moves times, then lifted at once or after rest ms.
+    // The view reads those times from this clock, so a slow machine doesn't
+    // turn a throw into a slow drag.
+    function swipeLeft(step, moves, rest) {
+      var y = overlay.height / 2, x = overlay.width / 2 + 120
+      var ms = 0, cards = cardsList()
+      cards.clock = function() { return ms }
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      for (var j = 1; j <= moves; j++) { wait(16); ms += 16; t.move(0, overlay.contentItem, x - j * step, y).commit() }
+      if (rest) { wait(rest); ms += rest }
+      t.release(0, overlay.contentItem, x - moves * step, y).commit()
+    }
+
+    function fiveWindows() {
+      var list = []
+      for (var i = 0; i < 5; i++) list.push(fakeWindow.createObject(top, { appId: "app" + i }))
+      return list
+    }
+
+    // The cards are still pictures, and every card's is taken as the view
+    // opens: none is left to be made, and its picture taken, mid-swipe.
+    function test_every_card_is_a_still_taken_as_the_view_opens() {
+      var list = fiveWindows()
+      openWith(list)
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 })
+      tryVerify(function() {
+        for (var i = 0; i < list.length; i++) if (top.copiesOf(list[i]) !== 1) return false
+        return true
+      }, 2000, "a picture of every window, the ones off screen too")
+      compare(top.liveCopies(), 0, "none of them a live copy")
+    }
+
+    // From the finger's release to a centred card in one move: the view
+    // never turns back on the way, as the list's own flick did when its
+    // snap slid the nearest card to the centre afterwards.
+    function test_a_swipe_ends_on_a_centred_card_in_one_move() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(25, 8, 0)
+      // Every step of the view until it rests, all of them one way. (Not
+      // how even they are in time: that would measure the test machine.)
+      var last = cards.contentX, steps = [], flicked = false
+      function step() { steps.push(cards.contentX - last); last = cards.contentX; if (cards.flicking) flicked = true }
+      cards.contentXChanged.connect(step)
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      wait(300)
+      cards.contentXChanged.disconnect(step)
+      verify(steps.length > 1, "it glides")
+      verify(steps.every(function(d) { return d >= -0.5 }), "the view never moved back: " + steps.map(Math.round).join(" "))
+      verify(!flicked, "the list's own flick stays out of it")
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "on a centred card")
+    }
+
+    // A fast flick carries past the next card; a finger that rests before
+    // it lifts throws nothing, and the nearest card is the one.
+    function test_a_flick_carries_and_a_rested_finger_does_not() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 5, 0)                     // 225 px at about 2800 px/s
+      verify(cards.currentIndex >= 2, "a fast flick goes on past the next card: " + cards.currentIndex)
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "and ends centred")
+
+      sw.close()
+      openWith(fiveWindows())
+      cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 8, 200)                   // a longer drag at the same speed, then the finger rests
+      compare(cards.currentIndex, 1, "a drag that ends in a rest goes no further than the nearest card")
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "centred")
+    }
+
+    // A finger put down on a gliding list stops it there.
+    function test_a_finger_stops_the_glide() {
+      openWith(fiveWindows())
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 5 && cards.currentItem !== null })
+      tryVerify(function() { return test.offCentre(cards) < 1 }, 2000)
+      swipeLeft(45, 5, 0)
+      wait(48)
+      var y = overlay.height / 2, x = overlay.width / 2
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      var held = cards.contentX
+      wait(300)
+      verify(Math.abs(cards.contentX - held) < 1, "the view stays where the finger caught it")
+      t.release(0, overlay.contentItem, x, y).commit()
+    }
+
     function test_closing_a_window_keeps_the_place() {
       var a = fakeWindow.createObject(top, { appId: "a" }), b = fakeWindow.createObject(top, { appId: "b" }),
           c = fakeWindow.createObject(top, { appId: "c" }), d = fakeWindow.createObject(top, { appId: "d" })
@@ -381,6 +487,93 @@ Item {
       tryVerify(function() { return cards.currentIndex === Math.min(place, cards.count - 1) }, 2000, "the next card, not back to the first")
       verify(place === 0 || cards.currentIndex !== 0 || cards.count === 1, "not dropped back to the newest card")
       tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "centred")
+    }
+
+    // Every card's capture, newest window first.
+    function captures() {
+      var out = []
+      function walk(item) {
+        if (item.objectName === "cardCapture") out.push(item)
+        for (var i = 0; i < item.children.length; i++) walk(item.children[i])
+      }
+      walk(cardsList().contentItem)
+      return out.sort(function(p, q) { return sw.windows.indexOf(p.captureSource) - sw.windows.indexOf(q.captureSource) })
+    }
+
+    function stillOf(capture) {
+      var kids = capture.parent.children
+      for (var i = 0; i < kids.length; i++) if (kids[i].objectName === "cardStill") return kids[i]
+      return null
+    }
+
+    // A card whose capture has no frame shows the still from its window's
+    // last one, and a window that closes takes its still with it.
+    function test_cards_keep_a_still_until_the_capture_has_a_frame() {
+      var a = fakeWindow.createObject(top, { appId: "a" }), b = fakeWindow.createObject(top, { appId: "b" })
+      openWith([a, b])                        // newest first: b, a
+      var cards = cardsList()
+      tryVerify(function() { return cards.count === 2 && captures().length === 2 })
+      var caps = captures()
+      compare(caps[0].captureSource, b)
+      verify(!stillOf(caps[0]).visible, "no still yet")
+
+      caps[0].hasContent = true
+      tryVerify(function() { return sw.stillUrl(b) !== "" }, 3000, "b's frame kept as its still")
+      compare(sw.stillUrl(a), "", "a gave no frame")
+      // At the card's logical size, not times the pixel ratio: a still is an
+      // uncompressed image kept until its window closes (test/switcher-touch
+      // runs at a pixel ratio of 2, so the two differ).
+      verify(Screen.devicePixelRatio > 1, "the test runs at a pixel ratio above 1")
+      var kept = stillOf(caps[0])
+      tryVerify(function() { return kept.status === Image.Ready }, 2000, "b's still loads")
+      // grabToImage renders its target size times the pixel ratio, so the
+      // still's pixels are the card's logical size, give or take the rounding.
+      fuzzyCompare(kept.implicitWidth, caps[0].width, Screen.devicePixelRatio, "the still is as wide as the card, in logical pixels")
+      fuzzyCompare(kept.implicitHeight, caps[0].height, Screen.devicePixelRatio, "and as tall")
+
+      // Next time b's window gives nothing (it drew nothing off screen): its still.
+      sw.close()
+      tryVerify(function() { return !overlay.visible })
+      openWith([a, b])
+      tryVerify(function() { return captures().length === 2 })
+      var again = captures()[0]
+      compare(again.captureSource, b)
+      verify(!again.hasContent)
+      tryVerify(function() { return stillOf(again).visible }, 3000, "b's still while its capture has no frame")
+      again.hasContent = true
+      tryVerify(function() { return !stillOf(again).visible }, 2000, "the live frame once there is one")
+
+      top.drop(b)
+      tryVerify(function() { return sw.stills.length === 0 }, 2000, "a closed window loses its still")
+    }
+
+    // A capture with no frame a second on (Hyprland failed it) starts again,
+    // three times at most while recent apps are open; one with a frame stays.
+    function test_a_failed_capture_starts_again() {
+      var a = fakeWindow.createObject(top, { appId: "a" })
+      openWith([a])
+      tryVerify(function() { return captures().length === 1 })
+      var cap = captures()[0]
+      var first = cap.starts
+      tryVerify(function() { return cap.starts === first + 1 }, 2000, "started again after a second")
+      compare(cap.captureSource, a, "on its window")
+      tryVerify(function() { return cap.starts === first + 3 }, 3000, "and twice more")
+      wait(1500)
+      compare(cap.starts, first + 3, "no fourth try")
+      compare(cap.captureSource, a, "and the capture stays on its window")
+
+      // A frame stops the retries; losing it later starts them again.
+      sw.close()
+      tryVerify(function() { return !overlay.visible })
+      openWith([a])
+      tryVerify(function() { return captures().length === 1 })
+      cap = captures()[0]
+      cap.hasContent = true
+      first = cap.starts
+      wait(1500)
+      compare(cap.starts, first, "a capture with a frame is left alone")
+      cap.hasContent = false
+      tryVerify(function() { return cap.starts === first + 1 }, 2000, "a lost frame starts it again")
     }
 
     // A window that gets its size after it is shown still opens centred.

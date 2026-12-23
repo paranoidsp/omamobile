@@ -72,6 +72,44 @@ test("no entry: the title, then the class, then App", () => {
   assert.strictEqual(M.appName("x", "t", [{ id: "x", name: "" }]), "t", "an entry with no name")
 })
 
+test("the cards are in last-used order", () => {
+  const a = { n: "a" }, b = { n: "b" }, c = { n: "c" }, d = { n: "d" }
+  const open = [a, b, c, d] // oldest window first
+  const names = (list) => list.map((w) => w.n).join("")
+  assert.strictEqual(names(M.byLastUse(open, [b, d, a, c])), "bdac", "as used, whatever was opened when")
+  assert.strictEqual(names(M.byLastUse(open, [])), "dcba", "nothing seen yet: the newest window first")
+  assert.strictEqual(names(M.byLastUse(open, [a])), "adcb", "the one used, then the rest, newest first")
+  const rank = (w) => ({ a: 2, b: 0, c: -1, d: 1 })[w.n]
+  assert.strictEqual(names(M.byLastUse(open, [], rank)), "bdac", "unseen windows by Hyprland's focus history, those without a place last")
+  assert.strictEqual(names(M.byLastUse(open, [c], rank)), "cbda", "what the switcher saw comes before Hyprland's history")
+  const closed = { n: "x" }
+  assert.strictEqual(names(M.byLastUse(open, [closed, b, b, a])), "badc", "a closed window is left out, a repeat counted once")
+  assert.strictEqual(names(M.byLastUse([], [a])), "")
+})
+
+test("the same cards in the same order aren't a new list", () => {
+  const a = {}, b = {}
+  assert.ok(M.sameList([], []) && M.sameList([a, b], [a, b]))
+  assert.ok(!M.sameList([a, b], [b, a]) && !M.sameList([a], [a, b]) && !M.sameList([a], [b]))
+})
+
+test("stills: one per window, replaced, and gone with the window", () => {
+  const a = { title: "a" }, b = { title: "b" }
+  let stills = []
+  assert.strictEqual(M.stillOf(stills, a), null)
+  stills = M.withStill(stills, a, "a1")
+  stills = M.withStill(stills, b, "b1")
+  stills = M.withStill(stills, a, "a2")
+  assert.strictEqual(stills.length, 2, "a's newer still replaces its older one")
+  assert.strictEqual(M.stillOf(stills, a), "a2")
+  assert.strictEqual(M.stillOf(stills, b), "b1")
+  assert.strictEqual(M.stillOf(stills, { title: "a" }), null, "by the window itself, not by its title")
+  stills = M.prunedStills(stills, [b])
+  assert.deepStrictEqual(stills.map(s => s.still), ["b1"], "a closed window loses its still")
+  assert.deepStrictEqual(M.prunedStills(null, [a]), [])
+  assert.strictEqual(M.stillOf(undefined, a), null)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - switcher model: " + name) } catch (e) { failed++; console.log("not ok - switcher model: " + name + "\n  " + (e.stack || e)) }
