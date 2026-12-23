@@ -8,6 +8,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Settings > Lock & Security > Change password: asks for the current password and the new one twice, on the full keyboard, with Show and Hide. The lock screen then opens on letters instead of the number pad. A swipe pattern keeps working.
 - Fonts are picked from a preview, and a new font also reaches GTK apps.
 - Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.
+- When the phone goes back to its last good settings after three bad starts, airplane mode, Wi-Fi, mobile data, location and the like stay as they are.
 - A theme or font chosen in Omarchy's own menu, or with the dark theme tile, stays after a restart, and Settings shows it.
 - The same for the power profile (battery saver tile, power card) and the window layout.
 - Choosing in Settings what a tile had switched away from works at the first tap.

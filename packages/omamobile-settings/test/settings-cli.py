@@ -354,6 +354,28 @@ for _ in range(3):
     cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "running"}, check=0)
     cli("restore", check=0)
 ok(val("audio.volume") == 90, "three starts after sessions that died (system still running) still roll back")
+# what a start never puts back (enforce = false: radios), its fallback leaves too; a rollback by hand restores it
+with open(os.path.join(schema, "35-tile.toml"), "w") as f:
+    be = os.path.join(fakebin, "fake-backend")
+    f.write(f'["radio.tile"]\ntype = "int"\nenforce = false\nset = ["{be}", "set", "tile", "{{value}}"]\nget = ["{be}", "get", "tile"]\nget_path = "v"\n')
+cli("set", "radio.tile", "1", check=0)
+time.sleep(1.1)                                    # tags have whole seconds
+cli("restore", env=H, check=0)
+good = json.loads(cli("tick", env=H, check=0).stdout).get("good", "")
+cli("set", "radio.tile", "2", check=0)
+cli("set", "audio.volume", "12", check=0)
+for how in ("three bad starts", "safe mode"):
+    open(os.path.join(fake, "tile"), "w").write("3\n")   # the tile, after Settings
+    if how == "safe mode":
+        cli("set", "audio.volume", "12", check=0)
+        open(os.path.join(state, "safe-mode"), "w").close()
+    for _ in range(1 if how == "safe mode" else 3):
+        cli("restore", check=0)
+    ok(val("audio.volume") == 90 and stored("tile") == "3" and val("radio.tile") == 2,
+       f"{how}: the others go back, a radio stays as it is", f'{val("audio.volume")} {stored("tile")} {val("radio.tile")}')
+cli("rollback", "--to", good, check=0)
+ok(stored("tile") == "1" and val("radio.tile") == 1, "a rollback asked for by hand restores it", stored("tile"))
+os.unlink(os.path.join(schema, "35-tile.toml"))
 
 # --- repo schema fragments, trust rule, and the build cache
 os.makedirs(os.path.join(repo, "settings/schema"), exist_ok=True)
