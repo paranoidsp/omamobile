@@ -7,6 +7,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - The keyboard goes away when you swipe home from an app that keeps its text field, such as the terminal. Before, it stayed up on the home screen and pushed the icons up.
 - The slide along the pill counts every open app, also two that share a screen. Before, the second of them was skipped.
 - Going home and back into an app no longer holds everything up for about a third of a second.
+- The app follows your finger: it shrinks as you swipe up from the pill, and slides with the next app beside it as you slide sideways. Let go early and it springs back. A quick flick changes apps at once; a slow slide does so past two fifths of the screen, as on Android.
+- A swipe up from the pill goes home however long it is. Recent apps open when the finger rests before letting go. Before, a long swipe opened recent apps.
 
 ## 0.2.185-1.30 (unreleased)
 

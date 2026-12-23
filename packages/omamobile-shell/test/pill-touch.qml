@@ -410,7 +410,7 @@ Item {
       Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
       drag(0, -150, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
       compare(calls("hl.dsp.focus"), 1); tryCompare(find(harness, "appFollow"), "visible", false)
-      drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x) })
+      drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x); wait(200) })
       compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
       drag(120, 0, function(f, s) { verify(s.x > 60, s.x); compare(f.before.appId, "n") })
       compare(front(), "n"); tryCompare(find(harness, "appFollow"), "visible", false)
@@ -432,8 +432,14 @@ Item {
     function test_short_or_slanted_is_no_slide() {
       zones({ app: true })
       openApps(["g", "h"])
-      slide("pillStrip", 40); compare(front(), "h")
+      slide("pillStrip", 20); compare(front(), "h")
       slide("pillStrip", 60, -80); compare(front(), "h"); compare(calls("hl.dsp.focus"), 1, "a slanted swipe up goes home")
+    }
+    function test_a_slow_slide_needs_two_fifths_of_the_way() {
+      zones({ app: true })
+      openApps(["p", "q"])
+      drag(120, 0, function() { wait(200) }); compare(front(), "q", "slow and short: stays")
+      drag(200, 0, function() { wait(200) }); compare(front(), "p", "slow and far")
     }
     function test_apps_that_share_a_screen_count_each() {
       zones({ app: true })

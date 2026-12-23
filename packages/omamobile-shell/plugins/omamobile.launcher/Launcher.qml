@@ -1342,6 +1342,9 @@ Item {
       // One tick for each gesture, also when the finger goes back and forth.
       property bool ticked: false
       property var samples: []
+      // The same for a slide, and whether there is an app that way.
+      property var slides: []
+      property bool canStep: false
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
         samples = LauncherModel.addSample(samples, Date.now(), swipeY)
@@ -1349,13 +1352,16 @@ Item {
         if (!recents && !root.opened && root.appOnScreen && Math.abs(x) > 1.5 * Math.abs(swipeY)) {
           hold.stop()
           var there = !!lastApps.peek(x > 0 ? 1 : -1)
-          step = there ? LauncherModel.slideStep(x, swipeY) : 0
+          canStep = there
+          slides = LauncherModel.addSample(slides, Date.now(), x)
+          step = there ? LauncherModel.slideStep(x, swipeY, 0, swipeArea.width) : 0
           if (step !== 0 && !ticked) { ticked = true; root.tick() }
           appFollow.move(x, 0)
           swipeArea.pillX = (x > 0 ? 1 : -1) * (there ? 72 : 12) * (1 - Math.exp(-Math.abs(x) / 90))
           return
         }
         step = 0
+        canStep = false
         swipeArea.pillX = 0
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
@@ -1364,15 +1370,20 @@ Item {
         // However far the finger goes, it is home; recent apps are for one
         // that rests. A resting finger still moves a little: the wait starts
         // over only once it has left the spot by 8 px.
-        if (swipeY >= -24) hold.stop()
+        if (swipeY > -LauncherModel.REST_FROM) hold.stop()
         else if (!hold.running || Math.abs(swipeY - hold.from) > 8) {
           hold.from = swipeY
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; samples = []; swipeArea.follow(); return }
+        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; canStep = false; samples = []; slides = []; swipeArea.follow(); return }
         hold.stop()
+        if (canStep && !recents) {
+          var x = slides[slides.length - 1].pos
+          step = LauncherModel.slideStep(x, swipeY, LauncherModel.speedOf(slides, Date.now()), swipeArea.width)
+          if (step !== 0 && !ticked) root.tick()
+        }
         var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
         if (!recents) appFollow.end(step, home)
         swipeArea.pillX = 0

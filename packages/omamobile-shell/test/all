@@ -242,6 +242,10 @@ grep -c 'omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-se
 grep -c 'exec omarchy-notification-send -t 12000 --transient ' "$l" >/dev/null || fail "the pill's hint times out and stays out of the history and off the lock screen"
 grep -c 'pillHintText: "Hold the pill to talk · double-tap for the keyboard"' "$l" >/dev/null || fail "the pill's hint's text"
 grep -c 'onStripShownChanged: stripShown ? hintDelay.restart() : hintDelay.stop()' "$l" >/dev/null || fail "the hint waits for the strip to stay"
+if command -v node >/dev/null; then
+  node test/slide-model.js >/dev/null || { node test/slide-model.js; fail "how far and how fast a swipe on the pill counts"; }
+  pass "how far and how fast a swipe on the pill counts"
+fi
 rc=0; out=$(bash test/pill-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the home pill under touch # SKIP no qmltestrunner"
