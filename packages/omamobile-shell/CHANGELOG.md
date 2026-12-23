@@ -11,6 +11,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A swipe up from the bottom edge closes the Wi-Fi, Bluetooth, mobile network, system monitor, battery and update pages. Before, it did nothing, or opened recent apps over them.
 - A swipe up on the notifications in the shade closes the shade.
 - The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.
+- The back gesture closes quick settings, the app list or another sheet that is open over a terminal. Before, it went to the home screen.
 
 ## 0.2.185-1.11 (unreleased)
 
