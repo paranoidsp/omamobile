@@ -138,7 +138,7 @@ def now_iso():
 # ---------- schema ----------
 
 BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
-                "choices_from", "enforce", "user_data")
+                "choices_from", "enforce", "user_data", "confirm")
 PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
 SCHEMA_ERRORS = []
 
@@ -266,6 +266,8 @@ def schema_error(s):
         return f"widget must be one of {WIDGETS}"
     if s.get("risk", "safe") not in ("safe", "lockout", "hardware"):
         return "risk must be safe, lockout or hardware"
+    if s.get("confirm", "always") not in ("always", "remote"):
+        return "confirm must be always or remote"
     if s.get("enforce", True) not in (True, False, "once"):
         return 'enforce must be true, false or "once"'
     if s.get("scope", "user") not in ("user", "system"):
@@ -896,6 +898,13 @@ def pending_path(sid):
     return os.path.join(STATE, "pending", sid + ".json")
 
 
+def asks_to_keep(s, a, actor):
+    """A change that could lock someone out goes back unless it is confirmed. With confirm = "remote" not for a tap in
+    Settings: whoever is at the screen isn't cut off by it (airplane mode must not end by itself on a plane)."""
+    return (s.get("risk", "safe") == "lockout" and not a.get("no_confirm")
+            and not (s.get("confirm") == "remote" and actor == "ui"))
+
+
 def cmd_set(ctx, a, reset=False):
     sid = a["pos"][0]
     s = need(ctx, sid)
@@ -922,7 +931,7 @@ def cmd_set(ctx, a, reset=False):
             v = n.effective(sid)
             live = v if reset else live_elsewhere(s, v)
             if live != v:   # changed outside Settings (a tile, Omarchy's menu): the journal is right, the phone isn't
-                if s.get("risk", "safe") == "lockout" and not a.get("no_confirm"):
+                if asks_to_keep(s, a, actor):
                     return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
                 apply_one(s, v)
                 once_note(ctx.schema, {sid: v})
@@ -930,8 +939,7 @@ def cmd_set(ctx, a, reset=False):
                 return 0
             print(json.dumps({"id": sid, "value": w.effective(sid), "changed": False}))
             return 0
-        risky = s.get("risk", "safe") == "lockout" and not a.get("no_confirm") and not reset
-        if risky:
+        if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
