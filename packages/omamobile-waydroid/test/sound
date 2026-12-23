@@ -20,13 +20,21 @@ pipewire >/dev/null 2>&1 & sleep 1; wireplumber >/dev/null 2>&1 & sleep 2; pipew
 for k in Audio/Sink:speaker Audio/Source/Virtual:mic; do
   pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=${k#*:} media.class=${k%:*} object.linger=true audio.position=[FL FR] }" >/dev/null; done
 if [[ -n ${OPEN:-} ]]; then s=/run/u/pulse/native; else
-  PULSE_RUNTIME_PATH=/run/u/omamobile-android pipewire-pulse -c omamobile-android-sound.conf >/run/log 2>&1 & s=/run/u/omamobile-android/native; fi
+  PULSE_RUNTIME_PATH=/run/u/omamobile-android pipewire-pulse -c omamobile-android-sound.conf >/run/log 2>&1 & pulse=$! s=/run/u/omamobile-android/native; fi
 sleep 2; bad=0; chmod 666 $s
 ok() { if [[ $2 == "$3" ]]; then echo "ok - $1"; else echo "not ok - $1 (got '$2')"; bad=1; fi; }
 app() { setpriv --reuid 10123 --regid 10123 --clear-groups env HOME=/ PULSE_SERVER=unix:$s timeout 4 "$@"; }
 head -c 700000 /dev/zero >/run/sound; chmod 755 /run /run/u; chmod 644 /run/sound
 app paplay --raw --rate=48000 --channels=2 --format=s16le /run/sound 2>/dev/null & p=$!; sleep 1.5
-ok "Android plays through the phone's PipeWire" "$(PULSE_SERVER=unix:/run/u/pulse/native pactl list short sink-inputs | wc -l)" 1; wait $p || :
+ok "Android plays through the phone's PipeWire" "$(PULSE_SERVER=unix:/run/u/pulse/native pactl list short sink-inputs | wc -l)" 1
+# omamobile-waydroid-idle: Android's sound counts as use, the phone's own doesn't
+mkdir /run/bin; printf '#!/bin/sh\necho %s\n' "${pulse:-0}" >/run/bin/systemctl; chmod +x /run/bin/systemctl
+heard() { PATH=/run/bin:$PATH python3 -B -c 'import importlib.machinery as m, importlib.util as u
+l = m.SourceFileLoader("i", "lib/omamobile-waydroid-idle"); i = u.module_from_spec(u.spec_from_loader("i", l)); l.exec_module(i); print(i.sound() or "none")'; }
+[[ -n ${OPEN:-} ]] || ok "Android's sound is noticed" "$(heard)" sound; wait $p || :
+ok "  silence isn't" "$(heard)" none
+PULSE_SERVER=unix:/run/u/pulse/native timeout 4 paplay --raw --rate=48000 --channels=2 --format=s16le /run/sound 2>/dev/null & p=$!; sleep 1.5
+ok "  nor the phone's own music" "$(heard)" none; wait $p || :
 for x in "" "--property=omamobile.any=x" "--device=speaker.monitor"; do
   ok "an app can't record${x:+ ($x)}" "$(app parecord $x --raw 2>/dev/null | head -c 2000 | wc -c)" 0; done
 ok "  the phone's own server still records" "$(PULSE_SERVER=unix:/run/u/pulse/native timeout 4 parecord --raw 2>/dev/null | head -c 2000 | wc -c)" 2000

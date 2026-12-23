@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Android (experimental)
-Comment=Android apps. Uses battery until you tap Stop Android.
+Comment=Android apps. Uses battery until it stops: tap Stop Android, or 10 minutes without use.
 Exec=omamobile-waydroid open
 Icon=waydroid
 Categories=Utility;X-WayDroid-App;

@@ -188,9 +188,18 @@ cmd_open() {
   if [[ ! -e $WORK/waydroid.cfg ]]; then tell "Android is not set up" "Run: sudo omamobile-waydroid init"; exit 1; fi
   # starting the session also starts the container service (D-Bus), which asks
   # for no password and refuses without the fence
-  running || tell "Starting Android" "This takes up to a minute. It uses battery until you tap Stop Android."
+  running || tell "Starting Android" "This takes up to a minute. Tap Stop Android when you are done; unused, it stops by itself."
   # there since login, except right after this package was installed
   systemctl --user start omamobile-android-sound.socket 2>/dev/null || true
+  # Android may use Wi-Fi and mobile data only (ANDROID_LINKS): with a Tailscale exit node on, everything goes elsewhere
+  local dev l ok=''
+  dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+  # shellcheck disable=SC2053
+  for l in ${ANDROID_LINKS:-wlan0 qmapmux*}; do [[ $dev != $l ]] || ok=1; done
+  [[ -z $dev || -n $ok ]] || case $dev in
+    tailscale*) tell "Android has no internet right now" "Tailscale's exit node is on. Turn it off to use the internet in Android." ;;
+    *) tell "Android has no internet right now" "It uses Wi-Fi and mobile data only, and the phone is on $dev." ;;
+  esac
   exec waydroid show-full-ui
 }
 
@@ -198,7 +207,7 @@ cmd_close() {
   [[ $EUID -ne 0 ]] || die "run as the user, not root"
   timeout 60 waydroid session stop >/dev/null 2>&1 || true
   if running; then tell -u critical "Android did not stop" "Restart the phone to stop it."; exit 1; fi
-  tell "Android is off"
+  if [[ ${1:-} == unused ]]; then tell -u low "Android is off" "It wasn't used for $2 minutes."; else tell "Android is off"; fi
 }
 
 # Android's files belong to Android's own users, so reading them takes root; tar
@@ -226,7 +235,7 @@ case ${1:-} in
   on|off) cmd_onoff "$1" ;;
   status) cmd_status ;;
   open) cmd_open ;;
-  close) cmd_close ;;
+  close) shift; cmd_close "$@" ;;
   downloads) cmd_downloads ;;
   *) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
