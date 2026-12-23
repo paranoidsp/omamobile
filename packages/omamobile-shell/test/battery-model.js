@@ -8,6 +8,7 @@ const path = require("path")
 const M = require(path.join(__dirname, "../plugins/omamobile.sysmon/BatteryModel.js"))
 const fx = (n) => fs.readFileSync(path.join(__dirname, "fixtures", n + ".json"), "utf8")
 const day = M.parse(fx("battery-day")), week = M.parse(fx("battery-week")), charging = M.parse(fx("battery-charging"))
+const apps = M.parse(fx("battery-apps"))
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "") + " " + a + " is not near " + b)
 const all = (t) => M.summary(t, t.from, t.to)
 // A phone that has been on battery at a steady `rate` (% an hour), or on a charger, for `hours`.
@@ -207,6 +208,48 @@ test("axis labels", () => {
   assert.strictEqual(M.ticks(week).length, 7)
   const m = M.ticks({ from: day.to - 30 * 86400, to: day.to }).map((t) => t.text)
   assert.ok(m.length >= 4 && m.length <= 5 && m.every((x) => /^\d+ [A-Z][a-z]+$/.test(x)), m.join())
+})
+
+test("data use per app: the biggest first, the total once, and what wasn't measured", () => {
+  const u = M.perApp(apps, apps.from, apps.to).data, s = u.rows.map((r) => r.size)
+  assert.ok(u.rows.length > 4 && s.every((v, i) => !i || v <= s[i - 1]))
+  near(u.wifi + u.cell, u.rows.reduce((n, r) => n + r.wifi + r.cell, 0), 0.01, "total")
+  assert.ok(u.rows.find((r) => r.id === "foot").vpn > 0)
+  assert.ok(/^Measured for 17 h of these 24 h\.$/.test(u.note), u.note)
+  const early = M.perApp(apps, apps.from, apps.from + 3 * 3600)
+  assert.deepStrictEqual([early.data.rows.length, early.data.note, early.wake.note], [0, "Not measured yet in these hours.", "Not measured yet in these hours."])
+  assert.strictEqual(M.perApp(apps, apps.to - 6 * 3600, apps.to).data.note, "")
+  assert.ok(/^Not measured yet\. It needs newer/.test(M.perApp(day, day.from, day.to).data.note))
+  const why = (state) => M.perApp(Object.assign({}, apps, { per_app: [state, state] }), apps.from, apps.from + 3600).wake.note
+  assert.ok(/"Wake-ups per app" is off in Settings/.test(why("off")) && /can't count it/.test(why("[Errno 1] no")) && /aren't running/.test(why("")))
+  const quiet = Object.assign({}, apps, { buckets: apps.buckets.map((b) => Object.assign({}, b, { n: undefined, c: [] })) })
+  assert.strictEqual(M.perApp(quiet, apps.to - 6 * 3600, apps.to).data.note, "No app used data here.")
+})
+
+test("wake-ups per app count the screen-off ones, and 'Everything smaller' comes last", () => {
+  const t = Object.assign({}, apps, { users: [["(other)", "other"], ["a", "app"], ["b", "app"]],
+    buckets: [{ t0: apps.to - 900, t1: apps.to, bat: 1, seen: [900, 900], c: [[0, 90, 90], [1, 500, 3], [2, 20, 20]] }] })
+  const w = M.perApp(t, apps.from, apps.to).wake
+  assert.deepStrictEqual(w.rows.map((r) => [r.name, r.count]), [["b", 20], ["a", 3], ["Everything smaller", 90]])
+  assert.deepStrictEqual([1, 45, 12345, 2.5e6].map(M.times), ["once", "45 times", "12 000 times", "2.5 million times"])
+  assert.deepStrictEqual(M.useFacts(w.rows[1], "wakes"), [["With the screen on as well", "500 times"]])
+})
+
+test("the hours of one app add up to its row; days and months over longer times", () => {
+  const u = M.perApp(apps, apps.from, apps.to).data.rows[0], h = M.series(apps, apps.from, apps.to, "n", u.user)
+  assert.ok(h.unit === "hour" && h.steps.length >= 24 && h.steps.length <= 25)
+  near(h.steps.reduce((n, s) => n + s.a + s.b, 0), u.size, 0.01, "sum")
+  assert.ok(h.gaps && !h.steps[1].seen && h.steps[h.steps.length - 1].seen)
+  assert.ok(/^Most (today|yesterday) \d\d:00 - \d\d:00: \d/.test(h.most), h.most)
+  assert.strictEqual(M.series(apps, apps.to - 30 * 86400, apps.to, "n", u.user).unit, "day")
+  assert.strictEqual(M.series(apps, apps.to - 365 * 86400, apps.to, "n", u.user).steps.length, 13)
+  // the night the clocks go back has 25 hours
+  const back = new Date(2026, 9, 25).getTime() / 1000
+  assert.strictEqual(M.series({ from: back, to: back + 25 * 3600, buckets: [] }, back, back + 25 * 3600, "n", 0).steps.length, 25)
+})
+
+test("older battery stats are asked without what they don't know", () => {
+  assert.ok(M.rangeArgv("day", true).includes("--use") && !M.rangeArgv("day", false).includes("--use"))
 })
 
 let failed = 0
