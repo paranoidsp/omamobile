@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- While the phone charges, the lock screen shows how fast, under the date: "Charging · 1,234 mA". A slow cable or charger is seen at once.
+
 ## 0.1.66-1.20 (unreleased)
 
 - On the lock screen, "Enter your password once after a restart" no longer runs across the clock.
