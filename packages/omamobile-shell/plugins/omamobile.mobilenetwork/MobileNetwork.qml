@@ -191,17 +191,6 @@ Item {
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
-  // A swipe up from the bottom edge closes the page.
-  Loader {
-    id: pageEdge
-    source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
-  }
-  Connections {
-    target: pageEdge.item
-    function onSwiped() { root.dismiss() }
-  }
-  Binding { target: pageEdge.item; property: "active"; value: root.opened }
-
   PanelWindow {
     id: sheetWindow
 
@@ -224,6 +213,20 @@ Item {
       anchors.fill: parent
       onClicked: root.dismiss()
     }
+
+    // A swipe up from the bottom edge closes the page.
+    Loader {
+      id: pageEdge
+      z: 100
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
+    }
+    Connections {
+      target: pageEdge.item
+      function onSwiped() { root.dismiss() }
+    }
+    // Off while an APN is typed: the keyboard is there then.
+    Binding { target: pageEdge.item; property: "active"; value: root.opened && !apnField.activeFocus && !attachField.activeFocus }
 
     BorderSurface {
       id: card

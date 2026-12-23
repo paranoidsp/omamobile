@@ -424,6 +424,7 @@ grep -cF "readonly property int band: $home_strip" plugins/omamobile.back/PageEd
 for page in update/Update mobilenetwork/MobileNetwork sysmon/Sysmon; do
   grep -cF 'source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")' "plugins/omamobile.$page.qml" >/dev/null || fail "$page closes on a swipe up from the bottom edge"
 done
+grep -c 'value: root.opened && !apnField.activeFocus && !attachField.activeFocus }' plugins/omamobile.mobilenetwork/MobileNetwork.qml >/dev/null || fail "the edge is the keyboard's while an APN is typed"
 rc=0; out=$(bash test/page-edge 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "a page's bottom edge # SKIP no qmltestrunner"
