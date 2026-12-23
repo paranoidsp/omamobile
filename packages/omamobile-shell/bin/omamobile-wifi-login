@@ -18,6 +18,7 @@ was killed or the phone went down, the service tries again, every minute at
 first and then every 10. What the owner turned off stays off.
 """
 
+import contextlib
 import fcntl
 import json
 import os
@@ -26,7 +27,7 @@ import subprocess
 import sys
 import time
 
-URL = "http://ping.omacom.io/nm-check.txt"  # Omarchy's test address: plain HTTP, so the Wi-Fi can answer with its page
+URL = os.environ.get("OMAMOBILE_WIFI_LOGIN_URL") or "http://ping.omacom.io/nm-check.txt"  # Omarchy's test address: plain HTTP, so the Wi-Fi can answer with its page
 WAIT = int(os.environ.get("OMAMOBILE_WIFI_LOGIN_WAIT", "600"))
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "omamobile", "wifi-login.json")
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-wifi-login.lock")
@@ -72,6 +73,14 @@ def set_names(on):
     return sh("tailscale", "set", arg, timeout=10)[0] == 0 or sh("sudo", "-n", "tailscale", "set", arg, timeout=10)[0] == 0
 
 
+@contextlib.contextmanager
+def file_alone():
+    """Around every change of the file: the tile's data-off comes in the middle of a login or a restore"""
+    with open(LOCK + ".file", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def saved():
     """What is still to be put back: {"data": UUID, "tailscale": True}, each only while it is off"""
     try:
@@ -100,7 +109,8 @@ def save(state):
 
 def done(part):
     """Read again first: the owner may have turned mobile data off meanwhile"""
-    save({k: v for k, v in saved().items() if k != part})
+    with file_alone():
+        save({k: v for k, v in saved().items() if k != part})
 
 
 def data_up(uuid):
@@ -125,7 +135,8 @@ def restore():
             done("data")
         elif sh("nmcli", "connection", "show", "uuid", state["data"])[0] == 10:
             done("data")  # that connection was deleted
-    save(saved())  # an empty or broken file goes
+    with file_alone():
+        save(saved())  # an empty or broken file goes
     return back
 
 
@@ -172,11 +183,13 @@ def login():
         restore()
         notify("Login page", "Wi-Fi isn't connected.")
         return 1
-    data, names, open_still = active("gsm"), names_by_tailscale(), saved()
+    data, names = active("gsm"), names_by_tailscale()
     how = "timeout"
     try:
         # before anything is turned off, and with what the last login couldn't put back
-        save({"data": data or open_still.get("data"), "tailscale": names or open_still.get("tailscale")})
+        with file_alone():
+            left = saved()
+            save({"data": data or left.get("data"), "tailscale": names or left.get("tailscale")})
         if data:
             sh("nmcli", "-w", "10", "connection", "down", "uuid", data)
         if names and not set_names(False):
@@ -188,14 +201,18 @@ def login():
             if active("802-11-wireless") != wifi:
                 how = "left"
                 break
-            if sh("nmcli", "networking", "connectivity", "check")[1].strip() == "full":
+            full = sh("nmcli", "networking", "connectivity", "check")[1].strip() == "full"
+            if active("gsm", up=True):  # asked last: turned on meanwhile, "full" can be mobile data's
+                how = "data"
+                break
+            if full:
                 how = "online"
                 break
             time.sleep(2)
     finally:
         back = restore()
     left, also = saved(), ""
-    if "data" in back:
+    if "data" in back and how != "data":
         also += " Mobile data is back on."
     elif left.get("data"):
         also += " Mobile data isn't back yet; the phone keeps trying."
@@ -203,6 +220,8 @@ def login():
         also += " Tailscale's name service isn't back yet; the phone keeps trying."
     if how == "online":
         notify("Wi-Fi has internet", "The login worked." + also)
+    elif how == "data":
+        notify("Mobile data is on", "The login page needs it off. To log in, turn Wi-Fi off and on, then tap the notice." + also)
     elif how == "timeout":
         notify("Wi-Fi still has no internet", "The login didn't finish. To try again, turn Wi-Fi off and on." + also)
     elif also:
@@ -236,6 +255,12 @@ def watch():
             tries["next"] = now + (0 if tries["n"] < 10 else 600)
             tries["run"] = subprocess.Popen([sys.executable, os.path.realpath(__file__), "restore"], stdin=subprocess.DEVNULL)
         return True
+
+    def ready(new, old, _reason):
+        """A device can be used again (30, disconnected), e.g. after airplane mode: try now. A refused try ends in 30 too, but not from below"""
+        if int(new) == 30 and int(old) < 30 and os.path.exists(STATE):
+            tries.update(n=0, next=0)
+            GLib.timeout_add(1000, lambda: leftovers() and False)
 
     leftovers()
     GLib.timeout_add_seconds(int(os.environ.get("OMAMOBILE_WIFI_LOGIN_RETRY", "60")), leftovers)
@@ -295,6 +320,7 @@ def watch():
                              stdin=subprocess.DEVNULL)
 
     system.add_signal_receiver(changed, signal_name="PropertiesChanged", dbus_interface=PROPS, bus_name=NM, arg0=DEVICE)
+    system.add_signal_receiver(ready, signal_name="StateChanged", dbus_interface=DEVICE, bus_name=NM)
     session.add_signal_receiver(tapped, signal_name="ActionInvoked", dbus_interface="org.freedesktop.Notifications")
     look()
     GLib.MainLoop().run()
