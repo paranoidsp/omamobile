@@ -23,11 +23,16 @@ depends=('omatel-agent>=0.2.1' gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.
 makedepends=(cargo git pkgconf gtk4 libadwaita sqlite)
 install=omaphone.install
 options=('!debug' '!lto')
-source=("omaphone-$pkgver.tar.gz::https://github.com/omamobile/omaphone/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('9373997a478f8882119a9775adf366ca40cca0ce3c239403c6604587c6a32b13')
+source=("omaphone-$pkgver.tar.gz::https://github.com/omamobile/omaphone/archive/refs/tags/v$pkgver.tar.gz"
+        # A Bluetooth button on the in-call page, for phones whose call-audio
+        # service has org.omamobile.CallHeadset1.
+        0001-in-call-bluetooth-button.patch)
+sha256sums=('9373997a478f8882119a9775adf366ca40cca0ce3c239403c6604587c6a32b13'
+            '38c101cdf11aba560a99e785279e72fc24335b524537d7f8d14be7e05ab3820a')
 
 prepare() {
   cd "omaphone-$pkgver"
+  patch -Np1 -i "$srcdir/0001-in-call-bluetooth-button.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
