@@ -76,10 +76,17 @@ def read_def(path):
 
 def write_def(kind, ident, d):
     keys = [k for k in d if k != "id"]
-    with open(fpath(kind, ident), "w") as f:
-        f.write("# mobile-os %s definition (key=value). Run `mobile-os sync` after editing.\n" % kind)
-        for k in keys:
-            f.write("%s=%s\n" % (k, d[k]))
+    path = fpath(kind, ident)
+    try:                                         # whole or not at all, also on a full disk
+        with open(path + ".new", "w") as f:
+            f.write("# mobile-os %s definition (key=value). Run `mobile-os sync` after editing.\n" % kind)
+            for k in keys:
+                f.write("%s=%s\n" % (k, d[k]))
+        os.replace(path + ".new", path)
+    except OSError:
+        if os.path.exists(path + ".new"):
+            os.remove(path + ".new")
+        raise
 
 
 def all_defs(kind):
@@ -205,10 +212,12 @@ def sync(quiet=False, firing=False):
     systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself."""
     os.makedirs(UNITDIR, exist_ok=True)
     want = {}
-    for d in all_defs("alarm"):
-        want[d["id"], "alarm"] = gen_alarm(d)
-    for d in all_defs("job"):
-        want[d["id"], "job"] = gen_job(d)
+    for kind, gen in (("alarm", gen_alarm), ("job", gen_job)):
+        for d in all_defs(kind):
+            try:
+                want[d["id"], kind] = gen(d)
+            except (KeyError, ValueError) as e:  # a broken file doesn't cost the others their timers
+                print("%s %s is left out, its file is broken: %r" % (kind, d["id"], e), file=sys.stderr)
     have = set()
     for p in glob.glob(os.path.join(UNITDIR, "mobile-os-*-*.timer")):
         m = re.fullmatch(r"mobile-os-(alarm|job)-(.+)\.timer", os.path.basename(p))
@@ -542,6 +551,8 @@ def wait_for_answer(argv, end, said, fb):
             for _ in range(8):                   # 2 s
                 if action := answered():
                     return action
+                if said:                         # the lock's buttons stay while there is no card
+                    say_ringing(said)
                 time.sleep(.25)
         return action
     except FileNotFoundError:                    # nothing to show it with: it still rings
