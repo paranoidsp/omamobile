@@ -279,6 +279,8 @@ def a_new_app_gets_an_empty_workspace_through_an_exec_rule():
         assert acts[1][0] == "eval" and len(acts) == 2, acts
         assert acts[1][1].startswith("hl.exec_cmd(") and acts[1][1].endswith(', { workspace = "empty" })'), acts
         assert "exec env -- " in acts[1][1] and "uwsm-app -a org.gnome.Nautilus -- gtk-launch org.gnome.Nautilus.desktop" in acts[1][1], acts
+        dirs = s.env.get("XDG_DATA_DIRS")
+        assert dirs and "XDG_DATA_DIRS=" + dirs + " uwsm-app" in acts[1][1], acts   # gtk-launch looks where we looked
         if LUA:
             name, args = lua_run("eval", acts[1][1])
             assert name == "exec_cmd" and args["rule.workspace"] == "empty", args
