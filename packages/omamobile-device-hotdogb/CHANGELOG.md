@@ -6,6 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.2.3 (unreleased)
 
 - The phone log no longer counts mobile data that was turned off by hand as a failure.
+- A new battery temperature notice takes the place of the last one, so they no longer pile up on the screen.
 
 ## 0.2.2 (unreleased)
 

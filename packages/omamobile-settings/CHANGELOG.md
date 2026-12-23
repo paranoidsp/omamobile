@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.0-27 (unreleased)
 
 - Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.
 - When the phone goes back to its last good settings after three bad starts, airplane mode, Wi-Fi, mobile data, location and the like stay as they are.
