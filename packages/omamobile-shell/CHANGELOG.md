@@ -9,7 +9,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.9 (unreleased)
 
-- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves.
+- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves, also after a failed try or a restart, unless you turned mobile data off yourself.
 
 ## 0.2.185-1.8 (unreleased)
 
