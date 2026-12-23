@@ -199,6 +199,16 @@ function slideStep(x, y) {
   return x > 0 ? 1 : -1
 }
 
+// Letting go of a swipe up over an app: home, or back in place. y is the
+// finger's way (up is negative), speed its last px/s. A flick up is home from
+// 24 px on, one back down never; between them the way decides.
+var HOME_AT = 48
+var HOME_FLICK = 300
+function goesHome(y, speed) {
+  if (y >= -24 || speed > HOME_FLICK) return false
+  return speed < -HOME_FLICK || y <= -HOME_AT
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     cornerRadius: cornerRadius,
@@ -224,6 +234,7 @@ if (typeof module !== "undefined") {
     speedOf: speedOf,
     appRun: appRun,
     SLIDE: SLIDE,
-    slideStep: slideStep
+    slideStep: slideStep,
+    goesHome: goesHome
   }
 }

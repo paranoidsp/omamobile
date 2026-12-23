@@ -351,6 +351,13 @@ Item {
       compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
     }
 
+    function test_letting_go_early_stays_and_a_flick_goes_home() {
+      zones({ app: true })
+      up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")
+      up(36, 2, 0); compare(calls("hl.dsp.focus"), 1, "a flick as short: home")
+      up(120, 8, 0); compare(calls("hl.dsp.focus"), 2)
+    }
+
     // Open windows for the slides: a, then b, then c came to the front.
     function openApps(names) {
       ToplevelManager.activeToplevel = null
@@ -384,6 +391,36 @@ Item {
       slide("pillStrip", -120); compare(front(), "b")
       slide("keyboardStrip", -120); compare(front(), "c", "under the keyboard too")
       compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
+    }
+    // The still under the finger: `at` runs with the finger still down.
+    function drag(dx, dy, at) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2, t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) {
+        t.move(0, item, x + dx * i / 12, y + dy * i / 12).commit()
+        if (i === 6) find(harness, "followStill").hasContent = !!find(harness, "followStill").captureSource
+        wait(5)
+      }
+      at(find(harness, "appFollow"), find(harness, "followStill"))
+      t.release(0, item, x + dx, y + dy).commit()
+    }
+    function test_the_app_follows_the_finger() {
+      zones({ app: true })
+      var w = openApps(["n", "o"])
+      Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
+      drag(0, -150, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
+      compare(calls("hl.dsp.focus"), 1); tryCompare(find(harness, "appFollow"), "visible", false)
+      drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x) })
+      compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
+      drag(120, 0, function(f, s) { verify(s.x > 60, s.x); compare(f.before.appId, "n") })
+      compare(front(), "n"); tryCompare(find(harness, "appFollow"), "visible", false)
+      compare(find(harness, "followStill").captureSource, null, "no still kept")
+      // Two apps on the screen: nothing to draw, and the swipe still works.
+      Quickshell.executed = []
+      Hyprland.focusedWorkspace = { toplevels: { values: w } }
+      drag(0, -150, function(f) { verify(!f.visible) })
+      compare(calls("hl.dsp.focus"), 1)
+      Hyprland.focusedWorkspace = { toplevels: { values: [] } }
     }
     function test_after_another_way_to_an_app_the_order_starts_over() {
       zones({ app: true })
