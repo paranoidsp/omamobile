@@ -1185,13 +1185,20 @@ def cmd_rollback(ctx, a):
         raise Fail("usage: omamobile-set rollback --to TIME|TAG|COMMIT [--scope phone|profile|common|all]", 2)
     rev = resolve_point(ctx, to)
     scopes = SCOPES if a.get("scope") in (None, "all") else (a["scope"],)
+    # The fallback of a session start is no one's wish: like every other start it leaves alone what it never puts back
+    # (enforce = false: airplane mode, the radios, the USB mode). A rollback someone asks for restores those too.
+    guard = a.get("actor") == "guard"
+
+    def stays(i):
+        return is_user_data(ctx.schema, i) or guard and (ctx.schema.get(i) or {}).get("enforce") is False
+
     with ctx.lock():
         w = ctx.world()
         then = ctx.world(rev)
         n = clone_world(w)
         for sc in scopes:
-            n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not is_user_data(ctx.schema, i)}
-            n.layers[sc].update({i: x for i, x in w.layers[sc].items() if is_user_data(ctx.schema, i)})
+            n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not stays(i)}
+            n.layers[sc].update({i: x for i, x in w.layers[sc].items() if stays(i)})
         sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", a.get("actor") or guess_actor(),
                                 a.get("reason"), [f"Rollback-To: {rev}"])
         print(json.dumps({"commit": sha, "to": rev, "changed": {i: nv for i, _o, nv in eff}}))

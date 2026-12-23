@@ -165,7 +165,8 @@ apply = "live"                             # live, session (next login) or reboo
 - Omarchy's own menu or command changes it too (theme, font, power profile, window layout): `enforce = "once"`. A value
   from Settings or a profile is applied once; after that a session start leaves what the phone has, until the recorded
   value itself changes. Only for something the phone keeps over a restart by itself.
-- Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
+- Something else changes it too (a tile, a slider): `enforce = false`. No session start touches it, the fallback to the
+  last good tag included; `undo` and `rollback` do. It could lock someone out: `risk = "lockout"`.
 - Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
   changes it; a restart, reset, undo or rollback never does.
 - `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
