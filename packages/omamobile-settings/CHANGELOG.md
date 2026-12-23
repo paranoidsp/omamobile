@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-34 (unreleased)
+
+- An alarm whose file got damaged still rings, as a plain alarm. Before, its timer was removed and it stayed silent. `mobile-os alarm list` shows it as damaged, with the command that deletes it.
+
 ## 0.2.0-32 (unreleased)
 
 - New: Settings > Apps. Every app from the store with its size, who published it, whether Flathub verified them ("Not verified" in plain words) and what it may use. Open and remove from there.
