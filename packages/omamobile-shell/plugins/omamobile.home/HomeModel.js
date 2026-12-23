@@ -34,10 +34,12 @@ var REGISTRY = {
   notes:   { name: "Note",           icon: "󰎚", min: [1, 1], max: [4, 6], size: [2, 2], network: false, config: { text: "" } },
   toggles: { name: "Quick toggles",  icon: "󰔡", min: [2, 1], max: [4, 2], size: [4, 1], network: false, config: {} },
   command: { name: "Text or command", icon: "󰆍", min: [1, 1], max: [4, 6], size: [2, 1], network: false,
-             config: { title: "", text: "", command: "", interval: 300, tap: "" } }
+             config: { title: "", text: "", command: "", interval: 300, tap: "" } },
+  agentLimits: { name: "Agent limits", icon: "󰚩", min: [3, 1], max: [4, 3], size: [4, 2], network: true, config: { enabled: false },
+             schema: [{ key: "enabled", type: "boolean", label: "Use the internet", description: "Off until you turn it on" }] }
 }
 
-var WIDGET_ORDER = ["clock", "weather", "battery", "media", "agenda", "notes", "toggles", "command"]
+var WIDGET_ORDER = ["clock", "weather", "battery", "media", "agenda", "notes", "toggles", "command", "agentLimits"]
 
 // Built-ins from Simon Schubert's omarchy-widgets
 // (https://github.com/SimonSchubert/omarchy-widgets, widgets/simonschubert/;
