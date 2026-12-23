@@ -110,4 +110,25 @@ class Later(unittest.TestCase):
             self.assertEqual(subprocess.run(prog, env=env, stderr=subprocess.DEVNULL).returncode, 0)
 
 
+class Review(unittest.TestCase):
+    """a download or sound that the watcher takes for "not used" """
+    go = Watch.go
+
+    def test_a_slow_download_of_text(self):
+        # a chapter of 15 kB every 5 s: 90 kB between two looks, for 20 minutes
+        self.assertEqual(self.go(lambda t: '', data=lambda t: min(t, 1200) // 5 * 15_000, end=1200), ([], 'runs'))
+
+    def test_a_download_right_after_waking_up(self):
+        # downloading, the phone sleeps for an hour from 60 s on, and the network needs a minute to come back
+        def data(t):
+            return 10_000 * (t if t <= 60 else 60 if t < 3750 else t - 3690)
+        self.assertEqual(self.go(lambda t: '', data=data, asleep={60: 3600}), ([], 'runs'))
+
+    def test_sound_that_cannot_be_asked(self):
+        # Android's sound server runs, PipeWire gives no answer: that is no silence
+        for answer in (None, '[ broken'):
+            with mock.patch.object(i, 'run', lambda *a: '77\n' if a[0] == 'systemctl' else answer):
+                self.assertTrue(i.sound(), answer)
+
+
 unittest.main()
