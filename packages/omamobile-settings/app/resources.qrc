@@ -8,6 +8,7 @@
     <file>AccessibilityPage.qml</file>
     <file>AppsPage.qml</file>
     <file>AlarmsPage.qml</file>
+    <file>WhatsNewPage.qml</file>
     <file>icons/alarm.svg</file>
     <file>icons/apps.svg</file>
     <file>icons/battery.svg</file>
