@@ -128,7 +128,8 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
   key, else in the phone's layer. `per_device` settings stay in the phone's layer.
 - Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.
 - `risk = "lockout"` settings ask to be kept (`omamobile-set confirm ID`). If they are not confirmed, they revert
-  after `confirm_seconds` (15) and leave no commit.
+  after `confirm_seconds` (15) and leave no commit. With `confirm = "remote"` only a change from elsewhere (ssh, an
+  agent, the command line) is asked about, not a tap in Settings: airplane mode.
 - Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
   `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
   without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last

@@ -531,6 +531,31 @@ cli("set", "look.accent", "7", env=P, check=0)     # recorded only
 once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+# --- confirm = "remote": asked about over ssh, from an agent or the command line, not from the Settings app (airplane mode)
+def plane(confirm):
+    open(os.path.join(schema, "34-plane.toml"), "w").write(
+        '["radio.plane"]\ntype = "int"\nrisk = "lockout"\nenforce = false\n%sset = ["%s", "set", "plane", "{value}"]\nget = ["%s", "get", "plane"]\nget_path = "v"\n'
+        % (confirm, os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+
+
+plane('confirm = "remote"\n')
+r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
+ok('"commit"' in r.stdout and "pending" not in r.stdout and stored("plane") == "1", "switched on in Settings: done, no question", r.stdout)
+time.sleep(1.6)                                    # confirm_seconds is 1 here
+ok(stored("plane") == "1", "and it doesn't go back by itself", stored("plane"))
+open(os.path.join(fake, "plane"), "w").write("0\n")   # the tile switched it off
+r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
+ok("pending" not in r.stdout and stored("plane") == "1", "on again in Settings after the tile: no question either", r.stdout)
+r = cli("set", "radio.plane", "0", "--actor", "ssh", check=0)
+ok('"pending": true' in r.stdout, "over ssh it asks", r.stdout)
+time.sleep(2.5)
+ok(stored("plane") == "1", "and goes back without an answer", stored("plane"))
+plane("")
+ok('"pending": true' in cli("set", "radio.plane", "0", "--actor", "ui", check=0).stdout, "the others still ask in Settings")
+cli("confirm", "radio.plane", check=0)
+plane('confirm = "sometimes"\n')
+ok("confirm must be" in cli("list").stderr + cli("build", "--out", "-").stderr, "an unknown confirm value is reported")
+os.unlink(os.path.join(schema, "34-plane.toml"))
 shipped = tomllib.load(open(os.path.join(HERE, "..", "settings.d/20-omarchy.toml"), "rb"))
 ok([i for i in shipped if shipped[i].get("enforce") == "once"] == ["look.theme", "look.font", "power.profile", "desktop.workspace_layout"],
    "what Omarchy changes and restores by itself is applied once", str([i for i in shipped if shipped[i].get("enforce") == "once"]))
