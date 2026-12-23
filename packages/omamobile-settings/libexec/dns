@@ -1,0 +1,39 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Settings > Connectivity > DNS, as root (the settings' root helper starts it): dns automatic|cloudflare|google|alidns|IP[+IP...]
+# omarchy-dns makes the choice, as in Omarchy's own menu; it covers mobile data and a Wi-Fi joined later too. But while
+# Tailscale is on it answers every name, and the choice would change nothing. So with a server chosen Tailscale keeps only
+# the names of your own devices.
+set -uo pipefail
+export PATH=/usr/bin:/usr/sbin
+ts=/etc/systemd/dns-delegate.d/omamobile-tailscale.dns-delegate
+fail() { logger -t omamobile-settings-root -- "$1"; echo "dns: $1" >&2; exit 1; }
+
+automatic() {
+  local rc=0
+  omarchy-dns DHCP || rc=1
+  if [[ -e $ts ]]; then tailscale set --accept-dns=true && rm -f "$ts"; fi
+  systemctl restart systemd-resolved.service; nmcli general reload dns-full
+  return $rc
+}
+
+choice=${1:-}
+case $choice in
+  automatic) automatic || fail "the DNS server could not be set back"; exit 0 ;;
+  cloudflare|google|alidns) omarchy-dns "$choice" ;;
+  *) [[ $choice =~ ^[0-9a-fA-F.:+]+$ ]] || fail "$choice is not a server address"; omarchy-dns Custom <<<"${choice//+/ }" ;;
+esac || { automatic; fail "the DNS server could not be set; it is automatic again"; }
+if [[ $(tailscale debug prefs 2>/dev/null | jq -r .CorpDNS) == true ]]; then
+  own=$(tailscale status --json 2>/dev/null | jq -r '.MagicDNSSuffix // empty')
+  if [[ $own =~ ^[a-z0-9.-]+$ ]]; then
+    # the file first: it is what tells automatic to turn Tailscale's names back on, also if this ends halfway
+    mkdir -p "${ts%/*}"
+    # shellcheck disable=SC2015 # whichever step fails, the file goes
+    printf '# Written by the Settings app (connectivity.dns): the names of your own devices.\n[Delegate]\nDNS=100.100.100.100\nDomains=%s\n' "$own" >"$ts" && sync "$ts" "${ts%/*}" &&
+      tailscale set --accept-dns=false || rm -f "$ts"
+  fi
+fi
+systemctl restart systemd-resolved.service; nmcli general reload dns-full
+for _ in 1 2; do timeout 3 resolvectl query --cache=no --legend=no ping.omacom.io >/dev/null 2>&1 && exit 0; sleep 0.5; done
+automatic
+fail "that server doesn't answer here, so it is automatic again"
