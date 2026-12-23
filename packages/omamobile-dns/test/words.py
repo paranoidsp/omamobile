@@ -50,14 +50,13 @@ for typed in ("quad9", "dns.quad9.net", "9.9.9", "9.9.9.999", "0.0.0.0", "127.0.
     ok(refused(typed), "refused %r: %s" % (typed, refused(typed)[:60]))
 
 base = dict(dns.DEFAULT, provider="quad9")
-off, possible, always = (dict(base, encryption=e) for e in dns.ENCRYPTION)
+off, on = (dict(base, encryption=e) for e in dns.ENCRYPTION)
 ok(dns.servers(off)[1] == [], "off: no HTTPS")
-text = dns.proxy_config(always, *dns.servers(always))
+text = dns.proxy_config(dns.servers(on)[1])
 ok("fallback" not in text and not re.search(r"^  - '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'$", text.replace("  - '127.0.0.1'\n", ""), re.M),
-   "always: dnsproxy is given no unencrypted server, not even to find the server's address")
-ok("fallback:\n  - '9.9.9.9'" in dns.proxy_config(possible, *dns.servers(possible)), "when possible: the same server without encryption")
+   "on: dnsproxy is given no unencrypted server, not even to find the server's address")
 ok("https://[2620:fe::fe]/dns-query" in text, "an IPv6 server over HTTPS")
-only = dict(always, provider="own", own="https://dns.example.org/dns-query")
+only = dict(on, provider="own", own="https://dns.example.org/dns-query")
 ok(dns.servers(only) == ([], ["https://dns.example.org/dns-query"]), "a server typed as https://")
 
 q = b"\x04ping\x06omacom\x02io\x00" + struct.pack(">HH", 1, 1)
@@ -79,6 +78,6 @@ ok(not bad, "a reply cut anywhere is only an error that is handled")
 page = tomllib.load(open(HERE + "/../settings.d/57-dns.toml", "rb"))
 row = lambda key: page["connectivity." + key]
 ok(set(row("dns")["choices"]) == set(dns.PROVIDERS) | {"automatic", "own"} == set(re.findall(r"\w+", allowed["dns_provider"])), "Settings, the root helper and the program agree on the servers")
-ok(tuple(row("dns_encryption")["choices"]) == dns.ENCRYPTION and set(re.findall(r"\w+", allowed["dns_encryption"])) == set(dns.ENCRYPTION), "and on the encryption")
-ok(row("dns")["default"] == dns.DEFAULT["provider"] and row("dns_encryption")["default"] == dns.DEFAULT["encryption"], "and on what is so at first")
+ok(row("dns_encryption")["type"] == "bool" and set(re.findall(r"\w+", allowed["dns_encryption"])) == set(dns.ENCRYPTION), "and on the encryption")
+ok(row("dns")["default"] == dns.DEFAULT["provider"] and row("dns_encryption")["default"] is False and dns.DEFAULT["encryption"] == "off", "and on what is so at first")
 print("1..%d" % n)

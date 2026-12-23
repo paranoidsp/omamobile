@@ -118,7 +118,7 @@ C
 printf '#!/bin/sh\necho "systemd-run $*" >>"$T/calls"\n' >"$t/bin/systemd-run"; printf '#!/bin/sh\necho "log $*" >>"$T/calls"\n' >"$t/bin/logger"
 printf '#!/bin/sh\necho "1000 me"\n' >"$t/bin/loginctl"; mkdir -p /run/user/1000; : >/run/user/1000/bus
 printf '#!/bin/sh\ncase $* in *"systemd-run --user"*) echo "page $*" >>"$T/calls" ;; *) echo "notice $*" >>"$T/calls"; case $* in *--wait*) [ -e "$T/tap" ] && echo default ;; esac ;; esac\n' >"$t/bin/runuser"; printf '#!/bin/sh\necho DHCP\n' >"$t/bin/omarchy-dns"
-chmod +x "$t"/bin/*; ln -s "$DNSPROXY" "$t/bin/dnsproxy"; export OMAMOBILE_DNS_PROBE_USER= SSL_CERT_FILE="$t/crt" PATH="$t/bin:$PATH" OMAMOBILE_DNS_WAIT=1; : >"$t/calls"
+chmod +x "$t"/bin/*; export SSL_CERT_FILE="$t/crt" PATH="$t/bin:$PATH" OMAMOBILE_DNS_WAIT=1; : >"$t/calls"
 grep -q '^[^:]*:[^:]*:1000:' /etc/passwd || echo 'me:x:1000:1000::/:/bin/sh' >>/etc/passwd
 add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autoconnect no ipv6.method disabled ipv4.method manual \
   ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.dns "$2.1" ipv4.route-metric "$3" >/dev/null; }
@@ -151,37 +151,34 @@ pass "Wi-Fi and mobile data alike"
 ip link del tailscale0; ip link add tailscale0 type dummy; ip link set tailscale0 up; ip addr add 100.100.100.100/32 dev tailscale0; "${d[@]}" check
 [[ $(dev home.tail1.ts.net) == 100.64.0.2 ]] || fail "own devices with a new tailscale0"
 : >"$t/calls"; "${d[@]}" check; ! grep -q "reload systemd-resolved" "$t/calls" || fail "nothing new: resolved isn't told to read again"
-"${d[@]}" root encryption always || fail "always encrypted: $(tail -n3 "$t/calls")"
+"${d[@]}" root encryption on || fail "encrypted: $(tail -n3 "$t/calls")"
 is 10.44.4.4 "asked over HTTPS"; : >"$t/asked"; who >/dev/null
 ! grep -q ':53 who.test' "$t/asked" || fail "encrypted: nobody sees the name"
 [[ $(dev home.tail1.ts.net) == 100.64.0.2 && $(online) == full ]] || fail "encrypted: own devices and the internet check"
-! resolvectl status wifi0 | grep -q 'Current Scopes:.*LLMNR' || fail "always: single words are called out on the network"
+! resolvectl status wifi0 | grep -q 'Current Scopes:.*LLMNR' || fail "encrypted: single words are called out on the network"
 grep RSS "/proc/$(cat "$t/proxy.pid")/status" | sed 's/^/# dnsproxy: /'
 "${d[@]}" root own https://dns.own.test/dns-query && "${d[@]}" root provider own || fail "own server over HTTPS by name"
 is 10.44.4.4 "own HTTPS server"; "${d[@]}" root provider quad9
-pass "always encrypted: over HTTPS, and nobody else sees the name"
+pass "encrypted: over HTTPS, and nobody else sees the name"
 
 before=$(cat /etc/omamobile/dns.json)
-if "${d[@]}" root provider google 2>/dev/null; then fail "Google's stand-in has no HTTPS: refused with 'always'"; fi
+if "${d[@]}" root provider google 2>/dev/null; then fail "Google's stand-in has no HTTPS: refused while encrypted"; fi
 grep -q "log .*Google doesn't answer with encryption here; nothing was changed" "$t/calls" || fail "the reason is given: $(tail -n3 "$t/calls")"
 [[ $(cat /etc/omamobile/dns.json) == "$before" ]] && is 10.44.4.4 "a refused server leaves the old one in use"
-"${d[@]}" root encryption possible && "${d[@]}" root provider google || fail "google when possible"
-is 10.8.8.8 "when possible: without encryption where there is none"
-"${d[@]}" get encryption | grep -q "Not encrypted on this network" || fail "Settings says that it isn't encrypted here"
-"${d[@]}" root provider quad9 && "${d[@]}" root encryption always || fail "back to quad9"
-pass "tried before it is kept; when possible falls back to the same server"
+"${d[@]}" root encryption off && "${d[@]}" root provider google || fail "google without encryption"; is 10.8.8.8 "google"
+"${d[@]}" root provider quad9 || fail "back to quad9"
+pass "tried before it is kept"
 
 # the hotel: its page needs its own server
-"${d[@]}" root encryption possible || fail "when possible"
 : >"$t/portal"; ip netns exec net iptables -V >/dev/null 2>&1 || true
 [[ $(online) == portal ]] || fail "the login page is seen: $(online)"; : >"$t/calls"
 "${d[@]}" check; is 10.0.0.1 "login page: the Wi-Fi's own server"
-grep -q "notice .*DNS paused for the login page.*without encryption" "$t/calls" || fail "it says so: $(cat "$t/calls")"
+grep -q "notice .*DNS paused for the login page" "$t/calls" || fail "it says so: $(cat "$t/calls")"
 note | grep -q "Paused: this Wi-Fi wants a login" || fail "Settings says so"
 resolvectl query --cache=no login.hotel.test >/dev/null 2>&1 || fail "the login page's own name"
 [[ $(dev home.tail1.ts.net) == 100.64.0.2 ]] || fail "paused: own devices"
 "${d[@]}" check; [[ $(grep -c '^notice' "$t/calls") == 1 ]] || fail "said once"
-rm "$t/portal"; [[ $(online) == full ]] || fail "logged in"; "${d[@]}" check; is 10.44.4.4 "after the login: encrypted again"
+rm "$t/portal"; [[ $(online) == full ]] || fail "logged in"; "${d[@]}" check; is 10.9.9.9 "after the login: the chosen server again"
 [[ $(grep -c '^notice .*answers again' "$t/calls") == 1 && ! -e /run/omamobile-dns.json ]] || fail "it says that it is back"
 pass "a login page pauses it, says so, and it goes on after the login"
 
@@ -192,39 +189,35 @@ grep -q "notice .*Quad9 doesn't answer here" "$t/calls" && grep -q "systemd-run 
 "${d[@]}" check; is 10.0.0.1 "not before its time"
 : >/run/omamobile-dns.event; "${d[@]}" check; is 10.0.0.1 "a new network: tried, still dead"
 [[ $(grep -c '^notice' "$t/calls") == 1 ]] || fail "said once: $(grep ^notice "$t/calls")"
-ip -n net addr add 9.9.9.9/32 dev lo; sleep .1; : >/run/omamobile-dns.event; "${d[@]}" check; is 10.44.4.4 "it answers again"
+ip -n net addr add 9.9.9.9/32 dev lo; sleep .1; : >/run/omamobile-dns.event; "${d[@]}" check; is 10.9.9.9 "it answers again"
 pass "a dead server is left by itself and taken up again"
 
 # no internet at all: nothing to say
 : >"$t/calls"; ip -n net link set rwifi0 down; ip link set wifi0 up; sleep 1; "${d[@]}" check || true
 ! grep -q '^notice' "$t/calls" || fail "no internet is not the server's fault: $(grep ^notice "$t/calls")"
 ip -n net link set rwifi0 up; nmcli -w 15 con up wifi0 >/dev/null; for _ in {1..20}; do [[ $(online) == full ]] && break; sleep .5; done
-: >/run/omamobile-dns.event; "${d[@]}" check; is 10.44.4.4 "internet is back"; ! grep -q '^notice' "$t/calls" || fail "and quiet"
+: >/run/omamobile-dns.event; "${d[@]}" check; is 10.9.9.9 "internet is back"; ! grep -q '^notice' "$t/calls" || fail "and quiet"
 pass "without internet it stays quiet"
 
-"${d[@]}" root encryption always || fail "always encrypted, once more"
-: >"$t/portal"; [[ $(online) == portal ]] || fail "the login page is seen with always: $(online)"; : >"$t/calls"; "${d[@]}" check; is 10.44.4.4 "always, a login page, HTTPS open: still encrypted"
-grep -q "systemd-run .*omamobile-dns ask" "$t/calls" || fail "always: the login notice"; rm "$t/portal"; online >/dev/null; "${d[@]}" check; [[ ! -e /run/omamobile-dns.json ]] || fail "logged in: the notice is over"
-# "always": HTTPS blocked. Nothing may reach any server unencrypted, and the owner hears why
+"${d[@]}" root encryption on || fail "encrypted, once more"
+: >"$t/portal"; [[ $(online) == portal ]] || fail "the login page is seen with always: $(online)"; : >"$t/calls"; "${d[@]}" check; is 10.44.4.4 "encrypted, a login page, HTTPS open: still encrypted"
+grep -q "systemd-run .*omamobile-dns ask" "$t/calls" || fail "encrypted: the login notice"; rm "$t/portal"; online >/dev/null; "${d[@]}" check; [[ ! -e /run/omamobile-dns.json ]] || fail "logged in: the notice is over"
+# encrypted: HTTPS blocked. Nothing may reach any server unencrypted, and the owner hears why
 leaked() { grep ':53 ' "$t/asked" | grep -v ' ping.omacom.io$' || true; }
-: >"$t/calls"; : >"$t/asked"; kill -STOP $doh; "${d[@]}" check; is failed "always, HTTPS blocked: no names"
-[[ -z $(leaked) ]] || fail "always: asked unencrypted: $(leaked)"
+: >"$t/calls"; : >"$t/asked"; kill -STOP $doh; "${d[@]}" check; is failed "encrypted, HTTPS blocked: no names"
+[[ -z $(leaked) ]] || fail "encrypted: asked unencrypted: $(leaked)"
 grep -q "notice .*No names here: Quad9 can't be reached" "$t/calls" || fail "it says why: $(cat "$t/calls")"
 note | grep -q "no names are answered" || fail "Settings says so"
 "${d[@]}" check; [[ $(grep -c '^notice' "$t/calls") == 1 ]] || fail "said once"
 [[ $(online) != full ]] || fail "NetworkManager's check notices it too (that starts ours)"
-"${d[@]}" root encryption possible || fail "out of it: when possible"; is 10.9.9.9 "when possible: the same server without encryption"
-s=$(date +%s%N); who >/dev/null; (( ($(date +%s%N) - s) / 1000000 < 1500 )) || fail "and without waiting for HTTPS each time"
-"${d[@]}" check; is 10.9.9.9 "not looked at again before its time"
-kill -CONT $doh; rm /run/omamobile-dns.json; : >/run/omamobile-dns.event; "${d[@]}" check; is 10.44.4.4 "a restart, or a new network where HTTPS gets through: encrypted by itself"
-kill -STOP $doh; : >/run/omamobile-dns.event; "${d[@]}" check; is 10.9.9.9 "a new network that blocks it: without"
-if "${d[@]}" root encryption always 2>/dev/null; then fail "always is refused where HTTPS is blocked"; fi; is 10.9.9.9 "and the old choice stays"
-kill -CONT $doh; "${d[@]}" root encryption always || fail "always again"; is 10.44.4.4 "encrypted again"
+"${d[@]}" root encryption off || fail "out of it: switched off"; is 10.9.9.9 "the same server without encryption"
+if "${d[@]}" root encryption on 2>/dev/null; then fail "refused where HTTPS is blocked"; fi; is 10.9.9.9 "and the old choice stays"
+kill -CONT $doh; "${d[@]}" root encryption on || fail "on again"; is 10.44.4.4 "encrypted again"
 kill -STOP $doh; "${d[@]}" check; kill -CONT $doh; : >"$t/calls"; "${d[@]}" check; is 10.44.4.4 "HTTPS is back"
 grep -q "notice .*Quad9 answers again" "$t/calls" || fail "it says that it is back"
-pass "always, with HTTPS blocked: no names rather than unencrypted ones, and a notice"
+pass "encrypted, with HTTPS blocked: no names rather than unencrypted ones, and a notice"
 
-# "always" and a hotel that blocks HTTPS until the login
+# encrypted and a hotel that blocks HTTPS until the login
 : >"$t/portal"; kill -STOP $doh; : >"$t/calls"; : >"$t/asked"; "${d[@]}" check; is failed "login page, not tapped: no names"
 [[ -z $(leaked) ]] || fail "before the tap nothing goes unencrypted: $(leaked)"
 grep -q "systemd-run .*omamobile-dns-ask .*omamobile-dns ask" "$t/calls" || fail "the login notice: $(cat "$t/calls")"
@@ -244,23 +237,23 @@ nmcli con down wifi0 >/dev/null; nmcli -w 15 con up cell0 >/dev/null; : >"$t/ask
 if "${d[@]}" ask && [[ $(who) != failed ]]; then fail "an old notice, tapped on another network, does nothing"; fi
 rm "$t/portal" "$t/tap"; kill -CONT $doh; nmcli con down cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null; for _ in {1..20}; do [[ $(online) == full ]] && break; sleep .5; done
 "${d[@]}" check; is 10.44.4.4 "back on the Wi-Fi: encrypted"
-pass "always and a login page: only after a tap, and never longer than needed"
+pass "encrypted, and a login page: only after a tap, and never longer than needed"
 
 # the encryption program ends: no names, no other server
 : >"$t/asked"; kill "$(cat "$t/proxy.pid")"; sleep .3; is failed "without dnsproxy nothing is asked"; [[ -z $(leaked) ]] || fail "without dnsproxy: $(leaked)"
 kill -9 "$(cat "$t/proxy.pid")" 2>/dev/null || true; "${d[@]}" root provider quad9; systemctl restart omamobile-dns-proxy.service; sleep 1; is 10.44.4.4 "it runs again"
-pass "always holds when dnsproxy ends"
+pass "it holds when dnsproxy ends"
 
 # set right when a try was cut off, or the phone went down in the middle
 cp /etc/omamobile/dns.json "$t/keep"; echo '{"provider": "automatic", "tailscale": true}' >/etc/omamobile/dns.json
 "${d[@]}" check; is 10.0.0.100 "a try that was cut off is undone"; [[ $(cat "$t/corp") == true ]] || fail "and Tailscale's setting is back"
-"${d[@]}" root encryption always 2>/dev/null && fail "always means nothing with automatic: refused"
+"${d[@]}" root encryption on 2>/dev/null && fail "it means nothing with automatic: refused"
 "${d[@]}" get encryption | grep -q "isn't encrypted" || fail "Settings says that automatic isn't encrypted"
-"${d[@]}" root provider quad9 && "${d[@]}" root encryption always || fail "quad9, always"; is 10.44.4.4 "encrypted once more"
+"${d[@]}" root provider quad9 && "${d[@]}" root encryption on || fail "quad9, encrypted"; is 10.44.4.4 "encrypted once more"
 pass "a try that was cut off is put right"
 
 "${d[@]}" root provider automatic || fail automatic
-[[ $("${d[@]}" get encryption) == *'"possible"'* ]] || fail "automatic doesn't claim 'always'"
+[[ $("${d[@]}" get encryption) == *'"off"'* ]] || fail "automatic doesn't claim to encrypt"
 is 10.0.0.100 "automatic: as before, Tailscale included"; [[ $(cat "$t/corp") == true ]] || fail "Tailscale's own setting is back"
 [[ -z $(ls /etc/systemd/resolved.conf.d /run/systemd/dns-delegate.d | grep omamobile) && ! -e /etc/NetworkManager/conf.d/95-omamobile-dns.conf && ! -e $t/proxy.pid ]] || fail "nothing is left behind"
 pass "automatic puts everything back"

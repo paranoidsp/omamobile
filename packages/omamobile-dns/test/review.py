@@ -29,7 +29,7 @@ class Tailscale(unittest.TestCase):
         self.accepts, self.up, self.set_works, self.prefs_work = True, True, True, True
         for name, fake in {"run": self.run_, "answers": lambda *a: True, "connectivity": lambda: "full", "connected": lambda: True,
                            "interface_number": lambda: str(self.index),
-                           "only_ipv6": lambda: False, "https_open": lambda *a: True, "notice": lambda *a: None,
+                           "only_ipv6": lambda: False, "notice": lambda *a: None,
                            "listening": lambda: self.started.append(os.path.exists(self.dns.PROXY))}.items():
             p = mock.patch.object(self.dns, name, fake)
             p.start()
@@ -54,12 +54,12 @@ class Tailscale(unittest.TestCase):
 
     def always(self):
         self.dns.put("provider", "quad9")
-        self.dns.put("encryption", "always")
+        self.dns.put("encryption", "on")
 
     def test_normally(self):
         self.always()
         self.assertFalse(self.accepts)
-        self.assertEqual(self.dns.load()["encryption"], "always")
+        self.assertEqual(self.dns.load()["encryption"], "on")
 
     def test_always_is_not_kept_while_tailscale_still_answers_everything(self):
         for what in ("set_works", "prefs_work"):
@@ -70,13 +70,13 @@ class Tailscale(unittest.TestCase):
                     self.always()
                 except self.dns.Refused:
                     pass
-                self.assertFalse(self.accepts and self.dns.load()["encryption"] == "always",
+                self.assertFalse(self.accepts and self.dns.load()["encryption"] == "on",
                                  "Settings says always, but every name goes to Tailscale's server")
 
     def test_without_tailscale(self):
         self.up = self.prefs_work = False
         self.always()
-        self.assertEqual(self.dns.load()["encryption"], "always")
+        self.assertEqual(self.dns.load()["encryption"], "on")
 
     def test_it_comes_back(self):
         self.always()
@@ -159,22 +159,6 @@ class Tailscale(unittest.TestCase):
                 self.dns.main(["tick"])
                 self.assertEqual(started.pop()[-1], "omamobile-dns-check.service", "a missed try leaves it paused for good")
 
-    def test_a_line_that_freezes_for_five_seconds(self):
-        real = importlib.machinery.SourceFileLoader("dns2", HERE + "/../bin/omamobile-dns")
-        dns = importlib.util.module_from_spec(importlib.util.spec_from_loader("dns2", real))
-        real.exec_module(dns)
-        for freeze, through in ((5, True), (60, False)):
-            clock = [0.0]
-
-            def asked(port, wait=3):
-                clock[0] += 2           # dnsproxy's own time limit
-                return clock[0] > freeze
-            with mock.patch.object(dns, "asked", asked), mock.patch.object(dns, "listening", lambda *a: True), \
-                    mock.patch.object(dns.subprocess, "Popen"), mock.patch.object(dns.time, "monotonic", lambda: clock[0]), \
-                    mock.patch.object(dns.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
-                self.assertEqual(dns.https_open(["https://dns.quad9.net/dns-query"]), through)
-            self.assertLess(clock[0], 9, "Settings gives the whole change 20 s")
-
     def test_only_tailscale_is_no_network(self):
         real = self.fakes["connected"].temp_original
         for state, yes in (("connected", True), ("connected (site only)", True), ("connected (local only)", False), ("disconnected", False)):
@@ -191,18 +175,6 @@ class Tailscale(unittest.TestCase):
         with mock.patch.object(self.dns, "run", lambda *a, **k: ran.append(a) or real(*a, **k)):
             self.dns.check()
         self.assertIn(("systemctl", "start", self.dns.UNIT), ran, "it isn't running, and nothing starts it")
-
-    def test_put_back_as_it_was(self):
-        # "when possible" ran without encryption: the old choice comes back at once, without the long look for HTTPS
-        self.dns.put("provider", "quad9")
-        self.dns.put("encryption", "possible")
-        self.dns.settle("plain")
-        looked = []
-        with mock.patch.object(self.dns, "answers", lambda *a: False), mock.patch.object(self.dns, "https_open", lambda *a: looked.append(1)):
-            self.assertRaises(self.dns.Refused, self.dns.put, "provider", "cloudflare")
-        self.assertEqual(len(looked), 1)
-        self.assertFalse(self.dns.encrypted_now())
-        self.assertEqual(self.dns.load()["provider"], "quad9")
 
     def test_one_lost_packet(self):
         # the network's own server is asked over UDP: one lost answer isn't "no internet"
