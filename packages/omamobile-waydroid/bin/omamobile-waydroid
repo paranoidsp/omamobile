@@ -193,13 +193,18 @@ cmd_open() {
   systemctl --user start omamobile-android-sound.socket 2>/dev/null || true
   # Android may use Wi-Fi and mobile data only (ANDROID_LINKS): with a Tailscale exit node on, everything goes elsewhere
   local dev l ok=''
-  dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+  dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p') || dev=''   # no network: Android opens all the same
   # shellcheck disable=SC2053
   for l in ${ANDROID_LINKS:-wlan0 qmapmux*}; do [[ $dev != $l ]] || ok=1; done
   [[ -z $dev || -n $ok ]] || case $dev in
     tailscale*) tell "Android has no internet right now" "Tailscale's exit node is on. Turn it off to use the internet in Android." ;;
     *) tell "Android has no internet right now" "It uses Wi-Fi and mobile data only, and the phone is on $dev." ;;
   esac
+  # Waydroid itself waits 25 s for its container service and then ends without a word. Without a network the service takes
+  # longer (network-online.target, then up to 15 s for a name server), so it is started here first, with time enough.
+  if ! busctl --system --timeout=100 call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su id.waydro.Container 0 >/dev/null 2>&1; then
+    tell -u critical "Android did not start" "Try again in a minute. If it stays like this: omamobile-waydroid status"; exit 1
+  fi
   exec waydroid show-full-ui
 }
 
