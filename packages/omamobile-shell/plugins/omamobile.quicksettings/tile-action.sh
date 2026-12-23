@@ -205,6 +205,8 @@ case $tile in
     uuid=$(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == "gsm" { print $1; exit }')
     [ -n "$uuid" ] || { echo "tile-action.sh: no mobile connection" >&2; exit 1; }
     owner_action mobile_data "$want"
+    # a Wi-Fi login may still want to bring it back (omamobile-wifi-login)
+    if [ "$want" = off ] && command -v omamobile-wifi-login >/dev/null 2>&1; then omamobile-wifi-login data-off || true; fi
     if [ "$want" = on ]; then exec nmcli connection up uuid "$uuid"; fi
     # not connected (no signal, airplane mode): the choice is all there is
     nmcli -t -f UUID connection show --active 2>/dev/null | grep -qxF "$uuid" || exit 0
