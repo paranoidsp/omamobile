@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omamobile.share",
+  "name": "Share sheet",
+  "version": "0.1.0",
+  "author": "Omamobile",
+  "license": "MIT",
+  "description": "Share a file, a text or the clipboard: copy it, send it to an own computer, put it in a message, or hand it to LocalSend. Opened by omamobile-share, which also does what a tap asks for.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Share.qml"
+  }
+}
