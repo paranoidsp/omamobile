@@ -18,6 +18,10 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next
 
 - Wi-Fi and Bluetooth pages: a touch beside the box keeps the password, code or name you typed. Before, it closed the box and the text was gone. Cancel and Back still close it.
+## Next (unreleased)
+
+- New: Share. In "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale), or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
+- Location and camera details are removed from photos and videos you share, except for your own devices. The original stays as it is.
 
 ## 0.2.185-1.17 (unreleased)
 
