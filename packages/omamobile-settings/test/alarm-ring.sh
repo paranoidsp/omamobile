@@ -175,6 +175,16 @@ python3 -c 'import json, sys, time; assert 5 < json.load(open(sys.argv[1]))["unt
 rm "$t/mo/alarms/a-snz.alarm"
 pkill -f "$t/cmd/" || true; sleep .5
 ok "Dismiss and Snooze from the lock screen or a volume key, only while an alarm really rings"
+# While its notification can't be shown at all, it can still be answered
+printf '#!/bin/sh\nexit 1\n' >"$t/cmd/notify-send"
+def a once "$(date '+%F %T')"; fire a "" & p=$!; sleep 18
+"$m" alarm answer dismiss || { kill $(pgrep -P $p -f _fire) $p; no "no notification for 18 s: a volume key still answers"; }
+wait $p; pkill -f "$t/cmd/" || true
+ok "without a notification it can be answered too"
+# What a full disk leaves of one alarm doesn't cost the others theirs
+def b daily "*-*-* 07:00:00"; : >"$t/mo/alarms/a-snz.alarm"; "$m" sync >/dev/null 2>&1
+[[ -e $t/home/.config/systemd/user/mobile-os-alarm-b.timer ]] || no "an empty alarm file: the other alarms are still set"
+rm "$t/mo/alarms/"*; ok "a broken alarm file doesn't stop the others"
 # However it goes away without a button (put away at once, swiped or cleared later, an error): it rings on and is shown again
 cat >"$t/cmd/notify-send" <<F
 #!/bin/sh
