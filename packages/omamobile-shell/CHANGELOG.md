@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.33 (unreleased)
+
+- The keyboard goes away when you swipe home from an app that keeps its text field, such as the terminal. Before, it stayed up on the home screen and pushed the icons up.
+- The slide along the pill counts every open app, also two that share a screen. Before, the second of them was skipped.
+
 ## 0.2.185-1.30 (unreleased)
 
 - Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
