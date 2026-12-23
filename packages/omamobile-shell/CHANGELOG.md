@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.17 (unreleased)
 
 - The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.
+- New widget for the home screen: Agent limits. It shows how much of the 5-hour and weekly limits of Claude Code and Codex is used, and when they start over, for the ones you are signed in to on the phone. It is off until you add it and turn it on. Old numbers show their age. The numbers and the look come from Omarchy's Agents panel.
 - A volume key snoozes a ringing alarm, also on the locked phone.
 - An app from the app store opens from Settings > Apps right after its install, before the next login.
 - Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms". Do not disturb says it too, also on its tile.

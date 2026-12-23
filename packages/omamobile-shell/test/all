@@ -522,6 +522,8 @@ if command -v node >/dev/null; then
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
   node test/home-model.js || fail "home screen model"
+  node test/agent-limits-model.js || fail "agent limits widget model"
+  bash test/agent-limits || fail "agent limits widget"
   node test/back-model.js || fail "back gesture model"
   node test/bubble-model.js || fail "screen agent bubble model"
   # 2026-12-20: a long press must not hide the bubble; dragging it onto the bottom X does
