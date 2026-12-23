@@ -223,8 +223,8 @@ case $tile in
     exit 0
     ;;
   dnd)
-    # Do not disturb also silences the phone ("dnd just needs to mute the
-    # speakers/vibrate"): on remembers the ringer and goes silent, off puts it
+    # Do not disturb also silences the phone, sound and vibration: on
+    # remembers the ringer and goes silent, off puts it
     # back unless something else (the alert slider, Settings) moved it since.
     # The banners themselves are Omarchy's setDnd, called by the sheet.
     prev="$state_dir/dnd-prev-profile"
@@ -234,6 +234,7 @@ case $tile in
       # a second "on" while already silent keeps the first one's memory
       if [ "$cur" != silent ] || [ ! -e "$prev" ]; then printf '%s\n' "${cur:-full}" >"$prev"; fi
       [ "$cur" = silent ] || gsettings set org.sigxcpu.feedbackd profile silent
+      omamobile-sound-osd dnd >/dev/null 2>&1 || true
     else
       [ "$cur" = silent ] || { rm -f "$prev"; exit 0; }
       back=$(head -n1 "$prev" 2>/dev/null)

@@ -274,7 +274,12 @@ for m in ring:Ring:󰕾 full:Ring:󰕾 vibrate:Vibrate:󰕦 quiet:Vibrate:󰕦 s
   PATH=$fake:$basic sh bin/omamobile-sound-osd "$arg"
   grep -qxF "osd -i $glyph -m $label" "$log" || fail "omamobile-sound-osd $arg shows $label (got: $(cat "$log"))"
 done
-rm -f "$fake/omarchy-osd"
+# with Settings' alarm choices the card says what alarms do
+stub omamobile-alarm-ring 'case $2 in dnd) echo off ;; *) echo "${HOW:-loud}" ;; esac'
+PATH=$fake:$basic sh bin/omamobile-sound-osd quiet; HOW=off PATH=$fake:$basic sh bin/omamobile-sound-osd silent; PATH=$fake:$basic sh bin/omamobile-sound-osd full
+[[ $(tail -3 "$log" | sed 's/.*-m //' | paste -sd'|') == "Vibrate, alarms ring|Silent, no alarms|Ring" ]] || fail "the card says what alarms do (got: $(tail -3 "$log"))"
+PATH=$fake:$basic sh bin/omamobile-sound-osd dnd; tail -1 "$log" | grep -q "Do not disturb, no alarms" || fail "Do not disturb's card (got: $(tail -1 "$log"))"
+rm -f "$fake/omamobile-alarm-ring" "$fake/omarchy-osd"
 PATH=$fake:$basic sh bin/omamobile-sound-osd ring || fail "omamobile-sound-osd survives a missing shell"
 if PATH=$fake:$basic sh bin/omamobile-sound-osd bogus 2>/dev/null; then fail "omamobile-sound-osd rejects an unknown mode"; fi
 : >"$log"
@@ -301,7 +306,16 @@ pass "the Sound mode tile reads and cycles feedbackd's profile"
 
 echo quiet >"$prof"; rm -f "$tmp/home/.local/state/omamobile/dnd-prev-profile"
 run "$dir/tile-action.sh" dnd on; [[ $(cat "$prof") == silent ]] || fail "dnd on silences the phone"
+stub omamobile-alarm-ring :
+alarms=$tmp/home/.local/state/omamobile/alarms.json
+echo '{"alarms-vibrate": "loud", "alarms-silent": "loud", "alarms-dnd": "off"}' >"$alarms"
+dnd_says() { run "$dir/tile-state.sh" | sed -n 's/^dnd_alarms=//p'; }
+[[ $(dnd_says) == off ]] || fail "the tile's Do not disturb: its own row (got: $(dnd_says))"
 run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == quiet ]] || fail "dnd off restores vibrate"
+[[ $(dnd_says) == off ]] || fail "switched on elsewhere, on vibrate: its own row"
+echo silent >"$prof"; [[ $(dnd_says) == loud ]] || fail "the alert slider's silent: the row for silent"
+rm "$alarms"; [[ $(dnd_says) == off ]] || fail "no choice made: no alarms"
+rm "$fake/omamobile-alarm-ring"; [[ -z $(dnd_says) ]] || fail "without Settings' alarms nothing is claimed"
 echo full >"$prof"; run "$dir/tile-action.sh" dnd on; run "$dir/tile-action.sh" dnd on
 run "$dir/tile-action.sh" dnd off; [[ $(cat "$prof") == full ]] || fail "dnd on twice still restores ring"
 echo full >"$prof"; run "$dir/tile-action.sh" dnd on; echo quiet >"$prof"

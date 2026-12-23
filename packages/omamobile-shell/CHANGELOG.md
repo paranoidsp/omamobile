@@ -18,6 +18,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - New tile in quick settings: Tailscale. Tap it to connect or disconnect; the arrow or a long press shows this phone's name, which of your devices are online, and the exit node (none unless you choose one). It never signs you in or out. While it is off, your other devices can't reach the phone, and it says so. Add it with the pencil in quick settings.
 - A Wi-Fi that is connected but has no internet shows a warning mark on its bars in the status bar, also while mobile data carries on. The Wi-Fi list says "Connected, no internet", or "Connected, asks to sign in" for a hotel or train network.
 - The Wi-Fi bars don't flicker any more when the signal is right between two steps.
+- An app from the app store opens from Settings > Apps right after its install, before the next login.
+- Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms". Do not disturb says it too, also on its tile.
 
 ## 0.2.185-1.11 (unreleased)
 

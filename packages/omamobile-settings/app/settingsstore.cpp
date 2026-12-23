@@ -575,9 +575,9 @@ QString SettingsStore::display(const QVariant &value, const QString &id) const {
     if (value.typeId() == QMetaType::Bool) return value.toBool() ? tr("On") : tr("Off");
     if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 4);
     else text = value.toString();
-    if (text == "on" || text == "off") return text == "on" ? tr("On") : tr("Off");
     const auto labels = s.value("labels").toMap();   // human words for enum values ("0x35" -> "bottom speaker off")
     if (labels.contains(text)) return labels.value(text).toString();
+    if (text == "on" || text == "off") return text == "on" ? tr("On") : tr("Off");
     const auto unit = s.value("unit").toString();
     if (!unit.isEmpty()) text += (unit == "%" ? "" : " ") + unit;
     return text;

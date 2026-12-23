@@ -2,6 +2,18 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- New: Settings > Apps. Every app from the store with its size, who published it, whether Flathub verified them ("Not verified" in plain words) and what it may use. Open and remove from there.
+- The app store shows only apps with a verified publisher. A switch on the Apps page turns that off.
+- Do not disturb has its own row under Alarms: while it is on alarms stay off, unless you choose otherwise. The alert slider's silent follows the row for silent.
+- An alarm nobody answers for 5 minutes leaves "Missed alarm" instead of a card whose buttons do nothing.
+- A row says "Stay off" where it said "Off".
+
+## 0.2.0-29 (2026-12-23)
+
+- An alarm no longer goes quiet after a few seconds while Do not disturb is on or an app is in full screen. Only Dismiss or Snooze ends it: swiped away, or after a restart of the shell, it keeps ringing and comes back, for up to 5 minutes.
+
 ## 0.2.0-28 (2026-12-23)
 
 - Vibration no longer stops for good after a notification that came while the phone was busy. It then stayed off for calls and messages too, until the next restart. A notification is now two short buzzes closer together.
