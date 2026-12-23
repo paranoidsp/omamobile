@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Are names answered?
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-dns tick
+TimeoutStartSec=30
