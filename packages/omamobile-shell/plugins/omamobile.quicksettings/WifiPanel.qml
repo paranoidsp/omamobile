@@ -907,7 +907,19 @@ Item {
               }
             }
 
-            // Actions: Disconnect / Forget / Cancel.
+            // Actions: Share / Disconnect / Forget / Cancel.
+            SheetButton {
+              objectName: "wifiShare"
+              visible: root.sheet === "actions" && root.sheetConnected && !!root.device
+              width: parent.width
+              label: "Share as a QR code"
+              onTapped: {
+                Quickshell.execDetached(["sh", decodeURIComponent(String(Qt.resolvedUrl("wifi-share.sh")).replace(/^file:\/\//, "")), root.device.name])
+                root.cancelSheet()
+                root.close()
+              }
+            }
+
             SheetButton {
               visible: root.sheet === "actions" && root.sheetConnected
               width: parent.width
