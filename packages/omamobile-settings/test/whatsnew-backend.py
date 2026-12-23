@@ -19,8 +19,10 @@ def ok(cond, what, more=""):
 
 
 def be(*a):
+    text = a[2] if a[0] == "note" else ""      # a note goes in by stdin
+    a = a[:2] if a[0] == "note" else a
     env = {"PATH": B + ":/usr/bin", "HOME": H, "G": G, "WHATSNEW_DIR": D, "WHATSNEW_ETC": t + "/etc.toml"}
-    p = subprocess.run(["bash", SRC + "/backends/whatsnew.sh", *a], env=env, capture_output=True, text=True)
+    p = subprocess.run(["bash", SRC + "/backends/whatsnew.sh", *a], env=env, input=text, capture_output=True, text=True)
     ok(not p.stderr, f"{a[0]}: nothing on stderr", p.stderr) if p.stderr else None
     return json.loads(p.stdout)
 

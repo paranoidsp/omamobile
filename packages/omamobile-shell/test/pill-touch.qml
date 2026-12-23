@@ -5,6 +5,8 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
 import qs.Commons
 import "launcher"
 
@@ -156,7 +158,7 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 0, "moved past the threshold first: no voice, " + JSON.stringify(Quickshell.executed))
-      compare(ticks(), 0)
+      compare(ticks(), 1, "the one of recent apps, which opened at rest")
     }
 
     function test_a_tap_and_a_double_tap_never_open_voice() {
@@ -328,6 +330,70 @@ Item {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    // Open windows for the slides: a, then b, then c came to the front.
+    function openApps(names) {
+      ToplevelManager.activeToplevel = null
+      var list = names.map(function(n, i) {
+        var w = { appId: n }
+        w.activate = function() { ToplevelManager.activeToplevel = w; harness.appOnScreen = true }
+        return w
+      })
+      ToplevelManager.toplevels.values = list
+      Hyprland.toplevels.values = list.map(function(w, i) { return { wayland: w, workspace: { id: w.appId === "beside" ? 1 : i + 1 } } })
+      list.forEach(function(w) { ToplevelManager.activeToplevel = w })
+      return list
+    }
+    function front() { return ToplevelManager.activeToplevel ? ToplevelManager.activeToplevel.appId : "" }
+    function slide(name, dx, dy) {
+      var item = find(harness, name)
+      var x = item.width / 2 - dx / 2, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) { t.move(0, item, x + dx * i / 12, y + (dy || 0) * i / 12).commit(); wait(5) }
+      t.release(0, item, x + dx, y + (dy || 0)).commit()
+      wait(30)
+    }
+
+    function test_a_slide_goes_back_through_the_apps_and_forward_again() {
+      zones({ app: true })
+      openApps(["a", "b", "c"])
+      slide("pillStrip", 120); compare(front(), "b"); compare(ticks(), 1, "a tick")
+      slide("pillStrip", 120); compare(front(), "a", "the second slide goes further back")
+      slide("pillStrip", 120); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
+      slide("pillStrip", -120); compare(front(), "b")
+      slide("keyboardStrip", -120); compare(front(), "c", "under the keyboard too")
+      compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
+    }
+    function test_after_another_way_to_an_app_the_order_starts_over() {
+      zones({ app: true })
+      var w = openApps(["d", "e", "f"])
+      slide("pillStrip", 120); compare(front(), "e")
+      w[0].activate()
+      slide("pillStrip", 120); compare(front(), "e", "the app before d")
+    }
+    function test_short_or_slanted_is_no_slide() {
+      zones({ app: true })
+      openApps(["g", "h"])
+      slide("pillStrip", 40); compare(front(), "h")
+      slide("pillStrip", 60, -80); compare(front(), "h"); compare(calls("hl.dsp.focus"), 1, "a slanted swipe up goes home")
+    }
+    function test_an_app_beside_this_one_is_skipped() {
+      zones({ app: true })
+      openApps(["i", "j", "beside", "k"])
+      var w = ToplevelManager.toplevels.values
+      w[0].activate()
+      slide("pillStrip", 120); compare(front(), "k")
+      slide("pillStrip", 120); compare(front(), "j", "beside shares i's screen")
+    }
+    function test_from_the_dock_to_the_last_app() {
+      openApps(["l", "m"])
+      zones({})
+      slide("dock", -120); compare(front(), "m"); compare(harness.appOnScreen, false, "left does nothing")
+      ToplevelManager.activeToplevel = null
+      slide("dock", 120); compare(front(), "m"); compare(calls("expand"), 0, "no tap")
+      zones({ app: true })
     }
   }
 }

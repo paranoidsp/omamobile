@@ -4,7 +4,8 @@
 
   whatsnew.py list                  the newest release's features, then older ones that have no answer yet
   whatsnew.py rate ID good|bad|none what the person thinks of one
-  whatsnew.py note ID TEXT          a note with it; an empty one takes it back. ID "other" is for anything else
+  whatsnew.py note ID               a note with it, read from stdin; an empty one takes it back. ID "other" is for
+                                    anything else
   whatsnew.py preview               the text that Send would send
   whatsnew.py send                  all answers not sent yet, as one issue
 
@@ -229,8 +230,8 @@ def main(a):
         return listing()
     if len(a) == 3 and a[0] == "rate" and a[2] in ("good", "bad", "none") and a[1] != OTHER:
         return change(a[1], "vote", "" if a[2] == "none" else a[2])
-    if len(a) == 3 and a[0] == "note":
-        return change(a[1], "note", " ".join(a[2].split())[:1000])
+    if len(a) == 2 and a[0] == "note":
+        return change(a[1], "note", " ".join(sys.stdin.buffer.read(16384).decode("utf-8", "replace").split())[:1000])
     if a == ["preview"]:
         with Answers() as s:
             answers = s.unsent()
@@ -238,7 +239,7 @@ def main(a):
         return {"preview": f"{title}\n\n{body}"}
     if a == ["send"]:
         return send()
-    raise Fail("usage: list | rate ID good|bad|none | note ID TEXT | preview | send")
+    raise Fail("usage: list | rate ID good|bad|none | note ID | preview | send")
 
 
 if __name__ == "__main__":

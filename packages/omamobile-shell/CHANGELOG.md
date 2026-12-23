@@ -7,6 +7,12 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A new phone gets the right screen scale on Omarchy 4.6 too, whose settings file no longer has a line for it.
 - Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
 
+## 0.2.185-1.30 (unreleased)
+
+- Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
+- Swipe down anywhere on the home screen for the notifications and quick settings. A widget that scrolls keeps its own swipe.
+- A short vibration says when a gesture takes hold: changing apps, recent apps, and the notifications from the home screen. The back gesture already had it.
+
 ## 0.2.185-1.26 (unreleased)
 
 - LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.

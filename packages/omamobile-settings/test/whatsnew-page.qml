@@ -18,7 +18,7 @@ Rectangle {
         signal finished(string tool, var result, int id)
         property var calls: []
         property int n: 0
-        function run(tool, args) { calls.push(tool + " " + args.join("|")); return ++n }
+        function run(tool, args, input) { calls.push(tool + " " + args.join("|") + (input ? " <" + input : "")); return ++n }
         function answer(r) { finished("whatsnew", r, n) }
     }
     function world(o, votes) {
@@ -56,11 +56,11 @@ Rectangle {
             verify(item("✓ Not good") !== null); verify(says("Send (1)"))
             const field = named("note-alarms"); tap(field); verify(field.activeFocus); actions.calls = []
             for (const c of "too loud") keyClick(c)
-            compare(actions.calls.length, 0, "not at every key"); tryVerify(() => actions.calls.length === 1, 2000); compare(actions.calls, ["whatsnew note|alarms|too loud"])
+            compare(actions.calls.length, 0, "not at every key"); tryVerify(() => actions.calls.length === 1, 2000); compare(actions.calls, ["whatsnew note|alarms <too loud"])
             for (const c of " now") keyClick(c)
             const w = world({}, { alarms: "bad" }); w.features[0].note = "too loud"; actions.answer(w); wait(30)
             verify(field.activeFocus && field.text === "too loud now", "an answer doesn't change what is being typed: " + field.text); shot("note")
-            tap(named("good-share")); compare(actions.calls.slice(1), ["whatsnew note|alarms|too loud now", "whatsnew rate|share|good"], "typed text is saved first, once")
+            tap(named("good-share")); compare(actions.calls.slice(1), ["whatsnew note|alarms <too loud now", "whatsnew rate|share|good"], "typed text is saved first, once")
             fresh({}, { alarms: "bad" }); tap(named("bad-alarms")); compare(actions.calls, ["whatsnew rate|alarms|none"], "again takes it back")
         }
         function test_3_send_shows_the_text_first() {

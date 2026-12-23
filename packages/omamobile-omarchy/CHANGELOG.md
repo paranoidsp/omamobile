@@ -10,6 +10,10 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - The phone keeps its login (SDDM), and what it needs for that now comes with this package. Omarchy 4.6 logs in with greetd.
 - Omarchy's changes for a computer are held during an update: its new file manager, extra apps, AI tools and a microphone panel in the bar.
 
+## 0.1.66-1.27 (unreleased)
+
+- Lock screen: a tap in the password box, or beside it, always brings the keyboard up.
+
 ## 0.1.66-1.25 (unreleased)
 
 - The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.

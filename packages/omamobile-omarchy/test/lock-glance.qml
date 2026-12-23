@@ -913,6 +913,64 @@ Item {
       writeFile(".local/state/omarchy/toggles/credential-password", "")
     }
 
+    // The keyboard is asked for through squeekboard's bus name
+    function keyboardAsks() {
+      return Quickshell.executed.filter(function(c) { return c.indexOf("SetVisible") >= 0 }).map(function(c) { return c[c.length - 1] })
+    }
+    function test_a_tap_brings_back_the_keyboard_for_a_password() {
+      if (harness.view.tapped === undefined) skip("4.0.6: without patch 0063")
+      writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
+      settle()
+      swipeUp(harness.view, 240, 900)
+      settle()
+      compare(glance().showing, false)
+      compare(keyboardAsks().pop(), "true", "it comes up with the field")
+      var field = findAll(harness.view, function(i) { return i.echoMode !== undefined })[0]
+      verify(field.activeFocus)
+      var box = one("lockPinField")
+      var lost = 0
+      function count() { if (!field.activeFocus) ++lost }
+      field.activeFocusChanged.connect(count)
+      for (var round = 0; round < 2; ++round) {          // the second time after the screen was off
+        Quickshell.executed = []
+        mouseClick(harness.view, 240, 900)
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a tap on the background")
+        Quickshell.executed = []
+        mouseClick(box, box.width / 2, box.height / 2)
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a tap in the box")
+        Quickshell.executed = []
+        var touch = touchEvent(box)
+        touch.press(1, box, box.width / 2, box.height / 2).commit()
+        touch.release(1, box, box.width / 2, box.height / 2).commit()
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a finger in the box")
+        compare(lost, 0, "the field keeps its focus")
+        if (round) break
+        harness.view.displayDark = true
+        harness.view.blankSerial += 1
+        settle()
+        compare(glance().showing, true)
+        harness.view.displayDark = false
+        wait(1000)
+        swipeUp(harness.view, 240, 900)
+        settle()
+        compare(glance().showing, false)
+        lost = 0
+      }
+      field.activeFocusChanged.disconnect(count)
+      // with the number pad a tap never brings it up
+      mouseClick(one("inputSwitch"), 5, 5)
+      settle()
+      Quickshell.executed = []
+      mouseClick(harness.view, 240, 60)
+      mouseClick(box, box.width / 2, box.height / 2)
+      settle()
+      verify(keyboardAsks().indexOf("true") < 0, "not over the number pad")
+      writeFile(".local/state/omarchy/toggles/credential-password", "")
+    }
+
     function test_computer_lock_unchanged() {
       harness.view.keypad = false
       settle()

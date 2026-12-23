@@ -1,0 +1,17 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.5"
+
+[[feature]]
+id = "gesture-switch"
+text = "Slide along the bottom strip to switch apps."
+how = "With two apps open, slide right along the strip at the bottom. Slide left to go back."
+
+[[feature]]
+id = "gesture-notices"
+text = "Swipe down on the home screen for notifications."
+how = "On the home screen, swipe down anywhere."
+
+[[feature]]
+id = "keyboard-tap-word"
+text = "Tap a word to correct it."
+how = "Tap a word you wrote, then the right one in the row above the keys."

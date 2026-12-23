@@ -480,11 +480,18 @@ Item {
 
         DragHandler {
           target: null
-          xAxis.enabled: false
           property real swipeY: 0
-          onActiveTranslationChanged: swipeY = activeTranslation.y
+          property int step: 0
+          property bool ticked: false
+          onActiveTranslationChanged: {
+            swipeY = activeTranslation.y
+            step = LauncherModel.slideStep(activeTranslation.x, activeTranslation.y)
+            if (step > 0 && !ticked && lastApps.peek(step)) { ticked = true; root.tick() }
+          }
           onActiveChanged: {
-            if (active) swipeY = 0
+            if (active) { swipeY = 0; step = 0; ticked = false }
+            // Sideways: the last app, as along the pill over an app.
+            else if (step > 0) lastApps.go(step)
             // Through the CLI, like Omarchy's background does: a plugin may
             // only summon panels it owns, and the switcher is its own plugin.
             else if (swipeY < -24)
@@ -641,12 +648,17 @@ Item {
   }
   readonly property var voice: voiceLink.item ? voiceLink.item.voice : null
 
+  // A short vibration, for a gesture that has come far enough to count.
+  function tick() {
+    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+  }
+
   // A hold on the pill (over an app) or the search pill (the home screen):
   // the voice bar, listening, with a haptic tick as the hold takes, as
   // Android's assistant gesture does (feedbackd's button-pressed, so the
   // feedback profile decides).
   function voiceHold() {
-    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+    root.tick()
     return voiceCall("start")
   }
 
@@ -685,6 +697,9 @@ Item {
       root.pillHint()
     }
   }
+
+  // A slide along the pill: the app used before.
+  LastApps { id: lastApps; appOnScreen: root.appOnScreen }
 
   function showRecents() {
     // Through the CLI, like the dock's swipe: a plugin may only summon
@@ -756,11 +771,15 @@ Item {
       Item {
         anchors.fill: parent
 
-        HomePill { anchors.centerIn: parent }
+        HomePill {
+          anchors.centerIn: parent
+          anchors.horizontalCenterOffset: pillSwipe.pillX
+        }
 
         // The whole strip: nothing of the app is under it, it is below
         // every key, and the side edges' back strips stop above it.
         HomeSwipe {
+          id: pillSwipe
           anchors.fill: parent
           strip: root.oskOpen ? "keyboard" : "pill"
         }
@@ -1235,7 +1254,8 @@ Item {
   // Where a home swipe starts. Swipe up and let go: home. Swipe up and hold
   // still for a moment (or swipe far up): recent apps, while the finger is
   // still down, as Android's gesture navigation does. Double-tap: show or
-  // hide the on-screen keyboard. Hold still: ask the agent by voice
+  // hide the on-screen keyboard. Slide sideways: the app used before, or
+  // forward again (LastApps.qml); the pill goes along. Hold still: ask the agent by voice
   // (omamobile.voice) until the finger lets go. strip names the surface in
   // the log: "pill" over an app, "keyboard" under the keyboard.
   component HomeSwipe: Item {
@@ -1245,6 +1265,10 @@ Item {
     // half of a double tap, and a hold there isn't the pill's. None since
     // 0.2.61 (the pill is the whole bar), kept for keys a layout may add.
     property var ownTaps: []
+    // How far a slide has the pill out of its place, less with each px, and
+    // hardly at all where there is no app to go to.
+    property real pillX: 0
+    Behavior on pillX { enabled: !swipe.active; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
     function onOwnKey(x, y) {
       var keys = swipeArea.ownTaps || []
@@ -1286,25 +1310,46 @@ Item {
     DragHandler {
       id: swipe
       target: null
-      xAxis.enabled: false
       property real swipeY: 0
       property bool recents: false
+      // The slide so far: which way letting go would switch, 0 for not.
+      property int step: 0
+      // One tick for each gesture, also when the finger goes back and forth.
+      property bool ticked: false
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
+        var x = activeTranslation.x
+        if (!recents && !root.opened && root.appOnScreen && Math.abs(x) > 1.5 * Math.abs(swipeY)) {
+          hold.stop()
+          var there = !!lastApps.peek(x > 0 ? 1 : -1)
+          step = there ? LauncherModel.slideStep(x, swipeY) : 0
+          if (step !== 0 && !ticked) { ticked = true; root.tick() }
+          swipeArea.pillX = (x > 0 ? 1 : -1) * (there ? 72 : 12) * (1 - Math.exp(-Math.abs(x) / 90))
+          return
+        }
+        step = 0
+        swipeArea.pillX = 0
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
         if (swipeY < -120) {
           recents = true
           hold.stop()
+          root.tick()
           root.showRecents()
         } else if (swipeY < -24) {
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; return }
+        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; return }
         hold.stop()
+        swipeArea.pillX = 0
+        if (step !== 0) {
+          console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
+          lastApps.go(step)
+          return
+        }
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
         if (!recents && swipeY < -24 && root.opened) {
           // Over the drawer (searching): the keyboard goes and the drawer
@@ -1329,6 +1374,7 @@ Item {
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
+        root.tick()
         root.showRecents()
       }
     }
