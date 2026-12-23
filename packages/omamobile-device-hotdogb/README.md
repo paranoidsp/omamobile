@@ -26,9 +26,13 @@ Never run on a phone yet. It needs a kernel with the Bluetooth chip's SLIMbus; o
   `systemctl --user restart omamobile-hotdogb-bt-call`. **Off:** the same with `off`, and `systemctl --user stop`.
 - **At a call:** the daemon asks for the headset, `op7t-bt-call` has PipeWire open the call link (8 kHz, CVSD), and only then the
   daemon moves the call. Until then the call is on the earpiece. If the voice path
-  to the headset fails, the call goes to the earpiece at once and stays on the phone: no second try in that call. When the headset goes away the call comes back
+  to the headset fails, the call goes to the earpiece at once and stays on the phone: no second try in that call unless the user presses Bluetooth. When the headset goes away the call comes back
   to the earpiece. Speaker on takes the call off the headset, speaker off puts it back.
-- **Not there yet:** a Bluetooth button in the call screen, a headset that connects during a call, 16 kHz sound, the volume keys (use the headset's).
+- **The Bluetooth button:** the session's CallAudio service has a second interface, `org.omamobile.CallHeadset1`:
+  `Available` (a headset is connected and this call can use it), `Route` (where the sound really is) and `Use(true|false)`
+  (to the headset, to the earpiece). The shell's call card uses it. `Use(true)` is also the second try after a failure, and
+  the way onto a headset that connected during the call.
+- **Not there yet:** moving to a headset that connects during a call by itself, 16 kHz sound, the volume keys (use the headset's).
   Other sounds sent to the headset during the call are not heard.
 
 The order of the steps follows what [oneplus6t-pmos-fixes](https://github.com/mojavemesa-lgtm/oneplus6t-pmos-fixes) and
