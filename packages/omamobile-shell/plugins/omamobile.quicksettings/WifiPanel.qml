@@ -113,6 +113,10 @@ Item {
   property bool sheetConnected: false
   property bool sheetKnown: false
   property string sheetError: ""
+  // A tap beside the sheet keeps a typed password: the keyboard is close by,
+  // and a finger that misses it would throw the password away. Cancel, Back
+  // and Escape still do.
+  readonly property bool typed: sheet === "password" && passwordField.text.length > 0
   property bool showPassword: false
 
   property bool scanning: false
@@ -435,9 +439,9 @@ Item {
       opacity: root.reveal
     }
 
-    MouseArea {
+    ScrimTap {
       anchors.fill: parent
-      onClicked: root.close()
+      onTapped: if (!root.typed) root.close()
     }
 
     // Swipe up from the bottom edge closes the panel. Full screen on the
@@ -797,9 +801,9 @@ Item {
           visible: root.sheet !== ""
           color: Commons.Color.menu.scrim
 
-          MouseArea {
+          ScrimTap {
             anchors.fill: parent
-            onClicked: root.cancelSheet()
+            onTapped: if (!root.typed) root.cancelSheet()
           }
         }
 

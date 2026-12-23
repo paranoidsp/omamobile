@@ -55,9 +55,9 @@ Item {
       opacity: root.reveal
     }
 
-    MouseArea {
+    ScrimTap {
       anchors.fill: parent
-      onClicked: root.close()
+      onTapped: root.close()
     }
 
     BorderSurface {

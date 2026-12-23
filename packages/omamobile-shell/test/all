@@ -516,6 +516,7 @@ if command -v node >/dev/null; then
   node test/wifi-model.js || fail "Wi-Fi model"
   bash test/wifi-internet || fail "the sign for Wi-Fi without internet (test/wifi-internet)"
   node test/bluetooth-model.js || fail "Bluetooth model"
+  bash test/typed-password || fail "a finger beside a sheet with something typed (test/typed-password)"
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
