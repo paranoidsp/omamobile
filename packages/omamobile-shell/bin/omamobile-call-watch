@@ -9,7 +9,12 @@ changes, which the plugin reads:
     {"agent": true, "calls": [{"id": ..., "number": ..., "name": ...,
      "direction": ..., "state": ..., "startedMs": ..., "answeredMs": ...}],
      "muted": false, "route": "earpiece", "audioRouting": false,
-     "replies": ["I'll call you back.", ...]}
+     "headset": false, "replies": ["I'll call you back.", ...]}
+
+"headset" says that a Bluetooth headset is connected and can take the call.
+It comes from the device package's CallAudio service, where that has the
+interface org.omamobile.CallHeadset1; the route is then what that service says
+it is, since a call can move to and from a headset without the agent.
 
 When a call starts ringing it also lights the screen, as the power key does
 (`omarchy-shell lock wake`, or `omarchy-brightness-display on` when the
@@ -38,6 +43,9 @@ PHONE = "org.omamobile.Phone1"
 PHONE_PATH = "/org/omamobile/Phone1"
 PROPS = "org.freedesktop.DBus.Properties"
 CARD_NAME = "org.omamobile.CallCard"
+AUDIO = "org.mobian_project.CallAudio"
+AUDIO_PATH = "/org/mobian_project/CallAudio"
+HEADSET = "org.omamobile.CallHeadset1"
 
 # omatel's defaults (crates/omatel-api/src/settings.rs), used until the
 # user has a settings file of their own.
@@ -78,13 +86,16 @@ def call_dict(c, silenced=()):
             "silenced": str(id_) in silenced}
 
 
-def state_line(agent, calls, props, replies):
+def state_line(agent, calls, props, replies, headset=None):
+    """`headset`: CallHeadset1's properties, {} or None without it."""
+    headset = headset or {}
     return json.dumps({
         "agent": bool(agent),
         "calls": [call_dict(c, [str(s) for s in props.get("SilencedCalls", [])]) for c in calls] if agent else [],
         "muted": bool(props.get("Muted", False)),
-        "route": str(props.get("Route", "earpiece") or "earpiece"),
+        "route": str(headset.get("Route") or props.get("Route") or "earpiece"),
         "audioRouting": bool(props.get("AudioRouting", False)),
+        "headset": bool(headset.get("Available", False)),
         "replies": replies,
     }, separators=(",", ":"))
 
@@ -202,7 +213,13 @@ def main(argv):
                 props = obj.GetAll(PHONE, dbus_interface=PROPS, timeout=5)
             except dbus.DBusException:
                 agent, calls, props = False, [], {}
-        line = state_line(agent, calls, props, quick_replies())
+        headset = {}
+        if calls and bus.name_has_owner(AUDIO):
+            try:
+                headset = bus.get_object(AUDIO, AUDIO_PATH, introspect=False).GetAll(HEADSET, dbus_interface=PROPS, timeout=2)
+            except dbus.DBusException:
+                pass    # callaudiod itself, or a phone without the headset route
+        line = state_line(agent, calls, props, quick_replies(), headset)
         if hold is not None:
             hold.update(bool(agent and calls))
         if line == last[0]:
@@ -227,6 +244,8 @@ def main(argv):
     bus.add_signal_receiver(lambda *_a: emit(), signal_name="PropertiesChanged", dbus_interface=PROPS, path=PHONE_PATH)
     bus.add_signal_receiver(lambda name, old, new: emit(), signal_name="NameOwnerChanged",
                             dbus_interface="org.freedesktop.DBus", arg0=PHONE)
+    bus.add_signal_receiver(lambda *_a: emit(), signal_name="PropertiesChanged", dbus_interface=PROPS, path=AUDIO_PATH,
+                            arg0=HEADSET)
     # A call's elapsed time is the plugin's job; this only re-reads the
     # agent now and then in case a signal was missed.
     GLib.timeout_add_seconds(30, lambda: (emit(), True)[1])

@@ -16,8 +16,8 @@ import "CallModel.js" as CallModel
 // down (a swipe, not a tap, so a pocket can't answer). "Reply" declines
 // with one of omatel's canned messages.
 //
-// In a call: the elapsed time, mute and speaker toggles, and a wide red
-// end button; the chevron folds the card to a strip at the top so the
+// In a call: the elapsed time, mute and speaker toggles (and Bluetooth, while
+// a headset is connected that can take the call), and a wide red end button; the chevron folds the card to a strip at the top so the
 // lock's own PIN pad is reachable.
 //
 // On its side (TOUCH-PLAN 2.4: 1040x480, where the 420 px column of ring
@@ -33,6 +33,7 @@ Item {
   property double nowMs: Date.now()
   property bool muted: false
   property string route: "earpiece"
+  property bool headset: false
   property var replies: []
 
   signal answer()
@@ -40,6 +41,7 @@ Item {
   signal hangup()
   signal toggleMute()
   signal toggleSpeaker()
+  signal toggleHeadset()
   signal reply(string text)
   signal fold()
 
@@ -324,6 +326,15 @@ Item {
         label: "Speaker"
         on: card.route === "speaker"
         onTapped: card.toggleSpeaker()
+      }
+      Toggle {
+        objectName: "headsetToggle"
+        // Still there while the call is on it: the way back to the phone.
+        visible: card.headset || card.route === "bluetooth"
+        glyph: 0xF00AF
+        label: "Bluetooth"
+        on: card.route === "bluetooth"
+        onTapped: card.toggleHeadset()
       }
     }
 

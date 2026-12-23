@@ -49,6 +49,11 @@ line = json.loads(cw.state_line(True, [("/c/1", "+12025550123", "Ada", "incoming
                                 {"Muted": True, "Route": "speaker"}, ["x"]))
 check("a state line carries the calls, mute, route and replies",
       line["calls"][0]["number"] == "+12025550123" and line["muted"] and line["route"] == "speaker" and line["replies"] == ["x"], line)
+check("no headset service: no headset, the agent's route", line["headset"] is False, line)
+line = json.loads(cw.state_line(True, [], {"Route": "speaker"}, [], {"Available": True, "Route": "bluetooth"}))
+check("the headset service's route counts", line["headset"] is True and line["route"] == "bluetooth", line)
+line = json.loads(cw.state_line(True, [], {"Route": "speaker"}, [], {"Available": True, "Route": ""}))
+check("unless it has none yet", line["route"] == "speaker", line)
 check("no agent, no calls", json.loads(cw.state_line(False, [("a", "", "", "", "", 0, 0)], {}, []))["calls"] == [])
 
 # The sleep inhibitor: held once while wanted, released once, and a
@@ -149,6 +154,35 @@ GLib.MainLoop().run()
         assert p.stdout.readline().strip() == "ready"
         return p
 
+    audio_src = r'''
+import sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+IFACE = "org.omamobile.CallHeadset1"
+class Audio(dbus.service.Object):
+    props = {"Available": dbus.Boolean(True), "Route": "earpiece"}
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        if iface != IFACE or "plain" in sys.argv:
+            raise dbus.DBusException("no such interface")
+        return self.props
+    @dbus.service.signal(dbus.PROPERTIES_IFACE, signature="sa{sv}as")
+    def PropertiesChanged(self, i, c, x): pass
+    @dbus.service.method("org.test.Control")
+    def Move(self):
+        self.props = dict(self.props, Route="bluetooth"); self.PropertiesChanged(IFACE, {"Route": "bluetooth"}, [])
+bus = dbus.SessionBus()
+name = dbus.service.BusName("org.mobian_project.CallAudio", bus)
+audio = Audio(bus, "/org/mobian_project/CallAudio")
+print("ready", flush=True)
+GLib.MainLoop().run()
+'''
+
+    def start_audio(*args):
+        p = subprocess.Popen([sys.executable, "-c", audio_src, *args], stdout=subprocess.PIPE, text=True)
+        assert p.stdout.readline().strip() == "ready"
+        return p
+
     def control(what):
         dbus.SessionBus().get_object("org.omamobile.Phone1", "/org/omamobile/Phone1").Do(what, dbus_interface="org.test.Control")
 
@@ -202,9 +236,16 @@ GLib.MainLoop().run()
                 control("answer")
                 active = until(lambda v: v["calls"] and v["calls"][0]["state"] == "active")
                 check("the answered call is reported", active is not None and active["calls"][0]["answeredMs"] == 2000, active)
+                audio = start_audio("plain")      # callaudiod, without the headset interface
                 control("mute")
                 muted = until(lambda v: v["muted"])
-                check("mute is followed", muted is not None)
+                check("mute is followed", muted is not None and muted["headset"] is False and muted["route"] == "earpiece", muted)
+                audio.terminate(); audio.wait(timeout=5)
+                audio = start_audio()
+                bus.get_object("org.mobian_project.CallAudio", "/org/mobian_project/CallAudio").Move(dbus_interface="org.test.Control")
+                moved = until(lambda v: v["route"] == "bluetooth")
+                check("a call that moved to the headset is reported without the agent", moved is not None and moved["headset"], moved)
+                audio.terminate(); audio.wait(timeout=5)
                 control("end")
                 ended = until(lambda v: v["calls"] == [])
                 check("the ended call goes away", ended is not None)
