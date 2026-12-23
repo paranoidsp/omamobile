@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Screen recording: a red chip with the time in the status bar while it records; a tap on it stops. Record the whole screen or an area you draw, with the phone's sound, your voice, both or none.
+- A recording now ends by itself, and is kept, when the screen goes off, when the phone is locked, after 30 minutes, at 2 GB, or when less than 1 GB is free. Before, a forgotten one ran until the storage was full.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
