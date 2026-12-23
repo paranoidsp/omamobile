@@ -480,7 +480,7 @@ def ring(d, ident, label):
         fb.wait()
     inh.terminate()
     if action == "missed":
-        notify("Missed alarm: " + label, "rang at %s, nobody answered" % argv[-1], "normal", "alarm-symbolic", "Alarm")
+        notify("Missed alarm: " + label, "was due at %s" % argv[-1], "normal", "alarm-symbolic", "Alarm")
     if action == "snooze":
         w = (dt.datetime.now() + dt.timedelta(minutes=5)).replace(microsecond=0)
         write_def("alarm", ident + "-snz" if not ident.endswith("-snz") else ident,
