@@ -25,7 +25,7 @@ CONF=${OMAMOBILE_WAYDROID_CONF:-/etc/omamobile/waydroid.conf}
 WORK=/var/lib/waydroid
 SYSTEM_TYPE=VANILLA
 LCD_DENSITY=auto
-MULTI_WINDOWS=true
+MULTI_WINDOWS=false
 # shellcheck source=/dev/null
 [[ -r $CONF ]] && . "$CONF"
 # Device files that may name the shell's scale (DISPLAY_SCALE): the OnePlus

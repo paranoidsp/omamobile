@@ -189,6 +189,8 @@ lxc.mount.entry = /sys/kernel/debug sys/kernel/debug none rbind,create=dir,optio
 lxc.mount.entry = /dev/dri/renderD128 dev/dri/renderD128 none bind,create=file,optional 0 0
 NODES
 printf 'lxc.rootfs.path = /var/lib/waydroid/rootfs\n' > "$r/var/lib/waydroid/lxc/waydroid/config"
+# An app fills a phone's screen, unless the owner asks for windows
+for f in bin/omamobile-waydroid etc/omamobile/waydroid.conf; do grep -cx 'MULTI_WINDOWS=false' $f >/dev/null || fail "$f: apps would open in small windows"; done
 h=lib/omamobile-waydroid-harden
 if python3 -I $h verify "$r" > /dev/null; then fail "verify passes before hardening"; fi
 python3 -I $h patch "$r" > /dev/null || fail "patch"
