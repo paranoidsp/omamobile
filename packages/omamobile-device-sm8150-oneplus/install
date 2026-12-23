@@ -21,6 +21,8 @@ done < <(find vendor -type l -print0)
 for file in dispatcher.d/*; do install -Dm755 "$file" "$destination/usr/lib/NetworkManager/$file"; done
 install -Dm644 wireplumber/51-omamobile-sm8150-oneplus-audio.conf \
   "$destination/usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf"
+install -Dm644 wireplumber/52-omamobile-sm8150-oneplus-headset.conf \
+  "$destination/usr/share/wireplumber/wireplumber.conf.d/52-omamobile-sm8150-oneplus-headset.conf"
 install -Dm644 hooks/omamobile-sm8150-reboot-required.hook \
   "$destination/usr/share/libalpm/hooks/omamobile-sm8150-reboot-required.hook"
 install -Dm644 hooks/omamobile-sm8150-mesa-adreno.hook \
