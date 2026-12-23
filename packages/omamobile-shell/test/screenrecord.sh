@@ -400,6 +400,15 @@ exec 7>&-
 pass "start lock"
 reset
 
+# --- Share on the notice, only where omamobile-share is
+once() { "$rec" start --audio none >/dev/null 2>&1; sleep 1.5; "$rec" stop >/dev/null 2>&1; wait_note "saved" || fail "saved notification"; wait_stopped; }
+once; ! grep -q -- "--action Share" "$t/notes" || fail "no Share without omamobile-share"
+reset; rm -f "$t/notes"
+printf '#!/bin/sh\n' >"$t/bin/omamobile-share"; chmod +x "$t/bin/omamobile-share"
+once; grep -q -- '--action Open xdg-open --action Share omamobile-share --with /.*\.mp4$' "$t/notes" || fail "Share on the notice: $(tail -1 "$t/notes")"
+rm -f "$t/bin/omamobile-share"; pass "Share on the notice"
+reset
+
 # --- no recorder: a path that doesn't exist, never a lookup on PATH
 rc=0; OMAMOBILE_RECORD_WF=$t/no-such/wf-recorder "$rec" start --audio none >/dev/null 2>&1 || rc=$?
 [[ $rc == 1 ]] || fail "needs wf-recorder"
