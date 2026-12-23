@@ -1,0 +1,103 @@
+{
+ "comment": "Which feedback feedbackd 0.8.9's own default theme has, reduced to what test/haptics-backend.sh asks",
+ "name": "default",
+ "profiles": [
+  {
+   "name": "full",
+   "feedbacks": [
+    {
+     "event-name": "alarm-clock-elapsed",
+     "type": "Sound"
+    },
+    {
+     "event-name": "button-pressed",
+     "type": "Sound"
+    },
+    {
+     "event-name": "key-pressed",
+     "type": "Sound"
+    },
+    {
+     "event-name": "message-new-cellbroadcast",
+     "type": "Sound"
+    },
+    {
+     "event-name": "message-new-email",
+     "type": "Sound"
+    },
+    {
+     "event-name": "message-new-instant",
+     "type": "Sound"
+    },
+    {
+     "event-name": "message-new-sms",
+     "type": "Sound"
+    },
+    {
+     "event-name": "phone-incoming-call",
+     "type": "Sound"
+    }
+   ]
+  },
+  {
+   "name": "quiet",
+   "feedbacks": [
+    {
+     "event-name": "alarm-clock-elapsed",
+     "type": "VibraPeriodic"
+    },
+    {
+     "event-name": "button-pressed",
+     "type": "VibraPattern",
+     "magnitudes": [
+      0.2
+     ]
+    },
+    {
+     "event-name": "key-pressed",
+     "type": "VibraPattern",
+     "magnitudes": [
+      0.2
+     ]
+    },
+    {
+     "event-name": "message-new-cellbroadcast",
+     "type": "VibraPattern",
+     "magnitudes": [
+      1.0,
+      0.0
+     ]
+    },
+    {
+     "event-name": "message-new-email",
+     "type": "VibraRumble"
+    },
+    {
+     "event-name": "message-new-instant",
+     "type": "VibraRumble"
+    },
+    {
+     "event-name": "message-new-sms",
+     "type": "VibraRumble"
+    },
+    {
+     "event-name": "notification-new-generic",
+     "type": "VibraPattern",
+     "magnitudes": [
+      0.25,
+      0.0,
+      0.25
+     ]
+    },
+    {
+     "event-name": "phone-incoming-call",
+     "type": "VibraPeriodic"
+    }
+   ]
+  },
+  {
+   "name": "silent",
+   "feedbacks": []
+  }
+ ]
+}

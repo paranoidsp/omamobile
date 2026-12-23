@@ -7,10 +7,25 @@ preset_user_units() {
     omamobile-settings-tick.timer omamobile-autobrightness.service >/dev/null 2>&1 || true
 }
 
+# mobile-os (alarms, jobs) came with the image, in no package, as /usr/local/bin/mobile-os. That one hides ours, and the
+# units of alarms already set start it by its path, so where it is, it becomes a copy of ours. A copy, not a link: after a
+# downgrade to a version without /usr/bin/mobile-os a link leads nowhere, and every alarm would be silent.
+own_mobile_os() {
+  local new=${OMAMOBILE_ROOT:-}/usr/bin/mobile-os old=${OMAMOBILE_ROOT:-}/usr/local/bin/mobile-os
+  [ -f "$old" ] && [ -f "$new" ] && ! cmp -s "$old" "$new" || return 0
+  case $(sha256sum <"$old") in
+    86fe7fd5ba71b304*|e3354018733c9f54*|8e1e1ec8f372d551*) ;;                   # the image's own versions
+    *) grep -q "^This file is edited in the fork" "$old" || cp -p "$old" "$old.before-package" || return 0 ;;
+  esac
+  install -m755 "$new" "$old.new" && mv -f "$old.new" "$old" || true
+}
+
 post_install() {
   preset_user_units
+  own_mobile_os
 }
 
 post_upgrade() {
   preset_user_units
+  own_mobile_os
 }

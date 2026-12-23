@@ -296,12 +296,27 @@ ok('"audio.volume"' not in git("show", "phone/op7:settings/common.toml") and val
    "rollback --scope common undoes common only; the profile change stays")
 
 # --- confirm or revert
+# The question's timeout follows the machine: 1 s where a call takes a moment, longer where it takes seconds, or the
+# answer comes too late and three checks fail that have nothing wrong (daresso under load, 2026-12-23).
+_t = time.monotonic()
+cli("pending")
+wait_s = max(1, round(6 * (time.monotonic() - _t)))
+ENV["OMAMOBILE_SETTINGS_CONFIRM_S"] = str(wait_s)
+
+
+def gone(done):                                    # the timeout, and time for the process that ends it
+    for _ in range(4 * (wait_s + 20)):
+        if done():
+            return
+        time.sleep(.25)
+
+
 cli("set", "display.scale", "2.0", "--no-confirm", check=0)
 head = tip()
 r = cli("set", "display.scale", "3.0", check=0)
 ok('"pending": true' in r.stdout and stored("scale") == "3.0", "risky change applied live and pending", r.stdout)
 ok(tip() == head and "display.scale" in cli("pending").stdout, "pending change not committed yet")
-time.sleep(2.5)
+gone(lambda: stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")))
 ok(stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")),
    "unconfirmed change reverted itself after the timeout")
 ok(tip() == head, "a reverted change leaves no commit")
@@ -309,7 +324,7 @@ cli("set", "display.scale", "2.5", check=0)
 cli("confirm", "display.scale", check=0)
 ok(stored("scale") == "2.5" and "Confirmed: yes" in git("log", "-1", "--format=%B", "phone/op7"),
    "confirm keeps it and commits it")
-time.sleep(1.5)
+time.sleep(wait_s + .5)
 ok(stored("scale") == "2.5", "a confirmed change is not reverted later")
 
 # a risky setting the journal has never held (no default): an unconfirmed change goes back to the live value
@@ -318,7 +333,7 @@ open(os.path.join(fake, "zoom"), "w").write("2.25\n")
 r = cli("set", "display.zoom", "2.5", check=0)
 ok("goes back to 2.25" in r.stderr and "display.zoom 2.25 -> 2.5" in cli("pending").stdout,
    "a never-set risky change names the live value it goes back to", r.stderr)
-time.sleep(2.5)
+gone(lambda: stored("zoom") == "2.25")
 ok(stored("zoom") == "2.25", "an unconfirmed never-set change restores the live value", stored("zoom"))
 
 # --- last known good and the boot guard
@@ -563,14 +578,14 @@ def plane(confirm):
 plane('confirm = "remote"\n')
 r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
 ok('"commit"' in r.stdout and "pending" not in r.stdout and stored("plane") == "1", "switched on in Settings: done, no question", r.stdout)
-time.sleep(1.6)                                    # confirm_seconds is 1 here
+time.sleep(wait_s + .6)
 ok(stored("plane") == "1", "and it doesn't go back by itself", stored("plane"))
 open(os.path.join(fake, "plane"), "w").write("0\n")   # the tile switched it off
 r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
 ok("pending" not in r.stdout and stored("plane") == "1", "on again in Settings after the tile: no question either", r.stdout)
 r = cli("set", "radio.plane", "0", "--actor", "ssh", check=0)
 ok('"pending": true' in r.stdout, "over ssh it asks", r.stdout)
-time.sleep(2.5)
+gone(lambda: stored("plane") == "1")
 ok(stored("plane") == "1", "and goes back without an answer", stored("plane"))
 plane("")
 ok('"pending": true' in cli("set", "radio.plane", "0", "--actor", "ui", check=0).stdout, "the others still ask in Settings")

@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.2 (2026-12-23)
+
+- A notification that comes while the phone is busy no longer switches vibration off for good (feedbackd's timer fault); it is two short buzzes closer together.
+
 ## 0.2.1 (unreleased)
 
 - The restart that brings sound back can no longer repeat if the phone cannot save that it already tried. It also waits while an update is being installed, and never happens while the boot partition is damaged or half written.

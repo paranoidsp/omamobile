@@ -10,6 +10,9 @@
   notification  0-100  the buzz for notifications and messages; 0 = none
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
+  alarms-vibrate, alarms-silent   loud | vibrate | off   what alarms do in those two modes; get answers in JSON with a
+                note for "off". In ring mode they always ring. omamobile-alarm-ring asks `haptics.py alarm`, which
+                prints the one that counts now
 
 keypress and notification are a custom feedbackd theme, "omamobile-settings", in
 $XDG_CONFIG_HOME/feedbackd/themes, with the device's own theme (the DT's first compatible, e.g. oneplus,hotdogb) as its
@@ -26,14 +29,19 @@ import sys
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
+ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}      # KV, 2026-12-23
+ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 KEY_EVENTS = ("key-pressed", "button-pressed")
 # The default theme's full (ring) profile only has sounds for incoming calls and message-new-instant, so a plain
 # notification, an SMS or an email made none (found 2026-12-20): ring them with the freedesktop sound theme.
 RING_EVENTS = {"notification-new-generic": "message", "message-new-sms": "message-new-instant", "message-new-email": "message"}
-# event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength
+# event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength.
+# The exception is the plain notification, there a pattern of 50, 250 and 50 ms: when feedbackd is held up for more than
+# 50 ms, the last step starts after the pattern's end and the motor counts as busy for good. From then on it drops
+# every vibration, calls too, until it restarts (OP7, 2026-12-23). Two rumbles (50 ms, 125 ms apart) can't do that.
 NOTE_EVENTS = {
-    "notification-new-generic": {"type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [50, 250, 50]},
+    "notification-new-generic": {"type": "VibraRumble", "duration": 350, "count": 2, "pause": 125},
     "message-new-instant": {"type": "VibraRumble", "duration": 150},
     "message-new-sms": {"type": "VibraRumble", "duration": 500, "count": 2, "pause": 100},
     "message-new-email": {"type": "VibraRumble", "duration": 750, "count": 3, "pause": 100},
@@ -47,6 +55,7 @@ THEME_FILE = os.path.join(CONF, "feedbackd", "themes", THEME + ".json")
 COMPAT_FILE = os.environ.get("HAPTICS_DT_COMPAT", "/proc/device-tree/compatible")
 SYSTEM_THEMES = os.environ.get("HAPTICS_SYSTEM_THEMES", "/usr/share/feedbackd/themes")
 STATE_FILE = os.path.join(STATE, "omamobile", "haptics.json")
+ALARMS_FILE = os.path.join(STATE, "omamobile", "alarms.json")
 
 
 class Fail(Exception):
@@ -68,6 +77,24 @@ def strengths():
         return {k: int(d.get(k, v)) for k, v in DEFAULTS.items()}
     except (OSError, ValueError):
         return dict(DEFAULTS)
+
+
+def alarms():
+    try:
+        with open(ALARMS_FILE) as f:
+            d = json.load(f)
+        return {k: d[k] if d.get(k) in ALARM_CHOICES else v for k, v in ALARMS.items()}
+    except (OSError, ValueError, AttributeError):
+        return dict(ALARMS)
+
+
+def alarm_in(mode=None):
+    """What an alarm does in this mode, or in the one the phone is in; loud when that can't be read."""
+    try:
+        mode = mode or get("profile")
+    except (Fail, OSError, subprocess.TimeoutExpired):
+        return "loud"
+    return alarms().get("alarms-" + mode, "loud")
 
 
 def parent_theme():
@@ -120,13 +147,9 @@ def theme(s):
         feedbacks.append({"event-name": e, "type": "VibraPattern", "magnitudes": mag, "durations": dur})
     n = s["notification"] / 100
     for e, fb in NOTE_EVENTS.items():
-        fb = dict(fb, **{"event-name": e})
-        if fb["type"] == "VibraPattern":
-            fb["magnitudes"] = [round(m * n, 2) for m in fb["magnitudes"]]
-        else:
-            fb["magnitude"] = round(n, 2)
-            if not n:
-                fb["duration"] = 1
+        fb = dict(fb, **{"event-name": e, "magnitude": round(n, 2)})
+        if not n:
+            fb["duration"] = 1
         feedbacks.append(fb)
     ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
     return {"name": THEME, "parent-name": parent,
@@ -168,6 +191,9 @@ def get(key):
     if key == "profile":
         p = gsettings("get", SCHEMA, "profile").strip("'")
         return next((k for k, v in PROFILES.items() if v == p), p)
+    if key in ALARMS:
+        v = alarms()[key]
+        return json.dumps({"value": v, "note": "Alarms won't wake you in this mode." if v == "off" else ""})
     raise Fail("no setting " + key)
 
 
@@ -186,6 +212,10 @@ def set_(key, value):
         if value not in PROFILES:
             raise Fail("ring, vibrate or silent")
         gsettings("set", SCHEMA, "profile", PROFILES[value])
+    elif key in ALARMS:
+        if value not in ALARM_CHOICES:
+            raise Fail("loud, vibrate or off")
+        write_atomic(ALARMS_FILE, json.dumps(dict(alarms(), **{key: value})) + "\n")
     else:
         raise Fail("no setting " + key)
 
@@ -211,12 +241,14 @@ def main(argv):
     try:
         if len(argv) == 2 and argv[0] == "get":
             print(get(argv[1]))
+        elif argv[:1] == ["alarm"] and len(argv) < 3:
+            print(alarm_in(*argv[1:]))
         elif argv == ["refresh"]:
             print("refreshed" if refresh() else "current")
         elif len(argv) == 3 and argv[0] == "set":
             set_(argv[1], argv[2])
         else:
-            raise Fail("usage: haptics.py get KEY | set KEY VALUE | refresh")
+            raise Fail("usage: haptics.py get KEY | set KEY VALUE | alarm [MODE] | refresh")
     except (Fail, OSError, subprocess.TimeoutExpired) as e:
         print(json.dumps({"error": str(e)}))
         return 2

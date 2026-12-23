@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-28 (2026-12-23)
+
+- Vibration no longer stops for good after a notification that came while the phone was busy. It then stayed off for calls and messages too, until the next restart. A notification is now two short buzzes closer together.
+- Alarms: on vibrate they ring out loud, on silent they stay off. Both can be changed under Sound & Haptics, Alarms. They have the Alarms volume, whatever the ringer's is.
+- Alarms ring until you dismiss them and light the screen. One set for a time probably showed only its banner before, without a sound. Snooze works a second time, and for daily alarms. The alarm command `mobile-os` now comes with this package.
+
 ## 0.2.0-27 (unreleased)
 
 - Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.
