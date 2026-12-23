@@ -168,7 +168,7 @@ TestCase {
     compare(b.parsePrepareForSleep(""), false, "empty line ignored")
     compare(b.parsePrepareForSleep("not json"), false, "invalid json ignored")
     compare(b.sleepWatch.command.join(" "),
-            "busctl --system --json=short wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PrepareForSleep")
+            "stdbuf -oL busctl --system --json=short --limit-messages=infinity wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PrepareForSleep")
   }
 
   function test_barAndQuickSettingsRefreshOnPrepareForSleepFalse() {
