@@ -59,6 +59,7 @@ for name in "../x", "a/b", "", ".", "..", "a\nb", "x" * 256, 5, None:
     ok(ask(name=name)[1] is None, "refused as a name: %.20r" % (name,))
 ok(ask(flags=os.O_PATH)[1] is None and ask(flags=os.O_WRONLY)[1] is None, "a descriptor that can't read proves nothing")
 ok(ask(path=t)[1] is None and ask(path="/dev/null")[1] is None and ask(path=None)[1] is None, "files only")
+ok(ask(path="/proc/self/status")[1] is None and ask(path="/sys/kernel/mm/transparent_hugepage/enabled")[1] is None, "nothing from /proc and /sys: the kernel asks there who reads, not who opened")
 ok(all(ask(raw=x)[1] is None for x in (b"{", b"[]", b"5", b"{}", b"\xff")), "a request that isn't one")
 for word in "true", "", "Function not found.":
     state["locked"] = word
