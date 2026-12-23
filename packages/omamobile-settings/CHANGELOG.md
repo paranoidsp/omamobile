@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-46 (unreleased)
+
+- Settings > Power & Battery > Battery history: Delete history. It asks first and says what goes, what stays, and that a copy on another computer isn't touched. The row needs omamobile-battery-stats 0.5.
+
 ## 0.2.0-44 (unreleased)
 
 - A note on What's new can't be read by other programs while it is saved.
