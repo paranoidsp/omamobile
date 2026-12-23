@@ -8,6 +8,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Swipe down anywhere on the home screen for the notifications and quick settings. A widget that scrolls keeps its own swipe.
 - A short vibration says when a gesture takes hold: changing apps, recent apps, and the notifications from the home screen. The back gesture already had it.
 - A swipe up from the pill goes home however long it is. Recent apps open when the finger rests before letting go. Before, a swipe longer than about an eighth of the screen opened recent apps.
+- The app follows your finger: it shrinks as you swipe up from the pill, and slides with the next app beside it as you slide sideways. Let go early and it springs back.
 
 ## 0.2.185-1.26 (unreleased)
 
