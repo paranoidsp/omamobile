@@ -67,7 +67,17 @@ ShellRoot {
     t[s.range || "day"] = s.timeline ? harness.job[s.timeline] : null
     sysmon.batteryRange = s.range || "day"
     sysmon.timelines = t
+    var h = {}
+    h[s.range || "day"] = s.history ? harness.job[s.history] : null
+    sysmon.historyRange = s.range || "day"
+    sysmon.histories = h
     sysmon.tab = s.tab || "system"
+    var hv = sysmon.historyView
+    if (hv) {
+      hv.metric = s.metric || "screen"
+      hv.slot = s.slot === undefined ? -1 : s.slot
+      hv.appId = s.app || ""
+    }
     var v = sysmon.batteryView
     if (v) {
       v.clearChoice()
@@ -85,7 +95,7 @@ ShellRoot {
   Timer { id: shoot; interval: 300; onTriggered: harness.capture() }
 
   function scrollTo(item, end) {
-    if (item.objectName === "batteryPage") item.contentY = end * Math.max(0, item.contentHeight - item.height)
+    if (item.objectName === "batteryPage" || item.objectName === "historyPage") item.contentY = end * Math.max(0, item.contentHeight - item.height)
     for (var i = 0; i < item.children.length; i++) harness.scrollTo(item.children[i], end)
   }
 

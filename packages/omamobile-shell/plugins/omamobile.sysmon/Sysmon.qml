@@ -9,6 +9,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "SysmonModel.js" as Model
 import "BatteryModel.js" as BatteryModel
+import "HistoryModel.js" as HistoryModel
 import "Readable.js" as Readable
 
 // The system monitor: Omarchy's btop, for a thumb. CPU load and frequency per
@@ -25,6 +26,9 @@ import "Readable.js" as Readable
 // The Battery tab (BatteryView.qml) shows the history omamobile-battery-stats
 // keeps: read when the tab opens and once a minute while it is up. Open it
 // directly with `omarchy-shell shell summon omamobile.sysmon '{"tab":"battery"}'`.
+//
+// The History tab (HistoryView.qml) is the same record by app: screen time, battery and data over a day, a week or a
+// month. Read when the tab opens or another range is chosen; '{"tab":"history"}' opens it.
 //
 // Portrait stacks the sections; landscape (or any width past 560 logical px)
 // puts them in two columns.
@@ -44,6 +48,10 @@ Item {
   // Whether to ask for data use and wake-ups per app; older battery stats don't have them.
   property bool batteryPerApp: true
   readonly property alias batteryView: batteryLoader.item
+  // The History tab's answers, one per range, kept like the timelines.
+  property var histories: ({})
+  property string historyRange: "day"
+  readonly property alias historyView: historyLoader.item
   property string sortBy: "cpu"
   // The process the confirm row is for (0: none).
   property int confirmPid: 0
@@ -74,11 +82,13 @@ Item {
     sample = null
     confirmPid = 0
     killMessage = ""
-    tab = wanted === "battery" ? "battery" : "system"
+    tab = wanted === "battery" || wanted === "history" ? wanted : "system"
     batteryLoader.fresh()
+    historyLoader.fresh()
     batteryPerApp = true
     opened = true
     if (tab === "battery") refreshBattery()
+    if (tab === "history") refreshHistory()
   }
 
   function close() {
@@ -103,6 +113,21 @@ Item {
     tab = name
     confirmPid = 0
     if (name === "battery") refreshBattery()
+    if (name === "history") refreshHistory()
+  }
+
+  function refreshHistory() {
+    if (historyProc.running) return
+    historyProc.range = historyRange
+    historyProc.command = HistoryModel.argv(historyRange)
+    historyProc.running = true
+  }
+
+  function setHistory(range, value) {
+    var next = {}
+    for (let k in histories) next[k] = histories[k]
+    next[range] = value
+    histories = next
   }
 
   function refreshBattery() {
@@ -158,6 +183,17 @@ Item {
       root.setTimeline(batteryProc.range, got.timeline)
       // the other range was asked for meanwhile
       if (root.opened && root.tab === "battery" && root.batteryRange !== batteryProc.range) root.refreshBattery()
+    }
+  }
+
+  Process {
+    id: historyProc
+    property string range: "day"
+    stdout: StdioCollector { id: historyOut; waitForEnd: true }
+    onExited: {
+      root.setHistory(historyProc.range, HistoryModel.parse(historyOut.text))
+      // the other range was asked for meanwhile
+      if (root.opened && root.tab === "history" && root.historyRange !== historyProc.range) root.refreshHistory()
     }
   }
 
@@ -232,7 +268,9 @@ Item {
       padding: root.pad
 
       focus: root.opened
-      Keys.onEscapePressed: root.dismiss()
+      // Back from an app's page goes to all apps first.
+      Keys.onEscapePressed: if (root.tab === "history" && root.historyView && root.historyView.appId !== "") root.historyView.openApp("")
+        else root.dismiss()
 
       MouseArea { anchors.fill: parent }
 
@@ -256,6 +294,7 @@ Item {
             spacing: Style.spacing.huge
             TabTap { objectName: "tab-system"; height: parent.height; label: "System"; current: root.tab === "system"; onTapped: root.showTab("system") }
             TabTap { objectName: "tab-battery"; height: parent.height; label: "Battery"; current: root.tab === "battery"; onTapped: root.showTab("battery") }
+            TabTap { objectName: "tab-history"; height: parent.height; label: "History"; current: root.tab === "history"; onTapped: root.showTab("history") }
           }
 
           GlyphTap {
@@ -296,6 +335,36 @@ Item {
               loading: batteryProc.running || root.timelines[root.batteryRange] === undefined
               onRangeAsked: function(range) { root.batteryRange = range; root.refreshBattery() }
               onLimitAsked: { root.dismiss(); Quickshell.execDetached(["omamobile-settings", "--page", "battery"]) }
+            }
+          }
+        }
+
+        Flickable {
+          id: historyFlick
+          objectName: "historyPage"
+          visible: root.tab === "history"
+          anchors.fill: flick
+          contentHeight: historyLoader.height
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          Loader {
+            id: historyLoader
+            width: historyFlick.width
+            height: item ? item.contentHeight : 0
+            active: false
+            Binding on active { when: root.tab === "history"; value: true; restoreMode: Binding.RestoreNone }
+            function fresh() {
+              historyFlick.contentY = 0
+              if (item) item.fresh()
+            }
+            sourceComponent: HistoryView {
+              width: historyFlick.width
+              history: root.histories[root.historyRange] || null
+              range: root.historyRange
+              loading: historyProc.running || root.histories[root.historyRange] === undefined
+              onRangeAsked: function(range) { root.historyRange = range; root.refreshHistory() }
+              onTopAsked: historyFlick.contentY = 0
             }
           }
         }
