@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Started by LXC when the container starts (lxc-omamobile.conf); the instance is the user's number
+[Unit]
+Description=Stop Android when nobody uses it
+PartOf=waydroid-container.service
+StartLimitIntervalSec=0
+
+[Service]
+User=%i
+Environment=XDG_RUNTIME_DIR=/run/user/%i DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
+ExecStart=/usr/lib/omamobile-waydroid/omamobile-waydroid-idle watch
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
