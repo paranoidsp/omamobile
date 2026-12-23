@@ -16,7 +16,7 @@ See docs/decisions/2026-12-14-sleep-jobs-alarms.md.
 This file is edited in the fork: packages/omamobile-settings/bin/mobile-os, which brings it to the phones as
 /usr/bin/mobile-os. The copy in the mobile-os repo's rootfs-overlay is for images and is kept the same.
 """
-import argparse, datetime as dt, glob, hashlib, json, os, re, shlex, signal, subprocess, sys, time
+import argparse, datetime as dt, fcntl, glob, hashlib, json, os, re, shlex, signal, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("MOBILE_OS_CONF", os.path.join(HOME, ".config/mobile-os"))
@@ -224,11 +224,25 @@ def gen_job(d):
 
 
 def sync(quiet=False, firing=False):
+    """One at a time: another that starts between reading the files and looking at the timers may have set a new alarm, whose
+    timer would then seem to belong to nothing and be removed."""
+    os.makedirs(UNITDIR, exist_ok=True)
+    lock = os.open(UNITDIR, os.O_RDONLY)         # the folder itself: no file to leave behind or to have no room for
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)         # until it is closed, also when this program is killed
+    except OSError as e:                         # better without it than no alarm
+        print("no lock for the timers: %s" % e, file=sys.stderr)
+    try:
+        sync_timers(quiet, firing)
+    finally:
+        os.close(lock)
+
+
+def sync_timers(quiet, firing):
     """What the definitions ask for, first loaded and started, only then what they no longer ask for removed. firing: called
     by an alarm's own service. A reload after its file is gone would leave the running service without its settings, and
     systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself.
     A damaged definition keeps the timer it had: only a file that is gone takes its timer with it."""
-    os.makedirs(UNITDIR, exist_ok=True)
     want, kept = {}, set()
     for kind, gen in (("alarm", gen_alarm), ("job", gen_job)):
         broken = set()
