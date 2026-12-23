@@ -71,6 +71,8 @@ pass "access points that never let the phone in are skipped"
 nc=$r/usr/lib/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf
 grep -cx 'timeout=10' "$nc" >/dev/null && ! grep -q '^interval' "$nc" || fail "the internet check waits 10 s at most, and doesn't ask over mobile data every minute ($nc)"
 python3 -B test/wifi-no-internet.py >/dev/null 2>"$tmp/wn" || { cat "$tmp/wn" >&2; fail "leave a Wi-Fi without internet (test/wifi-no-internet.py)"; }
+grep -qE "^wifi_leave +\(on\|off\) .*wifi-no-internet switch \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the switch"
+[[ -f $r/usr/lib/tmpfiles.d/omamobile-sm8150-wifi.conf ]] || fail "the file the status bar reads is there from the start"
 test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real NetworkManager (test/wifi-no-internet-nm)"
 pass "a Wi-Fi without internet is left for a saved one that has it"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"

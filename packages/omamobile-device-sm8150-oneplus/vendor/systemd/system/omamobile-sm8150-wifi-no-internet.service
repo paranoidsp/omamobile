@@ -8,6 +8,7 @@ PartOf=NetworkManager.service
 [Service]
 Type=exec
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-no-internet
+ExecStopPost=-/usr/bin/truncate --size=0 /run/omamobile/wifi-internet
 Restart=on-failure
 RestartSec=60
 
