@@ -28,14 +28,14 @@ Flickable {
     onContentHeightChanged: if (startAt > 0 && contentHeight - height >= startAt) { contentY = startAt; startAt = 0 }
     onMovementStarted: startAt = 0
 
-    function ask(args) { newest = actions.run("whatsnew", args); requests[newest] = args[0] }
+    function ask(args, text) { newest = actions.run("whatsnew", args, text || ""); requests[newest] = args[0] }
     function feature(id) { return data_.features.find(f => f.id === id) || ({}) }
     function rate(f, vote) { flush(); ask(["rate", f.id, f.vote === vote ? "none" : vote]) }
     function typed(id, text) { notes[id] = text; saver.restart() }
     function flush() {
         saver.stop()
         const n = notes; notes = {}
-        for (const id in n) ask(["note", id, n[id]])
+        for (const id in n) ask(["note", id], n[id])   // not an argument: other programs can read those
     }
     function open(what) {
         flush()

@@ -30,8 +30,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         // state reads pacman's database, stop waits for the app to close
         {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
-        // the last argument of note is any text on one line; send asks GitHub twice
-        {"whatsnew", {3, 1 << 20, 20000, {{"send", 90000}}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,1000}\\z")}},
+        // note reads its text from stdin; send asks GitHub twice
+        {"whatsnew", {3, 1 << 20, 20000, {{"send", 90000}}, QRegularExpression("\\A[a-z0-9-]{1,41}\\z")}},
         // the last argument of add and edit is the alarm's name: any text on one line
         {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
     };
@@ -44,7 +44,7 @@ void ActionRunner::post(const QString &tool, const QVariantMap &result, int id) 
     QMetaObject::invokeMethod(this, [this, tool, result, id] { emit finished(tool, result, id); }, Qt::QueuedConnection);
 }
 
-int ActionRunner::run(const QString &tool, const QStringList &args) {
+int ActionRunner::run(const QString &tool, const QStringList &args, const QString &input) {
     const int id = ++m_next;
     auto fail = [this, &tool, id](const QString &why) { post(tool, {{"error", why}}, id); return id; };
     const auto row = toolLimits().constFind(tool);
@@ -74,7 +74,8 @@ int ActionRunner::run(const QString &tool, const QStringList &args) {
         if (e == QProcess::FailedToStart) { post(tool, {{"error", "cannot start the backend"}}, id); p->deleteLater(); }
     });
     p->start();
-    p->closeWriteChannel();
+    if (!input.isEmpty()) p->write(input.toUtf8());
+    p->closeWriteChannel();   // once it is written
     QTimer::singleShot(timeoutMs, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     return id;
 }
