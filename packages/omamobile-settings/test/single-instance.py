@@ -21,11 +21,11 @@ application = subprocess.Popen(
 )
 
 
-def shown_becomes(expected, timeout=8):
+def shown_becomes(expected, timeout=8, app='Settings'):
     """What the window draws (Backend.Shown, written by Main.qml from the view it shows), not the page asked for."""
     deadline, last = time.monotonic() + timeout, None
     while time.monotonic() < deadline:
-        reply = call('Shown')
+        reply = call('Shown', app=app)
         if reply.returncode == 0:
             last = reply.stdout.strip()
             if last == expected:
@@ -34,10 +34,10 @@ def shown_becomes(expected, timeout=8):
     raise AssertionError(f'drawn {last!r}, expected {expected!r}')
 
 
-def call(method, *arguments):
+def call(method, *arguments, app='Settings'):
     return subprocess.run(
         ['dbus-send', '--session', '--print-reply=literal',
-         '--dest=org.omamobile.Settings', '/Settings',
+         '--dest=org.omamobile.' + app, '/Settings',
          'org.omamobile.Settings.' + method, *arguments],
         capture_output=True, text=True, timeout=2,
     )
@@ -71,7 +71,19 @@ try:
     shown_becomes('classic:about')
     assert re.search(r'\bboolean\s+true\b', call('Open', 'string:Display').stdout)
     shown_becomes('classic:display')
-    print('PASS private-bus entrypoint Open, route rejection and repeat launch')
+    # the drawer's "Alarms": a window of its own beside Settings, on that page, with nothing behind it
+    alarms = subprocess.Popen([binary, '--alarms'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        shown_becomes('classic:alarms', app='Alarms')
+        again = subprocess.run([binary, '--alarms'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        assert again.returncode == 0 and alarms.poll() is None
+        shown_becomes('classic:display')
+        assert re.search(r'\bboolean\s+true\b', call('Open', 'string:alarms').stdout)
+        shown_becomes('classic:alarms')
+    finally:
+        alarms.terminate()
+        alarms.wait(timeout=5)
+    print('PASS private-bus entrypoint Open, route rejection, repeat launch and Alarms as an app of its own')
 finally:
     if application.poll() is None:
         application.terminate()

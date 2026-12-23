@@ -25,6 +25,13 @@
         "page": "accessibility"
       },
       {
+        "id": "alarms",
+        "title": "Alarms",
+        "detail": "Set, change and turn off alarms",
+        "icon": "alarm",
+        "page": "alarms"
+      },
+      {
         "id": "apps",
         "title": "Apps",
         "detail": "App store, who made an app, what it may use, remove",
@@ -77,6 +84,10 @@
   },
   "accessibility": {
     "title": "Accessibility",
+    "rows": []
+  },
+  "alarms": {
+    "title": "Alarms",
     "rows": []
   },
   "apps": {

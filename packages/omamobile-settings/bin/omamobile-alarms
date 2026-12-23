@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# "Alarms" in the app drawer: Settings' Alarms page as an app of its own, in its own window.
+exec omamobile-settings --alarms

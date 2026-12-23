@@ -13,6 +13,7 @@ Item {
     property string query: ""
     signal aboutRequested()
     signal appsRequested()
+    signal alarmsRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
     Timer {
@@ -368,19 +369,25 @@ Item {
                     }
                 }
 
-                SettingsItemDelegate {      // a page of its own, not settings with a history
-                    Layout.fillWidth: true; implicitHeight: Math.max(72, appsRow.implicitHeight + 24)
-                    onClicked: root.appsRequested()
-                    contentItem: RowLayout {
-                        id: appsRow
-                        spacing: 14
-                        Icon { name: "apps" }
-                        ColumnLayout {
-                            Layout.fillWidth: true; spacing: 4
-                            SettingsLabel { text: qsTr("Apps"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
-                            SettingsLabel { text: qsTr("App store, who made an app, what it may use, remove"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                Repeater {      // pages of their own, not settings with a history
+                    model: [{ id: "alarms", icon: "alarm", title: qsTr("Alarms"), detail: qsTr("Set, change and turn off alarms") },
+                            { id: "apps", icon: "apps", title: qsTr("Apps"), detail: qsTr("App store, who made an app, what it may use, remove") }]
+                    delegate: SettingsItemDelegate {
+                        id: ownPage
+                        required property var modelData
+                        Layout.fillWidth: true; implicitHeight: Math.max(72, ownRow.implicitHeight + 24)
+                        onClicked: if (modelData.id === "alarms") root.alarmsRequested(); else root.appsRequested()
+                        contentItem: RowLayout {
+                            id: ownRow
+                            spacing: 14
+                            Icon { name: ownPage.modelData.icon }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: ownPage.modelData.title; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                                SettingsLabel { text: ownPage.modelData.detail; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
                         }
-                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
                     }
                 }
                 Caption { text: qsTr("Your changes") }
@@ -1076,6 +1083,7 @@ Item {
             else if (r.startsWith("detail:")) root.openSetting(arg)
             else if (r === "recent") root.openRecent()
             else if (r === "apps") root.appsRequested()
+            else if (r === "alarms") root.alarmsRequested()
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done
