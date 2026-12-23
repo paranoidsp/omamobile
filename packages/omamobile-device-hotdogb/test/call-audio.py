@@ -9,6 +9,7 @@ loader = importlib.machinery.SourceFileLoader('op7t_call_audio', str(P))
 spec = importlib.util.spec_from_loader('op7t_call_audio', loader)
 M = importlib.util.module_from_spec(spec)
 loader.exec_module(M)
+M.AMP_TRACE = 0                          # no trace threads: their log lines would end up in other tests' output
 
 
 class FakeSys:
@@ -128,6 +129,20 @@ class T(unittest.TestCase):
         self.assertEqual(self.s.tech, ['lte'])
         self.assertTrue(self.s.data)
 
+    def test_open_delay_after_answer(self):
+        from unittest import mock
+        for delay, opened_at in ((0, 1), (3, 4)):
+            self.setUp()
+            with mock.patch.object(M, 'OPEN_DELAY', delay):
+                self.s.calls = [{'id': '7', 'state': 'ringing-in', 'direction': 'incoming'}]
+                self.tick(5)
+                self.assertFalse(self.a.is_open)
+                self.s.calls[0]['state'] = 'active'
+                self.tick(opened_at - 1)
+                self.assertFalse(self.a.is_open)
+                self.tick()
+                self.assertTrue(self.a.is_open)
+
     def test_manual_cs_holds_for_incoming_and_expires(self):
         self.assertTrue(self.c.mode_cs(10))
         self.tick(10)
@@ -209,7 +224,8 @@ class TfaMute(unittest.TestCase):
             return bytes([v >> 8, v & 0xff])
         patches = [mock.patch.object(M.os, 'open', return_value=99), mock.patch.object(M.os, 'close'),
                    mock.patch('fcntl.ioctl'), mock.patch.object(M.os, 'read', side_effect=read),
-                   mock.patch.object(M.os, 'write', side_effect=write)]
+                   mock.patch.object(M.os, 'write', side_effect=write),
+                   mock.patch.object(M, 'tfa_regs', side_effect=lambda addr, which, dev=None: [regs.get(x, 0) for x in which])]
         for x in patches:
             x.start(); self.addCleanup(x.stop)
         return writes
@@ -470,6 +486,59 @@ class CallAudioControl(unittest.TestCase):
         M.control_line(a, 'mute 1'); M.control_line(a, 'speaker 1')
         a.unroute()
         self.assertFalse(a.speaker or a.mic_muted)
+
+
+class AmpTrace(unittest.TestCase):
+    """The read-only amp trace after the voice path opens and after a route change"""
+
+    def test_line_counts_samples(self):
+        x = {'reg0': 0x18, 'sws': 1, 'gain': 13, 'low': 1}
+        self.assertEqual(M.amp_line(0x34, [x, dict(x, low=0), None]), '0x34 reg0 0x0018 gain 13 on 2/2 signal 1/2')
+        self.assertEqual(M.amp_line(0x35, [None]), '0x35 unreadable')
+
+    def test_sample_decodes_the_fields(self):
+        from unittest import mock
+        with mock.patch.object(M, 'tfa_regs', return_value=[0x0018, 0x2000, 13 << 6, 0x0002]):
+            self.assertEqual(M.amp_sample(0x34), {'reg0': 0x18, 'sws': 1, 'gain': 13, 'low': 1})
+        with mock.patch.object(M, 'tfa_regs', side_effect=OSError('busy')):
+            self.assertIsNone(M.amp_sample(0x34))
+
+    def test_watch_logs_each_second_and_stops(self):
+        t, out = [0.0], []
+        kw = dict(out=out.append, sample=lambda a: None, now=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+        M.amp_watch(3, **kw)
+        self.assertEqual(len(out), 3)
+        out.clear()
+        M.amp_watch(30, stop=lambda: t[0] > 5, **kw)
+        self.assertLessEqual(len(out), 3)
+
+    def test_registers_are_only_read(self):
+        from unittest import mock
+        seen = []
+
+        def ioctl(fd, req, x):
+            self.assertEqual(req, 0x0707)
+            self.assertEqual((x.nmsgs, x.msgs[0].len, x.msgs[0].flags, x.msgs[1].flags), (2, 1, 0, 1))
+            seen.append(x.msgs[0].buf[0]); x.msgs[1].buf[0], x.msgs[1].buf[1] = 0x12, 0x34
+        with mock.patch('fcntl.ioctl', side_effect=ioctl), mock.patch.object(M.os, 'open', return_value=99), \
+                mock.patch.object(M.os, 'close'), mock.patch.object(M.os, 'write') as w:
+            self.assertEqual(M.tfa_regs(0x34, (0x00, 0x6e), dev='/dev/i2c-x'), [0x1234, 0x1234])
+            w.assert_not_called()
+        self.assertEqual(seen, [0x00, 0x6e])
+
+    def test_open_and_route_changes_start_it(self):
+        from unittest import mock
+        a = M.VoicePcmAudio.__new__(M.VoicePcmAudio)
+        a.pcms, a.speaker, a.mic_muted, a.gain_saved, a.routed = [], False, False, {}, True
+        why = []
+        for x in (mock.patch.object(M.VoicePcm, 'open', lambda s: s.pcms.append(1) or True),
+                  mock.patch.object(M, 'tfa_set_mute', return_value=True), mock.patch.object(M, 'audio_state_write'),
+                  mock.patch.object(M.time, 'sleep'), mock.patch.object(M, 'tfa_spkg', return_value=None),
+                  mock.patch.object(M.VoicePcmAudio, 'trace', lambda s, w: why.append(w))):
+            x.start(); self.addCleanup(x.stop)
+        self.assertTrue(a.open())
+        a.set_speaker(True); a.set_speaker(False)
+        self.assertEqual(why, ['voice path open', 'speaker on', 'speaker off'])
 
 
 class CallVolume(unittest.TestCase):
