@@ -15,6 +15,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next
 
 - Quick settings: a second tap on flashlight, rotation lock, location or NFC right after the first counts. Before, it was ignored while the first was still being carried out.
+## Next
+
+- Wi-Fi and Bluetooth pages: a touch beside the box keeps the password, code or name you typed. Before, it closed the box and the text was gone. Cancel and Back still close it.
 
 ## 0.2.185-1.17 (unreleased)
 
