@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next
+## 0.2.185-1.14 (unreleased)
 
 - The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video it leaves the video.
 - The back gesture closes quick settings, the app list or another sheet that is open over a terminal. Before, it went to the home screen.
