@@ -10,15 +10,15 @@ In use means one of these, looked at twice a minute:
 - one of its windows is in view, with the screen on and the phone unlocked;
 - it plays sound (reading aloud, music), also with the screen off;
 - it moves data (a download).
-After ANDROID_STOP_AFTER minutes without any (/etc/omamobile/waydroid.conf) it is stopped as by "Stop Android". Time asleep counts.
-If the screen can't be asked, that counts as in use.
+After ANDROID_STOP_AFTER minutes without any (/etc/omamobile/waydroid.conf) it is stopped as by "Stop Android". Time asleep doesn't count.
+If the screen or the sound can't be asked, that counts as in use.
 """
 import json, os, re, subprocess, sys, time
 
 CONF = os.environ.get('OMAMOBILE_WAYDROID_CONF', '/etc/omamobile/waydroid.conf')
 SESSION = os.environ.get('WAYDROID_SESSION_CONF', '/var/lib/waydroid/lxc/waydroid/config_session')
 NET = os.environ.get('WAYDROID_NET', '/sys/class/net/waydroid0/statistics/')
-EVERY, BUSY = 30, 200_000               # seconds; bytes in that time that count as a download
+EVERY, BUSY = 30, 50_000                # seconds; bytes in that time that count as a download (chapters of text come slowly)
 DEFAULT, LEAST, MOST = 10, 2, 240       # minutes
 
 
@@ -91,9 +91,9 @@ def sound():
     if pid in ('', '0'):
         return ''
     try:
-        dump = json.loads(run('pw-dump') or '[]')
+        dump = json.loads(run('pw-dump') or '')
     except ValueError:
-        return ''
+        return 'the sound could not be asked'
     props = lambda o: (o.get('info') or {}).get('props') or {}
     ours = {o['id'] for o in dump if o.get('type', '').endswith(':Client') and str(props(o).get('pipewire.sec.pid')) == pid}
     return 'sound' if any(o.get('type', '').endswith(':Node') and props(o).get('media.class') == 'Stream/Output/Audio' and props(o).get('client.id') in ours
@@ -111,7 +111,11 @@ def moved():
 
 
 def clock():
-    return time.clock_gettime(time.CLOCK_BOOTTIME)      # goes on while the phone sleeps
+    return time.monotonic()                             # stands still while the phone sleeps, and a download with it
+
+
+def service_off():
+    return (run('systemctl', 'show', '-P', 'ActiveState', 'waydroid-container.service') or '').strip() in ('inactive', 'failed')
 
 
 def watch():
@@ -120,7 +124,7 @@ def watch():
         time.sleep(EVERY)
         there = session()
         gone = 0 if there else gone + 1
-        if there is False or gone > 3:
+        if there is False or gone > 3 and service_off():      # no answer alone doesn't end this: Android may still run
             return
         n = moved(); busy = abs(n - bytes_) > BUSY; bytes_ = n
         if in_view() or busy or sound():
