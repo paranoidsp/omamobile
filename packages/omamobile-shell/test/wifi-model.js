@@ -51,6 +51,7 @@ test("signal buckets match the status bar", () => {
   for (const [percent, bucket] of cases) assert.strictEqual(M.signalBucket(percent), bucket, "percent " + percent)
   assert.strictEqual(M.wifiIcon(100), "󰤨")
   assert.strictEqual(M.wifiIcon(0), "󰤯")
+  assert.strictEqual(M.wifiIcon(100, "none"), String.fromCodePoint(0xF0929))
 })
 
 test("open and OWE need no password; unknown security does", () => {
@@ -131,6 +132,11 @@ test("row status text", () => {
   assert.strictEqual(M.rowStatus(Object.assign({}, row, { secured: false }), "", ""), "Open")
   assert.strictEqual(M.rowStatus(Object.assign({}, row, { known: true }), "", ""), "Saved")
   assert.strictEqual(M.rowStatus(Object.assign({}, row, { connected: true }), "", ""), "Connected")
+  const live = Object.assign({}, row, { connected: true })
+  assert.strictEqual(M.rowStatus(live, "", "", "none"), "Connected, no internet")
+  assert.strictEqual(M.rowStatus(live, "", "", "portal"), "Connected, asks to sign in")
+  assert.strictEqual(M.rowStatus(live, "disconnect", "", "none"), "Disconnecting…")
+  assert.strictEqual(M.rowStatus(row, "", "", "none"), "Secured", "only the connected one")
   assert.strictEqual(M.rowStatus(row, "connect", ""), "Connecting…")
   assert.strictEqual(M.rowStatus(row, "", "Wrong password"), "Wrong password")
 })

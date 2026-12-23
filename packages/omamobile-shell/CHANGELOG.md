@@ -14,6 +14,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Battery page, "Wake-ups": which apps woke the processor while the screen was off, with their hours, above what woke the phone from sleep.
 - Both need battery stats 0.4. What wasn't measured says so; it doesn't show as zero.
 - New tile in quick settings: Tailscale. Tap it to connect or disconnect; the arrow or a long press shows this phone's name, which of your devices are online, and the exit node (none unless you choose one). It never signs you in or out. While it is off, your other devices can't reach the phone, and it says so. Add it with the pencil in quick settings.
+- A Wi-Fi that is connected but has no internet shows a warning mark on its bars in the status bar, also while mobile data carries on. The Wi-Fi list says "Connected, no internet", or "Connected, asks to sign in" for a hotel or train network.
+- The Wi-Fi bars don't flicker any more when the signal is right between two steps.
 
 ## 0.2.185-1.11 (unreleased)
 
