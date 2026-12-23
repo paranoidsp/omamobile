@@ -12,6 +12,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - The Tailscale tile shows "Turning off…" and "Connecting…" long enough to read. Once it is on again, the old "Tailscale is off" notices go.
 - The battery page keeps asking for data use and wake-ups per app when one try fails. Before, it said "not measured" until the page was opened again.
 - Recent apps give the memory of old pictures back: about 40 MB with ten windows.
+## Next
+
+- Quick settings: a second tap on flashlight, rotation lock, location or NFC right after the first counts. Before, it was ignored while the first was still being carried out.
 
 ## 0.2.185-1.17 (unreleased)
 

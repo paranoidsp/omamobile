@@ -440,6 +440,23 @@ Item {
     onExited: if (stale) Qt.callLater(readAgain)
   }
 
+  // A tile's switch. The tile shows a tap at once; one that comes while the
+  // last is still being carried out is carried out after it, so the last tap
+  // wins, and then the state is read again.
+  component SwitchWrite: Process {
+    property QtObject tile
+    property StateRead reader
+    property var switchCommand   // function(on): the command that sets it
+    property bool wrote: false
+    function toggle() { tile.enabled = !tile.enabled; if (!running) write() }
+    function write() {
+      wrote = tile.enabled
+      command = switchCommand(wrote)
+      running = true
+    }
+    onExited: if (wrote !== tile.enabled) write(); else reader.readAgain()
+  }
+
   function refreshProbe() { probeProc.read() }
 
   function probedOn(id, key) {
@@ -983,8 +1000,7 @@ Item {
     readonly property string status: TilesModel.dndStatus(enabled, root.probed.dnd_alarms)
 
     function toggle() {
-      enabled = !enabled
-      if (!dndWrite.running) dndWrite.write()
+      dndWrite.toggle()
       // DND also mutes the phone, and off puts the ringer back (tile-action.sh dnd)
       root.actionQueue = root.actionQueue.concat([["dnd", enabled ? "on" : "off"]])
       if (!actionProc.running) root.nextTileAction()
@@ -1012,16 +1028,11 @@ Item {
     dndProc.read()
   }
 
-  // A tap while the last one is being carried out is carried out after it.
-  Process {
+  SwitchWrite {
     id: dndWrite
-    property bool wrote: false
-    function write() {
-      wrote = dnd.enabled
-      command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", wrote ? "on" : "off"]
-      running = true
-    }
-    onExited: if (wrote !== dnd.enabled) Qt.callLater(write); else dndProc.readAgain()
+    tile: dnd
+    reader: dndProc
+    switchCommand: function(on) { return ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", on ? "on" : "off"] }
   }
 
   StateRead {
@@ -1303,14 +1314,7 @@ Item {
       rotationRead.read()
     }
 
-    function toggle() {
-      if (!available || rotationWrite.running) return
-      rotationWrite.command = enabled
-        ? ["sh", "-c", "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
-        : ["sh", "-c", "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""]
-      enabled = !enabled
-      rotationWrite.running = true
-    }
+    function toggle() { if (available) rotationWrite.toggle() }
   }
 
   StateRead {
@@ -1331,9 +1335,15 @@ Item {
     }
   }
 
-  Process {
+  SwitchWrite {
     id: rotationWrite
-    onExited: rotationRead.readAgain()
+    tile: rotationLock
+    reader: rotationRead
+    switchCommand: function(on) {
+      return ["sh", "-c", on
+        ? "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""
+        : "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
+    }
   }
 
   // Location over omamobile-gnss (package omamobile-gnss): on lets apps ask
@@ -1353,12 +1363,7 @@ Item {
       locationRead.read()
     }
 
-    function toggle() {
-      if (!available || locationWrite.running) return
-      locationWrite.command = ["omamobile-gnss", enabled ? "off" : "on"]
-      enabled = !enabled
-      locationWrite.running = true
-    }
+    function toggle() { if (available) locationWrite.toggle() }
   }
 
   StateRead {
@@ -1380,9 +1385,13 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) location.available = false }
   }
 
-  Process {
+  SwitchWrite {
     id: locationWrite
-    onExited: locationRead.readAgain()
+    tile: location
+    reader: locationRead
+    switchCommand: function(on) {
+      return ["omamobile-gnss", on ? "on" : "off"]
+    }
   }
 
   // NFC through its rfkill switch, which the kernel's NFC core registers for
@@ -1400,12 +1409,7 @@ Item {
       nfcRead.read()
     }
 
-    function toggle() {
-      if (!available || nfcWrite.running) return
-      nfcWrite.command = ["rfkill", enabled ? "block" : "unblock", "nfc"]
-      enabled = !enabled
-      nfcWrite.running = true
-    }
+    function toggle() { if (available) nfcWrite.toggle() }
   }
 
   StateRead {
@@ -1423,9 +1427,13 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) nfc.available = false }
   }
 
-  Process {
+  SwitchWrite {
     id: nfcWrite
-    onExited: nfcRead.readAgain()
+    tile: nfc
+    reader: nfcRead
+    switchCommand: function(on) {
+      return ["rfkill", on ? "unblock" : "block", "nfc"]
+    }
   }
 
   // Fingerprint unlock (omamobile-fingerprint + fprintd): the tile opens the
@@ -1528,13 +1536,7 @@ Item {
       torchRead.read()
     }
 
-    function toggle() {
-      if (!available || torchWrite.running) return
-      torchWrite.command = ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
-        "torch", enabled ? "0" : "100%"].concat(devices)
-      enabled = !enabled
-      torchWrite.running = true
-    }
+    function toggle() { if (available) torchWrite.toggle() }
   }
 
   StateRead {
@@ -1552,9 +1554,14 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) torch.devices = [] }
   }
 
-  Process {
+  SwitchWrite {
     id: torchWrite
-    onExited: torchRead.readAgain()
+    tile: torch
+    reader: torchRead
+    switchCommand: function(on) {
+      return ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
+        "torch", on ? "100%" : "0"].concat(torch.devices)
+    }
   }
 
   // ---------------------------------------------------------------- brightness

@@ -11,8 +11,10 @@ import "quicksettings" as QS
 ShellRoot {
   id: shell
   readonly property var tiles: String(Quickshell.env("TILES")).split(",")
+  readonly property int taps: Number(Quickshell.env("TAPS") || 1)
   readonly property var waits: String(Quickshell.env("WAITS")).split(",").map(Number)
   property int n: -1
+  property int tapped: 0
   property string tile: ""
   property bool before: false
   property var spot: ({})   // where each tile rests on the screen
@@ -36,6 +38,7 @@ ShellRoot {
     if (n >= tiles.length * waits.length) { console.log("DONE"); Qt.quit(); return }
     tile = tiles[Math.floor(n / waits.length)]
     qs.open("{}")
+    tapped = 0
     press.interval = waits[n % waits.length]
     press.start()
   }
@@ -46,15 +49,16 @@ ShellRoot {
     for (var i = 0; i < shell.tiles.length; i++) { var t = shell.find(qs, "tile-" + shell.tiles[i]); shell.spot[shell.tiles[i]] = t.mapToItem(screen, t.width / 3, t.height / 2) }
     qs.close(); closed.start() } }
   Timer { id: press; onTriggered: {
-    shell.before = qs.backends[shell.tile].enabled; shell.said = {}
+    if (shell.tapped === 0) { shell.before = qs.backends[shell.tile].enabled; shell.said = {} }
     finger.mousePress(screen, shell.spot[shell.tile].x, shell.spot[shell.tile].y, Qt.LeftButton, 0, -1)
     lift.start() } }
-  Timer { id: lift; interval: 80; onTriggered: { finger.mouseRelease(screen, shell.spot[shell.tile].x, shell.spot[shell.tile].y, Qt.LeftButton, 0, -1); look.start() } }
+  Timer { id: lift; interval: 80; onTriggered: { finger.mouseRelease(screen, shell.spot[shell.tile].x, shell.spot[shell.tile].y, Qt.LeftButton, 0, -1)
+    if (++shell.tapped < shell.taps) { press.interval = 170; press.start() } else look.start() } }
   Timer { interval: 50; repeat: true; running: look.running; onTriggered: { var s = qs.backends[shell.tile].status; shell.said[s] = (shell.said[s] || 0) + 50 } }
   Timer { id: look; interval: 2600; onTriggered: {
     truth.reload(); truth.waitForJob()
     var shown = qs.backends[shell.tile].enabled
-    console.log((shown !== shell.before && (truth.text().trim() === "on") === shown ? "GOOD " : "BAD ") + shell.tile + " after " + press.interval + " ms: was "
+    console.log(((shown !== shell.before) === (shell.taps % 2 === 1) && (truth.text().trim() === "on") === shown ? "GOOD " : "BAD ") + shell.tile + (shell.taps > 1 ? ", " + shell.taps + " quick taps" : "") + " after " + shell.waits[shell.n % shell.waits.length] + " ms: was "
                 + (shell.before ? "on" : "off") + ", shows " + (shown ? "on" : "off") + ", is " + truth.text().trim() + " " + JSON.stringify(shell.said))
     qs.close(); closed.start() } }
   Timer { id: closed; interval: 400; onTriggered: shell.next() }
