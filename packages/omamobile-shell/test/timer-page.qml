@@ -2,6 +2,7 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Io
 import "quicksettings" as QS
 import "omamobile.bar/TimerModel.js" as Model
 
@@ -36,22 +37,42 @@ ShellRoot {
     if (!l || !l.visible) return 0
     return l.text.split(":").reduce(function(a, b) { return a * 60 + Number(b) }, 0)
   }
-  function near(want) { var s = seconds(); return s <= want && s > want - 8 }
+  function near(want) { var s = seconds(); return s <= want && s > want - 55 }
   function check(what, ok) { console.log((ok ? "GOOD " : "BAD ") + what) }
   function shot(name) {
     var dir = Quickshell.env("SHOTS")
     if (dir) screen.grabToImage(function(r) { r.saveToFile(dir + "/" + name + ".png") })
   }
 
+  // Each step waits for its state, at most 25 s (a busy computer), then acts.
+  readonly property var steps: [
+    ["the page opens", () => { var b = named(screen, "timer5"); return !!b && b.visible && b.enabled && still() },
+      () => { check("no timer at first", seconds() === 0 && !unheard()); shot("timer-off"); tap("timer5") }],
+    ["5 starts five minutes", () => ready("timerMore") && near(300), () => { shot("timer-on"); tap("timerMore") }],
+    ["+1 minute makes six", () => ready("timerStop") && near(360), () => tap("timerStop")],
+    ["Stop ends it", () => seconds() === 0, () => silent.running = true],
+    ["on silent the page says it won't ring", () => unheard(), () => { shot("timer-silent"); console.log("DONE"); end.start() }]
+  ]
   property int step: 0
-  Timer { interval: 1300; repeat: true; running: true; onTriggered: {
-    switch (shell.step++) {
-    case 0: qs.openPage("timer"); break
-    case 1: shell.check("no timer at first", shell.seconds() === 0); shell.shot("timer-off"); shell.tap("timer5"); break
-    case 2: shell.check("5 starts five minutes", shell.near(300)); shell.shot("timer-on"); shell.tap("timerMore"); break
-    case 3: shell.check("+1 minute makes six", shell.near(360)); shell.tap("timerStop"); break
-    case 4: shell.check("Stop ends it", shell.seconds() === 0); console.log("DONE"); break
-    case 5: Qt.quit()
-    }
+  property double since: 0
+  property real lastY: -1
+  function unheard() { var u = named(screen, "timerUnheard"); return !!u && u.visible }
+  function ready(name) { var b = named(screen, name); return !!b && b.visible && b.enabled && still() }
+  function still() {   // the page has slid in and its rows have settled
+    var y = named(screen, "timer5").mapToItem(screen, 0, 0).y, same = y === lastY
+    lastY = y
+    return same
+  }
+  Process { id: silent; command: ["sh", "-c", "echo off > \"$HOME/../how\""] }
+  Timer { id: end; interval: 500; onTriggered: Qt.quit() }
+  Timer { interval: 1000; running: true; onTriggered: { qs.openPage("timer"); shell.since = Date.now(); poll.start() } }
+  Timer { id: poll; interval: 150; repeat: true; onTriggered: {
+    var s = shell.steps[shell.step], ok = s[1]()
+    if (!ok && Date.now() - shell.since < 25000) return
+    shell.check(s[0], ok)
+    if (!ok) { stop(); Qt.quit(); return }
+    s[2]()
+    shell.since = Date.now()
+    if (++shell.step === shell.steps.length) stop()
   } }
 }

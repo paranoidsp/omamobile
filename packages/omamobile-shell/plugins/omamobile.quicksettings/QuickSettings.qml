@@ -743,6 +743,7 @@ Item {
   QtObject {
     id: timer
     property double end: 0
+    property bool unheard: false
     property double now: Date.now()
     property string failure: ""
     readonly property string remaining: TimerModel.left(end, now)
@@ -769,6 +770,22 @@ Item {
     onLoadFailed: timer.end = 0
   }
 
+  // Whether an alarm rings in this sound mode; asked while the page is open.
+  Process {
+    id: timerHow
+    command: ["omamobile-alarm-ring", "--how"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: timer.unheard = String(text).trim() === "off"
+    }
+  }
+  Timer {
+    interval: 3000
+    repeat: true
+    running: timerPage.opened
+    onTriggered: timerHow.running = true
+  }
+
   Process {
     id: timerAct
     onExited: function(exitCode) {
@@ -790,6 +807,7 @@ Item {
     remaining: timer.remaining
     busy: timerAct.running
     failure: timer.failure
+    unheard: timer.unheard
     onBackRequested: root.backToSheet(timerPage)
     onStartRequested: function(minutes) { timer.act(TimerModel.start(minutes)) }
     onMoreRequested: timer.act(TimerModel.more(timer.end, Date.now()))
@@ -971,7 +989,7 @@ Item {
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
-    else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerPage.open() }
+    else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerHow.running = true; timerPage.open() }
   }
 
   RecordPanel {

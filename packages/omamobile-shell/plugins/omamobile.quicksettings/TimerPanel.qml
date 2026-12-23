@@ -15,6 +15,8 @@ Item {
   property bool opened: false
   property string remaining: ""
   property bool busy: false
+  // Alarms are off in the sound mode the phone is in: the timer ends unheard.
+  property bool unheard: false
   property string failure: ""
   property color foreground: Commons.Color.popups.text
 
@@ -128,11 +130,24 @@ Item {
             width: parent.width
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
+            visible: !root.unheard || root.failure !== "" || root.remaining !== ""
             text: root.failure !== "" ? root.failure
               : root.remaining !== "" ? "A number starts over with that many minutes."
               : "Minutes. It rings like an alarm, also when the phone sleeps."
             color: root.failure !== "" ? Commons.Color.urgent : root.foreground
             opacity: root.failure !== "" ? 1 : 0.7
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          Text {
+            objectName: "timerUnheard"
+            visible: root.unheard
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: "It won't ring now: alarms are off while the phone is on silent. Settings, Sound, Alarms."
+            color: Commons.Color.urgent
             font.family: Style.font.family
             font.pixelSize: Style.font.body
           }

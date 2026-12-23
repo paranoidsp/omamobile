@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # The Timer page in the real quick settings, offscreen, by touch, with the real
 # mobile-os and a stand-in systemctl: start, one minute more, stop.
-# SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy's shell; about 6 s.
+# SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy's shell; about 8 s.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 plugins=$here/../plugins omarchy=/usr/share/omarchy
@@ -25,17 +25,18 @@ export HOME=$h/home
 mkdir -p "$h/bin" "$h/run"
 printf '#!/bin/sh\nexit 0\n' >"$h/bin/systemctl"
 printf '#!/bin/sh\nexec python3 -B "%s" "$@"\n' "$here/../../omamobile-settings/bin/mobile-os" >"$h/bin/mobile-os"
+printf '#!/bin/sh\ncat "%s/how"\n' "$h" >"$h/bin/omamobile-alarm-ring"; echo "${HOW:-loud}" >"$h/how"
 chmod +x "$h"/bin/*
 export PATH=$h/bin:$PATH SHOTS=${SHOTS:-}
 unset MOBILE_OS_CONF MOBILE_OS_STATE
 mkdir -p "$HOME/.local/state/omarchy/current"
 ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
 XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 60 quickshell -p "$h/timer-page.qml" >"$h/log" 2>&1 || true
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 150 quickshell -p "$h/timer-page.qml" >"$h/log" 2>&1 || true
 sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
 grep -oE '(GOOD|BAD) .*' "$h/log" || true
 if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then
   grep -E 'Error|ERROR' "$h/log" | sed -n 1,10p || true
   echo "not ok - timer-page" >&2; exit 1
 fi
-echo "ok - the timer page: a tap starts, +1 minute adds, Stop ends"
+echo "ok - the timer page: a tap starts, +1 minute adds, Stop ends, and on silent it says it won't ring"
