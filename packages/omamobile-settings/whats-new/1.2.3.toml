@@ -62,3 +62,13 @@ how = "It is off: turn on Swipe to type first."
 id = "sms-code"
 text = "Put a code from a text message in with one tap above the keyboard."
 how = "Tap a code field when the message has arrived."
+
+[[feature]]
+id = "agent-limits"
+text = "See your agents' 5-hour and weekly limits on the home screen."
+how = "Swipe to the second home page. Only agents signed in on this phone show up."
+
+[[feature]]
+id = "keyboard-hold"
+text = "Hold a letter for its number or symbol."
+how = "Hold a letter until its symbol shows."
