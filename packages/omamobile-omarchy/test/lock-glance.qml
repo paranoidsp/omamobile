@@ -228,6 +228,7 @@ Item {
       writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: label, at: "07:00",
                                                              until: Date.now() / 1000 + (seconds || 300) }))
       settle()
+      wait(750)     // a touch in the moment they appear doesn't count
     }
     function answers() {
       return Quickshell.executed.filter(function(a) { return a[0] === "mobile-os" }).map(function(a) { return a.join(" ") })
@@ -299,6 +300,60 @@ Item {
       settle()
       compare(glance().showing, false, "the PIN view can still be reached")
       compare(findChild(glance(), "lockGlanceIdle").returnAfter, 8000)
+    }
+
+    // A finger that slides over a button and comes off it meant something else
+    // (a swipe for the PIN, or sideways as over a card): it answers nothing.
+    function test_alarm_a_swipe_is_no_answer() {
+      show()
+      ringing("Work")
+      var b = one("lockAlarm-dismiss"), p = b.mapToItem(harness.view, 40, b.height / 2)
+      drag(harness.view, p.x, p.y, 200, 0)
+      compare(answers(), [], "sideways over Dismiss")
+      p = b.mapToItem(harness.view, b.width / 2, b.height - 8)
+      drag(harness.view, p.x, p.y, 0, -(b.height - 16))
+      compare(answers(), [], "a short swipe up on Dismiss")
+    }
+
+    // The buttons come up under a finger that is busy with something else, such
+    // as the PIN's first digit: a touch at that moment was not for them.
+    function test_alarm_a_touch_as_it_appears_is_no_answer() {
+      toPin()
+      wait(500)
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: "Work", at: "07:00", until: Date.now() / 1000 + 300 }))
+      tryCompare(one("lockAlarm"), "visible", true, 3000)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), [], "Dismiss, in the moment it appears")
+      wait(1200)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), ["mobile-os alarm answer dismiss"], "a moment later it counts")
+    }
+
+    // Two alarms: the second one shows right after the first was answered. A
+    // second tap of the same thumb must not answer it unseen.
+    function test_alarm_the_next_one_is_not_answered_by_a_double_tap() {
+      show()
+      ringing("First")
+      tapOn(one("lockAlarm-dismiss"))
+      writeFile("run/omamobile-alarm.json", "")
+      tryCompare(one("lockAlarm"), "visible", false, 3000)
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 2, id: "b", label: "Second", at: "07:00", until: Date.now() / 1000 + 300 }))
+      tryCompare(one("lockAlarm"), "visible", true, 3000)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 1)
+    }
+
+    // Afterwards nothing keeps the screen lit.
+    function test_alarm_over_the_screen_may_go_dark() {
+      show()
+      ringing("Work")
+      wait(4300)
+      verify(harness.wakes > 0)
+      writeFile("run/omamobile-alarm.json", "")
+      settle()
+      harness.wakes = 0
+      wait(4500)
+      compare(harness.wakes, 0)
     }
 
     function test_alarm_over_or_unreadable() {

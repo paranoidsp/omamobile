@@ -11,6 +11,9 @@
 # (the lock-hide-notification-text toggle, 0023). An alarm set to stay off
 # in the present sound mode writes no file and shows nothing here.
 #
+# A finger that slides more than 12 px answers nothing, nor does a touch in the
+# first 0.7 s after the buttons (or the next alarm's) come up.
+#
 # An alarm brings the glance up over a PIN view with no attempt under way,
 # and while it rings a lit lock stays lit: the lock's own blank came after
 # 10 s with the alarm still ringing. The power key still turns the screen off.
@@ -19,10 +22,10 @@
 
 diff --git i/shell/plugins/lock/LockAlarm.qml w/shell/plugins/lock/LockAlarm.qml
 new file mode 100644
-index 0000000..a905e61
+index 0000000..ea26c23
 --- /dev/null
 +++ w/shell/plugins/lock/LockAlarm.qml
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,139 @@
 +import QtQuick
 +import Quickshell
 +import qs.Commons
@@ -42,6 +45,9 @@ index 0000000..a905e61
 +  // {label, at} of the alarm that rings (LockGlance.js alarm()), or null.
 +  property var alarm: null
 +  property bool hideText: false
++  // The glance is up; it also comes back over a PIN view that was left alone.
++  property bool shown: true
++  onShownChanged: if (shown) fresh.restart()
 +  // Asked before a tap counts: false for the touch that woke the screen.
 +  property var accepts: function() { return true }
 +  // An answer is on its way. The alarm ends within a second; one that still
@@ -59,12 +65,22 @@ index 0000000..a905e61
 +
 +  implicitHeight: column.implicitHeight
 +  visible: !!alarm
-+  onAlarmChanged: if (!alarm) answering = false
++  // Which alarm it is: the file is read again every few seconds.
++  readonly property string ident: alarm ? alarm.key : ""
++  onIdentChanged: { answering = false; if (ident) fresh.restart() }
 +
 +  function answer(what) {
 +    if (!alarm || answering) return
 +    answering = true
 +    Quickshell.execDetached(["mobile-os", "alarm", "answer", what])
++  }
++
++  // The buttons come up under a finger that may be busy with something else
++  // (the PIN, or the alarm before): a touch in that moment isn't an answer.
++  Timer {
++    id: fresh
++    objectName: "lockAlarmFresh"
++    interval: 700
 +  }
 +
 +  Timer {
@@ -120,7 +136,7 @@ index 0000000..a905e61
 +        height: root.buttonHeight
 +        radius: Style.cornerRadius
 +        opacity: root.answering ? 0.5 : 1
-+        color: tap.pressed ? Commons.Color.lock.selection : Commons.Color.lock.background
++        color: tap.pressed && tap.counts ? Commons.Color.lock.selection : Commons.Color.lock.background
 +        borderSpec: Border.surfaceSpec("lock", "border-active", Commons.Color.lock.borderActive, 2, "border-alpha")
 +
 +        Text {
@@ -136,7 +152,13 @@ index 0000000..a905e61
 +          id: tap
 +          anchors.fill: parent
 +          property bool counts: false
-+          onPressed: counts = root.accepts()
++          property point from
++          preventStealing: true
++          onPressed: function(mouse) { counts = root.accepts() && !fresh.running; from = Qt.point(mouse.x, mouse.y) }
++          // a finger that slides meant something else
++          onPositionChanged: function(mouse) {
++            if (Math.abs(mouse.x - from.x) > Style.space(12) || Math.abs(mouse.y - from.y) > Style.space(12)) counts = false
++          }
 +          onClicked: if (counts) root.answer(button.modelData.what)
 +        }
 +      }
@@ -144,7 +166,7 @@ index 0000000..a905e61
 +  }
 +}
 diff --git i/shell/plugins/lock/LockGlance.js w/shell/plugins/lock/LockGlance.js
-index 911acb1..c4b73ec 100644
+index 911acb1..9956271 100644
 --- i/shell/plugins/lock/LockGlance.js
 +++ w/shell/plugins/lock/LockGlance.js
 @@ -162,3 +162,14 @@ function weatherLine(raw, now) {
@@ -160,10 +182,10 @@ index 911acb1..c4b73ec 100644
 +  try { a = JSON.parse(String(raw || "")) } catch (e) { return null }
 +  if (!a || typeof a.until !== "number" || !(a.until * 1000 > Number(now))) return null
 +  var at = String(a.at || "")
-+  return { at: /^[0-9]{2}:[0-9]{2}$/.test(at) ? at : "", label: String(a.label || "").slice(0, 120) }
++  return { key: String(a.pid) + " " + String(a.id), at: /^[0-9]{2}:[0-9]{2}$/.test(at) ? at : "", label: String(a.label || "").slice(0, 120) }
 +}
 diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
-index ccbec10..15f4d9a 100644
+index ccbec10..2c161a2 100644
 --- i/shell/plugins/lock/LockGlance.qml
 +++ w/shell/plugins/lock/LockGlance.qml
 @@ -54,6 +54,13 @@ Item {
@@ -256,7 +278,7 @@ index ccbec10..15f4d9a 100644
            if (control) {
              glanceMedia.run(control.action)
              return
-@@ -723,5 +758,18 @@ Item {
+@@ -723,5 +758,19 @@ Item {
          swipeCard = null
        }
      }
@@ -271,6 +293,7 @@ index ccbec10..15f4d9a 100644
 +      room: cardsArea.height
 +      alarm: glance.alarm
 +      hideText: glance.hideText
++      shown: glance.showing
 +      accepts: function() { return !glance.wakeTouch() }
 +    }
    }

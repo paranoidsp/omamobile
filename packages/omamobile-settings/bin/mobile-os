@@ -445,9 +445,12 @@ def ringing():
 
 
 def say_ringing(d):
-    """Also again when the file is gone: another alarm that rang at the same time took it along."""
-    if ringing():
+    """Again and again while it rings: it counts for 12 s, so that one that was killed is soon forgotten, and another alarm
+    that rang at the same time may have taken the file along."""
+    r = ringing()
+    if r and (r["pid"] != d["pid"] or r["until"] - time.time() > 6):
         return
+    d["until"] = min(d["end"], time.time() + 12)
     try:
         tmp = ringing_file() + ".%d" % os.getpid()
         with open(tmp, "w") as f:
@@ -528,6 +531,29 @@ def alarm_way():
         return "loud"
 
 
+def wait_for_answer(argv, end, said, fb):
+    """dismiss, snooze, or missed when its time is over."""
+    try:
+        # Only its two buttons answer an alarm. However else the notification goes away, it rings on and is shown again:
+        # the shell reports what it closes by itself just as it does a swipe.
+        while (action := show_until_gone(argv, end, said)) not in ("dismiss", "snooze"):
+            if time.monotonic() >= end:          # it has rung; a service still running would keep the next day's alarm from starting
+                return "missed"
+            for _ in range(8):                   # 2 s
+                if action := answered():
+                    return action
+                time.sleep(.25)
+        return action
+    except FileNotFoundError:                    # nothing to show it with: it still rings
+        while fb and time.monotonic() < end:
+            if action := answered():
+                return action
+            if said:
+                say_ringing(said)
+            time.sleep(.25)
+        return ""
+
+
 def ring(d, ident, label):
     # hold the phone awake while the alarm rings (delay is not enough: block)
     inh = subprocess.Popen(inhibit_cmd("alarm %s ringing" % label) + ["sleep", "330"], env=env())
@@ -539,8 +565,8 @@ def ring(d, ident, label):
     end = time.monotonic() + 300
     if d.get("ring", "yes") != "no":
         if alarm_way() != "off":                 # one that stays off leaves the lock screen and the volume keys alone
-            said = {"pid": os.getpid(), "id": ident, "label": label, "at": dt.datetime.now().strftime("%H:%M"), "until": time.time() + 300}
-            signal.signal(signal.SIGTERM, lambda *_: (stop_saying(os.getpid()), os._exit(143)))
+            said = {"pid": os.getpid(), "id": ident, "label": label, "at": dt.datetime.now().strftime("%H:%M"), "end": time.time() + 300}
+            signal.signal(signal.SIGTERM, lambda *_: (stop_saying(os.getpid()), os._exit(0)))
             say_ringing(said)
         # omamobile-alarm-ring (omamobile-settings) follows Settings > Sound > Alarms and has the Alarms volume. Without
         # it feedbackd's own: fbcli ends at once when its input can be read, as a timer's /dev/null always can, so its
@@ -558,22 +584,17 @@ def ring(d, ident, label):
     # only from "notify-send" itself, and closes any other at once.
     argv = ["notify-send", "-u", "critical", "-i", "alarm-symbolic", "-w", "-t", "0", "-A", "dismiss=Dismiss",
             "-A", "snooze=Snooze 5 min", "Alarm: " + label, dt.datetime.now().strftime("%H:%M")]
-    try:
-        # Only its two buttons answer an alarm. However else the notification goes away, it rings on and is shown again:
-        # the shell reports what it closes by itself just as it does a swipe.
-        while (action := show_until_gone(argv, end, said)) not in ("dismiss", "snooze"):
-            if time.monotonic() >= end:          # it has rung; a service still running would keep the next day's alarm from starting
-                action = "missed"
-                break
-            for _ in range(8):                   # 2 s
-                if action := answered():
-                    break
-                time.sleep(.25)
-            if action in ("dismiss", "snooze"):
-                break
-    except FileNotFoundError:                    # nothing to show it with: it still rings
-        while fb and time.monotonic() < end and not (action := answered()):
-            time.sleep(.25)
+    while (action := wait_for_answer(argv, end, said, fb)) == "snooze":
+        w = (dt.datetime.now() + dt.timedelta(minutes=5)).replace(microsecond=0)
+        try:                                     # before the sound ends: a snooze that can't be saved is no answer, it rings on
+            write_def("alarm", ident + "-snz" if not ident.endswith("-snz") else ident,
+                      {"label": label + " (snoozed)", "repeat": "once", "calendar": w.strftime("%Y-%m-%d %H:%M:%S"), **({"cmd": d["cmd"]} if d.get("cmd") else {})})
+            break
+        except OSError as e:
+            print("the snooze can't be saved, the alarm rings on: %s" % e, file=sys.stderr)
+            if answered():
+                os.remove(answer_file(os.getpid()))
+            time.sleep(1)
     if fb:
         fb.terminate()
         fb.wait()
@@ -582,10 +603,6 @@ def ring(d, ident, label):
         stop_saying(os.getpid())
     if action == "missed":
         notify("Missed alarm: " + label, "was due at %s" % argv[-1], "normal", "alarm-symbolic", "Alarm")
-    if action == "snooze":
-        w = (dt.datetime.now() + dt.timedelta(minutes=5)).replace(microsecond=0)
-        write_def("alarm", ident + "-snz" if not ident.endswith("-snz") else ident,
-                  {"label": label + " (snoozed)", "repeat": "once", "calendar": w.strftime("%Y-%m-%d %H:%M:%S"), **({"cmd": d["cmd"]} if d.get("cmd") else {})})
 
 
 def cmd_alarm_test(a):
