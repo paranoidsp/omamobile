@@ -77,8 +77,9 @@ Item {
             font.family: Style.font.family
             font.pixelSize: Style.font.heading
             font.bold: true
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
+            // A link has no spaces, and all of it should be seen.
+            wrapMode: sheet.request && sheet.request.code ? Text.WrapAnywhere : Text.Wrap
+            maximumLineCount: sheet.request && sheet.request.code ? 7 : 2
             elide: Text.ElideRight
           }
         }
@@ -92,7 +93,7 @@ Item {
             readonly property string label: modelData.label
             readonly property bool shareRow: true
             width: content.width
-            height: Math.max(64, Style.space(64))
+            height: Math.max(64, Style.space(64), lines.implicitHeight + Style.spacing.lg * 2)
             radius: Style.cornerRadius
             color: touch.pressed ? Style.pressedFillFor(sheet.foreground, Commons.Color.accent) : Style.normalFillFor(sheet.foreground, Commons.Color.accent)
             borderSpec: Border.controlSpec("normal", sheet.foreground, Commons.Color.accent)
@@ -109,6 +110,7 @@ Item {
               font.pixelSize: Style.font.display
             }
             Column {
+              id: lines
               anchors.left: glyph.right
               anchors.leftMargin: Style.spacing.xl
               anchors.right: parent.right
@@ -133,7 +135,9 @@ Item {
                 opacity: 0.7
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
-                elide: Text.ElideRight
+                // Where a link leads is at the end of a long name: never cut.
+                wrapMode: row.modelData.action === "open" ? Text.WrapAnywhere : Text.NoWrap
+                elide: row.modelData.action === "open" ? Text.ElideNone : Text.ElideRight
               }
             }
             MouseArea { id: touch; anchors.fill: parent; onClicked: sheet.picked(row.modelData) }
