@@ -82,6 +82,34 @@ def find_headset(dump):
     return None
 
 
+def read_ask(path=None):
+    """How often the user has asked for a new link, with the call screen's button"""
+    try:
+        with open(path or STATE) as f:
+            return int(json.load(f).get('ask', 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
+class Follower:
+    """Opens and closes the link as bluetooth.json changes. The start and the end of a call count, and a failed voice
+    path, which can come later, when the call is answered, and the user asking again. "on" doesn't: it also goes false
+    when the user picks the speaker."""
+
+    def __init__(self, link):
+        self.link, self.want, self.ask = link, False, 0
+
+    def follow(self, state, ask):
+        want, on, failed = state
+        want = want and not failed
+        again = want and self.want and ask != self.ask and not on
+        if again or (self.want and not want):
+            self.link.end()
+        if again or (want and not self.want):
+            self.link.begin()
+        self.want, self.ask = want, ask
+
+
 class Link:
     """One call's link. begin() and end() are safe to repeat."""
 
@@ -156,16 +184,10 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     from gi.repository import Gio, GLib
-    seen = [False]
+    follower = Follower(link)
 
     def changed(*_):
-        # The start and the end of a call count, and a failed voice path, which can come later, when the call is answered.
-        # "on" doesn't: it also goes false when the user picks the speaker.
-        want, _, failed = read_state()
-        want = want and not failed
-        if want != seen[0]:
-            seen[0] = want
-            link.begin() if want else link.end()
+        follower.follow(read_state(), read_ask())
 
     mon = Gio.File.new_for_path(STATE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
     mon.connect('changed', changed)
