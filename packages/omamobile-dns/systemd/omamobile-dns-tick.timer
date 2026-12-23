@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# NetworkManager's own check can live on a remembered answer for minutes after the chosen server stopped. Enabled while
+# a server is chosen; doesn't wake a sleeping phone.
+[Unit]
+Description=Look now and then whether names are answered
+
+[Timer]
+OnActiveSec=3min
+OnUnitInactiveSec=3min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

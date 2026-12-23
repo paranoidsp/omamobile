@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-dns
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Settings > Connectivity > DNS: another name server, encrypted over HTTPS, on Wi-Fi and mobile data"
+arch=(any)
+url="https://github.com/omamobile/omamobile"
+license=(MIT)
+depends=(python networkmanager systemd dnsproxy 'omamobile-settings>=0.2.0-24' libnotify util-linux)
+optdepends=('tailscale: names of your own devices keep working')
+install=omamobile-dns.install
+
+check() { "$startdir/test/all"; }
+
+package() { "$startdir/install" "$pkgdir"; }
