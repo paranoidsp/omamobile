@@ -68,10 +68,8 @@ Item {
 
     // ---- shared look ---------------------------------------------------------------------------------------
     readonly property color fg: SettingsStyle.foreground
-    // muted text is read on a phone in daylight: faded foreground at 4.5:1 or better, not a theme token that can sit near 2:1
-    readonly property color muted: Qt.rgba(SettingsStyle.foreground.r, SettingsStyle.foreground.g, SettingsStyle.foreground.b, .72)
-    // secondary text: the foreground faded, which reads better than some themes' muted on dark backgrounds
-    readonly property color soft: Qt.rgba(fg.r, fg.g, fg.b, .72)
+    readonly property color muted: SettingsStyle.muted      // readable in every theme (themetokens.h)
+    readonly property color soft: muted
     readonly property color accent: SettingsStyle.accent
     function layerLabel(l) { return ({ phone: qsTr("this phone"), profile: qsTr("profile"), common: qsTr("all phones") })[l] || "" }
     function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
