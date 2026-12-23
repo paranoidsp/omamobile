@@ -99,9 +99,9 @@ Item {
 
   // ---------------------------------------------------------------- state
 
-  // The bar hears logind itself, so it wakes its own clock directly. On the
-  // list it was never told: while the shell loads the bar, WakeLink.js runs
-  // twice, and the bar's client was on the copy that nobody notifies.
+  // The bar hears logind itself, so it wakes its own clock directly. Not
+  // through the list: a client used by name, as here, gets its own copy of
+  // WakeLink.js, which nobody notifies (test/one-list.py says why).
   WakeLinkClient { id: wakeClient; listed: false }
   function woke() {
     wakeClient.trigger()

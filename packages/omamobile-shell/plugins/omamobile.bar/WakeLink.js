@@ -2,6 +2,7 @@
 .pragma library
 
 // Shared resume notification for plugins in the shell's QML engine.
+// Load WakeLinkClient.qml by Qt.resolvedUrl, never by name (test/one-list.py).
 // Quickshell's SystemClock waits on a CLOCK_MONOTONIC QTimer that pauses
 // during s2idle/deep suspend; toggling `waking` off and back on after
 // logind's PrepareForSleep(false) forces SystemClock to re-read the wall

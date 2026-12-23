@@ -1727,6 +1727,7 @@ elif [[ $rc != 0 ]]; then
 else
   pass "Back threshold feedback: once per gesture, both edges and retreat"
 fi
+python3 -B test/one-list.py || fail "a script the plugins share would exist twice in the shell"
 rc=0; out=$(python3 -B test/clock-wake.py 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "system clock wake refresh # SKIP no qmltestrunner"
