@@ -62,17 +62,17 @@ class Limit(unittest.TestCase):
 
 class Watch(unittest.TestCase):
     """time is made up: each look 30 s later"""
-    def go(self, used, there=lambda t: True, after=10, asleep={}, close=lambda n: True, data=lambda t: 0, end=7200):
-        self.t, self.closed = 0, []
+    def go(self, used, there=lambda t: True, after=10, asleep={}, close=lambda n: True, data=lambda t: 0, end=7200, off=True):
+        self.t, self.slept, self.closed = 0, 0, []
 
         def sleep(s):
-            self.t += s + asleep.get(self.t, 0)
+            self.slept += asleep.get(self.t, 0); self.t += s + asleep.get(self.t, 0)
             if self.t > end:
                 raise TimeoutError
 
         def closes(minutes):
             self.closed.append(self.t); return close(len(self.closed))
-        with mock.patch.multiple(i, clock=lambda: self.t, session=lambda: there(self.t), in_view=lambda: used(self.t), sound=lambda: '', moved=lambda: data(self.t),
+        with mock.patch.multiple(i, clock=lambda: self.t - self.slept, service_off=lambda: off, session=lambda: there(self.t), in_view=lambda: used(self.t), sound=lambda: '', moved=lambda: data(self.t),
                                  limit=lambda: after, run_close=closes), mock.patch.object(i.time, 'sleep', sleep), mock.patch('builtins.print'):
             try:
                 i.watch(); return self.closed, 'ended at %d' % self.t
@@ -86,13 +86,22 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.go(lambda t: 'in view' if t % 570 == 0 else ''), ([], 'runs'))          # a look at it every 9.5 min
         self.assertEqual(self.go(lambda t: '', after=None), ([], 'runs'))
         self.assertEqual(self.go(lambda t: '', data=lambda t: t * 10_000), ([], 'runs'))              # a download
-        self.assertEqual(self.go(lambda t: '', data=lambda t: t * 100), ([600], 'ended at 600'))      # chatter isn't one
-        self.assertEqual(self.go(lambda t: '', asleep={60: 3600}), ([3690], 'ended at 3690'))         # time asleep counts
+        self.assertEqual(self.go(lambda t: '', data=lambda t: t * 1000), ([600], 'ended at 600'))      # chatter isn't one
+        self.assertEqual(self.go(lambda t: '', asleep={60: 3600}), ([4200], 'ended at 4200'))         # time asleep doesn't count
         self.assertEqual(self.go(lambda t: 'in view' if t > 3600 else '', asleep={60: 3600}), ([], 'runs'))   # woken up straight into Android
+
+        # a night of short wake-ups adds up: it is stopped in the end
+        self.assertEqual(self.go(lambda t: '', asleep={t: 3570 for t in range(30, 90000, 3600)}, end=90000), ([68430], 'ended at 68430'))
+
+    def test_service_off(self):
+        for answer, off in ((None, False), ('', False), ('active\n', False), ('deactivating\n', False), ('inactive\n', True), ('failed\n', True)):
+            with mock.patch.object(i, 'run', lambda *a: answer):
+                self.assertEqual(i.service_off(), off, answer)
 
     def test_end(self):
         self.assertEqual(self.go(lambda t: '', there=lambda t: t < 200), ([], 'ended at 210'))        # stopped by hand
         self.assertEqual(self.go(lambda t: '', there=lambda t: None), ([], 'ended at 120'))           # its service is gone
+        self.assertEqual(self.go(lambda t: '', there=lambda t: None, off=False), ([600], 'ended at 600'))    # it only doesn't answer
         self.assertEqual(self.go(lambda t: '', there=lambda t: None if t in (90, 300) else True), ([600], 'ended at 600'))
         self.assertEqual(self.go(lambda t: '', close=lambda n: n == 3), ([600, 1200, 1800], 'ended at 1800'))   # it wouldn't stop: again later
 
