@@ -5,6 +5,8 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.4.0 (unreleased)
 
+- A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five). Mobile data carries on until the Wi-Fi works again. While Wi-Fi works, this uses no mobile data.
+- When Wi-Fi has no internet for a while, the phone moves to another saved network in range that has it. It stays away from the bad one for 10 minutes or more, and does not jump back and forth. A network you picked yourself is only left if it had internet and lost it; pick it again and the phone stays there. To turn this off, set WIFI_LEAVE_NO_INTERNET=0 in /etc/omamobile/sm8150-oneplus.conf.
 - On a Wi-Fi with several access points, the phone no longer wastes seconds on ones that never let it in. It still moves to a better one.
 
 ## 0.3.0 (unreleased)
