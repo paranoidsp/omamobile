@@ -451,33 +451,37 @@ class System:
                     return subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % pwd.getpwuid(uid).pw_gid, '--clear-groups',
                                            'env', 'DBUS_SESSION_BUS_ADDRESS=unix:path=' + bus, *cmd],
                                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
-                r = user('notify-send', '-p', '-u', 'critical', '-a', 'Battery', 'Battery', text)
+                service, old = self.last_notice(user, bus)
+                # -r: the shell keeps a card on screen when its notice is closed. The hint: a replacement makes no sound
+                # otherwise (notify-feedback).
+                r = user('notify-send', '-p', *(['-r', old] if old else []), '-h', 'boolean:x-omamobile-alert:true',
+                         '-u', 'critical', '-a', 'Battery', 'Battery', text)
             except (OSError, KeyError, subprocess.TimeoutExpired):
                 continue
             if r.returncode == 0:
-                self.only_notice(user, bus, r.stdout.strip())
+                self.put('notice.json', {'service': service, 'id': r.stdout.strip()})
                 return True
         return False
 
-    def only_notice(self, user, bus, new):
-        """Close our previous notice. Not notify-send -r: a replacement makes no sound. An id counts only for the same
-        notification service, a new one gives the same numbers to other programs."""
+    def last_notice(self, user, bus):
+        """The notification service, and the id of our last notice there. An id counts only for the same service: a new one
+        gives the same numbers to other programs."""
         try:
-            call = ('busctl', '--user', 'call')
-            who = user(*call, 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetNameOwner', 's',
-                       'org.freedesktop.Notifications')
-            service = [bus, os.stat(bus).st_ino, who.stdout.strip()] if who.returncode == 0 else None
-            try:
-                with open(RUN + '/notice.json') as f:
-                    old = json.load(f)
-            except (OSError, ValueError):
-                old = {}
-            if service and isinstance(old, dict) and old.get('service') == service and old.get('id') != new:
-                user(*call, 'org.freedesktop.Notifications', '/org/freedesktop/Notifications', 'org.freedesktop.Notifications',
-                     'CloseNotification', 'u', str(old.get('id')))
-            self.put('notice.json', {'service': service, 'id': new})
-        except (OSError, KeyError, subprocess.TimeoutExpired) as e:
-            log('the previous notice stays: %s' % e)
+            who = user('busctl', '--user', 'call', 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                       'GetNameOwner', 's', 'org.freedesktop.Notifications')
+            if who.returncode != 0:
+                return None, None
+            service = [bus, os.stat(bus).st_ino, who.stdout.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            return None, None
+        try:
+            with open(RUN + '/notice.json') as f:
+                last = json.load(f)
+            if last['service'] == service and last['id'].isdigit():
+                return service, last['id']
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        return service, None
 
     # files
     def put(self, name, data):

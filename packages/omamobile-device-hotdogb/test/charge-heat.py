@@ -308,9 +308,11 @@ class Notice(unittest.TestCase):
         for d in ('bin', 'shown', 'run', 'user/1000'):
             os.makedirs(self.d + '/' + d)
         self.program('setpriv', 'while [ "$1" != env ]; do shift; done; exec "$@"')
-        self.program('notify-send', 'for t; do :; done; n=$(($(cat DIR/n) + 1)); echo $n | tee DIR/n; echo "$t" >DIR/shown/$n')
-        self.program('busctl', 'case "$*" in *GetNameOwner*) cat DIR/owner ;; '
-                     '*CloseNotification*) for n; do :; done; rm DIR/shown/$n ;; esac')
+        # as the real service: a live id is replaced, any other gets a new number
+        self.program('notify-send', 'echo "$*" >>DIR/args; r=; [ "$2" != -r ] || r=$3; for t; do :; done; '
+                     'if [ -n "$r" ] && [ -e DIR/shown/$r ]; then n=$r; else n=$(($(cat DIR/n) + 1)); echo $n >DIR/n; fi; '
+                     'echo $n; echo "$t" >DIR/shown/$n')
+        self.program('busctl', 'case "$*" in *GetNameOwner*) cat DIR/owner ;; *) echo "$*" >>DIR/args ;; esac')
         self.put('n', '0')
         self.put('owner', 's ":1.42"')
         self.put('user/1000/bus', '')
@@ -346,6 +348,15 @@ class Notice(unittest.TestCase):
         for text in ('hot', 'failed', 'hot again'):
             self.send(text)
             self.assertEqual(self.shown(), [text])
+        with open(self.d + '/args') as f:
+            calls = f.read().splitlines()
+        self.assertEqual(len(calls), 3, 'nothing is closed: the shell would keep the card')
+        self.assertTrue(all('x-omamobile-alert:true' in c for c in calls), 'every one makes its sound')
+
+    def test_a_damaged_note_is_no_trouble(self):
+        for bad in ('', 'junk', '[]', '{}', '{"service": null, "id": 1}'):
+            self.put('run/notice.json', bad)
+            self.send('hot')
 
     def test_a_dismissed_one_is_no_trouble(self):
         self.send('hot')
