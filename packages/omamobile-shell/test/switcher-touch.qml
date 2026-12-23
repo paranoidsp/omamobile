@@ -506,6 +506,10 @@ Item {
       return null
     }
 
+    function released(result) {
+      try { return !result || result.url === undefined } catch (e) { return true }
+    }
+
     // A card whose capture has no frame shows the still from its window's
     // last one, and a window that closes takes its still with it.
     function test_cards_keep_a_still_until_the_capture_has_a_frame() {
@@ -540,11 +544,19 @@ Item {
       compare(again.captureSource, b)
       verify(!again.hasContent)
       tryVerify(function() { return stillOf(again).visible }, 3000, "b's still while its capture has no frame")
+      var first = sw.stills[0].still
+      verify(!released(first), "in use")
       again.hasContent = true
       tryVerify(function() { return !stillOf(again).visible }, 2000, "the live frame once there is one")
+      tryVerify(function() { return released(first) }, 3000, "the replaced still's memory is given back at once")
+      var second = sw.stills[0].still
+      verify(!released(second))
+      again.hasContent = false
+      tryVerify(function() { return stillOf(again).visible }, 2000, "the new still shows")
 
       top.drop(b)
       tryVerify(function() { return sw.stills.length === 0 }, 2000, "a closed window loses its still")
+      tryVerify(function() { return released(second) }, 2000, "and its memory")
     }
 
     // A capture with no frame a second on (Hyprland failed it) starts again,

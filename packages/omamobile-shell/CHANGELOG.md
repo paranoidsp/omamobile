@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- Recent apps give the memory of old pictures back: about 40 MB with ten windows.
+
 ## 0.2.185-1.17 (unreleased)
 
 - The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.

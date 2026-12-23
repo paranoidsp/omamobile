@@ -172,11 +172,18 @@ function withStill(stills, w, still) {
   return out
 }
 
+// The stills that are in `before` and no longer in `after`: to be released.
+function droppedStills(before, after) {
+  return (before || []).filter(function(b) {
+    return b.still && !(after || []).some(function(a) { return a.still === b.still })
+  }).map(function(b) { return b.still })
+}
+
 function prunedStills(stills, windows) {
   return (stills || []).filter(function(s) { return (windows || []).indexOf(s.window) >= 0 })
 }
 
 if (typeof module !== "undefined") {
   module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl, byLastUse: byLastUse, sameList: sameList,
-                     stillOf: stillOf, withStill: withStill, prunedStills: prunedStills }
+                     stillOf: stillOf, withStill: withStill, prunedStills: prunedStills, droppedStills: droppedStills }
 }
