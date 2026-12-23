@@ -43,7 +43,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
-[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: 2026-12-20)"
+[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "sleep is off until the user turns it on"
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
