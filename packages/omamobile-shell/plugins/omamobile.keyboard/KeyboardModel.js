@@ -49,6 +49,11 @@ function hideAsHomeComesUp(wasHome, home, visible) {
   return !!(!wasHome && home && visible)
 }
 
+// Show it again: the window it was put away for is the next one in front.
+function showAgain(hiddenFor, toplevel, visible) {
+  return !!(hiddenFor && hiddenFor === toplevel && !visible)
+}
+
 // The pill's double tap: show the keyboard when it is down, hide it when
 // it is up. Its visibility reaches the plugin a moment after a show or a
 // hide (omamobile-osk-watch, on the session bus), so a second double tap
@@ -112,7 +117,7 @@ function addRows(listing) {
 
 if (typeof module !== "undefined") {
   module.exports = { shownByHandAfter: shownByHandAfter, homeOnScreen: homeOnScreen, shouldHide: shouldHide,
-                     hideAsHomeComesUp: hideAsHomeComesUp,
+                     hideAsHomeComesUp: hideAsHomeComesUp, showAgain: showAgain,
                      TOGGLE_SETTLE_MS: TOGGLE_SETTLE_MS, toggleTarget: toggleTarget,
                      parseListing: parseListing, languageRows: languageRows, addRows: addRows }
 }

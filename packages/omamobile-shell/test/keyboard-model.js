@@ -68,6 +68,14 @@ test("the home screen coming up is the moment: not staying home, not leaving it"
   assert.strictEqual(M.hideAsHomeComesUp(false, true, false), false)
 })
 
+test("back in the window it was put away for, it comes up again; not in another", () => {
+  const w = {}, other = {}
+  assert.strictEqual(M.showAgain(w, w, false), true)
+  assert.strictEqual(M.showAgain(w, other, false), false)
+  assert.strictEqual(M.showAgain(null, w, false), false)
+  assert.strictEqual(M.showAgain(w, w, true), false)
+})
+
 test("hiding ends 'shown by hand': a later automatic keyboard on home stays", () => {
   const p = plugin()
   p.setVisible(true); p.report(true)
