@@ -59,6 +59,8 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     m_passwordCli = env.value("OMAMOBILE_PASSWORD_CLI", "/usr/bin/omamobile-password");
     m_passwordSock = env.value("OMAMOBILE_PASSWORD_SOCK", "/run/omamobile/password.sock");
     m_patternCli = env.value("OMAMOBILE_PATTERN_CLI", "/usr/bin/omamobile-pattern");
+    m_rootAction = env.value("OMAMOBILE_ROOT_ACTION", "/usr/lib/omamobile-settings/backends/root.sh");
+    m_rootActions = env.value("OMAMOBILE_ROOT_ACTIONS", "/usr/share/omamobile/settings-root.d");
     m_pkexec = env.value("OMAMOBILE_PKEXEC", "/usr/bin/pkexec");
     m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
     m_shotRoute = env.value("OMAMOBILE_SETTINGS_SHOT_ROUTE", "home");
@@ -354,6 +356,20 @@ void SettingsStore::setPattern(const QString &digits) {
 
 bool SettingsStore::passwordChangeable() const {
     return QFileInfo(m_passwordCli).isExecutable() && QFileInfo::exists(m_passwordSock);
+}
+
+// Only with a recorder that can do it (omamobile-battery-stats 0.5): its package declares the root action.
+bool SettingsStore::historyDeletable() const {
+    QFile f(m_rootActions + "/50-battery-history.conf");
+    return f.open(QIODevice::ReadOnly) && f.readAll().contains("\nbattery_history_delete ");
+}
+
+// Not a setting: there is nothing to undo, so it leaves no entry in Recent changes.
+void SettingsStore::deleteHistory() {
+    run({"battery_history_delete", "yes"}, [this](int code, const QByteArray &out, const QByteArray &) {
+        const auto why = QJsonDocument::fromJson(out).object().value("error").toString();
+        emit historyDeleted(code == 0, code == 0 ? QString() : why.isEmpty() ? tr("It did not work.") : why);
+    }, m_rootAction, {}, 60000);
 }
 
 void SettingsStore::changePassword(const QString &current, const QString &next) {

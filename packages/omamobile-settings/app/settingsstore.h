@@ -44,6 +44,7 @@ class SettingsStore : public QObject {
     // on its stdin, never an argument or a log line.
     // "" when the helper is not installed. Enrolment pipes the digits to `pkexec omamobile-pattern set --user` on stdin.
     Q_PROPERTY(bool passwordChangeable READ passwordChangeable NOTIFY changed)
+    Q_PROPERTY(bool historyDeletable READ historyDeletable NOTIFY changed)
     Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
@@ -70,6 +71,7 @@ public:
     QString message() const { return m_message; }
     bool messageIsError() const { return m_messageIsError; }
     bool passwordChangeable() const;
+    bool historyDeletable() const;
     QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
     QString version() const;
@@ -101,6 +103,7 @@ public:
     Q_INVOKABLE void clearMessage() { say({}, false); }
     Q_INVOKABLE void setPattern(const QString &digits);
     Q_INVOKABLE void changePassword(const QString &current, const QString &next);
+    Q_INVOKABLE void deleteHistory();
     Q_INVOKABLE void switchProfile(const QString &name);
     static QString plainSwitchError(const QString &stderrText);
     void setProgram(const QString &program) { m_program = program; }
@@ -110,6 +113,7 @@ signals:
     void historyChanged();
     void messageChanged();
     void patternSaved(bool ok, const QString &why);
+    void historyDeleted(bool ok, const QString &why);
     void passwordDone(const QVariantMap &result);   // omamobile-password's JSON: ok, changed, error, ...
 private:
     void run(const QStringList &args, std::function<void(int, const QByteArray &, const QByteArray &)> done,
@@ -130,7 +134,7 @@ private:
     void loadLive(const QJsonObject &line);
     void rebuildCategories();
     void say(const QString &text, bool error);
-    QString m_program, m_patternCli, m_passwordCli, m_passwordSock, m_pkexec, m_patternState, m_profileTool, m_switchingTo;
+    QString m_program, m_patternCli, m_passwordCli, m_passwordSock, m_pkexec, m_rootAction, m_rootActions, m_patternState, m_profileTool, m_switchingTo;
     QStringList m_profiles;
     bool m_profilesKnown = false;
     QString m_justSet;
