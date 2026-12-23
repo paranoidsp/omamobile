@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
 ## 0.2.185-1.24 (unreleased)
+## Next (unreleased)
+
+- LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.
+
+## 0.2.185-1.23 (unreleased)
 
 - Quick settings: a second tap on flashlight, rotation lock, location or NFC right after the first counts. Before, it was ignored while the first was still being carried out.
 - Wi-Fi and Bluetooth pages: a touch beside the box keeps the password, code or name you typed. Before, it closed the box and the text was gone. Cancel and Back still close it.
