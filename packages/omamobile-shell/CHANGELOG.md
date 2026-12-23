@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.27 (unreleased)
+
+- Sleep when the screen is off: a download or upload is finished first, and the phone no longer falls asleep in the last two minutes before an alarm.
+
 ## 0.2.185-1.26 (unreleased)
 
 - LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.

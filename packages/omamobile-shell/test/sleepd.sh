@@ -22,6 +22,9 @@ if [[ -f $T/hang ]]; then
   ( /usr/bin/sleep 0.3; for e in $(cat "$T/evts"); do printf "{\"type\":\"b\",\"data\":[%s]}\n" "$e" >"$T/evt"; /usr/bin/sleep 0.1; done ) >/dev/null 2>&1 &
   exec /usr/bin/sleep 20
 fi
+# "a download": this many bytes a second, until a given time.
+if [[ -f $T/net_rate ]]; then n=$T/sys/class/net/$(cat "$T/net_if")/statistics/rx_bytes
+  echo $(( $(cat "$n") + ${1%%.*} * $(cat "$T/net_rate") )) >"$n"; (( $(cat "$T/clock") < $(cat "$T/net_end") )) || rm "$T/net_rate"; fi
 # "the panel finishes powering off" at a given time.
 if [[ -f $T/off_at ]] && (( $(cat "$T/clock") >= $(cat "$T/off_at") )); then rm -f "$T/off_at"; echo 4 >"$T/sys/class/backlight/panel/bl_power"; fi
 # "the screen lights up" at a given time; "the inhibitor is released" at a given time.
@@ -53,7 +56,7 @@ fake pgrep 'case $1 in
   *) exec /usr/bin/pgrep "$@" ;;
 esac'
 fake omamobile-keys 'echo "omamobile-keys $* at $(cat "$T/clock")" >>"$T/log"'
-fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+fake systemctl '[[ $* == *timers* || $* == *WakeSystem* ]] || echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
 case "$*" in
   suspend)
     echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"
@@ -62,6 +65,9 @@ case "$*" in
     [[ -f $T/on_resume ]] && bash "$T/on_resume"
     exit 0 ;;
   "--user --quiet is-active omamobile-sleepd.service") [[ -f $T/active ]] ;;
+  "--user list-timers"*) cat "$T/timers" 2>/dev/null ;;
+  "--user show -p WakeSystem --value -- wakes.timer") echo yes ;;
+  "--user show -p WakeSystem"*) echo no ;;
 esac'
 
 # A screen-off, locked phone with nothing holding it awake.
@@ -142,7 +148,25 @@ rm "$t/run/omamobile-sleep-on-cable"
 reset; psy charger USB 0; watch 60 OMAMOBILE_SLEEP_CABLE=awake XDG_RUNTIME_DIR="$t/run"
 [[ $(suspends) -ge 1 ]] || fail "no cable, or the input off at a charge limit: it sleeps"
 rm -rf "$t/sys/class/power_supply"
-echo "ok - sleepd: never with the toggle off, the screen on, an insecure lock, SSH, an inhibitor, media or Stay awake"
+# An alarm within 2 minutes; a later one, or a timer that wouldn't wake the phone, doesn't hold it.
+timer() { printf '[{"next":0,"unit":"never.timer"},{"next":%s000000,"unit":"%s"}]\n' "$1" "$2" >"$t/timers"; }
+reset; timer 1140 wakes.timer; watch 138; [[ $(suspends) == 0 ]] || fail "an alarm due in 110 s: no sleep"
+[[ $(grep -c 'not sleeping: an alarm is due soon (wakes.timer)' "$t/out") == 1 ]] || fail "the alarm is named, once"
+for w in "1900 wakes.timer" "1100 other.timer" "900 wakes.timer"; do
+  reset; timer $w; watch 60; [[ $(suspends) -ge 1 ]] || fail "timer $w doesn't hold it"
+done
+rm "$t/timers"
+# A download over Wi-Fi holds it until it ends; background traffic, the USB link and a virtual interface don't.
+net() { mkdir -p "$t/sys/class/net/$1/statistics"; [[ $1 == ts0 ]] || mkdir -p "$t/sys/class/net/$1/device"
+  echo 5000000000 >"$t/sys/class/net/$1/statistics/rx_bytes"; echo 7 >"$t/sys/class/net/$1/statistics/tx_bytes"; echo "$1" >"$t/net_if"; echo "$2" >"$t/net_rate"; echo "$3" >"$t/net_end"; }
+reset; net wlan0 400000 1200; watch 300
+at=$(first_at); [[ -n $at ]] && ((at >= 1200 && at <= 1266)) || fail "a download holds it, its end lets it sleep (at ${at:-never})"
+[[ $(grep -c 'not sleeping: a download or upload is running' "$t/out") == 1 ]] || fail "the download is named, once"
+for w in "wlan0 20000" "usb0 400000" "ts0 400000"; do
+  reset; net $w 1200; watch 60; [[ $(suspends) -ge 1 ]] || fail "traffic $w doesn't hold it"
+done
+rm -rf "$t/sys/class/net" "$t"/net_*
+echo "ok - sleepd: never with the toggle off, the screen on, an insecure lock, SSH, an inhibitor, media, Stay awake, the cable, an alarm soon or a download"
 
 # A refusal that holds (the 9a's modem keeps its inhibitor for the whole boot): checked again every
 # OMAMOBILE_SLEEP_RECHECK seconds (30), with only the backlight and suspend_stats read by the 2 s polls between. The
