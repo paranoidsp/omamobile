@@ -81,8 +81,18 @@ CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the c
 CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
 GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
-AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
-                                                                    'audio.json'))
+STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
+AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(STATE_DIR, 'audio.json'))
+# Calls through a Bluetooth headset (EXPERIMENTAL, off by default, never run on a phone; `op7t-call-audio setting
+# bluetooth set on`). The call's sound then goes ADSP -> SLIMBUS_7 -> Bluetooth chip -> radio, never through PipeWire.
+# Needs a kernel with the chip's SLIMbus: without the control BT_RATE nothing here does anything.
+# Order: this daemon asks for the link in BT_STATE when a call starts, op7t-bt-call (user session) has PipeWire open it
+# and writes 'bluetooth 1' to the FIFO, and only with the link up are the voice ports moved. The daemon watches the link
+# itself during the call and goes back to the earpiece when it is gone, also if the session side died.
+BLUETOOTH = os.environ.get('OP7T_CALL_BLUETOOTH', '')
+BT_RATE = 'BT SCO Rate'
+BT_HZ = 8000                 # CVSD, the codec every headset has; op7t-bt-call picks that profile
+BT_STATE = os.environ.get('OP7T_CALL_BT_STATE', os.path.join(STATE_DIR, 'bluetooth.json'))
 # voice PCM close order at the end of a call: 'playback-first' (as opened) or 'capture-first' (see VoicePcm.close)
 CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
@@ -92,7 +102,6 @@ IDLE_MODES = os.environ.get('OP7T_CALL_IDLE_MODES', 'lte')    # 'lte' keeps data
 GRACE = float(os.environ.get('OP7T_CALL_GRACE', '20'))        # seconds after the last call before leaving CS mode
 CS_TIMEOUT = float(os.environ.get('OP7T_CALL_CS_TIMEOUT', '75'))
 LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
-STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
 # In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
 # talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
@@ -136,6 +145,9 @@ MIC_VOLUME_HIFI_DEFAULT = '90'   # used only when the level before the call coul
 
 # --- voice PCM ---
 class VoicePcm:
+    play_channels, play_rate = 2, 48000   # what the playback back end takes: the amps here, 1 and BT_HZ for Bluetooth
+    start_must_work = False               # a stream that doesn't start is only logged, as ever; for Bluetooth it is a failure
+
     def __init__(self):
         a = self.a = ctypes.CDLL('libasound.so.2')
         VP, UL = ctypes.c_void_p, ctypes.c_ulong
@@ -175,12 +187,13 @@ class VoicePcm:
             r = a.snd_pcm_open(ctypes.byref(p), dev.encode(), stream, 0)
             if r < 0:
                 log('open %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
-                self.close()
+                VoicePcm.close(self)   # only the streams: the call goes on, so nothing is told that it ended
                 return False
             self.pcms.append(p)
             # S16_LE, interleaved (prepares). The QUAT_MI2S_RX back end (TFA amps) only takes 48 kHz stereo (DPCM restricts the
             # front end to it; 8 kHz mono gives EINVAL); the SLIMBUS_0_TX capture back end takes 8 kHz mono. No audio flows here.
-            r = a.snd_pcm_set_params(p, 2, 3, 2 if stream == 0 else 1, 48000 if stream == 0 else 8000, 0, 500000)
+            ch, hz = (self.play_channels, self.play_rate) if stream == 0 else (1, 8000)
+            r = a.snd_pcm_set_params(p, 2, 3, ch, hz, 0, 500000)
             sw, bnd = self.VP(), self.UL()
             a.snd_pcm_sw_params_malloc(ctypes.byref(sw))
             a.snd_pcm_sw_params_current(p, sw)
@@ -190,12 +203,15 @@ class VoicePcm:
             a.snd_pcm_sw_params_free(sw)
             if r < 0:
                 log('set_params %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
-                self.close()
+                VoicePcm.close(self)   # only the streams: the call goes on, so nothing is told that it ended
                 return False
         for p in self.pcms:
             r = a.snd_pcm_start(p)
             if r < 0:
                 log('start %s: %s' % (dev, a.snd_strerror(r).decode()))
+                if self.start_must_work:
+                    VoicePcm.close(self)
+                    return False
         log('voice path on (%s)' % dev)
         return True
 
@@ -231,6 +247,15 @@ ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIM
 HIFI_MIC = [('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
             ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14)]
 UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0)] + HIFI_MIC
+
+# The ports of a headset call. A mixer put also sets the port the next voice session uses, so "off" goes before "on".
+PHONE_PORTS = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 1)]
+BT_PORTS = [('SLIMBUS_7_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_7_TX' % VOICE_PCM, 1)]
+
+
+def ports_off(ports):
+    return [(n, 0) for n, _ in ports]
+
 
 DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
 LIVE = (UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, 'held', 'waiting')
@@ -450,6 +475,7 @@ class Controller:
         if st:
             self.idle_since = now
             self.had_call = True
+            self.audio.check_bluetooth()
             if not self.routed:
                 self.audio.route(); self.routed = True; self.t_routed = now
                 log('earpiece + mic routed (%s)' % st)
@@ -534,6 +560,8 @@ def run_daemon():
     ctl = Controller(Sys(), VoicePcmAudio(), notify=notify_user)
     log('call handling daemon up (policy %s)' % POLICY)
     ctl.recover_on_start()
+    if BLUETOOTH == '1':
+        bt_state_write(False, False)     # what a daemon that died in a call left behind; a running call asks again
     mon = None
     sel = selectors.DefaultSelector()
     cfd = open_control()
@@ -688,6 +716,7 @@ TOPOLOGIES = {'none': 0x10F70, 'sm-ecns': 0x10F71, 'dm-fluence': 0x10F72}
 SETTINGS = {
     # key: (env var, choices, value as written to the file for each choice, packaged default)
     'mute_amp': ('OP7T_CALL_MUTE_AMP', ('off', '0x34', '0x35'), {'off': '', '0x34': '0x34', '0x35': '0x35'}, '0x35'),
+    'bluetooth': ('OP7T_CALL_BLUETOOTH', ('off', 'on'), {'off': '', 'on': '1'}, 'off'),
     'tx_topology': ('OP7T_CALL_TX_TOPOLOGY', tuple(TOPOLOGIES), {k: '0x%X' % v for k, v in TOPOLOGIES.items()}, 'none'),
 }
 
@@ -755,10 +784,10 @@ def call_may_be_up(sysi=None):
 
 
 def cmd_setting(args):
-    """op7t-call-audio setting <mute_amp|tx_topology> get | set VALUE. set needs root; it refuses during a call
+    """op7t-call-audio setting <mute_amp|tx_topology|bluetooth> get | set VALUE. set needs root; it refuses during a call
     (restarting the daemon would drop the call audio) and restarts the daemon so the value applies to the next call."""
     if len(args) < 2 or args[0] not in SETTINGS or args[1] not in ('get', 'set') or (args[1] == 'set') != (len(args) == 3):
-        print('usage: op7t-call-audio setting mute_amp|tx_topology get | set VALUE', file=sys.stderr)
+        print('usage: op7t-call-audio setting mute_amp|tx_topology|bluetooth get | set VALUE', file=sys.stderr)
         return 1
     key = args[0]
     if args[1] == 'get':
@@ -767,6 +796,9 @@ def cmd_setting(args):
     why = call_may_be_up()
     if why:
         print(json.dumps({'error': 'not changing call audio: %s' % why}))
+        return 2
+    if key == 'bluetooth' and args[2] == 'on' and cget_value(BT_RATE) is None:
+        print(json.dumps({'error': 'this kernel has no call sound over Bluetooth'}))
         return 2
     err = setting_set(key, args[2])
     if err:
@@ -1010,7 +1042,7 @@ def audio_state_read(path=None):
     try:
         with open(path or AUDIO_STATE) as f:
             d = json.load(f)
-        return bool(d.get('in_call')), d.get('route') if d.get('route') in ('earpiece', 'speaker') else 'earpiece'
+        return bool(d.get('in_call')), d.get('route') if d.get('route') in ('earpiece', 'speaker', 'bluetooth') else 'earpiece'
     except (OSError, ValueError, AttributeError):
         return False, 'earpiece'
 
@@ -1034,6 +1066,11 @@ def cmd_call_volume(args, sysi=None):
         return 3
     in_call, route = audio_state_read()
     v = volume_load()
+    if route == 'bluetooth':   # no amp in this path: the headset has its own keys. Don't move the earpiece's step unseen
+        if args[0] == 'set':
+            print('omamobile-call-volume: the headset sets the volume of this call', file=sys.stderr)
+            return 4
+        v[route] = v['earpiece']
     if args[0] == 'set':
         try:
             step = int(args[1])
@@ -1056,9 +1093,39 @@ def cmd_call_volume(args, sysi=None):
             except OSError as e:
                 log('call volume: daemon not told (%s)' % e)
     out = {'step': v[route], 'steps': CALL_STEPS, 'route': route, 'in_call': in_call,
-           'applies': step_spkg(route, v[route], 0) is not None}
+           'applies': route != 'bluetooth' and step_spkg(route, v[route], 0) is not None}
     print(json.dumps(out) if js else '%s %d/%d%s' % (route, out['step'], CALL_STEPS, ' (in call)' if in_call else ''))
     return 0
+
+
+def sco_link_up():
+    """True when a call link (SCO or eSCO) to a Bluetooth device is up, asked from the kernel; False when it can't tell."""
+    import fcntl, socket, struct
+    HCIGETCONNLIST = 0x800448D4      # _IOR('H', 212, int)
+    SCO_LINKS, CONNECTED, ROOM = (0x00, 0x02), 1, 16
+    info = struct.Struct('=H6sBBHI')  # struct hci_conn_info: handle, address, type, out, state, link mode
+    buf = bytearray(struct.pack('=HH', 0, ROOM) + bytes(info.size * ROOM))
+    try:
+        with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as s:
+            fcntl.ioctl(s, HCIGETCONNLIST, buf)
+    except (OSError, AttributeError):
+        return False
+    n = min(struct.unpack_from('=HH', buf)[1], ROOM)
+    links = [info.unpack_from(buf, 4 + i * info.size) for i in range(n)]
+    return any(l[2] in SCO_LINKS and l[4] == CONNECTED for l in links)
+
+
+def bt_state_write(want, on, failed=False, path=None):
+    """What op7t-bt-call follows: want = a call wants the headset's link, on = the call's sound is on it, failed = there
+    is no voice path to the headset in this call: let go of the link."""
+    path = path or BT_STATE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.new', 'w') as f:
+            json.dump({'want': want, 'on': on, 'failed': failed}, f)
+        os.replace(path + '.new', path)
+    except OSError as e:
+        log('bluetooth state: %s' % e)
 
 
 MIC_ON, MIC_OFF = [('AMIC MUX0', 'ADC4')], [('AMIC MUX0', 'ZERO')]
@@ -1066,7 +1133,14 @@ MIC_ON, MIC_OFF = [('AMIC MUX0', 'ADC4')], [('AMIC MUX0', 'ZERO')]
 
 class VoicePcmAudio(VoicePcm):
     """VoicePcm + the mixer routing, as the Controller's audio object. Earpiece mode keeps the bottom amp
-    (MUTE_AMP) off against echo; speaker mode lets it play. Mic mute disconnects the handset mic from DEC0."""
+    (MUTE_AMP) off against echo; speaker mode lets it play. Mic mute disconnects the handset mic from DEC0.
+    Bluetooth (see BLUETOOTH above) moves both voice ports to the headset; every change of port needs a new voice
+    session, about half a second without sound."""
+
+    bluetooth = False      # the call's sound is on the headset
+    bt_capable = False     # switched on, and the kernel can do it
+    bt_failed = False      # no voice path to the headset: the rest of this call stays on the phone
+    bt_link = staticmethod(sco_link_up)
 
     def __init__(self):
         super().__init__()
@@ -1111,13 +1185,24 @@ class VoicePcmAudio(VoicePcm):
 
     def route(self):
         self.routed = True
+        self.bt_capable = BLUETOOTH == '1' and cget_value(BT_RATE) is not None
+        if self.bt_capable:
+            cset(ports_off(BT_PORTS))     # a daemon that died in a headset call left them on
         if self.mic_vol_saved is None:   # review F11: keep the user's HiFi mic level across a call
             self.mic_vol_saved = cget_value('DEC0 Volume')
         cset(ROUTE)
         if self.mic_muted:
             cset(MIC_OFF)
+        if self.bt_capable:
+            bt_state_write(True, False)
 
     def unroute(self):
+        if self.bt_capable:
+            cset(ports_off(BT_PORTS))
+            bt_state_write(False, False)
+        self.bluetooth = self.bt_capable = self.bt_failed = False
+        if audio_state_read()[0]:      # no path was open at the end, so close() had nothing to report
+            audio_state_write(False, 'earpiece')
         cset(UNROUTE)
         cset([('DEC0 Volume', self.mic_vol_saved or MIC_VOLUME_HIFI_DEFAULT)])
         self.mic_vol_saved = None
@@ -1125,6 +1210,17 @@ class VoicePcmAudio(VoicePcm):
         self.speaker = self.mic_muted = False   # every call starts on the earpiece, unmuted
 
     def open(self):
+        if self.bluetooth:
+            self.play_channels, self.play_rate, self.start_must_work = 1, BT_HZ, True
+            if super().open():
+                audio_state_write(True, 'bluetooth')
+                return True
+            log('no voice path to the headset: this call stays on the earpiece')
+            self.bluetooth, self.bt_failed = False, True
+            cset(self.ports())
+            bt_state_write(True, False, True)
+            time.sleep(0.3)
+        self.play_channels, self.play_rate, self.start_must_work = 2, 48000, False
         ok = super().open()
         if ok and MUTE_AMP and not self.speaker:
             time.sleep(0.5)  # the amps start (TFA warm start) when the PCM opens; mute after that
@@ -1140,8 +1236,13 @@ class VoicePcmAudio(VoicePcm):
     def close(self):
         if self.is_open:
             audio_state_write(False, 'earpiece')
+        return self.stop_path()
+
+    def stop_path(self):
+        """close() without telling the session that the call is over"""
+        if self.is_open:
             self.restore_gain()   # media gets the container's gain back (the driver also rewrites it at the next start)
-        if MUTE_AMP and self.is_open and not self.speaker:
+        if MUTE_AMP and self.is_open and not self.speaker and not self.bluetooth:
             tfa_set_mute(int(MUTE_AMP, 0), False)  # never leave the speaker muted for media
         return super().close()
 
@@ -1149,6 +1250,10 @@ class VoicePcmAudio(VoicePcm):
         if not self.call_up():   # review F5: between calls this would leak into the next one
             log('speaker %s ignored: no call' % ('on' if on else 'off'))
             return False
+        if on and self.bluetooth:
+            return self.move(bluetooth=False, speaker=True)
+        if not on and self.speaker and self.bt_capable and not self.bt_failed and self.bt_link():
+            return self.move(bluetooth=True)      # off means back to the headset while its link is up
         if on != self.speaker and MUTE_AMP and self.is_open:
             tfa_set_mute(int(MUTE_AMP, 0), not on)
         self.speaker = on
@@ -1164,8 +1269,57 @@ class VoicePcmAudio(VoicePcm):
             return False
         self.mic_muted = on
         cset(MIC_OFF if on else MIC_ON)
+        if self.bluetooth:
+            self.move(bluetooth=True)
         log('mic %s' % ('muted' if on else 'unmuted'))
         return True
+
+    def ports(self):
+        """Mixer settings for the present route. A muted headset call takes its microphone from the phone's, which is
+        disconnected: there is no mute for the headset's own microphone that we know to work."""
+        if not self.bluetooth:
+            return ports_off(BT_PORTS) + PHONE_PORTS
+        rx, tx = BT_PORTS
+        if self.mic_muted:
+            return ports_off([PHONE_PORTS[0], tx]) + [rx, PHONE_PORTS[1]]
+        return ports_off(PHONE_PORTS) + [(BT_RATE, str(BT_HZ)), rx, tx]
+
+    def move(self, bluetooth, speaker=False):
+        """Put the call on another route: stop the voice session, move the ports, start a new one."""
+        was_open = self.is_open
+        if was_open:
+            self.stop_path()
+        self.bluetooth, self.speaker = bluetooth, speaker
+        cset(self.ports())
+        ok = True
+        if was_open:
+            time.sleep(0.3)
+            ok = self.open() and self.bluetooth == bluetooth      # open() itself falls back to the earpiece
+        log('call sound on the %s' % ('headset' if self.bluetooth else 'speaker' if self.speaker else 'earpiece'))
+        if self.bt_capable:
+            bt_state_write(True, self.bluetooth, self.bt_failed)
+        return ok
+
+    def set_bluetooth(self, on):
+        if not (self.bt_capable and self.call_up()):
+            log('bluetooth %s ignored: %s' % ('on' if on else 'off', 'no call' if self.bt_capable else 'switched off'))
+            return False
+        if on and self.bt_failed:
+            return False      # one failure is enough: every try cuts the call
+        if on and not self.bt_link():
+            return False      # the link comes first; op7t-bt-call asks again
+        if on == self.bluetooth:
+            return True
+        return self.move(bluetooth=on)
+
+    def check_bluetooth(self):
+        """Called about once a second during a call: the headset went away -> earpiece."""
+        if not self.bluetooth or self.bt_link():
+            return
+        time.sleep(0.3)
+        if not self.bt_link():
+            log('the headset link is gone')
+            self.move(bluetooth=False)
 
 
 def control_line(audio, line):
@@ -1178,6 +1332,9 @@ def control_line(audio, line):
         return audio.set_speaker(on)
     if parts[0] == 'mute':
         return audio.set_mute(on)
+    if parts[0] == 'bluetooth':
+        audio.set_bluetooth(on)
+        return True
     if parts[0] == 'mode':
         return True   # call mode follows ModemManager's calls here
     if parts[0] == 'volume':
