@@ -145,6 +145,24 @@ Item {
     else close()
   }
 
+  // One level: out of tile editing first.
+  function back() {
+    if (!opened) return false
+    if (editing) finishEditing()
+    else dismiss()
+    return true
+  }
+
+  // Back closes it directly (BackLink.js): Escape needs the keyboard focus.
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "quick settings"
+      item.handler = function() { return root.back() }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   // `shell call omamobile.quicksettings state` for scripts and tests.
   function state() {
     return JSON.stringify({
@@ -1645,7 +1663,7 @@ Item {
       padding: root.pad
 
       focus: root.opened
-      Keys.onEscapePressed: root.editing ? root.finishEditing() : root.dismiss()
+      Keys.onEscapePressed: root.back()
 
       // Swallow taps inside the sheet so they don't reach the scrim, and turn
       // an upward swipe anywhere on it into a dismiss. Tiles take their taps

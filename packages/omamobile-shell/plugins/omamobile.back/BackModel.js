@@ -33,12 +33,35 @@ var TERMINALS = ["foot", "footclient", "Alacritty", "kitty", "com.mitchellh.ghos
 function isTerminal(windowClass) {
   return TERMINALS.indexOf(String(windowClass || "")) >= 0
 }
+// A browser gets Alt+Left, its own key for the page before: a page doesn't go
+// back on Escape, so Back did nothing on the web. Web apps are windows of the
+// browser too (chrome-web.whatsapp.com__-Default). With a video on the whole
+// window it is Escape after all, which leaves the video. WhatsApp Web's app
+// keeps Escape: it has no page before, and Escape closes the chat. The same families as
+// bin/omamobile-longpress-menu, and Firefox. (Idea: latentoperator.)
+var BROWSERS = /^(?![a-z]+-web\.whatsapp\.com_)(?:(?:google-)?chrome(?:-stable)?|chromium(?:-browser)?|org\.chromium\.Chromium|com\.google\.Chrome|brave-browser|com\.brave\.Browser|vivaldi(?:-stable)?|microsoft-edge(?:-stable)?|thorium-browser|firefox|org\.mozilla\.firefox|(?:chrome|chromium|brave|vivaldi|msedge|thorium)-.+-(?:Default|Profile[_ ]\d+))$/
+function isBrowser(windowClass) {
+  return BROWSERS.test(String(windowClass || ""))
+}
+// First of all: a sheet over the window. Hyprland's active window stays the app
+// underneath while quick settings, the drawer or Omarchy's menu has the
+// keyboard, so without this a page went back under the sheet, or a terminal
+// went home, and the sheet stayed. Such a layer wants the keyboard while it is
+// open, and gets Escape. `hyprctl layers` doesn't say; Lua does (as in
+// bin/omamobile-longpress-menu). No answer: as if there were none.
+var SHEET_LUA = 'for _,l in ipairs(hl.get_layers()) do if l.mapped and l.layer>=2 and l.keyboard_interactivity~=0 ' +
+                'then return "sheet="..l.namespace end end return "none"'
 var ESCAPE_ARGV = ["sh", "-c",
-                   'cls=$(hyprctl activewindow -j 2>/dev/null | jq -r ".class // empty" 2>/dev/null); ' +
+                   'win=; case $(hyprctl repl "$5" 2>/dev/null) in sheet=*) ;; ' +
+                   '*) win=$(hyprctl activewindow -j 2>/dev/null) ;; esac; ' +
+                   'cls=$(printf %s "$win" | jq -r ".class // empty" 2>/dev/null); ' +
                    'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; fi; ' +
+                   'if command -v wtype >/dev/null 2>&1 && printf %s "$win" | jq -e --arg b "$4" ' +
+                   '"(.class // \\"\\" | test(\\$b)) and ([.fullscreen, .fullscreenClient] | all(. != 2))" >/dev/null 2>&1; ' +
+                   'then exec wtype -M alt -k Left -m alt; fi; ' +
                    'if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; ' +
                    'hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null',
-                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" ")]
+                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.source, SHEET_LUA]
 
 // Home, for an app at its top level: Back is phone-wide, so an app goes back
 // one level on Escape while it has one, and at its top level runs this
@@ -46,6 +69,24 @@ var ESCAPE_ARGV = ["sh", "-c",
 // home pill). The shell can't tell that an app left Escape unused, so the app
 // asks. `shell call omamobile.back home ''` runs it too.
 var HOME_ARGV = ["omamobile-home"]
+
+// Sheets on the strips' own layer (Overlay) that fill the screen: they are
+// mapped later and lie over the strips, so a swipe from the edge never got to
+// Back. While one is open a second pair of strips lies over it.
+var SHEETS = ["omamobile-quicksettings", "omamobile-switcher", "omamobile-access", "omamobile-keyboard-languages",
+              "omarchy-menu", "omarchy-clipboard", "omarchy-emojis", "omarchy-image-selector", "omarchy-network-qr", "omarchy-reminders"]
+// The open ones after a Hyprland event ("openlayer", "closelayer").
+function sheetsAfter(open, name, data) {
+  var ns = String(data || "").trim()
+  if ((name !== "openlayer" && name !== "closelayer") || SHEETS.indexOf(ns) < 0) return open
+  var next = open.filter(function(o) { return o !== ns })
+  if (name === "openlayer") next.push(ns)
+  return next
+}
+
+// A video on the whole screen: the first swipe only says that Back is there,
+// a second one within this time (ms) goes back.
+var AGAIN = 3000
 
 // How far the finger has to come in from the edge (logical px), and how far
 // a swipe may wander along the edge for each pixel it comes in: a mostly
@@ -73,8 +114,9 @@ function inwardFor(rightEdge, translationX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal,
-    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+  module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal, BROWSERS: BROWSERS, isBrowser: isBrowser,
+    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+    SHEETS: SHEETS, sheetsAfter: sheetsAfter, AGAIN: AGAIN,
     progress: progress, fires: fires, inwardFor: inwardFor
   }
 }

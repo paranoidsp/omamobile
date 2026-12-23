@@ -29,6 +29,9 @@ EXPECT = {
     "omamobile.access/Access.qml": ["permission sheet"],
     "omamobile.fingerprint/Fingerprint.qml": ["fingerprint setup"],
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
+    "omamobile.launcher/Launcher.qml": ["app list"],
+    "omamobile.quicksettings/QuickSettings.qml": ["quick settings"],
+    "omamobile.switcher/Switcher.qml": ["recent apps"],
     "omamobile.home/Home.qml": ["home screen"],
     "omamobile.home/OwlCell.qml": ["widget screen"],
 }
@@ -144,6 +147,9 @@ TestCase {
   Component { id: finger; SurfFingerprintSetup {} }
   Component { id: vset; SurfVoiceSettings {} }
   Component { id: vres; SurfVoiceResult {} }
+  Component { id: list; SurfAppList {} }
+  Component { id: quick; SurfQuickSettings {} }
+  Component { id: recents; SurfRecentApps {} }
   Component { id: home; SurfHomeScreen {} }
   Component { id: wscreen; SurfWidgetScreen {} }
   Component { id: plain; BackLinkClient {} }
@@ -172,6 +178,19 @@ TestCase {
   function test_fingerprintSetup() { alone(make(finger), "fingerprint setup", function(o) { o.fake.screenOpen = true }, "back") }
   function test_voiceSettings() { alone(make(vset), "voice settings", function(o) { o.fake.opened = true }, "dismissSettings") }
   function test_voiceResult() { alone(make(vres), "voice result", function(o) { o.fake.phase = "result" }, "reset") }
+  function test_appList() { alone(make(list), "app list", function(o) { o.fake.opened = true }, "back") }
+  function test_quickSettings() { alone(make(quick), "quick settings", function(o) { o.fake.opened = true }, "back") }
+  function test_recentApps() { alone(make(recents), "recent apps", function(o) { o.fake.opened = true }, "back") }
+  // Quick settings pulled down over the app list: the one on top first.
+  function test_quickSettingsOverTheAppList() {
+    var l = make(list), q = make(quick)
+    l.fake.opened = true
+    q.fake.opened = true
+    compare(back(), "quick settings")
+    compare(l.fake.calls.length, 0)
+    compare(back(), "app list")
+    compare(sent(), 0)
+  }
   function test_homeScreen() {
     alone(make(home), "home screen", function(o) { o.fake.homeShown = true; o.fake.backLevel = "page" }, "backOneLevel")
   }

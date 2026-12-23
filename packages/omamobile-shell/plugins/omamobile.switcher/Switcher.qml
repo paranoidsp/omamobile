@@ -121,6 +121,25 @@ Item {
     else close()
   }
 
+  // One level: "Show with…" back to the window's menu, as its Back row.
+  function back() {
+    if (!opened) return false
+    if (actionsOpen && actionPage === "pick") actionPage = "menu"
+    else if (actionsOpen) closeActions()
+    else dismiss()
+    return true
+  }
+
+  // Back closes it directly (BackLink.js): Escape needs the keyboard focus.
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "recent apps"
+      item.handler = function() { return root.back() }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   function switchTo(toplevel) {
     if (toplevel) toplevel.activate()
     dismiss()
@@ -321,12 +340,7 @@ Item {
     Item {
       anchors.fill: parent
       focus: root.opened
-      Keys.onEscapePressed: {
-        // One level: "Show with…" back to the window's menu, as its Back row.
-        if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"
-        else if (root.actionsOpen) root.closeActions()
-        else root.dismiss()
-      }
+      Keys.onEscapePressed: root.back()
     }
 
     Text {
