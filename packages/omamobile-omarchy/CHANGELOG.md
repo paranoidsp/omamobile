@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.25 (unreleased)
+
+- When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering.
+
 ## 0.1.66-1.24 (unreleased)
 
 - The lock screen ends a screen recording at once, and shows no pressed key, pattern line or keyboard until it has ended, so that no PIN is in a video.
