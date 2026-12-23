@@ -1407,6 +1407,8 @@ Item {
         // The drawer out of reach (DrawerLink.js): open it through the
         // host, without the keyboard, as a swipe opens it.
         onFallbackOpen: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.launcher", "{\"gesture\":true}"])
+        // The shade, as a pull on the status bar opens it.
+        onShade: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{}"])
       }
 
       // ---------- a short notice, with Undo after a remove
