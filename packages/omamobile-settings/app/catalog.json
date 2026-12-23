@@ -28,7 +28,7 @@
         "id": "whatsnew",
         "title": "What's new",
         "detail": "Try what this release brought and say how it is",
-        "icon": "pinned",
+        "icon": "new",
         "page": "whatsnew"
       },
       {

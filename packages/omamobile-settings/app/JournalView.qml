@@ -345,7 +345,7 @@ Item {
                     contentItem: RowLayout {
                         id: news
                         spacing: 14
-                        Icon { name: "pinned" }
+                        Icon { name: "new" }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 4
                             SettingsLabel { text: qsTr("What's new"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }

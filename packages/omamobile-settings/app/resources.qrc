@@ -27,6 +27,7 @@
     <file>icons/profile.svg</file>
     <file>icons/advanced.svg</file>
     <file>icons/pinned.svg</file>
+    <file>icons/new.svg</file>
     <file>JournalView.qml</file>
     <file>EnrolPad.qml</file>
     <file>PatternModel.js</file>
