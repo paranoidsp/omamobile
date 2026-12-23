@@ -4,6 +4,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next
 
+- The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video the first swipe shows the arrow, and a second one within 3 seconds leaves the video.
+- The back gesture closes quick settings, recent apps and the app list. Before, a swipe from the edge did nothing there, or went to the home screen.
 - Recent apps: the app used last comes first, so the one before is always the next card. They open sooner, and a swipe glides to a card in one move.
 - Recent apps opened while the keyboard is up no longer show empty cards.
 - The app list no longer jumps back half open when something else opens or closes it while a finger is still on it.

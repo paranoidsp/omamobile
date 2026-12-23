@@ -185,6 +185,9 @@ hl.layer_rule({ match = { namespace = "^omamobile-fingerprint$" }, above_lock = 
 -- order is further down, for drawing and for touch): the screen agent bubble
 -- tucks into the same edge, and a tap there is for the bubble.
 hl.layer_rule({ match = { namespace = "^omamobile-back$" }, order = 1 })
+-- Their second pair, there only while quick settings or another full-screen
+-- sheet of this layer is open, over that sheet.
+hl.layer_rule({ match = { namespace = "^omamobile-back-over$" }, order = -1 })
 
 -- The on-screen keyboard (squeekboard, namespace "osk") above the lock screen
 -- too, taking touches (2): a password user's lock opens on the text field

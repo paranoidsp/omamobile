@@ -119,10 +119,19 @@ for sc in 3 '8 \/ 3' 1.25; do
   [[ $t == 'local omarchy_monitor_scale = 3' || $t == 'local omarchy_monitor_scale = 8 / 3' || $t == 'local omarchy_monitor_scale = 1.25' ]] || fail "the seeded scale line ($t)"
 done
 grep -c 'Quickshell.execDetached(BackModel.ESCAPE_ARGV)' "$b" >/dev/null || fail "back sends Escape through BackModel"
-grep -c 'WlrLayershell.namespace: "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
+grep -c 'WlrLayershell.namespace: win.overSheet ? "omamobile-back-over" : "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
 grep -c 'mask: Region { item: strip }' "$b" >/dev/null || fail "only the edge strip takes touches"
 grep -c 'exclusionMode: ExclusionMode.Normal' "$b" >/dev/null || fail "back strips stay clear of the bar and the keyboard"
-grep -c 'visible: !root.fullscreenOnScreen' "$b" >/dev/null || fail "back strips hide for fullscreen windows"
+grep -c 'visible: overSheet ? root.sheets.length > 0 : !root.saverOnScreen' "$b" >/dev/null || fail "back strips stay over a video, hide for the screensaver, and a second pair lies over a sheet"
+rc=0; out=$(bash test/back-strips 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "the back strips under touch # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "the back strips under touch (test/back-strips)"
+else
+  pass "the back strips under touch: over an app, over a sheet, twice over a video, not over the screensaver"
+fi
+grep -cF 'namespace = "^omamobile-back-over$" }, order = -1' hypr/phone.lua >/dev/null || fail "the second pair of back strips is above the sheet"
 if grep -n 'omamobile-back' hypr/phone.lua | grep -c above_lock >/dev/null; then fail "back strips never work over the lock"; fi
 # Escape is a virtual keyboard's key (wtype, a dependency), with Hyprland's
 # dispatcher only as the fallback: the dispatcher answers "ok" and the app
@@ -159,7 +168,7 @@ grep -c 'Keys.onEscapePressed: root.backRequested()' plugins/omamobile.quicksett
 # The Wi-Fi page says whether its list shows its last row
 # (tools/phone-gesture-test skips 03 and 04 when it does).
 grep -c 'listAtEnd: list.visible && list.atYEnd' plugins/omamobile.quicksettings/WifiPanel.qml >/dev/null || fail "WifiPanel: wifiPanel says whether the list shows its last row"
-grep -c 'if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"' plugins/omamobile.switcher/Switcher.qml >/dev/null || fail "recent apps: Escape on Show with… goes back to the menu"
+grep -c 'if (actionsOpen && actionPage === "pick") actionPage = "menu"' plugins/omamobile.switcher/Switcher.qml >/dev/null || fail "recent apps: Escape on Show with… goes back to the menu"
 hs=plugins/omamobile.home/HomeSheets.qml
 grep -c 'onPatchChanged: sheets.settingsUnsaved = HomeModel.settingsChanged(patch, config)' "$hs" >/dev/null || fail "the settings sheet knows its unsaved edits"
 grep -c 'MouseArea { anchors.fill: parent; onClicked: sheets.requestClose() }' "$hs" >/dev/null || fail "a tap outside a sheet asks about unsaved settings"
