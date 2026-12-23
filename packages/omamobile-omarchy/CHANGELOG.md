@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.27 (unreleased)
+
+- Lock screen: a tap in the password box, or beside it, always brings the keyboard up.
+
 ## 0.1.66-1.25 (unreleased)
 
 - The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.
