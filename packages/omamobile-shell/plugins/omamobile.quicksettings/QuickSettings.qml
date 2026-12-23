@@ -535,7 +535,12 @@ Item {
     property var info: TailscaleModel.parse("")
     property string pending: ""
     property string pendingExit: ""
+    // When the switching began: "Turning off…" stays long enough to be read.
+    property double since: 0
+    // "on" or "off" after a switch, until its old notices are cleared away.
+    property string tidy: ""
     property string failure: ""
+    function settled() { pending = ""; pendingExit = "" }
     readonly property bool shown: TilesModel.indexOf(root.layout, "tailscale") >= 0
     readonly property bool watched: (root.opened && shown) || tailscalePage.opened
     readonly property bool available: TailscaleModel.usable(info)
@@ -559,6 +564,8 @@ Item {
     }
     function act(command) {
       failure = ""
+      tailscaleSaid.stop()
+      since = Date.now()
       tailscaleAct.command = command
       tailscaleAct.running = true
     }
@@ -572,17 +579,21 @@ Item {
       onStreamFinished: {
         if (tailscaleAct.running || tailscaleRead.stale) return
         tailscale.info = TailscaleModel.parse(text)
-        tailscale.pending = ""
-        tailscale.pendingExit = ""
+        var left = 1200 - (Date.now() - tailscale.since)
+        if (tailscale.pending === "" || left <= 0) tailscale.settled()
+        else if (!tailscaleSaid.running) { tailscaleSaid.interval = left; tailscaleSaid.start() }
       }
     }
   }
+
+  Timer { id: tailscaleSaid; onTriggered: tailscale.settled() }
 
   Process {
     id: tailscaleAct
     onExited: function(exitCode) {
       tailscale.failure = exitCode === 0 ? "" : "That didn't work. What you see here is how it is now."
       tailscaleRead.readAgain()
+      if (exitCode === 0 && tailscale.pending !== "") { tailscale.tidy = tailscale.pending; notificationsLater.restart() }
     }
   }
 
@@ -1103,6 +1114,12 @@ Item {
         var view = NotificationsModel.shown(text, root.hiddenNotifications, Date.now())
         root.hiddenNotifications = view.hidden
         root.notificationFiles = view.files
+        // Not on a read from before the switch's own notice was there.
+        if (tailscale.tidy !== "" && !notificationsLater.running) {
+          var old = TailscaleModel.oldNotices(view.entries, tailscale.tidy)
+          tailscale.tidy = ""
+          for (var i = 0; i < old.length; i++) root.forgetNotification(old[i])
+        }
         // Only a change replaces the rows: a new list rebuilds every row, and
         // one being swiped would be dropped from under the finger.
         if (JSON.stringify(view.entries) !== JSON.stringify(root.notifications))
