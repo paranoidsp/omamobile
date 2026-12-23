@@ -17,6 +17,11 @@ for f in ../omamobile-device-*/vendor/systemd/journald.conf.d/*.conf; do
   rm "$t/r/usr/lib/systemd/journald.conf.d/${f##*/}"
 done
 echo "ok - journald: 1 GB over Omarchy's 100 MB, a device's own size over both"
+mkdir -p "$t/r/etc/sysctl.d"
+echo '-kernel.nmi_watchdog = 0' >"$t/r/etc/sysctl.d/99-omarchy-nmi-watchdog.conf"
+nmi=$(systemd-analyze --root="$t/r" cat-config sysctl.d | sed -n 's/^-kernel.nmi_watchdog = //p' | tail -1)
+[[ $nmi == 1 ]] || fail "the hard lockup detector stays on ($nmi)"
+echo "ok - sysctl: the hard lockup detector stays on"
 conf=$t/r/usr/lib/sddm/sddm.conf.d/10-omamobile-wayland.conf
 grep -x 'DisplayServer=wayland' "$conf" >/dev/null || fail "SDDM needs no X server"
 lua=$(sed -n 's/^CompositorCommand=.*--config //p' "$conf")

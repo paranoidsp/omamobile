@@ -41,6 +41,7 @@ mobile_hold_reason() {
     # setup up to 16 GB). They write a whole-RAM swap, which 96-omamobile.conf
     # halves again, but also swappiness 100 and smaller memory floors: held,
     # 4.6's swappiness of 1 would leave a phone's swap all but unused.
+    1795775300.sh) echo 'turns off the detector that restarts a hung phone' ;;
     1795784791.sh) echo 'cuts the system log to 100 MB (a phone keeps 1 GB)' ;;
     1795834060.sh) echo 'replaces the login screen, SDDM, with greetd' ;;
     1794330979.sh | 1794775358.sh | 1794397144.sh) echo 'replaces the file manager, Nautilus, with Files (and its icons)' ;;

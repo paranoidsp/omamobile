@@ -54,6 +54,9 @@ done
 install -Dm644 zram/96-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/96-omamobile.conf"
 install -Dm644 sddm/10-omamobile-wayland.conf "$d/usr/lib/sddm/sddm.conf.d/10-omamobile-wayland.conf"
 install -Dm644 sddm/hyprland.lua "$d/usr/share/omamobile/sddm/hyprland.lua"
+install -Dm644 sysctl/99-zz-omamobile.conf "$d/usr/lib/sysctl.d/99-zz-omamobile.conf"
+install -Dm644 systemd/user/omarchy-browser-prewarm.service.d/10-omamobile.conf \
+  "$d/usr/lib/systemd/user/omarchy-browser-prewarm.service.d/10-omamobile.conf"
 install -Dm644 journald/20-omamobile.conf "$d/usr/lib/systemd/journald.conf.d/20-omamobile.conf"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
 install -Dm644 tmpfiles/omamobile-lock-pattern.conf "$d/usr/lib/tmpfiles.d/omamobile-lock-pattern.conf"
