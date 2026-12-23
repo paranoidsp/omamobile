@@ -436,7 +436,12 @@ sed "s|^WORK=.*|WORK=$t/work|" bin/omamobile-waydroid > "$t/ow"
 ow() { : > "$t/fake/calls"; if [[ $EUID -eq 0 ]]; then echo skip; return; fi; FAKE=$t/fake PATH=$t/fake:$PATH bash "$t/ow" "$1" >/dev/null 2>&1 && echo "rc 0 $(grep -c "$2" "$t/fake/calls")" || echo "rc 1 $(grep -c "$2" "$t/fake/calls")"; }
 want() { local got; got=$(ow "$1" "$2"); [[ $got == skip || $got == "$3" ]] || fail "$1, '$2': $got, want $3"; }
 echo STOPPED > "$t/fake/state"; want open 'not set up' "rc 1 1"; touch "$t/work/waydroid.cfg"
+printf '#!/bin/bash\necho "1.1.1.1 via 192.168.1.1 dev wlan0"\n' > "$t/fake/ip"; chmod +x "$t/fake/ip"
 want open 'Starting Android' "rc 0 1"; want open 'show-full-ui' "rc 0 1"
+# In flight mode ip fails; what is already on the phone can still be read
+printf '#!/bin/bash\necho "RTNETLINK answers: Network is unreachable" >&2; exit 2\n' > "$t/fake/ip"
+want open 'show-full-ui' "rc 0 1"
+printf '#!/bin/bash\necho "1.1.1.1 via 192.168.1.1 dev wlan0"\n' > "$t/fake/ip"
 echo RUNNING > "$t/fake/state"; want open 'Starting Android' "rc 0 0"
 want close 'Android is off' "rc 0 1"
 python3 -B test/idle.py >/dev/null 2>"$t/idle" || { cat "$t/idle" >&2; fail "Android stops by itself (test/idle.py)"; }
