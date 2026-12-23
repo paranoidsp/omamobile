@@ -11,6 +11,7 @@
 #include <QQmlComponent>
 #include <memory>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -360,6 +361,35 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(backend.background(), QColor("#ddeeff"));
     }
+    void smallTextIsReadableInEveryTheme_data() {
+        QTest::addColumn<QByteArray>("colors");
+        QTest::newRow("no theme") << QByteArray();
+        // background, foreground, the theme's grey, red, yellow, green: the hardest of Omarchy's themes, dark and light
+        for (const auto &t : {QByteArrayList{"tokyo night", "#1a1b26", "#a9b1d6", "#414868", "#f7768e", "#e0af68", "#9ece6a"},
+                              QByteArrayList{"everforest", "#2d353b", "#d3c6aa", "#475258", "#e67e80", "#dbbc7f", "#a7c080"},
+                              QByteArrayList{"nord", "#2e3440", "#d8dee9", "#4c566a", "#bf616a", "#ebcb8b", "#a3be8c"},
+                              QByteArrayList{"latte, light", "#eff1f5", "#4c4f69", "#acb0be", "#d20f39", "#df8e1d", "#40a02b"},
+                              QByteArrayList{"rose pine, light", "#faf4ed", "#575279", "#cecacd", "#b4637a", "#ea9d34", "#286983"}})
+            QTest::newRow(t[0]) << "background='" + t[1] + "'\nforeground='" + t[2] + "'\nmuted='" + t[3] + "'\nred='" + t[4] + "'\nyellow='" + t[5] + "'\ngreen='" + t[6] + "'\n";
+        QDirIterator installed("/usr/share/omarchy/themes", {"colors.toml"}, QDir::Files, QDirIterator::Subdirectories);
+        while (installed.hasNext()) {
+            QFile file(installed.next());
+            if (file.open(QIODevice::ReadOnly)) QTest::newRow(qPrintable(file.fileName())) << file.readAll();
+        }
+    }
+    void smallTextIsReadableInEveryTheme() {
+        QFETCH(QByteArray, colors);
+        for (const char *shell : {"", "[controls]\nnormal-color='accent'\nnormal-fill-alpha=0.12\n"}) {
+            const auto t = SettingsTheme::tokens(colors, shell);
+            const auto page = t["background"].value<QColor>(), fill = t["normalFill"].value<QColor>();
+            const auto row = SettingsTheme::mix(SettingsTheme::alpha(fill, 1), page, fill.alphaF());
+            const auto best = qMin(SettingsTheme::contrast(t["foreground"].value<QColor>(), page), SettingsTheme::contrast(t["foreground"].value<QColor>(), row));
+            for (const char *role : {"muted", "error", "warning", "success"}) for (const auto &on : {page, row}) {
+                const auto got = SettingsTheme::contrast(t[role].value<QColor>(), on);
+                QVERIFY2(got >= qMin(4.5, best), qPrintable(QString("%1 %2:1").arg(role).arg(got)));
+            }
+        }
+    }
     void officialFontAndControlTokensObserveAtomicChanges() {
         const auto directory=QDir::homePath()+"/.local/state/omarchy/current/theme";
         QVERIFY(QDir().mkpath(directory));
@@ -372,7 +402,7 @@ private slots:
         Backend backend;
         backend.setBackendDir(stubs("off"));
         QCOMPARE(backend.themeTokens()["fontScale"].toDouble(),1.0);
-        QCOMPARE(backend.muted(),QColor("#778899"));
+        QVERIFY(SettingsTheme::contrast(backend.muted(),QColor("#112233"))>=4.5);
         const auto page=backend.page();
         QVERIFY(save(directory+"/shell.toml","[font]\nbase-size=18\nbody=19\n[controls]\nnormal-color='accent'\nnormal-fill-alpha=0.2\nfocus-border-width=2\n"));
         QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.5);
