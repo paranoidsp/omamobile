@@ -462,11 +462,19 @@ Item {
       // bottom, the drawer's own search row taking the pill's place, and no
       // window changes size when the drawer opens or closes. The on-screen
       // keyboard covers it.
-      visible: root.dockShown
+      // Away, it stays mapped and empty (the strip too): making the one window
+      // and dropping the other held up the shell for 0.3 s at every way home
+      // and back, just as the finger let go. Unmapped for a software renderer,
+      // which pays for each layer on every repaint (see the drawer).
+      visible: root.dockShown || !root.softwareRender
+      mask: Region { item: root.dockShown ? dockContent : null }
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
       exclusionMode: ExclusionMode.Ignore
-      color: Commons.Color.bar.background
+      // Never the bar's colour here: a window made with an opaque colour has no
+      // alpha for as long as it lives, so once the dock was away it stayed an
+      // opaque hole over the strip (after every start with no app open).
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-dock"
       // Bottom, not Top: fullscreen windows (the screensaver, video) cover
       // it. On Top it was drawn over a fullscreen window when it re-mapped
@@ -476,7 +484,11 @@ Item {
       // Swipe up on the dock for recent apps (omamobile.switcher), as on
       // Android; a tap still opens the drawer.
       Item {
+        id: dockContent
+        visible: root.dockShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         DragHandler {
           target: null
@@ -756,20 +768,27 @@ Item {
       screen: modelData
 
       // Never hidden for the keyboard: see the comment above.
-      visible: root.stripShown
+      visible: root.stripShown || !root.softwareRender
+      mask: Region { item: root.stripShown ? stripContent : null }
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.stripHeight
-      // Auto: it reserves its height, so windows (and the keyboard, while it
-      // is up) end above it.
-      exclusionMode: ExclusionMode.Auto
-      color: Commons.Color.bar.background
+      // It reserves its height, so windows (and the keyboard, while it is up)
+      // end above it; away, nothing.
+      exclusionMode: ExclusionMode.Normal
+      exclusiveZone: root.stripShown ? root.stripHeight : 0
+      // As the dock: transparent from the start, the colour is in the content.
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-home-strip"
       // Bottom, under the keyboard's Top: see the comment above.
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
       Item {
+        id: stripContent
+        visible: root.stripShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         HomePill {
           anchors.centerIn: parent
