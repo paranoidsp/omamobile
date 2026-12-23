@@ -192,9 +192,12 @@ for bad in "" 'id=a\n' '\xff\xfe\x00'; do
   printf "$bad" >"$t/mo/alarms/a.alarm"; "$m" sync >/dev/null 2>&1 || no "sync ends well with a file of '$bad'"
   tm a b || no "a file of '$bad': both timers stay"
   "$m" alarm list 2>/dev/null | grep -c 07:00 >/dev/null || no "a file of '$bad': the list still shows the other alarm"
+  [[ $("$m" alarm list 2>/dev/null | grep "^a ") == *"Damaged alarm"*"mobile-os alarm rm a" ]] || no "a file of '$bad': listed as damaged"
 done
-rm "$t/mo/alarms/a.alarm"; "$m" sync >/dev/null; tm b && ! tm a || no "the file is gone: so is its timer, and only that"
-rm "$t/mo/alarms/"*; "$m" sync >/dev/null; ok "a damaged alarm keeps its timer until its file is gone"
+"$m" alarm rm a >/dev/null || no "a damaged alarm can be deleted"
+[[ $("$m" alarm list) != *Damaged* && ! -e $t/mo/alarms/a.alarm ]] || no "deleted, it is off the list"
+tm b && ! tm a || no "the file is gone: so is its timer, and only that"
+rm "$t/mo/alarms/"*; "$m" sync >/dev/null; ok "a damaged alarm keeps its timer, is listed as damaged, and can be deleted"
 # However it goes away without a button (put away at once, swiped or cleared later, an error): it rings on and is shown again
 cat >"$t/cmd/notify-send" <<F
 #!/bin/sh

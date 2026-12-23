@@ -302,9 +302,16 @@ def cmd_alarm_add(a):
 
 
 def cmd_list(kind):
-    defs = all_defs(kind)
-    if not defs:
+    broken = set()
+    defs = all_defs(kind, broken)
+    if kind == "alarm":                          # one without a time still rings when its old timer is due: show it
+        broken |= {d["id"] for d in defs if "calendar" not in d}
+        defs = [d for d in defs if "calendar" in d]
+    if not defs and not broken:
         print("no %ss" % kind)
+    for ident in sorted(broken):
+        print("%-24s next=%s  Damaged %s  delete it with: mobile-os %s rm %s" % (
+            ident, next_elapse(kind, ident), kind, kind, shlex.quote(ident)))
     for d in defs:
         if kind == "alarm":
             print("%-24s next=%s  %s  repeat=%s  label=%s%s" % (d["id"], next_elapse(kind, d["id"]), d.get("calendar"), d.get("repeat"), d.get("label"), "  cmd=" + d["cmd"] if d.get("cmd") else ""))
