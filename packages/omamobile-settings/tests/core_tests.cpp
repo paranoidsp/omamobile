@@ -153,6 +153,25 @@ private slots:
         QCOMPARE(errors[charge], QString());
         QCOMPARE(answers[charge].value("available"), QVariant(false));
     }
+    void whatAPersonWroteGoesToStdinNotIntoTheArguments() {
+        QFile f(stubs("on") + "/whatsnew.sh");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("printf '{\"args\":\"%s\",\"stdin\":\"%s\"}\\n' \"$*\" \"$(cat)\"\n");
+        f.close();
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        QSignalSpy done(&runner, &ActionRunner::finished);
+        runner.run("whatsnew", {"note", "alarms"}, QString::fromUtf8("zu laut für mich, $(id)"));
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(done.at(0).at(1).toMap()["args"].toString(), QString("note alarms"));
+        QCOMPARE(done.at(0).at(1).toMap()["stdin"].toString(), QString::fromUtf8("zu laut für mich, $(id)"));
+        runner.run("whatsnew", {"list"});     // nothing to read: stdin ends at once
+        QTRY_COMPARE(done.count(), 2);
+        QCOMPARE(done.at(1).at(1).toMap()["stdin"].toString(), QString());
+        runner.run("whatsnew", {"note", "alarms", "any text"});
+        QTRY_COMPARE(done.count(), 3);
+        QCOMPARE(done.at(2).at(1).toMap()["error"].toString(), QString("bad argument"));
+    }
     void batteryPageLoadsAndShowsTheBackendAnswer_data() {
         QTest::addColumn<QString>("stub");
         QTest::newRow("available") << "on";
