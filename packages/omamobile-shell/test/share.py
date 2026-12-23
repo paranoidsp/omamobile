@@ -277,6 +277,64 @@ ok(shown(run("--history", "2")[1])["copy"] == "picture", "a copied file from the
 ok(all(run("--history", n)[0] == 1 for n in ("3", "4", "5")), "an entry whose picture is gone, a broken one, none")
 ok(run("--history", "-1")[0] == 2 and run("--history")[0] == 2, "only a number")
 
+# ---------------------------------------------------------------- what a picture says
+for text, host in (("https://example.com/a?b=1", "example.com"), ("HTTP://Example.COM", "example.com"), ("https://bank.example@evil.test/", "evil.test"),
+                   ("https://b\u00fccher.example/", "xn--bcher-kva.example"), ("https://[::1]:8080/", "::1"), ("javascript:alert(1)", ""), ("file:///etc/passwd", ""),
+                   ("https://", ""), ("https://a.example/ b", ""), ("https://a.example/\u202egpj", ""), ("https://a.example\\@evil.test/", ""), ("intent://a", ""),
+                   ("https://a.example:x/", ""), ("https://fa\u00df.example/", ""), ("https://\u03b2\u03cc\u03bb\u03bf\u03c2.example/", ""), ("https://a\u200db.example/", ""), ("WIFI:T:WPA;S:x;P:y;;", ""), ("https://a.example/" + "x" * 2000, "")):
+    ok(mod.web_link(text)[0] == host, "a link leads to %r: %.40r" % (host, text))
+ok(mod.web_link("https://me@b\u00fccher.example:8080/\u00fc?q#f") == ("xn--bcher-kva.example", "https://xn--bcher-kva.example:8080/\u00fc?q#f"), "the address that opens has the host that was shown")
+if shutil.which("qrencode") and shutil.which("zbarimg"):
+    def qr(name, *texts):
+        parts = []
+        for i, text in enumerate(texts):
+            parts.append("%s/part%d.png" % (t, i))
+            subprocess.run(["qrencode", "-s", "8", "-m", "6", "-o", parts[-1]], input=text.encode(), check=True)
+        subprocess.run(["magick", *parts, "+append", t + "/" + name], check=True)
+        return t + "/" + name
+
+    url = "https://example.com/menu?table=7"
+    code = qr("code.png", url)
+    s = shown(run(code)[1])
+    ok(s["qr"] and "code" not in s, "a picture offers to read its QR code")
+    rc, calls = run("do", s["id"], "qr")
+    s = shown(calls)
+    ok(rc == 0 and s == {"id": s["id"], "title": url, "code": True, "link": "example.com"} and not any(c[0] == "xdg-open" for c in calls), "a QR code is shown, not opened")
+    ok(not any(url in part for c in calls for part in c), "and is on no command line")
+    rc, calls = run("do", s["id"], "open")
+    ok(rc == 0 and calls == [["xdg-open", url]] and left(url) == [], "a tap on Open link opens it, and nothing is left")
+    s = shown(run("do", shown(run(code)[1])["id"], "qr")[1])
+    rc, calls = run("do", s["id"], "copy")
+    ok(calls[0][:2] == ["wl-copy", "--sensitive"] and open(t + "/copied").read() == url and url not in str(calls), "Copy: marked, so that the clipboard page doesn't keep it")
+    for action in ("send", "message", "nearby", "qr"):
+        s = shown(run("do", shown(run(code)[1])["id"], "qr")[1])
+        ok(run("do", s["id"], action, "--to", "desk.example.ts.net")[0] == 1 and left(url) == [], "a QR code's text isn't for %s" % action)
+    s = shown(run("do", shown(run(qr("otp.png", "otpauth://totp/x?secret=MADEUP"))[1])["id"], "qr")[1])
+    ok("MADEUP" not in json.dumps(s) and s["link"] == "", "a two-factor secret isn't put on the screen")
+    s = shown(run("do", shown(run(qr("wifi.png", "WIFI:T:WPA;S:made up;P:b\u00e4r\n<&>;;"))[1])["id"], "qr")[1])
+    ok(s["title"] == "WIFI:T:WPA;S:made up;P:b\u00e4r <&>;;" and s["link"] == "", "any other code is shown as it is, on one line")
+    rc, calls = tap(qr("two.png", url, "https://evil.test/"), "qr")
+    ok(rc == 1 and "2 QR codes" in calls[-1][-1], "two codes: neither is picked")
+    ok(tap(photo, "qr")[1][-1][-1].startswith("There is no QR code"), "no code: it says so")
+    ok(tap(code, "open")[0] == 1, "a picture has no link to open")
+if shutil.which("tesseract") and shutil.which("fc-match"):
+    font = subprocess.run(["fc-match", "-f", "%{file}", "sans"], capture_output=True, text=True).stdout
+    subprocess.run(["magick", "-size", "1080x600", "xc:#101418", "-fill", "#e0e0e0", "-font", font, "-pointsize", "44", "-gravity", "center", "-annotate", "0",
+                    "The quick brown fox\njumps over 13 lazy dogs", t + "/words.png"], check=True)
+    rc, calls = tap(t + "/words.png", "read")
+    words = open(t + "/copied").read()
+    if "quick brown" in words:
+        ok(rc == 0 and "13 lazy dogs" in words and "--sensitive" not in calls[0], "Copy text: light text on dark, two lines")
+        ok(not any("quick" in part for c in calls for part in c) and calls[-1][-2:] == ["Text copied", "9 words"] and left("quick") == [], "the notice has only the number of words")
+    else:
+        ok(False, "Copy text: %r" % words[:80])
+    subprocess.run(["magick", "-size", "300x300", "xc:white", t + "/blank.png"], check=True)
+    ok("no text" in tap(t + "/blank.png", "read")[1][-1][-1], "no text: it says so")
+with open(t + "/plain.txt", "w") as f:
+    f.write("x")
+s = shown(run(t + "/plain.txt")[1])
+ok(not s["read"] and not s["qr"] and run("do", s["id"], "read")[0] == 1, "only pictures are read")
+
 # ---------------------------------------------------------------- not at all
 two = shown(run(photo, "file://" + t + "/s.png")[1])
 ok(two["title"] == "2 files" and two["copy"] == "", "two files, one as a link")
