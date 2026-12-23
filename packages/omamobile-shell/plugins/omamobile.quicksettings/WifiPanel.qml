@@ -454,6 +454,8 @@ Item {
     // band that closes the page is the same with the home strip up or not.
     Item {
       id: swipeStrip
+      // Off while a sheet asks for something: closing would drop what is typed.
+      enabled: root.sheet === ""
       z: 100
       anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
       height: Math.max(56, Style.space(56))

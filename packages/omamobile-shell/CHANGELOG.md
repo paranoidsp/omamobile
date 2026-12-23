@@ -6,6 +6,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 - A new phone gets the right screen scale on Omarchy 4.6 too, whose settings file no longer has a line for it.
 - Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
+- A swipe up from the bottom no longer closes the Wi-Fi or Bluetooth page while a password is typed or a device is being paired.
 
 ## 0.2.185-1.30 (unreleased)
 
