@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- In a call the screen and touch go off while the phone is at your ear, and come back when you take it away.
+
 ## 0.2.185-1.8 (unreleased)
 
 - Android apps always fill the screen, also with a second one open. Before, the app was then drawn in the top half. Tapping an Android app opens it even while Android's own home screen is open.
