@@ -166,14 +166,17 @@ def ensure_empty_screen():
 def shell_command(argv):
     """argv for Hyprland's exec (sh -c), run as if from here: Hyprland's own
     directory and PATH aren't the caller's (a login shell's ~/.local/bin, a
-    widget's folder)."""
+    widget's folder), nor is where it looks for apps (Settings adds flatpak's
+    folders, which a desktop older than the first Flatpak doesn't have)."""
     parts = []
     try:
         parts.append("cd -- %s 2>/dev/null;" % shlex.quote(os.getcwd()))
     except OSError:
         pass
-    parts.append("exec env -- %s %s" % (shlex.quote("PATH=" + os.environ.get("PATH", "/usr/bin:/bin")),
-                                         shlex.join(argv)))
+    env = ["PATH=" + os.environ.get("PATH", "/usr/bin:/bin")]
+    if os.environ.get("XDG_DATA_DIRS"):
+        env.append("XDG_DATA_DIRS=" + os.environ["XDG_DATA_DIRS"])
+    parts.append("exec env -- %s %s" % (shlex.join(env), shlex.join(argv)))
     return " ".join(parts)
 
 
