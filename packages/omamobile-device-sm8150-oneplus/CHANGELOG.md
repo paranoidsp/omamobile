@@ -7,6 +7,9 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 - New: Settings > Connectivity > USB connection. Network is how the phone always starts. Network and console adds a text login over the cable that asks for your password. Charging only shows the computer nothing.
 - After every restart it is Network again. Charging only is refused when the cable is the only way to reach the phone, and ends by itself when Wi-Fi and Tailscale are both gone for 3 minutes.
+- When Wi-Fi drops out for a moment, or moves to another access point, apps use mobile data at once and don't hang until Wi-Fi is back.
+- A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five), and mobile data takes over until it works again. The check uses a few MB of mobile data a day.
+- When you turn Wi-Fi off or change networks, apps reconnect right away and don't wait on the old connection. What an app is doing over mobile data goes on when Wi-Fi comes back.
 
 ## 0.2.2 (unreleased)
 
