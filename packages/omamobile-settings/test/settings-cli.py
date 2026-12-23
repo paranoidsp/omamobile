@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLI = os.path.join(HERE, "..", "bin", "omamobile-set")
@@ -530,6 +531,9 @@ cli("set", "look.accent", "7", env=P, check=0)     # recorded only
 once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+shipped = tomllib.load(open(os.path.join(HERE, "..", "settings.d/20-omarchy.toml"), "rb"))
+ok([i for i in shipped if shipped[i].get("enforce") == "once"] == ["look.theme", "look.font", "power.profile", "desktop.workspace_layout"],
+   "what Omarchy changes and restores by itself is applied once", str([i for i in shipped if shipped[i].get("enforce") == "once"]))
 open(os.path.join(schema, "33-bad.toml"), "w").write('["look.bad"]\ntype = "int"\nenforce = "sometimes"\n')
 ok("enforce must be" in cli("list").stderr + cli("build", "--out", "-").stderr, "an unknown enforce value is reported")
 os.unlink(os.path.join(schema, "33-bad.toml"))

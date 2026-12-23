@@ -125,6 +125,7 @@ get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "power_profile"
 set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "power_profile", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/powerprofilesctl"]
 apply = "live"
+enforce = "once"
 
 ["desktop.workspace_layout"]
 title = "Window layout"
@@ -139,3 +140,4 @@ get = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default"]
 set = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-hyprland-workspace-layout-default"]
 apply = "live"
+enforce = "once"
