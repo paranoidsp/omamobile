@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Share
+Comment=Copy it, send it to your computer, or to a device nearby
+Exec=omamobile-share %F
+Icon=emblem-shared
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/heic;image/heif;image/avif;video/mp4;video/quicktime;video/webm;video/x-matroska;application/pdf;text/plain;
+NoDisplay=true
+Terminal=false

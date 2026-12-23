@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- New: Share. In "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale), or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
+- Location and camera details are removed from photos and videos you share, except for your own devices. The original stays as it is.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).

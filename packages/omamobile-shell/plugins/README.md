@@ -22,6 +22,7 @@ logical at scale 3).
 | `omamobile.update` | `panel` (keepLoaded) | The update sheet: Omarchy's update for a phone, in place of its terminal update |
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
+| `omamobile.share` | `panel` (keepLoaded) | The share sheet, for `omamobile-share FILE...`, `--text` and `--clipboard`; nothing is sent before a tap, and each row names the receiver |
 | `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape; an app at its top level then asks for home (`omamobile-home`) |
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
 | `omamobile.sysmon` | `panel` (keepLoaded) | The system monitor, Omarchy's btop for a thumb: CPU load and frequency per cluster, memory, swap and zram, the GPU, temperatures, the battery (and the top apps by energy when `omamobile-battery-stats` is installed), network rates and the busiest processes with a confirmed tap to end one. From the app drawer, the System monitor quick-settings tile, or `omarchy-shell shell summon omamobile.sysmon '{}'`. Samples every 2 s through `omamobile-sysmon watch` only while open; sections the hardware lacks are hidden. Portrait stacks the sections, landscape uses two columns |
@@ -931,6 +932,7 @@ back instead; start it further in.
    | Surface | Back |
    | --- | --- |
    | Permission sheet (`omamobile.access`) | Closes the request unanswered: nothing is remembered and the app asks again. Only a button allows or refuses for good |
+   | Share sheet (`omamobile.share`) | Closes it; nothing is shared |
    | Fingerprint setup (`omamobile.fingerprint`) | Its Cancel (stops a running enrollment), or Done after one. Not while polkit asks |
    | Voice settings; the voice bar's check before Ask, and its error (`omamobile.voice`) | Closes; the check's text is discarded, as its Discard |
    | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |
