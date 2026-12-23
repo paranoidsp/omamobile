@@ -110,6 +110,15 @@ test("stills: one per window, replaced, and gone with the window", () => {
   assert.strictEqual(M.stillOf(undefined, a), null)
 })
 
+test("only the stills nothing shows any more are released", () => {
+  const a = {}, b = {}, a1 = {}, a2 = {}, b1 = {}
+  const before = [{ window: a, still: a1 }, { window: b, still: b1 }]
+  assert.deepStrictEqual(M.droppedStills(before, M.withStill(before, a, a2)).map(s => s === a1), [true])
+  assert.deepStrictEqual(M.droppedStills(before, M.prunedStills(before, [a])).map(s => s === b1), [true])
+  assert.deepStrictEqual(M.droppedStills(before, before.slice()), [])
+  assert.deepStrictEqual(M.droppedStills(null, before), [])
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - switcher model: " + name) } catch (e) { failed++; console.log("not ok - switcher model: " + name + "\n  " + (e.stack || e)) }

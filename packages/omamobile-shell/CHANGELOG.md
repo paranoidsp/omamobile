@@ -8,6 +8,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A recording now ends by itself, and is kept, when the screen goes off, when the phone is locked, after 30 minutes, at 2 GB, or when less than 1 GB is free. Before, a forgotten one ran until the storage was full.
 - The PIN you type on the lock screen is never in a recording: the lock ends it, and shows no pressed key until it has ended. A recording that ends late loses its last seconds.
 - Over a full-screen app, which hides the status bar, a small red dot at the top right says that the screen is recorded.
+## Next
+
+- Recent apps give the memory of old pictures back: about 40 MB with ten windows.
 
 ## 0.2.185-1.17 (unreleased)
 

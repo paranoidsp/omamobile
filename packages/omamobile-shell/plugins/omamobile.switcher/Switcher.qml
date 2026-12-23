@@ -96,9 +96,18 @@ Item {
   // Each open window's still, from the latest first frame its capture got
   // (SwitcherModel's stills); a window that closed takes its still with it.
   property var stills: []
-  onWindowsChanged: stills = SwitcherModel.prunedStills(stills, windows)
+  onWindowsChanged: setStills(SwitcherModel.prunedStills(stills, windows))
   function keepStill(toplevel, result) {
-    if (windows.indexOf(toplevel) >= 0) stills = SwitcherModel.withStill(stills, toplevel, result)
+    if (windows.indexOf(toplevel) >= 0) setStills(SwitcherModel.withStill(stills, toplevel, result))
+    else result.destroy()
+  }
+  // A still that is replaced goes at once. Left to the garbage collector,
+  // which can't see how big a picture is, they piled up: 45 to 65 MB after
+  // ten openings with ten windows.
+  function setStills(next) {
+    var gone = SwitcherModel.droppedStills(stills, next)
+    stills = next
+    for (var i = 0; i < gone.length; i++) gone[i].destroy()
   }
   function stillUrl(toplevel) {
     var still = SwitcherModel.stillOf(stills, toplevel)
