@@ -1061,7 +1061,8 @@ Item {
         id: shotTimer
         interval: 1200
         onTriggered: {
-            const target = root.parent && root.parent.parent ? root.parent.parent : root   // Main's full-window canvas
+            const canvas = root.parent && root.parent.parent ? root.parent.parent : root   // Main's full-window canvas
+            const target = canvas.visible ? canvas : root.Window.window.contentItem   // hidden: a page of its own is open
             const ok = target.grabToImage(r => { console.info("shot", store.shotFile, r.saveToFile(store.shotFile)); Qt.quit() })
             if (!ok) { console.warn("shot: grab failed"); Qt.quit() }
         }

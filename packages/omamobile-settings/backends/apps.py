@@ -321,10 +321,13 @@ def main(a):
     if a == ["list"]:
         return listing()
     if len(a) == 2 and a[0] == "open" and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", a[1]):
+        # a desktop that started before flatpak was installed doesn't look in flatpak's folders yet
+        dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+        dirs = [d for d in (r + "/exports/share" for r in ROOTS.values()) if d not in dirs] + dirs
         # not waited for: it ends when the window is there
         try:
             subprocess.Popen(["omamobile-launch", "app", a[1]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+                             stderr=subprocess.DEVNULL, start_new_session=True, env=dict(os.environ, XDG_DATA_DIRS=":".join(dirs)))
         except OSError:
             raise Fail("the phone's launcher is not installed")
         return {"ok": True}

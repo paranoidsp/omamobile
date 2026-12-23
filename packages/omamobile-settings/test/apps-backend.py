@@ -51,7 +51,7 @@ esac
 ''',
     "gsettings": '#!/bin/bash\n[[ -e $S/noschema ]] && exit 1\ncase $1 in get) cat "$S/verified" ;; set) [[ -e $S/stubborn ]] || echo "$4" >"$S/verified" ;; esac\n',
     "bazaar": "#!/bin/bash\n",
-    "omamobile-launch": '#!/bin/bash\necho "launch $*" >>"$S/calls"\n',
+    "omamobile-launch": '#!/bin/bash\necho "launch $* dirs=$XDG_DATA_DIRS" >>"$S/calls"\n',
     "pacman": '''#!/bin/bash
 case $1 in
   -Qo) shift; for f; do [[ $f == *foot* ]] && echo "$f is owned by foot 1.2-1" || echo "error: No package owns $f" >&2; done; exit 1 ;;
@@ -130,7 +130,7 @@ for _ in range(50):
     if "launch app org.good.Maps" in calls():
         break
     __import__("time").sleep(.05)
-ok("launch app org.good.Maps\n" in calls(), "... through the phone's launcher")
+ok(f"launch app org.good.Maps dirs={H}/.local/share/flatpak/exports/share:" in calls(), "... through the phone's launcher, flatpak's folders included")
 ok("error" in be("remove", "org.sys.App", "keep") and "error" in be("remove", "org.not.There", "keep") and "uninstall" not in calls(), "what isn't the user's is not removed")
 ok("error" in be("remove", "--all", "keep") and "error" in be("remove", "org.good.Maps", "both") and "error" in be("open", "--x") and "uninstall" not in calls(), "no options as names")
 open(S + "stuck", "w").close()

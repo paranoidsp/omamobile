@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- An app from the app store opens from Settings > Apps right after its install, before the next login.
+
 ## 0.2.185-1.11 (unreleased)
 
 - In a call the screen and touch go off while the phone is at your ear, and come back when you take it away.

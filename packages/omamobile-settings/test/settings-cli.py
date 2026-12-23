@@ -296,12 +296,19 @@ ok('"audio.volume"' not in git("show", "phone/op7:settings/common.toml") and val
    "rollback --scope common undoes common only; the profile change stays")
 
 # --- confirm or revert
+def gone(done):                                    # up to 20 s: a busy machine needs longer than the timeout itself
+    for _ in range(80):
+        if done():
+            return
+        time.sleep(.25)
+
+
 cli("set", "display.scale", "2.0", "--no-confirm", check=0)
 head = tip()
 r = cli("set", "display.scale", "3.0", check=0)
 ok('"pending": true' in r.stdout and stored("scale") == "3.0", "risky change applied live and pending", r.stdout)
 ok(tip() == head and "display.scale" in cli("pending").stdout, "pending change not committed yet")
-time.sleep(2.5)
+gone(lambda: stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")))
 ok(stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")),
    "unconfirmed change reverted itself after the timeout")
 ok(tip() == head, "a reverted change leaves no commit")
@@ -570,7 +577,7 @@ r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
 ok("pending" not in r.stdout and stored("plane") == "1", "on again in Settings after the tile: no question either", r.stdout)
 r = cli("set", "radio.plane", "0", "--actor", "ssh", check=0)
 ok('"pending": true' in r.stdout, "over ssh it asks", r.stdout)
-time.sleep(2.5)
+gone(lambda: stored("plane") == "1")
 ok(stored("plane") == "1", "and goes back without an answer", stored("plane"))
 plane("")
 ok('"pending": true' in cli("set", "radio.plane", "0", "--actor", "ui", check=0).stdout, "the others still ask in Settings")
