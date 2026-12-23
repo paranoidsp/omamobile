@@ -192,7 +192,14 @@ for (const body of ['Your verification code is 938271', 'Your code is 938 271', 
     assert.equal(S.parseExecActions(bad), null, bad)
   // Stored with the row, so a restored card keeps its buttons; redacted with a code.
   const row = snap({ appName: 'omasnap', summary: 'Screenshot saved', hints: { 'omarchy-actions': actions } })
-  assert.equal(Store.restored(Store.sanitiseForPersistence(row)).execActions, actions)
+  // omamobile (0060): a screenshot's notice gets Share; no other sender's, and no fourth button.
+  const buttons = (app, list) => JSON.parse(snap({ appName: app, summary: 'Screenshot saved', hints: { 'omarchy-actions': JSON.stringify(list) } }).execActions)
+  const share = { label: 'Share', argv: ['omamobile-share', '/tmp/a b.png'] }
+  assert.deepEqual(JSON.parse(Store.restored(Store.sanitiseForPersistence(row)).execActions), [...JSON.parse(actions), share])
+  assert.deepEqual(buttons('x', JSON.parse(actions)), JSON.parse(actions))
+  assert.equal(buttons('omasnap', [...JSON.parse(actions), one]).length, 3)
+  assert.deepEqual(buttons('omasnap', [one]), [one])
+  assert.equal(buttons('omasnap', [{ label: 'Edit', argv: ['omasnap', '--clipboard'] }]).length, 1)
   const secret = snap({ appName: 'x', summary: 'Sign in', body: 'Your verification code is 482913', hints: { 'omarchy-actions': actions } })
   assert.equal(Store.sanitiseForPersistence(secret).execActions, '')
 }
