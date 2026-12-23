@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.1.66-1.24 (unreleased)
 
 - The lock screen ends a screen recording at once, and shows no pressed key, pattern line or keyboard until it has ended, so that no PIN is in a video.
 
