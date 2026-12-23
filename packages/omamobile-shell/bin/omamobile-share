@@ -9,7 +9,9 @@
   omamobile-share --history N        ... for entry N of the clipboard page
   omamobile-share do ID ACTION [--to MACHINE] [--keep-place]
                                      what a tap in the sheet runs:
-                                     copy, send, message or nearby
+                                     copy, send, message, nearby, read
+                                     (the text in a picture), qr, or open
+                                     (the link in a QR code)
   omamobile-share close ID           the sheet was closed without a tap
   omamobile-share sweep              removes what was left behind
 
@@ -27,9 +29,13 @@ private files in memory while the sheet is open and gone before the tap's
 action has ended; the shell is told only the number of the job. LocalSend
 reads its file later, so that one stays in memory for 15 minutes. A timer set
 beforehand removes all of them if this program or the shell dies. Only Message
-puts a text on a command line, after a tap.
+and Open link put a text on a command line, after a tap.
+
+The text in a picture and a QR code are read on the phone. A QR code is only
+shown: a second sheet has what is in it, and its link opens with a tap there.
 """
 
+import base64
 import json
 import mimetypes
 import os
@@ -42,6 +48,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import xml.etree.ElementTree
 
 PLUGIN = "omamobile.share"
 MAX_FILES = 50
@@ -310,11 +317,68 @@ def clean(path, folder):
         raise Problem("The location can't be removed from %s, so it wasn't shared." % name)
 
 
+# ------------------------------------------------------------ what a picture says
+
+def upright(path, *more):
+    """The picture as PNG, the right way up."""
+    r = subprocess.run(["magick", path + "[0]", "-auto-orient", "-strip", *more, "png:-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+    if r.returncode or not r.stdout:
+        raise Problem("The picture couldn't be read.")
+    return r.stdout
+
+
+def text_in(path):
+    r = subprocess.run(["tesseract", "stdin", "stdout", "--oem", "1", "--psm", "3", "-l", os.environ.get("OMARCHY_OCR_LANGS") or "eng", "--dpi", "300"],
+                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    text = r.stdout.decode("utf-8", "replace").replace("\f", "").strip()
+    if r.returncode or not text:
+        raise Problem("There is no text to read in this picture.")
+    return text
+
+
+def codes_in(path):
+    """What the QR codes in the picture say. A close photo is often found only when it is smaller."""
+    for more in [], ["-resize", "1200x1200>"]:
+        # binary: else zbar guesses the alphabet, and "är" can become a Chinese sign
+        r = subprocess.run(["zbarimg", "-q", "--xml", "-Sdisable", "-Sqrcode.enable", "-Sqrcode.binary", "-"],
+                           input=upright(path, *more), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        found = []
+        try:
+            for data in xml.etree.ElementTree.fromstring(r.stdout).iter():
+                if data.tag.split("}")[-1] == "data":
+                    raw = data.text or ""
+                    found.append(base64.b64decode(raw).decode("utf-8", "replace") if data.get("encoding") == "base64" or data.get("format") == "base64" else raw)
+        except (xml.etree.ElementTree.ParseError, ValueError):
+            pass
+        if found:
+            return sorted(set(found))
+    return []
+
+
+def link_host(text):
+    """The machine a web link leads to, as it is asked for; "" when this isn't one."""
+    if len(text) > 2000 or not text.isprintable() or " " in text or "\\" in text:
+        return ""
+    try:
+        url = urllib.parse.urlsplit(text)
+        host = url.hostname or ""
+        url.port
+        if url.scheme not in ("http", "https") or not host:
+            return ""
+        return host if host.isascii() else host.encode("idna").decode()
+    except (ValueError, UnicodeError):
+        return ""
+
+
 # ------------------------------------------------------------ the sheet
 
 def summary(job, status):
     """What the sheet shows. No text or path that it doesn't need."""
     files, text = job["files"], job["text"]
+    if job.get("code"):
+        # The secret of a two-factor setup isn't put on the screen.
+        shown = "A two-factor setup code" if text.lower().startswith("otpauth") else "".join(c if c.isprintable() else " " for c in text[:300])
+        return {"id": job["id"], "title": shown, "code": True, "link": link_host(text)}
     kinds = [kind_of(f) for f in files]
     if files:
         title = os.path.basename(files[0]) if len(files) == 1 else "%d files" % len(files)
@@ -324,6 +388,8 @@ def summary(job, status):
         "id": job["id"],
         "title": title,
         "picture": files[0] if len(files) == 1 and kinds[0] == "picture" else "",
+        "read": len(files) == 1 and kinds[0] == "picture" and bool(shutil.which("tesseract")),
+        "qr": len(files) == 1 and kinds[0] == "picture" and bool(shutil.which("zbarimg")),
         "copy": "text" if text else "picture" if len(files) == 1 and kinds[0] == "picture" else "",
         "computers": own_computers(status, last_used()),
         "message": bool(text),
@@ -363,7 +429,7 @@ def close(job_id):
     return 0
 
 
-def show(files, text, own=""):
+def show(files, text, own="", code=False):
     """Opens the sheet. `own`: a folder made for this, with the picture from the clipboard."""
     job, opened = {"own": own}, False
     try:
@@ -376,7 +442,7 @@ def show(files, text, own=""):
         if not unlocked():
             return 1
         tidy()
-        job.update(id=secrets.token_hex(8), files=[local_file(f) for f in files], text=text)
+        job.update(id=secrets.token_hex(8), files=[local_file(f) for f in files], text=text, code=code)
         job["sheet"] = summary(job, tailscale_status())
         if text or own:
             sweep_later()
@@ -412,6 +478,13 @@ def do(job_id, action, to="", keep_place=False):
         if private:
             sweep_later()
         folder = tempfile.mkdtemp(dir=run_dir() if private else cache_dir())
+        if bool(job.get("code")) != (action == "open") and action != "copy":
+            raise Problem("That can't be shared this way.")
+        if action == "copy" and job.get("code"):
+            # Marked, so that the clipboard page doesn't keep it.
+            subprocess.run(["wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8"], input=text.encode(), check=True)
+            notify("Copied")
+            return 0
         later = act(action, files, text, folder, to, keep_place)
         return 0 if later is not None else 1
     finally:
@@ -451,6 +524,19 @@ def act(action, files, text, folder, to, keep_place):
         os.makedirs(os.path.dirname(last_file()), exist_ok=True)
         with open(last_file(), "w") as f:
             f.write(to + "\n")
+    elif action == "open" and link_host(text):
+        subprocess.run(["xdg-open", text], check=True)
+    elif action in ("read", "qr") and len(files) == 1 and kind_of(files[0]) == "picture":
+        if action == "read":
+            found = text_in(files[0])
+            subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=found.encode(), check=True)
+            words = len(found.split())
+            notify("Text copied", "%d word%s" % (words, "" if words == 1 else "s"))
+        else:
+            codes = codes_in(files[0])
+            if len(codes) != 1:
+                raise Problem("There are %d QR codes in this picture. Cut it down to one." % len(codes) if codes else "There is no QR code to read in this picture.")
+            return None if show([], codes[0], code=True) else False
     elif action == "message" and text:
         subprocess.run(["xdg-open", "sms:?body=" + urllib.parse.quote(text, safe="")], check=True)
     elif action == "nearby":

@@ -20,6 +20,8 @@ depends=(omarchy omamobile-apps 'omamobile-omarchy>=0.1.11' 'omamobile-owl-widge
          xdg-desktop-portal-gnome)  # the file chooser (portal/hyprland-portals.conf)
 checkdepends=(nodejs)  # test/weather.py runs HomeModel.js under node
 optdepends=('localsend: share with a device nearby'
+            'tesseract-data-eng: copy the text in a picture'
+            'zbar: read a QR code in a picture'
             'tailscale: share with your own computers'
             'fprintd: fingerprint setup and unlock (with omamobile-fingerprint)'
             'omamobile-voice: the speech model for voice input, so Voxtype works with no download (the root image has it)'
