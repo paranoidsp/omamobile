@@ -31,6 +31,9 @@ reset; run arm; echo 5500 >"$C/since_epoch"; : >"$C/wakealarm"; run woke
 reset; echo 1020 >"$C/wakealarm"; run arm || fail "someone else's alarm is a wake"
 [[ $(<"$C/wakealarm") == 1020 && ! -e $t/ours ]] || fail "someone else's alarm is left alone"
 echo 1020 >"$C/since_epoch"; run woke; [[ ! -e $t/started && $(<"$C/wakealarm") == 1020 ]] || fail "and nothing is done after it"
+# galadriel: 8 h ahead (a leftover rtcwake) is no wake "in 75 min at the latest"; with the heartbeat off nothing else wakes the phone
+reset; echo 29800 >"$C/wakealarm"; run arm || fail "a far alarm: arms"
+[[ -s $C/wakealarm ]] && (($(<"$C/wakealarm") <= 5500)) || fail "someone else's alarm 8 h ahead: the phone still wakes within 75 min ($(<"$C/wakealarm"))"
 reset; echo 1004 >"$C/wakealarm"; run arm && fail "an alarm about to go off: no suspend"
 [[ $(<"$C/wakealarm") == 1004 ]] || fail "it stays set"
 reset; echo 900 >"$C/wakealarm"; run arm || fail "an alarm in the past is no wake"
