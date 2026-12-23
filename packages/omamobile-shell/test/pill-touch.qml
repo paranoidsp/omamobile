@@ -141,7 +141,43 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 1, "the hold took: " + JSON.stringify(Quickshell.executed))
+      compare(voiceCalls("cancel"), 1, "the swipe takes the voice bar back")
       compare(calls("hl.dsp.focus"), 1, "and the swipe still goes home")
+    }
+
+    // Down, then up by `px` in even steps over `ms`, then off.
+    function pull(item, px, ms) {
+      var x = item.width / 2, y = item.height / 2, t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 14; i++) { wait(ms / 14); t.move(0, item, x, y - px * i / 14).commit() }
+      t.release(0, item, x, y - px).commit()
+      wait(30)
+    }
+    // Still within the slop when the hold takes, past it soon after.
+    function test_a_slow_small_pull_leaves_no_microphone_on() {
+      var places = ["pillStrip", "keyboardStrip", "dock"]
+      for (var i = 0; i < places.length; i++) {
+        Quickshell.executed = []
+        pull(find(harness, places[i]), 14, 800)
+        compare(voiceCalls("start"), voiceCalls("cancel"), places[i] + ": " + JSON.stringify(Quickshell.executed))
+        wait(600)
+      }
+    }
+    function test_a_thumb_that_drifts_while_talking_keeps_the_voice_bar() {
+      var strip = find(harness, "pillStrip"), x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      wait(1800)
+      for (var d = 4; d <= 16; d += 4) { t.move(0, strip, x, y - d).commit(); wait(20) }
+      t.release(0, strip, x, y - 16).commit()
+      wait(30)
+      compare(voiceCalls("start"), 1); compare(voiceCalls("cancel"), 0)
+    }
+    function test_a_swipe_after_letting_go_of_a_hold_keeps_the_voice_bar() {
+      var strip = find(harness, "pillStrip")
+      hold(strip, strip.width / 2, strip.height / 2, 600)
+      pull(strip, 72, 60)
+      compare(voiceCalls("start"), 1); compare(voiceCalls("cancel"), 0)
     }
 
     function test_a_swipe_cancels_the_hold() {

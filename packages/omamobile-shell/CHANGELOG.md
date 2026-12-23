@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- A slow, small pull on the pill or the search bar no longer leaves the microphone on: it counted as a hold and started voice input. Moving the finger right after takes it back.
+
 ## 0.2.185-1.40 (unreleased)
 
 - Going home and back into an app no longer holds everything up for about a third of a second.

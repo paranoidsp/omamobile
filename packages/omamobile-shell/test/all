@@ -1246,6 +1246,9 @@ grep -c 'VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)' "$v" >/dev/nu
 grep -c 'margins { bottom: root.dockGap }' "$v" >/dev/null || fail "on the home screen the bar sits above the dock"
 [[ $(grep -c 'IdleInhibitor {' "$v") == 1 ]] || fail "the screen stays on while the bar listens"
 if grep -nE 'omamobile-voice-strip|omamobile-voice-agent-mic|component (AgentChip|StatusLine|ListeningStrip)' "$v"; then fail "no second voice surface"; fi
+awk '/function handleVox/,/^  }/' "$v" | grep -A3 'VoiceModel.startedLate(undoTimeout.running, mine, vox)' | grep -c 'VoiceModel.CANCEL_ARGV' >/dev/null &&
+  awk '/function cancel/,/^  }/' "$v" | grep -c 'if (early) undoTimeout.restart()' >/dev/null &&
+  grep -c 'running: root.busy || undoTimeout.running' "$v" >/dev/null || fail "a cancel while the recording is starting still ends it"
 grep -c 'VoiceLink.publish(root)' "$v" >/dev/null || fail "voice publishes itself for the voice key"
 cmp -s plugins/omamobile.voice/VoiceLink.js plugins/omamobile.launcher/DrawerLink.js && fail "VoiceLink.js is its own script"
 grep -c 'source: Qt.resolvedUrl("../omamobile.voice/VoiceLinkClient.qml")' "$l" >/dev/null || fail "the launcher loads the voice link"
