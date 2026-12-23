@@ -67,6 +67,25 @@ echo true >"$t/locked"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "a locked phone changes the volume, never takes a photo"
 echo "ok - volume keys: camera shutter in front, volume otherwise"
 
+# An alarm that rings: either volume key snoozes it, once, whatever is in front, and the volume stays
+cat >"$t/bin/mobile-os" <<STUB
+#!/bin/bash
+echo "mobile-os \$*" >>"$log"
+[[ -s "$t/run/omamobile-alarm.json" ]] || exit 1
+rm "$t/run/omamobile-alarm.json"
+STUB
+printf '#!/bin/bash\n' >"$t/bin/omarchy-osd"; chmod +x "$t/bin/mobile-os" "$t/bin/omarchy-osd"
+for c in foot omacam; do for l in true false; do for k in volume-up volume-down; do
+  echo $c >"$t/class"; echo $l >"$t/locked"; reset; echo '{}' >"$t/run/omamobile-alarm.json"
+  keys $k; [[ $qemu ]] || keys $k; sleep 0.3
+  [[ $(cat "$log") == "mobile-os alarm answer snooze" ]] || fail "$k snoozes a ringing alarm, and only that ($c, locked $l)"
+done; done; done
+[[ $qemu ]] || { sleep 0.8; echo foot >"$t/class"; : >"$log"; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "the next press changes the volume again"; }
+reset; : >"$t/run/omamobile-alarm.json"; keys volume-up
+[[ $(tail -1 "$log") == "volume raise" ]] || fail "a file left by an alarm that is over doesn't take the volume keys"
+rm -f "$t/run/omamobile-alarm.json"; echo true >"$t/locked"
+echo "ok - volume keys: a ringing alarm is snoozed, and nothing else"
+
 # The power key's short press, by lock state and screen state. hyprctl answers
 # both the window class and the monitors' dpmsStatus; the backlight tools are
 # stubs, and with no backlight device name (omarchy-hw-display answers nothing)
