@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.12.7 (unreleased)
+
+- With Bluetooth earphones on, a recording or voice typing uses the phone's own microphone, and the music keeps playing in full quality. Before, the music dropped to call quality and the recording was silent.
+
 ## 0.12.6 (unreleased)
 
 - `handover gone` (before removing or downgrading the device package) still takes out the handover rules, settings, and service even if another switch holds the lock past the wait timeout.
