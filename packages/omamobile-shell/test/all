@@ -524,6 +524,8 @@ if command -v node >/dev/null; then
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
+  node test/timer-model.js || fail "timer model"
+  bash test/timer-page || fail "the timer page by touch (test/timer-page)"
   bash test/tile-taps || fail "taps on tiles while their state is being read (test/tile-taps)"
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
