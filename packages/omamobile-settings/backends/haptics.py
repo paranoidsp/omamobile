@@ -10,7 +10,8 @@
   notification  0-100  the buzz for notifications and messages; 0 = none
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
-  alarms-vibrate, alarms-silent   loud | vibrate | off   what alarms do in those two modes; get answers in JSON with a
+  alarms-vibrate, alarms-silent, alarms-dnd   loud | vibrate | off   what alarms do in those two modes, and while Do not
+                disturb is on, whatever the mode; get answers in JSON with a
                 note for "off". In ring mode they always ring. omamobile-alarm-ring asks `haptics.py alarm`, which
                 prints the one that counts now
 
@@ -29,7 +30,7 @@ import sys
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
-ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}      # KV, 2026-12-23
+ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off", "alarms-dnd": "off"}      # KV, 2026-12-23
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 KEY_EVENTS = ("key-pressed", "button-pressed")
@@ -88,13 +89,30 @@ def alarms():
         return dict(ALARMS)
 
 
-def alarm_in(mode=None):
-    """What an alarm does in this mode, or in the one the phone is in; loud when that can't be read."""
+def dnd():
+    """Is Do not disturb on: True, False, or None when the shell doesn't say."""
+    exe = os.path.join(FAKE, "omarchy-shell") if FAKE else "/usr/bin/omarchy-shell"
     try:
-        mode = mode or get("profile")
+        r = subprocess.run([exe, "notifications", "isDnd"], capture_output=True, text=True, timeout=3,
+                           env=dict({"OMARCHY_PATH": "/usr/share/omarchy"}, **os.environ))
+        return {"on": True, "off": False}.get(r.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def alarm_in(mode=None):
+    """What an alarm does in this mode (ring, vibrate, silent, dnd), or as the phone is now; the louder one in doubt."""
+    a = alarms()
+    if mode:
+        return a.get("alarms-" + mode, "loud")
+    quiet = dnd()
+    if quiet:
+        return a["alarms-dnd"]
+    try:
+        now = a.get("alarms-" + get("profile"), "loud")
     except (Fail, OSError, subprocess.TimeoutExpired):
         return "loud"
-    return alarms().get("alarms-" + mode, "loud")
+    return now if quiet is False else min(now, a["alarms-dnd"], key=ALARM_CHOICES.index)
 
 
 def parent_theme():
@@ -193,7 +211,7 @@ def get(key):
         return next((k for k, v in PROFILES.items() if v == p), p)
     if key in ALARMS:
         v = alarms()[key]
-        return json.dumps({"value": v, "note": "Alarms won't wake you in this mode." if v == "off" else ""})
+        return json.dumps({"value": v, "note": "Alarms won't wake you then." if key == "alarms-dnd" and v == "off" else "Alarms won't wake you in this mode." if v == "off" else ""})
     raise Fail("no setting " + key)
 
 
