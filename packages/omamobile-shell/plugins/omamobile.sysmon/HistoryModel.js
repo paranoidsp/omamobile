@@ -9,7 +9,9 @@ var FIELDS = { screen: ["screen"], battery: ["mAh"], data: ["wifi", "mobile"] }
 var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 var MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-function argv(range) { return ["omamobile-battery", "history", range] }
+// The recorder's small program for this page, much quicker than the whole recorder. Through a shell: a program that isn't there then
+// still ends, and the page can say what is missing.
+function argv(range) { return ["sh", "-c", 'exec /usr/lib/omamobile-battery-stats/history.py "$1"', "sh", range] }
 
 function parse(text) {
   try {
