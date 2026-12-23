@@ -25,6 +25,13 @@
         "page": "accessibility"
       },
       {
+        "id": "whatsnew",
+        "title": "What's new",
+        "detail": "Try what this release brought and say how it is",
+        "icon": "pinned",
+        "page": "whatsnew"
+      },
+      {
         "id": "alarms",
         "title": "Alarms",
         "detail": "Set, change and turn off alarms",
@@ -84,6 +91,10 @@
   },
   "accessibility": {
     "title": "Accessibility",
+    "rows": []
+  },
+  "whatsnew": {
+    "title": "What's new",
     "rows": []
   },
   "alarms": {

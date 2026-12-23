@@ -114,6 +114,28 @@ verified them, and what it may use; open and remove; then the apps of the phone'
   no Stop then.
 - Tests: `test/appmgr-backend.sh` (Stop, stand-in systemctl), `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
 
+## What's new
+
+`app/WhatsNewPage.qml` runs `backends/whatsnew.py`: each feature of the release in one line, a way to try it, Good or Not
+good, and a note. The newest release is on top; older features stay below it until their answer was sent.
+
+A release adds one file, `/usr/share/omamobile/whats-new/VERSION.toml` (ours are in `whats-new/`; any package may bring one):
+
+```toml
+version = "1.2.3"
+[[feature]]
+id = "alarms"                         # a-z, 0-9, dash; never used again for something else
+text = "Set and change alarms by touch."   # one line: what a person can do now
+try = "page:alarms"                   # optional: page:PAGE of the catalogue, category:NAME, or app:DESKTOP_ID
+how = "..."                           # optional: one line, when no button can open it
+```
+
+- Answers stay in `~/.local/state/omamobile/whats-new.json`, readable by the person only. No log has them.
+- Send shows only when `~/.config/omamobile/feedback.toml` or `/etc/omamobile/feedback.toml` has `repo = "OWNER/NAME"`, and it
+  refuses a public repository. The text is shown first, then becomes one issue. Without internet or a sign-in it waits as a
+  file in `~/.local/state/omamobile/feedback/`, where the feedback skill keeps its own; whoever files that file moves it away.
+- Tests: `test/whatsnew-backend.py` (stand-in gh; also checks the files in `whats-new/`), `test/whatsnew-page` (by touch).
+
 ## Alarms
 
 `app/AlarmsPage.qml` runs `backends/alarms.sh`, which only calls `mobile-os alarm --json ...`: there is no second store, so
