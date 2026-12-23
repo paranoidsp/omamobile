@@ -20,6 +20,8 @@ for _ in {1..100}; do grep -q UP "$t/log" && break; sleep .1; done; grep -q UP "
 sleep .5; word none; sleep 1.5; expect "" "not before 3 s"
 word ok; sleep 3.5; expect "" "a blip shows nothing"
 word none; sleep 4; expect "none." "no internet"
+# read while "portal" goes over "none": the file is still as long as before, so the word comes without its end
+printf porta 1<>"$t/word"; sleep 1; expect "none." "half a word takes the sign away"
 word portal; sleep 1; expect "none.portal." "sign in"
 word ok; sleep 1; expect "none.portal.." "gone at once"
 word none; sleep 4; echo Cafe >"$t/link"; sleep 1; expect "none.portal..none.." "a new network starts over"
