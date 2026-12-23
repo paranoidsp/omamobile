@@ -1,0 +1,444 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Who answers names on this phone, on Wi-Fi and mobile data alike (Settings > Connectivity > DNS).
+
+    omamobile-dns                          what is chosen and what is happening, in words
+    omamobile-dns get provider|own|encryption          for Settings: {"value": ..., "note": ...}
+    omamobile-dns set provider|own|encryption VALUE    for Settings: checks it, then asks the settings' root helper
+    omamobile-dns root provider|own|encryption VALUE   (root) tries it, and keeps it only if names are answered
+    omamobile-dns check                    (root) after a network change: does it still answer? pause or go on
+
+"automatic" is the network's own server and touches nothing. Otherwise one resolved.conf drop-in names the chosen
+servers and one NetworkManager drop-in keeps the networks' own servers out, so no question goes to both.
+Encrypted: systemd-resolved speaks DNS over TLS but not DNS over HTTPS, and TLS has its own port, which hotels
+block. So dnsproxy (omamobile-dns-proxy.service) runs, only then, and resolved asks it.
+    possible   over HTTPS; if that fails, the same server without encryption
+    always     over HTTPS or not at all
+
+Tailscale normally makes itself the server for every name. With a choice made here it answers only for the owner's own
+devices (a dns-delegate for the tailnet's domain; its accept-dns setting is off meanwhile and comes back with
+"automatic").
+
+A login page needs the network's own server, and a server may stop answering. Then the choice is paused, the network's
+server is used and a notice says so; it goes on by itself. Paused is only in /run: a restart begins with the choice.
+"""
+import contextlib
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import time
+
+P = os.environ.get("OMAMOBILE_DNS_PREFIX", "")       # tests only: where the files are
+CHOICE = P + "/etc/omamobile/dns.json"
+PROXY = P + "/etc/omamobile/dns-proxy.yaml"
+RESOLVED = P + "/etc/systemd/resolved.conf.d/95-omamobile-dns.conf"
+DELEGATE = P + "/etc/systemd/dns-delegate.d/omamobile-tailscale.dns-delegate"
+NM_CONF = P + "/etc/NetworkManager/conf.d/95-omamobile-dns.conf"
+PAUSED = P + "/run/omamobile-dns.json"
+EVENT = P + "/run/omamobile-dns.event"               # touched by the NetworkManager hook
+LOCK = P + "/run/omamobile-dns.lock"
+ROOT_SH = os.environ.get("OMAMOBILE_ROOT_SH", "/usr/lib/omamobile-settings/backends/root.sh")
+PORT = 5354
+UNIT = "omamobile-dns-proxy.service"
+
+PROVIDERS = {
+    "cloudflare": ("Cloudflare", ["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111"]),
+    "quad9": ("Quad9", ["9.9.9.9", "149.112.112.112", "2620:fe::fe"]),
+    "google": ("Google", ["8.8.8.8", "8.8.4.4", "2001:4860:4860::8888"]),
+}
+ENCRYPTION = ("off", "possible", "always")
+DEFAULT = {"provider": "automatic", "own": "", "encryption": "possible", "tailscale": False}
+NAMES = ("ping.omacom.io", "example.com")            # one answer is enough
+RETRY = (120, 600, 1800)
+
+
+class Refused(Exception):
+    pass
+
+
+def run(*argv, timeout=15):
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout,
+                           env=dict(os.environ, LC_ALL="C"))
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def remove(path):
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- the choice
+
+def own_servers(text):
+    """The servers someone typed, checked: addresses, or https:// addresses of DNS over HTTPS"""
+    out = []
+    for word in re.split(r"[\s,;+]+", text.strip()):
+        if not word:
+            continue
+        if word.lower().startswith("https://"):
+            m = re.fullmatch(r"https://([A-Za-z0-9.-]+)(:\d{1,5})?(/[A-Za-z0-9._/-]*)?", word, re.I)
+            host = m and m.group(1)
+            if not host or "." not in host or ".." in word or re.fullmatch(r"[\d.]+", host) and not is_ip(host):
+                raise Refused("%s is not a server address. Example: https://dns.quad9.net/dns-query" % word)
+            out.append("https://" + word[8:] + ("" if m.group(3) else "/dns-query"))
+            continue
+        if not is_ip(word):
+            raise Refused("%s is not a server address. Examples: 9.9.9.9 or https://dns.quad9.net/dns-query" % word)
+        a = ipaddress.ip_address(word)
+        if a.is_unspecified or a.is_multicast or a.is_loopback or a.is_link_local:
+            raise Refused("%s can't be a name server" % word)
+        out.append(str(a))
+    if len("+".join(out)) > 64:
+        raise Refused("that is too long: one or two servers are enough")
+    return out
+
+
+def is_ip(word):
+    try:
+        ipaddress.ip_address(word)
+        return True
+    except ValueError:
+        return False
+
+
+def servers(choice):
+    """(servers as addresses, servers over HTTPS); the second is empty without encryption"""
+    given = own_servers(choice["own"]) if choice["provider"] == "own" else PROVIDERS[choice["provider"]][1]
+    if not given:
+        raise Refused("type your own server first")
+    plain = [s for s in given if not s.startswith("https://")]
+    https = [s for s in given if s.startswith("https://")]
+    if choice["encryption"] != "off":
+        https += ["https://%s/dns-query" % ("[%s]" % s if ":" in s else s) for s in plain]
+    return plain, https
+
+
+def load():
+    d = dict(DEFAULT, **{k: v for k, v in read_json(CHOICE).items() if k in DEFAULT and type(v) is type(DEFAULT[k])})
+    if d["provider"] not in PROVIDERS and d["provider"] not in ("automatic", "own") or d["encryption"] not in ENCRYPTION:
+        return dict(DEFAULT)
+    return d
+
+
+def omarchy():
+    """What Omarchy's own menu has set, as one of our words"""
+    rc, out = run("omarchy-dns")
+    word = out.strip().lower() if rc == 0 else ""
+    return "automatic" if word in ("", "dhcp") else word if word in PROVIDERS else "own"
+
+
+# ---------------------------------------------------------------- the system
+
+def proxy_config(choice, plain, https):
+    q = lambda l: "".join("  - '%s'\n" % s for s in l)
+    text = "# Written by omamobile-dns.\nlisten-addrs:\n  - '127.0.0.1'\nlisten-ports:\n  - %d\ntimeout: '3s'\nupstream:\n%s" % (PORT, q(https))
+    if choice["encryption"] == "possible" and plain:
+        text += "fallback:\n" + q(plain)
+    # only for the name in a typed https:// address; the built-in ones are numbers
+    return text + "bootstrap:\n" + q(["9.9.9.9", "1.1.1.1"])
+
+
+def reload_all():
+    run("nmcli", "general", "reload", "conf")
+    if run("systemctl", "reload", "systemd-resolved.service")[0]:
+        run("systemctl", "restart", "systemd-resolved.service")
+    run("nmcli", "general", "reload", "dns-full")
+    run("resolvectl", "flush-caches")
+
+
+def turn_on(choice):
+    plain, https = servers(choice)
+    if https:
+        write(PROXY, proxy_config(choice, plain, https))
+        run("systemctl", "enable", UNIT)
+        run("systemctl", "restart", UNIT)
+        ask = "127.0.0.1:%d" % PORT
+    else:
+        run("systemctl", "disable", "--now", UNIT)
+        ask = " ".join(plain)
+    write(RESOLVED, "# Written by omamobile-dns (Settings > Connectivity > DNS).\n[Resolve]\nDNS=\nDNS=%s\nFallbackDNS=\nDomains=~.\n"
+                    "DNSOverTLS=no\nCacheFromLocalhost=yes\n" % ask)
+    write(NM_CONF, "# Written by omamobile-dns (Settings > Connectivity > DNS): the networks' own name servers are not used.\n"
+                   "[global-dns]\n\n[global-dns-domain-*]\nservers=%s\n" % ("127.0.0.1" if https else ",".join(plain)))
+    reload_all()
+
+
+def turn_off():
+    changed = [remove(RESOLVED), remove(NM_CONF)]
+    if any(changed):
+        reload_all()
+    run("systemctl", "disable", "--now", UNIT)
+
+
+def is_on():
+    return os.path.exists(RESOLVED) and os.path.exists(NM_CONF)
+
+
+def tailscale(choice):
+    """With a choice made, Tailscale answers only for the owner's devices. True if the choice's record changed."""
+    try:
+        prefs = json.loads(run("tailscale", "debug", "prefs", timeout=5)[1])
+    except ValueError:
+        return False                    # not installed, or not running just now: looked at again at the next change
+    before = choice["tailscale"]
+    if choice["provider"] == "automatic":
+        if remove(DELEGATE):
+            run("systemctl", "reload", "systemd-resolved.service")
+        if before and run("tailscale", "set", "--accept-dns=true", timeout=10)[0] == 0:
+            choice["tailscale"] = False
+        return choice["tailscale"] != before
+    try:
+        suffix = json.loads(run("tailscale", "status", "--json", timeout=5)[1]).get("MagicDNSSuffix") or ""
+    except ValueError:
+        suffix = ""
+    if re.fullmatch(r"[A-Za-z0-9.-]{3,200}", suffix):
+        text = "# Written by omamobile-dns: Tailscale's server for the names of your own devices.\n[Delegate]\nDNS=100.100.100.100\nDomains=%s\n" % suffix
+        with contextlib.suppress(OSError):
+            with open(DELEGATE) as f:
+                if f.read() == text:
+                    text = ""
+        if text:
+            write(DELEGATE, text)
+            run("systemctl", "reload", "systemd-resolved.service")
+    if prefs.get("CorpDNS") and run("tailscale", "set", "--accept-dns=false", timeout=10)[0] == 0:
+        choice["tailscale"] = True
+    return choice["tailscale"] != before
+
+
+def answers():
+    return any(run("resolvectl", "query", "--cache=no", "--legend=no", n, timeout=7)[0] == 0 for n in NAMES)
+
+
+def connectivity():
+    return run("nmcli", "-g", "CONNECTIVITY", "general")[1].strip()
+
+
+def notice(title, text):
+    for line in run("loginctl", "list-users", "--no-legend")[1].splitlines():
+        uid = line.split()[0]
+        if not uid.isdigit() or int(uid) < 1000 or not os.path.exists("/run/user/%s/bus" % uid):
+            continue
+        with contextlib.suppress(KeyError):
+            run("runuser", "-u", pwd.getpwuid(int(uid)).pw_name, "--", "env", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%s/bus" % uid,
+                "notify-send", "-a", "DNS", "-i", "network-wireless", title, text, timeout=5)
+
+
+# ---------------------------------------------------------------- pausing
+
+def label(choice):
+    return PROVIDERS[choice["provider"]][0] if choice["provider"] in PROVIDERS else "Your DNS server"
+
+
+def pause(choice, why, tries=0, told=False):
+    turn_off()
+    if why == "names" and not told:
+        run("nmcli", "networking", "connectivity", "check", timeout=25)     # with the network's own server
+        now = connectivity()
+        why = "portal" if now == "portal" else why
+        if why == "names" and now != "full":
+            told = None                 # no internet at all: nothing to say, nothing to blame
+    secret = " Until then names are asked without encryption." if servers(choice)[1] else ""
+    if told is False:
+        if why == "portal":
+            notice("DNS paused for the login page", "This Wi-Fi wants a login, which needs its own DNS." + secret)
+        else:
+            notice(label(choice) + " doesn't answer here", "The network's own DNS is used until it does." + secret)
+        told = True
+    wait = RETRY[min(tries, len(RETRY) - 1)]
+    write(PAUSED, json.dumps({"why": why, "told": bool(told), "tries": tries, "next": time.monotonic() + wait}))
+    run("systemctl", "stop", "omamobile-dns-retry.timer")
+    run("systemd-run", "--quiet", "--collect", "--unit=omamobile-dns-retry", "--on-active=%d" % wait,
+        "systemctl", "start", "--no-block", "omamobile-dns-check.service")
+
+
+def go_on(choice, was):
+    """Try the choice again; pause again if it doesn't answer"""
+    turn_on(choice)
+    if not answers():
+        pause(choice, was.get("why", "names"), was.get("tries", 0) + 1, was.get("told", False))
+        return
+    end_pause()
+    if was.get("told"):
+        notice(label(choice) + " answers again", "Your DNS choice is used again" + (", with encryption." if servers(choice)[1] else "."))
+
+
+def end_pause():
+    remove(PAUSED)
+    run("systemctl", "stop", "omamobile-dns-retry.timer")
+
+
+def check(joined=False):
+    """joined: a network came up since the last look, so what was so before says little"""
+    choice = load()
+    if tailscale(choice):
+        write(CHOICE, json.dumps(choice) + "\n")
+    if choice["provider"] == "automatic":
+        return
+    was = read_json(PAUSED)
+    now = connectivity()
+    if was:
+        if now == "portal" and was["why"] != "portal":
+            pause(choice, "portal")
+        elif now == "full" and (joined or was["why"] == "portal" and not was["tries"] or time.monotonic() >= was["next"]):
+            go_on(choice, dict(was, tries=0) if joined else was)
+        return
+    if not is_on():
+        turn_on(choice)
+    if now == "portal":
+        pause(choice, "portal")
+    elif run("nmcli", "-g", "STATE", "general")[1].startswith("connected") and not answers():
+        time.sleep(float(os.environ.get("OMAMOBILE_DNS_WAIT", "5")))
+        if not answers():
+            pause(choice, "names")
+
+
+# ---------------------------------------------------------------- setting
+
+def put(key, value):
+    """As root, from Settings: tried first, kept only if it answers"""
+    old = load()
+    new = dict(old, **{key: value})
+    if key == "own":
+        new["own"] = "+".join(own_servers("" if value == "none" else value))
+        if old["provider"] == "own" and not new["own"]:
+            raise Refused("this server is in use: choose another one above first")
+    elif key == "provider" and value not in PROVIDERS and value not in ("automatic", "own") or key == "encryption" and value not in ENCRYPTION:
+        raise Refused("%s is not one of the choices" % value)
+    if new["provider"] == "automatic":
+        turn_off()
+        end_pause()
+        if key == "provider" and omarchy() != "automatic":
+            run("omarchy-dns", "DHCP", timeout=40)
+        tailscale(new)
+        write(CHOICE, json.dumps(new) + "\n")
+        return
+    servers(new)
+    if key == "own" and old["provider"] != "own" or new == old and is_on():
+        write(CHOICE, json.dumps(new) + "\n")
+        return
+    if connectivity() == "portal":
+        raise Refused("log in to this Wi-Fi first, then choose the server")
+    if not answers():
+        raise Refused("there is no internet now, so the server can't be tried")
+    tailscale(new)                      # first: it would answer in place of a server that doesn't
+    turn_on(new)
+    if not answers() and not answers():
+        if old["provider"] != "automatic" and not read_json(PAUSED):
+            turn_on(old)
+        else:
+            turn_off()
+        if old["provider"] == "automatic":
+            back = dict(new, provider="automatic")
+            tailscale(back)
+            write(CHOICE, json.dumps(dict(old, tailscale=back["tailscale"])) + "\n")
+        raise Refused("%s doesn't answer%s here; nothing was changed" % (label(new), " with encryption" if servers(new)[1] else ""))
+    write(CHOICE, json.dumps(new) + "\n")
+    end_pause()
+
+
+def get(key):
+    choice = load()
+    note = ""
+    if choice["provider"] == "automatic":
+        value = omarchy() if key == "provider" else choice[key]
+    else:
+        value = choice[key]
+        was = read_json(PAUSED)
+        if key == "provider" and was:
+            note = "Paused: this Wi-Fi wants a login first." if was.get("why") == "portal" else "Paused: it doesn't answer here. The network's own server is used."
+    return {"value": value.replace("+", ", ") if key == "own" else value, "note": note}
+
+
+def words():
+    choice, was = load(), read_json(PAUSED)
+    if choice["provider"] == "automatic":
+        return "The network's own server."
+    text = label(choice) + {"off": ", without encryption", "possible": ", encrypted when possible", "always": ", always encrypted"}[choice["encryption"]] + "."
+    return text + (" " + get("provider")["note"] if was else "")
+
+
+@contextlib.contextmanager
+def alone():
+    with open(LOCK, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def stamp():
+    try:
+        return os.stat(EVENT).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def main(argv):
+    keys = ("provider", "own", "encryption")
+    if not argv:
+        print(words())
+        return 0
+    if argv[0] == "get" and len(argv) == 2 and argv[1] in keys:
+        print(json.dumps(get(argv[1])))
+        return 0
+    if argv[0] == "set" and len(argv) == 3 and argv[1] in keys:
+        value = argv[2]
+        try:
+            if argv[1] == "own":
+                value = "+".join(own_servers(value)) or "none"
+        except Refused as e:
+            print(json.dumps({"error": str(e)}))
+            return 2
+        os.execv(ROOT_SH, [ROOT_SH, "dns_" + argv[1], value])
+    if argv[0] == "root" and len(argv) == 3 and argv[1] in keys:
+        with alone():
+            try:
+                put(argv[1], argv[2])
+            except Refused as e:
+                # root.sh shows the last line of the root helper's log as the reason
+                run("logger", "-t", "omamobile-settings-root", "--", str(e))
+                print("omamobile-dns: %s" % e, file=sys.stderr)
+                return 1
+        return 0
+    if argv == ["check"]:
+        with alone():
+            while True:
+                now = stamp()
+                check(joined=now != read_json(EVENT + ".seen").get("at", 0))
+                write(EVENT + ".seen", json.dumps({"at": now}))
+                if stamp() == now:      # else a network came or went while we looked
+                    break
+        return 0
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
