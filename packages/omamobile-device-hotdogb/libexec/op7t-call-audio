@@ -1115,14 +1115,14 @@ def sco_link_up():
     return any(l[2] in SCO_LINKS and l[4] == CONNECTED for l in links)
 
 
-def bt_state_write(want, on, failed=False, path=None):
+def bt_state_write(want, on, failed=False, ask=0, path=None):
     """What op7t-bt-call follows: want = a call wants the headset's link, on = the call's sound is on it, failed = there
-    is no voice path to the headset in this call: let go of the link."""
+    is no voice path to the headset in this call: let go of the link, ask = goes up each time the user asks for a new one."""
     path = path or BT_STATE
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + '.new', 'w') as f:
-            json.dump({'want': want, 'on': on, 'failed': failed}, f)
+            json.dump({'want': want, 'on': on, 'failed': failed, 'ask': ask}, f)
         os.replace(path + '.new', path)
     except OSError as e:
         log('bluetooth state: %s' % e)
@@ -1139,7 +1139,9 @@ class VoicePcmAudio(VoicePcm):
 
     bluetooth = False      # the call's sound is on the headset
     bt_capable = False     # switched on, and the kernel can do it
-    bt_failed = False      # no voice path to the headset: the rest of this call stays on the phone
+    bt_failed = False      # no voice path to the headset: the call stays on the phone unless the user asks again
+    bt_choice = True       # the user hasn't sent this call from the headset to the phone
+    bt_ask = 0
     bt_link = staticmethod(sco_link_up)
 
     def __init__(self):
@@ -1194,13 +1196,14 @@ class VoicePcmAudio(VoicePcm):
         if self.mic_muted:
             cset(MIC_OFF)
         if self.bt_capable:
-            bt_state_write(True, False)
+            bt_state_write(True, False, ask=self.bt_ask)
 
     def unroute(self):
         if self.bt_capable:
             cset(ports_off(BT_PORTS))
-            bt_state_write(False, False)
+            bt_state_write(False, False, ask=self.bt_ask)
         self.bluetooth = self.bt_capable = self.bt_failed = False
+        self.bt_choice = True
         cset(UNROUTE)
         cset([('DEC0 Volume', self.mic_vol_saved or MIC_VOLUME_HIFI_DEFAULT)])
         self.mic_vol_saved = None
@@ -1216,7 +1219,7 @@ class VoicePcmAudio(VoicePcm):
             log('no voice path to the headset: this call stays on the earpiece')
             self.bluetooth, self.bt_failed = False, True
             cset(self.ports())
-            bt_state_write(True, False, True)
+            bt_state_write(True, False, True, self.bt_ask)
             time.sleep(0.3)
         self.play_channels, self.play_rate, self.start_must_work = 2, 48000, False
         ok = super().open()
@@ -1250,7 +1253,9 @@ class VoicePcmAudio(VoicePcm):
             return False
         if on and self.bluetooth:
             return self.move(bluetooth=False, speaker=True)
-        if not on and self.speaker and self.bt_capable and not self.bt_failed and self.bt_link():
+        if self.bluetooth:
+            return True      # it is off already
+        if not on and self.speaker and self.bt_capable and self.bt_choice and not self.bt_failed and self.bt_link():
             return self.move(bluetooth=True)      # off means back to the headset while its link is up
         if on != self.speaker and MUTE_AMP and self.is_open:
             tfa_set_mute(int(MUTE_AMP, 0), not on)
@@ -1295,20 +1300,41 @@ class VoicePcmAudio(VoicePcm):
             ok = self.open() and self.bluetooth == bluetooth      # open() itself falls back to the earpiece
         log('call sound on the %s' % ('headset' if self.bluetooth else 'speaker' if self.speaker else 'earpiece'))
         if self.bt_capable:
-            bt_state_write(True, self.bluetooth, self.bt_failed)
+            bt_state_write(True, self.bluetooth, self.bt_failed, self.bt_ask)
         return ok
 
     def set_bluetooth(self, on):
+        """op7t-bt-call says that the link is up. What the user pressed meanwhile counts more."""
         if not (self.bt_capable and self.call_up()):
             log('bluetooth %s ignored: %s' % ('on' if on else 'off', 'no call' if self.bt_capable else 'switched off'))
             return False
-        if on and self.bt_failed:
+        if on == self.bluetooth:
+            return True
+        if on and (self.bt_failed or self.speaker or not self.bt_choice):
             return False      # one failure is enough: every try cuts the call
         if on and not self.bt_link():
             return False      # the link comes first; op7t-bt-call asks again
-        if on == self.bluetooth:
-            return True
         return self.move(bluetooth=on)
+
+    def choose_headset(self, on):
+        """The call screen's Bluetooth button: to the headset (also after a failure, the only second try there is) or back
+        to the earpiece."""
+        if not (self.bt_capable and self.call_up()):
+            log('headset button ignored')
+            return False
+        self.bt_choice = on
+        if not on:
+            return self.move(bluetooth=False) if self.bluetooth else True
+        if self.bluetooth:
+            return True
+        if not self.bt_failed and self.bt_link():
+            return self.move(bluetooth=True)
+        if self.speaker:
+            self.set_speaker(False)      # while the link opens
+        self.bt_failed = False
+        self.bt_ask += 1
+        bt_state_write(True, False, ask=self.bt_ask)      # op7t-bt-call opens it and says so with 'bluetooth 1'
+        return True
 
     def check_bluetooth(self):
         """Called about once a second during a call: the headset went away -> earpiece."""
@@ -1332,6 +1358,9 @@ def control_line(audio, line):
         return audio.set_mute(on)
     if parts[0] == 'bluetooth':
         audio.set_bluetooth(on)
+        return True
+    if parts[0] == 'headset':
+        audio.choose_headset(on)
         return True
     if parts[0] == 'mode':
         return True   # call mode follows ModemManager's calls here

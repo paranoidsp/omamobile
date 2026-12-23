@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Calls through a Bluetooth headset: the daemon's third route and op7t-bt-call, with mixer, link and PipeWire faked."""
-import importlib.machinery, importlib.util, json, os, struct, tempfile, unittest
+import importlib.machinery, importlib.util, json, os, shutil, struct, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +15,7 @@ def load(name):
     return m
 
 
-M, B = load('op7t-call-audio'), load('op7t-bt-call')
+M, B, S = load('op7t-call-audio'), load('op7t-bt-call'), load('op7t-callaudio')
 RX, TX = 'SLIMBUS_7_RX Voice Mixer VoiceMMode1', 'VoiceMMode1 Capture Mixer SLIMBUS_7_TX'
 PRX, PTX = 'QUAT_MI2S_RX Voice Mixer VoiceMMode1', 'VoiceMMode1 Capture Mixer SLIMBUS_0_TX'
 
@@ -56,7 +56,9 @@ class Daemon(unittest.TestCase):
         a.bt_link = lambda: self.link
 
     def state(self, name='bluetooth'):
-        return json.loads(Path('%s/%s.json' % (self.d, name)).read_text())
+        d = json.loads(Path('%s/%s.json' % (self.d, name)).read_text())
+        self.ask = d.pop('ask', None)
+        return d
 
     def on_phone(self):
         return (self.mixer[PRX], self.mixer[PTX], self.mixer[RX], self.mixer[TX]) == ('1', '1', '0', '0')
@@ -200,6 +202,65 @@ class Daemon(unittest.TestCase):
         self.link = False
         M.control_line(self.a, 'speaker 0')
         self.assertTrue(self.on_phone() and not self.a.speaker)
+
+    def test_the_button_leaves_the_headset_and_comes_back(self):
+        self.a.route(); self.a.open(); self.a.set_bluetooth(True)
+        self.assertTrue(M.control_line(self.a, 'headset 0'))
+        self.assertTrue(self.on_phone() and self.a.is_open)
+        M.control_line(self.a, 'bluetooth 1')                    # a late line from op7t-bt-call
+        M.control_line(self.a, 'speaker 1'); M.control_line(self.a, 'speaker 0')
+        self.assertTrue(self.on_phone(), 'the user chose the phone')
+        M.control_line(self.a, 'headset 1')
+        self.assertTrue(self.on_headset())
+        self.state(); self.assertEqual(self.ask, 0)              # the link was up: nothing to ask for
+        self.a.close(); self.a.unroute(); self.a.route(); self.a.open()
+        M.control_line(self.a, 'bluetooth 1')
+        self.assertTrue(self.on_headset())
+
+    def test_the_button_is_the_second_try_after_a_failure(self):
+        self.a.route(); self.a.open()
+        self.fail_bt = True
+        M.control_line(self.a, 'bluetooth 1')
+        self.assertTrue(self.state()['failed'])
+        for fails in (True, False):
+            self.fail_bt = fails
+            self.events.clear()
+            ask = self.ask
+            M.control_line(self.a, 'headset 1')
+            # the old link is being closed, so a new one is asked for before anything moves
+            self.assertEqual((self.events, self.state()), ([], {'want': True, 'on': False, 'failed': False}))
+            self.assertEqual(self.ask, ask + 1)
+            M.control_line(self.a, 'bluetooth 1')
+            self.assertEqual(self.state()['failed'], fails)
+            self.assertTrue(self.a.is_open and (self.on_phone() if fails else self.on_headset()))
+
+    def test_the_button_asks_for_a_link_that_is_not_there(self):
+        self.a.route(); self.a.open(); M.control_line(self.a, 'speaker 1')
+        self.link = False
+        M.control_line(self.a, 'headset 1')
+        self.assertTrue(self.on_phone() and not self.a.speaker)
+        self.state(); self.assertEqual(self.ask, 1)
+        self.link = True
+        M.control_line(self.a, 'bluetooth 1')
+        self.assertTrue(self.on_headset())
+
+    def test_speaker_pressed_while_the_link_opens_wins(self):
+        self.a.route(); self.a.open()
+        M.control_line(self.a, 'speaker 1'); M.control_line(self.a, 'bluetooth 1')
+        self.assertTrue(self.on_phone() and self.a.speaker)
+
+    def test_speaker_off_on_the_headset_changes_nothing(self):
+        self.a.route(); self.a.open(); self.a.set_bluetooth(True)
+        self.events.clear()
+        self.assertTrue(M.control_line(self.a, 'speaker 0'))
+        self.assertEqual((self.events, self.state('audio')['route']), ([], 'bluetooth'))
+
+    def test_the_button_without_a_call_or_the_switch(self):
+        M.control_line(self.a, 'headset 1')
+        with mock.patch.object(M, 'BLUETOOTH', ''):
+            self.a.route(); self.a.open(); M.control_line(self.a, 'headset 1')
+        self.assertFalse([n for n in self.mixer if 'SLIMBUS_7' in n and self.mixer[n] == '1'])
+        self.assertFalse(os.path.exists(self.d + '/bluetooth.json'))
 
     def test_off_by_default_and_without_kernel_support(self):
         self.assertEqual(load('op7t-call-audio').BLUETOOTH, '')
@@ -350,12 +411,154 @@ class Session(unittest.TestCase):
         self.l.begin(); self.dump = []; self.cmds.clear(); self.l.end()
         self.assertFalse([c for c in self.cmds if 'Profile' in c or c.startswith('wpctl')])
 
+    def test_what_opens_and_closes_the_link(self):
+        did = []
+        link = mock.Mock(begin=lambda: did.append('begin'), end=lambda: did.append('end'))
+        f = B.Follower(link)
+        for want, on, failed, ask, expect in (
+                (False, False, False, 0, []), (True, False, False, 0, ['begin']), (True, True, False, 0, []),
+                (True, False, False, 0, []),                       # speaker: the link stays
+                (True, False, True, 0, ['end']), (True, False, False, 1, ['begin']),     # failed, then the button
+                (True, False, False, 2, ['end', 'begin']),         # the button again: the old link is no use
+                (True, True, False, 3, []),                        # answered while the last try was still running
+                (False, False, False, 3, ['end']), (True, False, False, 3, ['begin'])):
+            did.clear()
+            f.follow((want, on, failed), ask)
+            self.assertEqual(did, expect, (want, on, failed, ask))
+
     def test_only_cvsd(self):
         self.assertEqual(B.find_headset([device(A2DP)])['call'], 7)
         only = {'index': 9, 'name': 'headset-head-unit', 'description': 'Headset Head Unit (HSP/HFP, codec CVSD)'}
         self.assertEqual(B.find_headset([device(A2DP, [A2DP, only])])['call'], 9)
         msbc = {'index': 9, 'name': 'headset-head-unit', 'description': 'Headset Head Unit (HSP/HFP, codec mSBC)'}
         self.assertIsNone(B.find_headset([device(A2DP, [A2DP, msbc])]))
+
+
+HFP, A2DP_SINK = '0000111e-0000-1000-8000-00805f9b34fb', '0000110b-0000-1000-8000-00805f9b34fb'
+
+
+def bluez(*devices):
+    return {'/org/bluez/hci0/dev_%d' % i: {'org.bluez.Device1': {'Connected': c, 'UUIDs': u}}
+            for i, (c, u) in enumerate(devices)}
+
+
+class Button(unittest.TestCase):
+    """What the call screen is told, and what its button does (op7t-callaudio)"""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def write(self, name, **kw):
+        path = '%s/%s.json' % (self.d, name)
+        Path(path).write_text(json.dumps(kw))
+        return path
+
+    def test_a_headset_is_a_connected_device_that_takes_calls(self):
+        for objs, want in ((bluez(), False), (bluez((True, [A2DP_SINK])), False), (bluez((False, [HFP])), False),
+                           (bluez((True, [A2DP_SINK]), (True, [A2DP_SINK, HFP.upper()])), True), ({'/': {}}, False)):
+            self.assertEqual(S.headset_connected(objs), want, objs)
+
+    def test_what_the_screen_is_told(self):
+        bt, au = self.d + '/bluetooth.json', self.d + '/audio.json'
+        self.assertEqual(S.headset_state(True, bt, au), {'Available': False, 'Route': ''})       # switch off, or no call
+        self.write('audio', in_call=True, route='speaker')
+        self.assertEqual(S.headset_state(True, bt, au), {'Available': False, 'Route': 'speaker'})
+        self.write('bluetooth', want=True, on=False, failed=True)
+        self.assertEqual(S.headset_state(True, bt, au), {'Available': True, 'Route': 'speaker'})  # failed: try again
+        self.assertEqual(S.headset_state(False, bt, au), {'Available': False, 'Route': 'speaker'})
+        self.write('audio', in_call=False, route='earpiece'); self.write('bluetooth', want=True, on=True, failed=False)
+        self.assertEqual(S.headset_state(True, bt, au), {'Available': True, 'Route': 'bluetooth'})
+        self.write('bluetooth', want=False, on=False, failed=False)
+        self.assertEqual(S.headset_state(True, bt, au), {'Available': False, 'Route': ''})
+
+    def test_a_press_is_one_line_to_the_daemon(self):
+        fifo = self.d + '/control'
+        self.assertEqual(S.handle('Use', True, fifo), (False, {}))       # no daemon
+        os.mkfifo(fifo)
+        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        S.state['SpeakerState'] = 1
+        self.assertEqual(S.handle('Use', True, fifo), (True, {'SpeakerState': 0}))
+        self.assertEqual(S.handle('Use', False, fifo), (True, {}))
+        self.assertEqual(os.read(fd, 99), b'headset 1\nheadset 0\n')
+
+
+FAKE_BLUEZ = """
+import sys
+from gi.repository import Gio, GLib
+P = 'org.freedesktop.DBus.ObjectManager'
+XML = '<node><interface name="%s"><method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method></interface></node>' % P
+dev, on = '/org/bluez/hci0/dev_1', [False]
+def call(c, s, p, i, m, a, inv):
+    props = {'Connected': GLib.Variant('b', on[0]), 'UUIDs': GLib.Variant('as', ['0000111e-0000-1000-8000-00805f9b34fb'])}
+    inv.return_value(GLib.Variant('(a{oa{sa{sv}}})', ({dev: {'org.bluez.Device1': props}},)))
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+bus.register_object('/', Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call, None, None)
+Gio.bus_own_name_on_connection(bus, 'org.bluez', 0, lambda *_: print('ready', flush=True), None)
+def connect(*_):
+    sys.stdin.readline()
+    on[0] = not on[0]
+    bus.emit_signal(None, dev, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                    GLib.Variant('(sa{sv}as)', ('org.bluez.Device1', {'Connected': GLib.Variant('b', on[0])}, [])))
+    return True
+GLib.io_add_watch(0, GLib.IO_IN, connect)
+GLib.MainLoop().run()
+"""
+
+
+@unittest.skipUnless(shutil.which('dbus-daemon') and shutil.which('busctl'), 'no D-Bus here')
+class ButtonOnABus(unittest.TestCase):
+    """The service itself, with a private bus as session and system bus and a stand-in for BlueZ"""
+
+    def test_the_button_comes_goes_and_presses(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+
+        def start(argv, **kw):
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, **kw)
+            self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stdin and p.stdin.close()))
+            return p
+        bus = start(['dbus-daemon', '--session', '--nofork', '--print-address'])
+        addr = bus.stdout.readline().strip()
+        env = dict(os.environ, GIO_USE_VFS='local', DBUS_SESSION_BUS_ADDRESS=addr, DBUS_SYSTEM_BUS_ADDRESS=addr, OP7T_CALL_CONTROL=d + '/control',
+                   OP7T_CALL_AUDIO_STATE=d + '/audio.json', OP7T_CALL_BT_STATE=d + '/bluetooth.json')
+        os.mkfifo(d + '/control')
+        fifo = os.open(d + '/control', os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, fifo)
+        fake = start([sys.executable, '-c', FAKE_BLUEZ], env=env, stdin=subprocess.PIPE)
+        self.assertEqual(fake.stdout.readline(), 'ready\n')
+        start([sys.executable, '-B', str(LIB / 'op7t-callaudio')], env=env)
+        name = ['org.mobian_project.CallAudio', '/org/mobian_project/CallAudio', 'org.omamobile.CallHeadset1']
+
+        def busctl(*a):
+            r = subprocess.run(['busctl', '--address=' + addr, *a], capture_output=True, text=True, timeout=10)
+            return r.stdout.split()
+
+        def write(file, **kw):
+            Path(d + '/new').write_text(json.dumps(kw))
+            os.replace(d + '/new', '%s/%s.json' % (d, file))
+
+        def wait(available, route):
+            want = ['b', available, 's', '"%s"' % route]
+            for _ in range(100):
+                got = busctl('get-property', *name, 'Available', 'Route')
+                if got == want:
+                    return
+                time.sleep(0.05)
+            self.assertEqual(got, want)
+        wait('false', '')
+        write('audio', in_call=True, route='earpiece'); write('bluetooth', want=True, on=False, failed=False)
+        wait('false', 'earpiece')
+        fake.stdin.write('\n'); fake.stdin.flush()            # the headset connects during the call
+        wait('true', 'earpiece')
+        self.assertEqual(busctl('call', *name, 'Use', 'b', 'true'), ['b', 'true'])
+        self.assertEqual(os.read(fifo, 99), b'headset 1\n')
+        write('bluetooth', want=True, on=True, failed=False); write('audio', in_call=True, route='bluetooth')
+        wait('true', 'bluetooth')
+        fake.stdin.write('\n'); fake.stdin.flush()
+        wait('false', 'bluetooth')
+        write('audio', in_call=False, route='earpiece'); write('bluetooth', want=False, on=False, failed=False)
+        wait('false', '')
 
 
 if __name__ == '__main__':
