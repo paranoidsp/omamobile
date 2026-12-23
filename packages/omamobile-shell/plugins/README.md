@@ -874,6 +874,15 @@ folds the keyboard on demand (showing closes the sheet).
 IPC: `omarchy-shell shell call omamobile.keyboard showKeyboard|hideKeyboard|toggleKeyboard|state ''`
 (not `show`/`hide`: the IPC command line takes `show` for itself).
 
+**A code from an SMS** (`bin/omamobile-sms-code`, a user service): when
+omatel announces a message that carries a sign-in code, the service writes
+`$XDG_RUNTIME_DIR/omamobile-sms-code/offer`, `{"code", "expires" (unix
+seconds), "id"}`, mode 0600. The keyboard watches the folder, shows the code
+above its keys, types it on a tap and removes the file. It goes after 3
+minutes or with a newer code. It isn't shown on the lock screen, and neither
+side logs, learns or copies it. The service runs only with a keyboard whose
+package has `/usr/share/omamobile/keyboard-sms-code`.
+
 **The language sheet** (0.2.65): the one thing it draws, and only when
 asked. squeekboard's globe key opened its own GTK popover, drawn at mouse
 size, sticking out above the keyboard's surface where taps didn't land, with

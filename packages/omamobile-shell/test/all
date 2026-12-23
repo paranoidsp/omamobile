@@ -1572,6 +1572,11 @@ if [[ -r /usr/share/omarchy/bin/omarchy-brightness-display ]]; then
   python3 -B test/call-ear-review.py >/dev/null || fail "omamobile-call-proximity: a panel that stays off although Hyprland says it is on"
 fi
 pass "omamobile-call-proximity: which calls, a missing, stuck or silent sensor, and the screen on again after a call's end, a stop or a kill"
+if ! out=$(dbus-run-session -- python3 -B test/sms-code.py 2>&1); then
+  grep -v '^ok' <<<"$out" >&2
+  fail "omamobile-sms-code"
+fi
+pass "omamobile-sms-code: which messages carry a code, the offer, its end, and nothing in the log"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
 python3 -B test/longpress-menu.py >/dev/null || { python3 -B test/longpress-menu.py | grep -v '^ok'; fail "omamobile-longpress-menu"; }
 pass "omamobile-longpress-menu: long presses, the screen transform and where a press lands"
@@ -1657,6 +1662,12 @@ grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doublet
    $(readlink "$u/graphical-session.target.wants/omamobile-call-proximity.service") == ../omamobile-call-proximity.service &&
    ! -e $tmp/root/usr/share/omamobile/call-proximity ]] \
   || fail "the call proximity guard is staged, and off without a device's opt-in"
+# Codes from messages: staged for every session, off without a keyboard that shows them.
+[[ -x $tmp/root/usr/bin/omamobile-sms-code && ! -e $tmp/root/usr/share/omamobile/keyboard-sms-code &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-sms-code.service") == ../omamobile-sms-code.service ]] \
+  && grep -qx 'ConditionPathExists=/usr/share/omamobile/keyboard-sms-code' "$u/omamobile-sms-code.service" \
+  && grep -qx 'LimitCORE=0' "$u/omamobile-sms-code.service" \
+  || fail "codes from messages: staged, off without the keyboard's file, no core file"
 # Long press for the context menu: staged for every session, but off until
 # the owner's toggle file exists (Settings > Accessibility).
 [[ -x $tmp/root/usr/bin/omamobile-longpress-menu && -f $u/omamobile-longpress-menu.service &&

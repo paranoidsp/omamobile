@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# The sign-in code from an SMS above the keyboard (bin/omamobile-sms-code).
+# Shown only with a keyboard that can show one (its package has that file).
+
+["keyboard.sms_code"]
+title = "Codes from messages"
+short = "sms code"
+summary = "A sign-in code that comes by SMS shows above the keyboard for 3 minutes. Tap it to type it."
+page = "System"
+section = "Keyboard"
+order = 35
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-sms-code", "setting", "get", "enabled"]
+set = ["/usr/bin/omamobile-sms-code", "setting", "set", "enabled", "{value}"]
+requires = ["/usr/bin/test", "-e", "/usr/share/omamobile/keyboard-sms-code"]
+apply = "live"
