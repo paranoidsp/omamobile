@@ -395,6 +395,15 @@ def end_ringing(ident):
         give_answer(r["pid"], "dismiss")
 
 
+def drop_snooze(ident):
+    """A snooze that waits, or rings, goes with its alarm. (Another file: a one-time alarm's own is gone by then.)"""
+    end_ringing(ident + "-snz")
+    try:
+        os.remove(fpath("alarm", ident + "-snz"))
+    except FileNotFoundError:
+        pass
+
+
 def not_past(d):
     """A one-time alarm whose moment is over rings at the next such time of day."""
     _, _, date = read_calendar(d)
@@ -418,6 +427,7 @@ def cmd_alarm_off(a):
     d["enabled"] = "no"
     write_def("alarm", a.id, d)
     end_ringing(a.id)
+    drop_snooze(a.id)
     sync(quiet=True)
     changed(a, a.id, "%s is off until `mobile-os alarm on %s`" % (a.id, a.id))
 
@@ -473,6 +483,7 @@ def cmd_alarm_rm(a):
             os.remove(old)
     os.remove(p)
     end_ringing(a.id)
+    drop_snooze(a.id)
     sync(quiet=True)
     changed(a, a.id, "removed alarm %s (`mobile-os alarm undo` brings it back)" % a.id)
 
