@@ -153,6 +153,10 @@ Item {
   property bool sheetPaired: false
   property string sheetError: ""
   readonly property string activeSheet: agentSheet ? "agent" : sheet
+  // A tap beside the sheet keeps a typed code or a half-typed name, as on the
+  // Wi-Fi page.
+  readonly property bool typed: agentSheet ? agentSheet.input !== "" && codeField.text.length > 0
+    : sheet === "rename" && renameField.text !== sheetLabel
 
   property bool madeVisible: false
   property int visibleRemaining: 0
@@ -592,9 +596,9 @@ Item {
       opacity: root.reveal
     }
 
-    MouseArea {
+    ScrimTap {
       anchors.fill: parent
-      onClicked: root.close()
+      onTapped: if (!root.typed) root.close()
     }
 
     // Swipe up from the bottom edge closes the panel. Full screen on the
@@ -937,9 +941,9 @@ Item {
           visible: root.activeSheet !== ""
           color: Commons.Color.menu.scrim
 
-          MouseArea {
+          ScrimTap {
             anchors.fill: parent
-            onClicked: root.cancelSheet()
+            onTapped: if (!root.typed) root.cancelSheet()
           }
         }
 
