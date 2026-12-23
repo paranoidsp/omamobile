@@ -332,6 +332,33 @@ Item {
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
     }
 
+    // `ms` between moves, then `rest` ms with the finger down, shaking a little.
+    function up(dy, ms, rest, moves) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      moves = moves || 12
+      for (var i = 1; i <= moves; i++) { t.move(0, item, x, y - dy * i / moves).commit(); wait(ms) }
+      for (var r = 0; r < rest; r += 40) { t.move(0, item, x, y - dy + (r / 40 % 2) * 3).commit(); wait(40) }
+      t.release(0, item, x, y - dy).commit()
+      wait(30)
+    }
+    function test_a_long_swipe_and_a_rest_open_recents() {
+      zones({ app: true })
+      up(280, 10, 0)
+      compare(calls("omamobile.switcher"), 1, "long: recent apps"); compare(calls("hl.dsp.focus"), 0)
+      Quickshell.executed = []
+      up(100, 10, 600)
+      compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
+    }
+
+    function test_letting_go_early_stays_and_a_flick_goes_home() {
+      zones({ app: true })
+      up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")
+      up(44, 5, 0, 3); compare(calls("hl.dsp.focus"), 1, "a flick, short too: home")
+      up(120, 8, 0); compare(calls("hl.dsp.focus"), 2)
+    }
+
     // Open windows for the slides: a, then b, then c came to the front.
     function openApps(names) {
       ToplevelManager.activeToplevel = null
@@ -359,34 +386,70 @@ Item {
     function test_a_slide_goes_back_through_the_apps_and_forward_again() {
       zones({ app: true })
       openApps(["a", "b", "c"])
-      slide("pillStrip", 120); compare(front(), "b"); compare(ticks(), 1, "a tick")
-      slide("pillStrip", 120); compare(front(), "a", "the second slide goes further back")
-      slide("pillStrip", 120); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
-      slide("pillStrip", -120); compare(front(), "b")
-      slide("keyboardStrip", -120); compare(front(), "c", "under the keyboard too")
+      slide("pillStrip", 200); compare(front(), "b"); compare(ticks(), 1, "a tick")
+      slide("pillStrip", 200); compare(front(), "a", "the second slide goes further back")
+      slide("pillStrip", 200); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
+      slide("pillStrip", -200); compare(front(), "b")
+      slide("keyboardStrip", -200); compare(front(), "c", "under the keyboard too")
       compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
+    }
+    // The still under the finger: `at` runs with the finger still down.
+    function drag(dx, dy, at) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2, t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) {
+        t.move(0, item, x + dx * i / 12, y + dy * i / 12).commit()
+        if (i === 6) find(harness, "followStill").hasContent = !!find(harness, "followStill").captureSource
+        wait(5)
+      }
+      at(find(harness, "appFollow"), find(harness, "followStill"))
+      t.release(0, item, x + dx, y + dy).commit()
+    }
+    function test_the_app_follows_the_finger() {
+      zones({ app: true })
+      var w = openApps(["n", "o"])
+      Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
+      drag(0, -110, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
+      compare(calls("hl.dsp.focus"), 0, "not before it is gone"); tryCompare(find(harness, "appFollow"), "visible", false); compare(calls("hl.dsp.focus"), 1)
+      drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x); wait(200) })
+      compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
+      drag(120, 0, function(f, s) { verify(s.x > 60, s.x); compare(f.before.appId, "n") })
+      compare(front(), "o", "not before it is there"); tryCompare(find(harness, "appFollow"), "visible", false); compare(front(), "n")
+      compare(find(harness, "followStill").captureSource, null, "no still kept")
+      // Two apps on the screen: nothing to draw, and the swipe still works.
+      Quickshell.executed = []
+      Hyprland.focusedWorkspace = { toplevels: { values: w } }
+      drag(0, -110, function(f) { verify(!f.visible) })
+      compare(calls("hl.dsp.focus"), 1)
+      Hyprland.focusedWorkspace = { toplevels: { values: [] } }
     }
     function test_after_another_way_to_an_app_the_order_starts_over() {
       zones({ app: true })
       var w = openApps(["d", "e", "f"])
-      slide("pillStrip", 120); compare(front(), "e")
+      slide("pillStrip", 200); compare(front(), "e")
       w[0].activate()
-      slide("pillStrip", 120); compare(front(), "e", "the app before d")
+      slide("pillStrip", 200); compare(front(), "e", "the app before d")
     }
     function test_short_or_slanted_is_no_slide() {
       zones({ app: true })
       openApps(["g", "h"])
-      slide("pillStrip", 40); compare(front(), "h")
+      slide("pillStrip", 20); compare(front(), "h")
       slide("pillStrip", 60, -80); compare(front(), "h"); compare(calls("hl.dsp.focus"), 1, "a slanted swipe up goes home")
+    }
+    function test_a_slow_slide_needs_two_fifths_of_the_way() {
+      zones({ app: true })
+      openApps(["p", "q"])
+      drag(120, 0, function() { wait(200) }); compare(front(), "q", "slow and short: stays")
+      drag(200, 0, function() { wait(200) }); compare(front(), "p", "slow and far")
     }
     function test_apps_that_share_a_screen_count_each() {
       zones({ app: true })
       openApps(["i", "j", "beside", "k"])
       var w = ToplevelManager.toplevels.values
       w[0].activate()
-      slide("pillStrip", 120); compare(front(), "k")
-      slide("pillStrip", 120); compare(front(), "beside", "it shares i's screen")
-      slide("pillStrip", 120); compare(front(), "j")
+      slide("pillStrip", 200); compare(front(), "k")
+      slide("pillStrip", 200); compare(front(), "beside", "it shares i's screen")
+      slide("pillStrip", 200); compare(front(), "j")
     }
     function test_from_the_dock_to_the_last_app() {
       openApps(["l", "m"])
