@@ -614,15 +614,24 @@ wallpaper, swiped sideways, with page dots above the dock.
 | Note | 1x1-4x6 | Your text, kept in `home.json`; tap to edit |
 | Quick toggles | 2x1-4x2 | Wi-Fi, Bluetooth, do-not-disturb (quick settings' own `toggleTile`) and More |
 | Text or command | 1x1-4x6 | Fixed text, or the first lines of a command run every N s (at least 30, killed after 10 s); optional tap command |
+| Agent limits | 3x1-4x3 | Off until turned on; then the 5-hour and weekly limits of Claude Code and Codex when signed in on the phone, drawn as Omarchy's Agents panel does |
 
-Privacy. Only the weather widget uses the network, and only after you turn
-it on in its settings: it asks Open-Meteo's geocoder for the place's
+Privacy. Only the weather and agent limits widgets use the network, and only
+after you turn them on in their settings. Weather asks Open-Meteo's geocoder for the place's
 coordinates once, then for that point's forecast every 30 minutes, with the
 coordinates rounded to about 1 km. No key or account. Location from GeoClue
 (`omamobile-gnss`) is not used: a typed place needs no location permission
 and no GNSS power. The calendar reads khal's local store; syncing it is
 vdirsyncer's job. The text/command widget runs only what you typed into your
 own `home.json`.
+
+Agent limits. `AgentUsage.qml` runs Omarchy's `omarchy-agent-usage-claude` and
+`omarchy-agent-usage-codex` with `--limits-only`, at most every 5 minutes and
+only while the widget can be seen. They ask the agent's own service with the
+sign-in already on the phone and print limits and a status, never a token. They
+don't renew a sign-in, and neither do we: Claude Code's lapses some hours after
+it last ran, and then the last numbers stay, fainter and with their age, with a
+line saying to start it. A limit that has started over since shows a dash.
 
 Idle. Widgets run only while someone can see them: their page is the one on
 screen (the neighbours too while you swipe), the screen is on, and no app,

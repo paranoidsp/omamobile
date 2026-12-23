@@ -1,0 +1,47 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The agent limits widget in a real quickshell, offscreen, over made-up
+# collectors: asks nothing while off or out of sight, and at most every five
+# minutes. SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell=${OMAMOBILE_OMARCHY_SHELL:-/usr/share/omarchy/shell}
+command -v quickshell >/dev/null && [[ -d $shell/Commons ]] || { echo "skip - agent-limits: no quickshell or Omarchy shell"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/q" "$t/home/.local/state/omarchy/current"; mkdir -m 700 "$t/run"
+cp -r "$shell/Commons" "$t/q/"; cp -r "$here/../plugins/omamobile.home" "$t/q/home"; cp "$here/agent-limits.qml" "$t/q/shell.qml"
+[[ -z ${OMAMOBILE_THEME:-} ]] || ln -s "$OMAMOBILE_THEME" "$t/home/.local/state/omarchy/current/theme"
+# As on the phone (Qt 6.12's QtQuick Color shadows a bare `Color.`).
+find "$t/q/Commons" -name '*.qml' -exec sed -i -E 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g; 0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' {} +
+cat >"$t/bin/omarchy-agent-usage-claude" <<'P'
+#!/usr/bin/env python3
+import datetime, json, os, sys, time
+assert sys.argv[1:] == ["--limits-only"] and os.environ["OMARCHY_PATH"]
+log = os.environ["ASKED"]; n = open(log).read().count("c") if os.path.exists(log) else 0
+open(log, "a").write("c")
+at = lambda h: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=h)).isoformat()
+r = {"ready": True, "usageStatusText": "", "authHelpText": "", "limitsStale": False, "limits": [
+  {"label": "Session (5-hour)", "percent": 0.42, "resetsAt": at(2.4)},
+  {"label": "Weekly (7-day)", "percent": 0.93, "resetsAt": at(75)},
+  {"label": "Sample Weekly", "title": "Sample Weekly", "percent": 0.6, "resetsAt": at(75)}]}
+if n:
+  r.update(usageStatusText="Limits paused", limitsStale=True, limitsFetchedAt=int((time.time() - 11000) * 1000))
+  r["limits"][0].update(percent=0, resetsAt="")
+print(json.dumps(r))
+P
+cat >"$t/bin/omarchy-agent-usage-codex" <<'P'
+#!/bin/bash
+printf x >>"$ASKED"
+r=$(date -u -d '+30 hours' +%FT%TZ)
+echo '{"ready":true,"usageStatusText":"","limits":[{"label":"5h window","percent":0.08,"resetsAt":""},{"label":"Weekly","percent":0.31,"resetsAt":"'$r'"}]}'
+P
+chmod +x "$t"/bin/*
+fail() { echo "not ok - agent-limits: $1" >&2; cat "$t/log" >&2; exit 1; }
+: >"$t/asked"; : >"$t/log"
+PATH=$t/bin:$PATH HOME=$t/home ASKED=$t/asked XDG_RUNTIME_DIR=$t/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  timeout 60 quickshell -n -p "$t/q" > >(while IFS= read -r l; do [[ $l != *MARK* ]] || l="MARK ${l##*MARK } $(fold -w1 "$t/asked" | sort | tr -d '\n')"; printf '%s\n' "$l"; done >"$t/log") 2>&1 || fail "it did not run"
+sleep .2
+got=$(sed -n 's/^MARK //p' "$t/log" | sed 's/\x1b\[[0-9;]*m//g; s/ *$//' | paste -sd,)
+[[ $got == "unseen,asked cx,soon cx,later ccxx" ]] || fail "asked: $got"
+! grep -E "TypeError|ReferenceError|is not a type|Unable to assign|Cannot (read|assign)" "$t/log" || fail "errors"
+echo "ok - the agent limits widget asks only while seen, at most every five minutes"
