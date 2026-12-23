@@ -297,6 +297,84 @@ Item {
       if (data.pad) verify(below <= y("lockKeypad"), "the pad is under the field")
     }
 
+    // While the screen is recorded (0058) no touch shows, and everything works.
+    function keyColors() {
+      return findAll(one("lockKeypad"), function(i) { return i.modelData !== undefined }).map(function(i) { return String(i.color) })
+    }
+    function test_a_recording_shows_no_pressed_key() {
+      harness.view.patternOffered = false
+      harness.view.patternState = "unset"
+      settle()
+      var pad = one("lockKeypad"), rest = keyColors()
+      compare(rest.length, 12)
+      mousePress(pad, pad.key / 2, pad.key / 2)
+      verify(keyColors()[0] !== rest[0], "without a recording the key lights up")
+      mouseRelease(pad, pad.key / 2, pad.key / 2)
+      harness.view.filmed = true
+      settle()
+      for (var i = 0; i < 12; i++) {
+        var x = (i % 3) * (pad.key + pad.gap) + pad.key / 2, y = Math.floor(i / 3) * (pad.key + pad.gap) + pad.key / 2
+        mousePress(pad, x, y)
+        compare(keyColors(), rest, "key " + i + " looks as before")
+        mouseRelease(pad, x, y)
+      }
+      compare(harness.submitted, ["1123456780"], "the keys still type, and Backspace takes one back")
+      harness.view.filmed = false
+      mousePress(pad, pad.key / 2, pad.key / 2)
+      verify(keyColors()[0] !== rest[0], "and light up again after it")
+      mouseRelease(pad, pad.key / 2, pad.key / 2)
+    }
+
+    function test_a_recording_shows_no_stroke() {
+      harness.view.filmed = true
+      settle()
+      var pad = one("lockPattern")
+      mousePress(pad, pad.width / 6, pad.height / 6)
+      for (var s = 1; s <= 8; s++) mouseMove(pad, pad.width / 6, pad.height / 6 + pad.height / 3 * s / 8, -1, Qt.LeftButton)
+      compare(pad.sequence.length, 2, "the dots are taken")
+      for (var d = 1; d <= 9; d++) compare(one("patternDot" + d).taken, false, "dot " + d + " doesn't show it")
+      compare(findAll(pad, function(i) { return i.getContext !== undefined })[0].visible, false, "no line")
+      mouseRelease(pad, pad.width / 6, pad.height / 2)
+      settle()
+      harness.view.filmed = false
+      draw([1, 4, 7, 8])
+      compare(harness.patterns, ["1478"])
+    }
+
+    function test_a_recording_holds_the_keyboard_back() {
+      var shown = function(v) {
+        return Quickshell.executed.filter(function(a) { return a.indexOf("SetVisible") >= 0 && a[a.length - 1] === v }).length
+      }
+      harness.view.patternOffered = false
+      harness.view.patternState = "unset"
+      harness.view.filmed = true
+      settle()
+      mouseClick(one("inputSwitch"))
+      wait(600)
+      compare(shown("true"), 0, "no on-screen keyboard while it records")
+      verify(shown("false") > 0, "an open one is folded")
+      harness.view.filmed = false
+      wait(600)
+      verify(shown("true") > 0, "it comes when the recorder has ended")
+      harness.view.filmed = true
+      settle()
+      var before = shown("true")
+      harness.view.filmedLong = true
+      wait(600)
+      verify(shown("true") > before, "and after the longest wait, so nobody is locked out")
+    }
+
+    function test_the_lock_looks_for_a_recording_when_it_begins() {
+      var xhr = new XMLHttpRequest()
+      xhr.open("GET", Qt.resolvedUrl("plugins/lock/Service.qml"), false)
+      xhr.send()
+      var src = xhr.responseText, at = src.indexOf("function beginLock(")
+      var body = src.slice(at, src.indexOf("\n  }\n", at))
+      verify(body.indexOf("lockRequested = true") > 0)
+      verify(body.indexOf("filmingFile.reload()") > body.indexOf("lockRequested = true"), "locked first, then the file is read")
+      verify(/onFilmedChanged: if \(filmed\) .*"omamobile-screenrecord", "locked", String\(Date.now\(\)\)/.test(src), "it stops the recording itself")
+    }
+
     function test_no_pattern_is_the_old_lock() {
       harness.view.patternOffered = false
       harness.view.patternState = "unset"
