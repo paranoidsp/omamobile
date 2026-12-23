@@ -115,9 +115,13 @@ Item {
 
   // Wait for logind PrepareForSleep(false) with zero polling during sleep
   // and wake every registered SystemClock immediately on resume.
+  // One subscription for good: a wait that ends at each signal has to start
+  // again between "going to sleep" and the freeze, and can miss the wake.
+  // stdbuf, because busctl holds back what it writes to a pipe. Left behind
+  // by a crashed shell, it ends at the next signal (its pipe is closed).
   Process {
     id: sleepWatch
-    command: ["busctl", "--system", "--json=short", "wait",
+    command: ["stdbuf", "-oL", "busctl", "--system", "--json=short", "--limit-messages=infinity", "wait",
               "org.freedesktop.login1", "/org/freedesktop/login1",
               "org.freedesktop.login1.Manager", "PrepareForSleep"]
     running: !root.sleepWatchStopped
