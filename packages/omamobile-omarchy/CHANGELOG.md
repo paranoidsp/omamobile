@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.23 (unreleased)
+
+- A ringing alarm has two big buttons on the lock screen, Snooze and Dismiss: no need to unlock. The screen stays lit while it rings. With "Hide notification text" on, the alarm's name isn't shown.
+
 ## 0.1.66-1.22 (unreleased)
 
 - Settings > Lock & Security > Hide notification text: the lock screen then shows which app has a message, but not the message, and no music titles. Off by default.
