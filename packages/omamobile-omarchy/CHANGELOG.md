@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.5 (unreleased)
+
+- When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering.
+
 ## 0.1.68-1.4 (unreleased)
 
 - The phone shell no longer writes a detailed log of everything it hears, hundreds of lines a minute. Less processor with the screen off, and less memory on a phone that runs for days.
