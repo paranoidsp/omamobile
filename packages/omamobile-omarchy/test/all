@@ -169,4 +169,5 @@ if [[ -n ${OMAMOBILE_NOTIFY_TEST:-} ]]; then
   pass "inline reply end to end"
 fi
 
+python3 -B test/lock-text.py || fail "the setting that hides notification text on the lock"
 python3 -I test/source-family.py || fail "source-family selection"

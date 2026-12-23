@@ -2,6 +2,19 @@
 # The lock's swipe pattern (omamobile-omarchy, patch 0053), for omamobile-set and the Settings app.
 # Installed in /usr/share/omamobile/settings.d. Drawing a pattern is its own flow (Settings > Lock,
 # or `sudo omamobile-pattern set`): the pattern itself never goes through settings.
+# And Omarchy's flag that keeps message text off the lock, which patches 0023 and 0027 obey.
+
+["lock.hide_text"]
+title = "Hide notification text"
+short = "hide text"
+page = "Lock & Security"
+section = "Lock screen"
+summary = "On the lock screen a notification shows only its app and \"Unlock to read\", and music shows no title. The text is there once you unlock."
+type = "bool"
+default = false
+enforce = false       # the user's choice also through `omarchy toggle`: not put back at session start
+toggle = "lock-hide-notification-text"
+apply = "live"
 
 ["lock.pattern"]
 title = "Swipe pattern"
