@@ -1,88 +1,504 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Screen recording on the phone, for the Screen record tile.
-#   omamobile-screenrecord start [mic|system|none]|stop|status
-# Omarchy's recorder (gpu-screen-recorder) supports AMD, Intel and NVIDIA GPUs
-# only; on the phone's Mali (Mesa) it stops with "unknown gpu vendor". This
-# records through the compositor's screencopy with wf-recorder and encodes on
-# the CPU (x264 ultrafast), at half the panel's resolution by default.
+# Screen recording on the phone, for the Screen record tile and its page.
+#
+#   omamobile-screenrecord start [--audio none|both|system|mic] [--area full|pick]
+#                                [--geometry "X,Y WxH"]
+#   omamobile-screenrecord start mic|system|none     (the older form)
+#   omamobile-screenrecord stop | status
+#   omamobile-screenrecord tidy          (clears what a killed one left)
+#   omamobile-screenrecord locked [MS]   (the lock, as it begins: stop, and
+#                                         nothing after MS stays in the video)
+#   omamobile-screenrecord heat     (prints "<hottest C> <HEAT_START or off>")
+#
+# Omarchy's recorder (gpu-screen-recorder) can't drive the phone's Mali
+# (Mesa) GPU: it reports an unknown vendor, software H.264 only and portal
+# capture only. This records through the compositor's screencopy with
+# wf-recorder and encodes on the CPU (x264 ultrafast, capped threads), at
+# up to 720 px wide by default. Nothing is re-encoded after stop.
+#
+# Audio: none; both = what the phone plays + the microphone, mixed through
+# a temporary null sink (as Omarchy's wf-recorder path); system = the
+# default sink's monitor; mic = the default source. Devices are resolved at
+# start, so headphones or Bluetooth count.
+#
+# A guard runs for as long as the recording does (under a systemd-inhibit
+# idle/sleep lock), a supervisor under it, the recorder under that. The
+# supervisor stops the recording and keeps the file when the phone reaches
+# HEAT_STOP (if set), when the screen goes off, after MAX_MIN minutes, at
+# MAX_MB, or when free space drops under STOP_FREE_MB. A killed supervisor
+# takes the recorder with it, so nothing records without these limits. The
+# guard cleans up (audio modules, state, notification) however it ended.
+#
+# No PIN in a video. "filming" exists in the state directory from before the
+# recorder starts until it has ended. The lock (omamobile-omarchy) looks for
+# it when it begins: it calls `locked`, and shows no pressed key while the
+# file is there. start writes the file first and then asks whether the phone
+# is locked, so one of the two always sees the other. If the recorder ends
+# late, or only this program's own check found the lock, the end of the video
+# is cut off, from a second before the lock.
+#
 # Settings: ~/.config/omamobile/screenrecord.conf, KEY=value lines (read as
 # data, never sourced), or the same names as OMAMOBILE_RECORD_* variables:
-#   AUDIO  mic (default: the built-in microphone, for narration), system (what
-#          the phone plays), none
-#   WIDTH  720 (default; "native" keeps the panel's size)
-#   FPS    30 (default)
+#   AUDIO mic   WIDTH 720 ("native" keeps the size)   FPS 30   THREADS 2
+#   HEAT_START (unset: no limit; else starts only at or below, C)
+#   HEAT_STOP (unset: no heat stop; else stops at or above, C)
+#   MAX_MIN 30   MAX_MB 2000   MIN_FREE_MB 1500   STOP_FREE_MB 1000
+# Both heat limits are off by default: these phones idle at 54-62 C (a 7 Pro
+# GPU zone, an 8 Pro on the charger), so a fixed limit stops most recordings.
+# OMAMOBILE_RECORD_WF names the recorder (default wf-recorder; the tests
+# point it at a stand-in).
 # Videos go to XDG_VIDEOS_DIR (default ~/Videos).
 set -euo pipefail
 
 state=${XDG_RUNTIME_DIR:-/tmp}/omamobile-screenrecord
 pidfile=$state/pid
+supfile=$state/supervisor
+startedfile=$state/started
+modfile=$state/modules
+cancelfile=$state/cancel
+reasonfile=$state/stop-reason
+filmfile=$state/filming
+lockfile=$state/locked-at   # "<epoch ms> <cut or ->"
+thermal_glob=${OMAMOBILE_RECORD_THERMAL_GLOB:-/sys/class/thermal/thermal_zone*}
+tick=${OMAMOBILE_RECORD_TICK:-2}
+wf=${OMAMOBILE_RECORD_WF:-wf-recorder}
+
 notify() {
-  if command -v omarchy-notification-send >/dev/null 2>&1; then omarchy-notification-send -t 3000 "$@"
-  elif command -v notify-send >/dev/null 2>&1; then notify-send -t 3000 "$@"; fi
+  if command -v omarchy-notification-send >/dev/null 2>&1; then omarchy-notification-send -t 4000 "$@" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then notify-send -t 4000 "$@" || true; fi
 }
-running() { [[ -s $pidfile ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+alive() {
+  local s
+  [[ $1 =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null || return 1
+  # a zombie answers kill -0; read its state (field 3, after the last ")")
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  s=${s##*) }
+  [[ ${s%% *} != Z ]]
+}
+running() { [[ -s $pidfile ]] && alive "$(cat "$pidfile")"; }
 conf() { # conf KEY DEFAULT: the env var, else the config file, else DEFAULT
-  local env="OMAMOBILE_RECORD_$1" v=""
+  local env="OMAMOBILE_RECORD_$1" v="" f=${XDG_CONFIG_HOME:-$HOME/.config}/omamobile/screenrecord.conf
   if [[ -n ${!env:-} ]]; then v=${!env}
-  elif [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/omamobile/screenrecord.conf ]]; then
-    v=$(sed -n "s/^[[:space:]]*$1=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*\$/\1/p" \
-      "${XDG_CONFIG_HOME:-$HOME/.config}/omamobile/screenrecord.conf" | tail -1)
+  elif [[ -r $f ]]; then
+    v=$(sed -n "s/^[[:space:]]*$1=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*\$/\1/p" "$f" | tail -1)
   fi
   echo "${v:-$2}"
 }
+int_conf() { local v; v=$(conf "$1" "$2"); [[ $v =~ ^[0-9]{1,6}$ ]] && echo "$((10#$v))" || echo "$2"; }
+# notify_saved TITLE BODY FILE: with Open where the notifier has buttons, and
+# Share (a sheet; the tap itself sends nothing) where omamobile-share is.
+notify_saved() {
+  local share=()
+  if command -v omamobile-share >/dev/null 2>&1; then share=(--action "Share" omamobile-share); fi
+  if command -v omarchy-notification-send >/dev/null 2>&1; then
+    omarchy-notification-send -t 10000 "$1" "$2" --action "Open" xdg-open "${share[@]}" --with "$3" >/dev/null 2>&1 || true
+  else notify "$1" "$2"; fi
+}
+
+# The hottest of the SoC zones (big/mid/little/gpu, as phone-pacman-cool.sh;
+# cpu*/gpu-* on Qualcomm),
+# in whole degrees C; empty when none can be read.
+heat() {
+  local z t max=""
+  for z in $thermal_glob; do
+    case $(cat "$z/type" 2>/dev/null) in
+      big-thermal|mid-thermal|little-thermal|gpu-thermal|cpu*-thermal|gpu-*-thermal)
+        t=$(cat "$z/temp" 2>/dev/null) || continue
+        [[ $t =~ ^-?[0-9]+$ ]] || continue
+        t=$((t / 1000))
+        if [[ -z $max || $t -gt $max ]]; then max=$t; fi ;;
+    esac
+  done
+  echo "${max:--}"
+}
+
+free_mb() { { df -Pm -- "$1" 2>/dev/null || true; } | awk 'NR==2 {print $4}'; }
+
+# Unload the null sink + loopbacks of a "both" recording: the ids we saved
+# (loopbacks first, in reverse), then any omamobile_screenrec module a crash
+# left behind.
+unload_modules() {
+  local m
+  if [[ -f $modfile ]]; then
+    tac "$modfile" 2>/dev/null | while read -r m; do
+      [[ $m =~ ^[0-9]+$ ]] && pactl unload-module "$m" 2>/dev/null || true
+    done
+    rm -f "$modfile"
+  fi
+  command -v pactl >/dev/null 2>&1 || return 0
+  { pactl list short modules 2>/dev/null || true; } | awk '/omamobile_screenrec/ {print $1}' | sort -rn | while read -r m; do
+    pactl unload-module "$m" 2>/dev/null || true
+  done || true
+}
+
+# Prints the wf-recorder audio device for a mode, or nothing for none.
+audio_device() {
+  local sink source m
+  case $1 in
+    none) return 0 ;;
+    mic) source=$(pactl get-default-source 2>/dev/null) && [[ -n $source ]] && echo "$source" ;;
+    system) sink=$(pactl get-default-sink 2>/dev/null) && [[ -n $sink ]] && echo "$sink.monitor" ;;
+    both)
+      sink=$(pactl get-default-sink 2>/dev/null) || sink=""
+      source=$(pactl get-default-source 2>/dev/null) || source=""
+      [[ -n $sink && -n $source ]] || return 1
+      m=$(pactl load-module module-null-sink sink_name=omamobile_screenrec \
+        sink_properties=device.description=omamobile_screenrec 2>/dev/null) || return 1
+      echo "$m" >"$modfile"
+      m=$(pactl load-module module-loopback source="$sink.monitor" sink=omamobile_screenrec latency_msec=20 2>/dev/null) \
+        || { unload_modules; return 1; }
+      echo "$m" >>"$modfile"
+      m=$(pactl load-module module-loopback source="$source" sink=omamobile_screenrec latency_msec=20 2>/dev/null) \
+        || { unload_modules; return 1; }
+      echo "$m" >>"$modfile"
+      echo "omamobile_screenrec.monitor" ;;
+  esac
+}
+
+focused_output() {
+  { hyprctl monitors -j 2>/dev/null || true; } | python3 -c 'import json,sys
+m=json.load(sys.stdin); f=[x for x in m if x.get("focused")] or m
+print(f[0]["name"] if f else "")' 2>/dev/null || true
+}
+# "yes" when every monitor's dpmsStatus is off (the phone's screen is off).
+screen_off() {
+  hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys
+m=json.load(sys.stdin); print("yes" if m and not any(x.get("dpmsStatus", True) for x in m) else "no")' 2>/dev/null || echo no
+}
+
+# yes, no, or "hung" when the shell gives no answer in 2 s.
+locked() {
+  local a rc=0
+  a=$(timeout 2 omarchy-shell lock isLocked 2>/dev/null) || rc=$?
+  if [[ $a == true ]]; then echo yes; elif (( rc == 124 )); then echo hung; else echo no; fi
+}
+now_ms() { date +%s%3N; }
+
+# Stops wf-recorder (INT finalises the mp4), TERM after 10 s.
+end_recorder() {
+  local pid=$1 i
+  kill -INT "$pid" 2>/dev/null || return 0
+  for i in $(seq 1 50); do alive "$pid" || return 0; sleep 0.2; done
+  kill -TERM "$pid" 2>/dev/null || true
+  for i in $(seq 1 25); do alive "$pid" || return 0; sleep 0.2; done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
+refresh_ui() {
+  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q omarchy.indicators refresh >/dev/null 2>&1 || true
+}
+
+# Keeps what was filmed until a second before the lock. The time is counted
+# back from the end of the file, which the recorder's slow start can't shift.
+# Copies the streams, encodes nothing, and needs the video's size in free
+# space. A file that can't be cut is removed; 2 when space was the reason.
+cut_at_lock() { # FILE LOCK_MS END_MS
+  local file=$1 dur keep tmp free rc=1
+  tmp=${file%/*}/.${file##*/}.cut
+  dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null) || dur=""
+  keep=$(awk -v d="$dur" -v late="$(( $3 - $2 ))" 'BEGIN { printf "%d", d * 1000 - late - 1000 }')
+  free=$(free_mb "${file%/*}")
+  [[ $free =~ ^[0-9]+$ ]] && (( free <= $(stat -c %s -- "$file") / 1048576 )) && rc=2
+  if (( keep >= 1000 && rc == 1 )) \
+    && ffmpeg -nostdin -v error -y -i "$file" -map 0 -c copy -t "${keep}ms" -f mp4 "$tmp" 2>/dev/null \
+    && [[ -s $tmp ]] && mv -f -- "$tmp" "$file"; then return 0; fi
+  rm -f -- "$tmp" "$file"
+  return $rc
+}
+
+# supervise FILE COMMAND...: runs the recorder and ends it at a limit.
+supervise() {
+  local file=$1 pid start hot=0 hung=0 t reason elapsed max_s max_mb stop_t stop_free
+  shift
+  max_s=$(( $(int_conf MAX_MIN 30) * 60 )); (( max_s >= 60 )) || max_s=60
+  max_mb=$(int_conf MAX_MB 2000)
+  stop_t=$(int_conf HEAT_STOP "")
+  stop_free=$(int_conf STOP_FREE_MB 1000)
+  # TERM ends the recorder as INT does, and also works before it has set up
+  # its handlers.
+  setpriv --pdeathsig TERM -- "$@" &
+  pid=$!
+  date +%s >"$startedfile"
+  echo "$pid" >"$pidfile"
+  while alive "$pid"; do
+    reason=""
+    t=$(heat)
+    if [[ -n $stop_t && $t =~ ^-?[0-9]+$ ]] && (( t >= stop_t )); then hot=$((hot + 1)); else hot=0; fi
+    start=$(cat "$startedfile" 2>/dev/null) || start=$(date +%s)
+    elapsed=$(( $(date +%s) - start ))
+    if (( hot >= 2 )); then reason="heat:$t"
+    elif [[ $(screen_off) == yes ]]; then reason=screen
+    elif (( elapsed >= max_s )); then reason="time"
+    elif (( $(stat -c %s -- "$file" 2>/dev/null || echo 0) >= max_mb * 1048576 )); then reason="size"
+    else
+      t=$(free_mb "$(dirname -- "$file")")
+      [[ $t =~ ^[0-9]+$ ]] && (( t < stop_free )) && reason=space
+    fi
+    # The lock itself stops the recording; this is for a lock that didn't.
+    case $(locked) in
+      yes) hung=0; reason=lock ;;
+      hung) hung=$((hung + 1)); (( hung < 2 )) || reason=hung ;;
+      no) hung=0 ;;
+    esac
+    if [[ -n $reason ]]; then
+      [[ -s $reasonfile ]] || echo "$reason" >"$reasonfile"
+      # When it was locked isn't known: since the check before this one.
+      [[ $reason != lock || -s $lockfile ]] \
+        || awk -v n="$(now_ms)" -v t="$tick" 'BEGIN { printf "%d cut\n", n - t * 1000 - 5000 }' >"$lockfile"
+      end_recorder "$pid"
+      break
+    fi
+    sleep "$tick" &
+    wait -n "$pid" $! || true
+  done
+}
+
+# guard FILE COMMAND...: the supervisor, then the cleaning up.
+guard() {
+  local file=$1 sup pid reason ended lock_ms how why="" cut=""
+  trap : TERM INT HUP
+  echo $$ >"$supfile"
+  "$0" supervise "$@" &
+  sup=$!
+  while alive "$sup"; do wait "$sup" || true; done
+  # From here to the end of the cleaning up a second signal changes nothing:
+  # it would end a helper, and this program with it. Helpers ignore it too.
+  trap '' TERM INT HUP
+  pid=$(cat "$pidfile" 2>/dev/null || true)
+  if alive "$pid"; then end_recorder "$pid"; fi
+  while alive "$pid"; do sleep 0.5; done
+  ended=$(now_ms)
+  reason=$(cat "$reasonfile" 2>/dev/null || true)
+  read -r lock_ms how 2>/dev/null <"$lockfile" || true
+  echo "$(date +%T) stopped: ${reason:-the recorder exited}" >>"$state/log"
+  unload_modules
+  rm -f "$filmfile" "$pidfile" "$startedfile" "$reasonfile" "$lockfile" "$supfile"
+  refresh_ui
+  case $reason in
+    heat:*) why="Stopped: the phone reached ${reason#heat:} C. " ;;
+    screen) why="Stopped: the screen went off. " ;;
+    lock) why="Stopped: the phone was locked. " ;;
+    hung) why="Stopped: the phone's shell doesn't answer. " ;;
+    size) why="Stopped at $(int_conf MAX_MB 2000) MB. " ;;
+    time) why="Stopped after $(int_conf MAX_MIN 30) minutes. " ;;
+    space) why="Stopped: storage is almost full. " ;;
+  esac
+  if [[ -s $file && ${lock_ms:-} =~ ^[0-9]+$ ]] && { [[ $how == cut ]] || (( ended - lock_ms > 3000 )); }; then
+    if cut_at_lock "$file" "$lock_ms" "$ended"; then why+="Its end is cut off, so that no PIN is in it. "
+    else [[ $? == 2 ]] && cut=full || cut=failed; fi
+    echo "$(date +%T) cut at the lock: ${cut:-done}" >>"$state/log"
+  fi
+  trap : TERM INT HUP   # what the notice opens can be ended as usual
+  if [[ $cut == full ]]; then
+    notify "Screen recording not kept" "It went on after the phone was locked, and there was no space to cut it."
+  elif [[ -n $cut ]]; then
+    notify "Screen recording not kept" "It went on after the phone was locked and could not be cut."
+  elif [[ -s $file ]]; then
+    notify_saved "Screen recording saved" "${why}${file/#$HOME/\~}" "$file"
+  else
+    notify "Screen recording failed" "${why}$(tail -1 "$state/log" 2>/dev/null || true)"
+  fi
+}
+
+# Validates "X,Y WxH" and prints it back with even W and H (yuv420p).
+clean_geometry() {
+  [[ $1 =~ ^(-?[0-9]+),(-?[0-9]+)[[:space:]]+([0-9]+)x([0-9]+)$ ]] || return 1
+  local w=$((BASH_REMATCH[3] / 2 * 2)) h=$((BASH_REMATCH[4] / 2 * 2))
+  (( w >= 16 && h >= 16 )) || return 1
+  echo "${BASH_REMATCH[1]},${BASH_REMATCH[2]} ${w}x${h}"
+}
+
+# Runs the picker in the background so a stop (the cancel file) closes it.
+pick_area() {
+  # Let the Screen record page fade out of the picture first.
+  sleep "${OMAMOBILE_RECORD_PICK_DELAY:-0.4}"
+  local cmd=(omarchy-capture-region region) out=$state/pick pid
+  command -v omarchy-capture-region >/dev/null 2>&1 || cmd=(slurp)
+  : >"$out"
+  timeout "${OMAMOBILE_RECORD_PICK_TIMEOUT:-30}" "${cmd[@]}" >"$out" 2>/dev/null 8>&- &
+  pid=$!
+  while alive "$pid"; do
+    if [[ -e $cancelfile ]]; then kill "$pid" 2>/dev/null || true; pkill -P "$pid" 2>/dev/null || true; break; fi
+    sleep 0.1
+  done
+  wait "$pid" 2>/dev/null || true
+  tail -1 "$out"
+}
+
+start() {
+  local audio="" area=full geometry=""
+  case ${1:-} in mic|system|none|both) audio=$1; shift ;; esac
+  while (( $# )); do
+    case $1 in
+      --audio|--area|--geometry)
+        (( $# >= 2 )) || { echo "$1 needs a value" >&2; exit 2; }
+        case $1 in --audio) audio=$2 ;; --area) area=$2 ;; --geometry) geometry=$2 ;; esac
+        shift 2 ;;
+      *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+  done
+  [[ -n $audio ]] || audio=$(conf AUDIO mic)
+  [[ $audio =~ ^(mic|system|none|both)$ ]] || audio=mic
+  [[ $area == full || $area == pick ]] || area=full
+
+  mkdir -p "$state"
+  rm -f "$cancelfile"
+  exec 8>"$state/lock"
+  if ! flock -n 8; then echo "a recording is starting or stopping" >&2; exit 0; fi
+  running && { echo "already recording" >&2; exit 0; }
+  # A supervisor still finishing the last recording: let it clean up first.
+  local old i
+  old=$(cat "$supfile" 2>/dev/null || true)
+  if alive "$old"; then
+    for i in $(seq 1 75); do alive "$old" || break; sleep 0.2; done
+  fi
+  command -v "$wf" >/dev/null || { notify "Screen recording needs ${wf##*/}"; exit 1; }
+
+  local t gate
+  t=$(heat) gate=$(int_conf HEAT_START "")
+  if [[ -n $gate && $t =~ ^-?[0-9]+$ ]] && (( t > gate )); then
+    notify "Screen recording not started" "The phone is warm (${t} C). It starts at ${gate} C or cooler."
+    exit 3
+  fi
+
+  local dir=${XDG_VIDEOS_DIR:-$HOME/Videos} free
+  mkdir -p "$dir"
+  free=$(free_mb "$dir")
+  if [[ $free =~ ^[0-9]+$ ]] && (( free < $(int_conf MIN_FREE_MB 1500) )); then
+    notify "Screen recording not started" "Less than $(int_conf MIN_FREE_MB 1500) MB free."
+    exit 1
+  fi
+
+  unload_modules   # left over from a recording that crashed
+
+  local output geo_args=()
+  output=$(focused_output)
+  [[ -n $output ]] || { notify "Screen recording: no display found"; exit 1; }
+  if [[ $area == pick ]]; then
+    [[ -n $geometry ]] || geometry=$(pick_area || true)
+    [[ -e $cancelfile ]] && { rm -f "$cancelfile"; exit 1; }
+    geometry=$(clean_geometry "$geometry") || { echo "area pick cancelled" >&2; exit 1; }
+    geo_args=(-g "$geometry")
+  fi
+
+  local width fps threads scale
+  width=$(conf WIDTH 720) fps=$(int_conf FPS 30) threads=$(int_conf THREADS 2)
+  (( fps >= 1 && fps <= 60 )) || fps=30
+  (( threads >= 1 && threads <= 8 )) || threads=2
+  if [[ $width == native ]]; then
+    scale="scale=trunc(iw/2)*2:trunc(ih/2)*2"
+  else
+    [[ $width =~ ^[0-9]+$ ]] || width=720
+    # Never upscale (min), and keep the width even for yuv420p.
+    width=$((width / 2 * 2))
+    scale="scale='trunc(min($width,iw)/2)*2':-2"
+  fi
+  # BT.709, full range, tagged (wf-recorder marks the stream full range).
+  local filter=(-F "$scale:out_color_matrix=bt709:out_range=pc"
+    -p "x264-params=colorprim=bt709:transfer=bt709:colormatrix=bt709:range=pc:threads=$threads")
+
+  local dev sound=() what="no sound"
+  if ! dev=$(audio_device "$audio"); then
+    notify "Screen recording: sound unavailable" "Recording without sound."
+    audio=none dev=""
+  fi
+  if [[ -n $dev ]]; then
+    sound=(--audio="$dev" -R 48000)
+    case $audio in
+      both) what="with the phone's sound and the microphone" ;;
+      system) what="with the phone's sound" ;;
+      mic) what="with the microphone" ;;
+    esac
+  fi
+
+  local file
+  file=$dir/screenrecording-$(date +%Y-%m-%d_%H-%M-%S).mp4
+  echo "$file" >"$state/file"
+  local cmd=(nice -n 10 "$wf" -o "$output" "${geo_args[@]}" -c libx264 -p preset=ultrafast -p crf=23
+    "${filter[@]}" -r "$fps" "${sound[@]}" -f "$file" -y)
+  rm -f "$pidfile" "$startedfile" "$supfile" "$reasonfile" "$lockfile"
+  : >"$state/log"
+  echo 1 >"$filmfile"   # before the question, see the top
+  if [[ -e $cancelfile || $(locked) != no ]]; then
+    rm -f "$filmfile" "$cancelfile"
+    unload_modules
+    echo "stopped, or the phone is locked" >&2
+    exit 1
+  fi
+  local inhibit=() sup
+  command -v systemd-inhibit >/dev/null 2>&1 && inhibit=(systemd-inhibit --what=idle:sleep \
+    --who=omamobile-screenrecord --why="Recording the screen" --mode=block)
+  setsid "${inhibit[@]}" "$0" guard "$file" "${cmd[@]}" </dev/null >>"$state/log" 2>&1 8>&- &
+  sup=$!
+  for i in $(seq 1 50); do [[ -s $supfile ]] || ! alive "$sup" && break; sleep 0.1; done
+  if [[ ! -s $supfile ]] && ! alive "$sup"; then
+    # systemd-inhibit could not take its lock: go on without it.
+    setsid "$0" guard "$file" "${cmd[@]}" </dev/null >>"$state/log" 2>&1 8>&- &
+    sup=$!
+  fi
+  for i in $(seq 1 50); do [[ -s $pidfile ]] || ! alive "$sup" && break; sleep 0.1; done
+  sleep 1
+  # It ended at once: the guard cleans up and says why.
+  running || exit 1
+  refresh_ui
+  notify "Recording the screen, $what" "Tap the red dot in the bar, or Screen record, to stop"
+}
+
+stop() { # REASON
+  mkdir -p "$state"
+  # A start in progress: cancel its pick, then wait for it to finish, so a
+  # recording it already launched is stopped here, once, with its supervisor.
+  exec 8>"$state/lock"
+  if ! flock -n 8; then
+    touch "$cancelfile"
+    flock -w 45 8 || { echo "a start is still running" >&2; exit 1; }
+  fi
+  rm -f "$cancelfile"
+  local pid sup
+  sup=$(cat "$supfile" 2>/dev/null || true)
+  if running; then
+    [[ -s $reasonfile ]] || echo "$1" >"$reasonfile"
+    pid=$(cat "$pidfile")
+    end_recorder "$pid"
+    # Still there after KILL: "filming" stays, so the lock shows no keys.
+    alive "$pid" && exit 1
+  fi
+  for i in $(seq 1 50); do alive "$sup" || break; sleep 0.2; done
+  alive "$sup" || clear_dead
+}
+
+# Nothing records: clears whatever a dead recording left (chip, microphone link).
+clear_dead() {
+  unload_modules
+  rm -f "$filmfile" "$pidfile" "$startedfile" "$supfile" "$reasonfile" "$lockfile"
+  refresh_ui
+}
+
+# The bar calls this as the shell starts.
+tidy() {
+  [[ -e $startedfile || -e $filmfile || -e $modfile ]] || return 0
+  exec 8>"$state/lock"
+  flock -n 8 || return 0   # one is starting or stopping
+  running || alive "$(cat "$supfile" 2>/dev/null || true)" || clear_dead
+}
+
+# The lock has begun, at MS.
+stop_at_lock() {
+  local ms=${1:-}
+  [[ $ms =~ ^[0-9]{13}$ ]] || ms=$(now_ms)
+  mkdir -p "$state"
+  [[ -s $lockfile ]] || echo "$ms -" >"$lockfile"
+  stop lock
+}
 
 case ${1:-} in
-  status)
-    running && echo on || echo off ;;
-  start)
-    running && { echo "already recording" >&2; exit 0; }
-    command -v wf-recorder >/dev/null || { notify "Screen recording needs wf-recorder"; exit 1; }
-    dir=${XDG_VIDEOS_DIR:-$HOME/Videos}
-    mkdir -p "$dir" "$state"
-    output=$(hyprctl monitors -j | python3 -c 'import json,sys
-m=json.load(sys.stdin); f=[x for x in m if x.get("focused")] or m
-print(f[0]["name"] if f else "")')
-    [[ -n $output ]] || { notify "Screen recording: no display found"; exit 1; }
-    width=$(conf WIDTH 720) fps=$(conf FPS 30) audio=${2:-$(conf AUDIO mic)}
-    [[ $audio == mic || $audio == system || $audio == none ]] || audio=mic
-    [[ $fps =~ ^[0-9]+$ ]] || fps=30
-    # HD video in BT.709, tagged as such. Untagged output left players
-    # guessing the color matrix, and the usual guess played it back duller.
-    # Full range, because wf-recorder marks the stream full range anyway
-    # (yuv420p(pc)): limited-range data under that flag would look washed out.
-    scale="scale=iw:ih"
-    if [[ $width != native ]]; then
-      [[ $width =~ ^[0-9]+$ ]] || width=720
-      scale="scale=$width:-2"
-    fi
-    filter=(-F "$scale:out_color_matrix=bt709:out_range=pc"
-      -p x264-params=colorprim=bt709:transfer=bt709:colormatrix=bt709:range=pc)
-    sound=() what="no sound"
-    case $audio in
-      mic) sound=(--audio) what="with the microphone" ;;   # PipeWire's default source: the built-in mic
-      system)
-        sink=$(pactl get-default-sink 2>/dev/null || true)
-        [[ -n $sink ]] && sound=(--audio="$sink.monitor") what="with the phone's sound" ;;
-    esac
-    file=$dir/screenrecording-$(date +%Y-%m-%d_%H-%M-%S).mp4
-    echo "$file" > "$state/file"
-    setsid wf-recorder -o "$output" -c libx264 -p preset=ultrafast -p crf=23 "${filter[@]}" -r "$fps" "${sound[@]}" \
-      -f "$file" -y </dev/null >"$state/log" 2>&1 &
-    echo $! > "$pidfile"
-    sleep 1
-    if running; then notify "Recording the screen, $what" "Tap Screen record again to stop"
-    else notify "Screen recording failed to start" "$(tail -1 "$state/log")"; rm -f "$pidfile"; exit 1; fi ;;
-  stop)
-    running || { rm -f "$pidfile"; exit 0; }
-    pid=$(cat "$pidfile")
-    kill -INT "$pid" 2>/dev/null || true
-    for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
-    kill -0 "$pid" 2>/dev/null && kill -TERM "$pid" 2>/dev/null || true
-    rm -f "$pidfile"
-    file=$(cat "$state/file" 2>/dev/null || true)
-    if [[ -s $file ]]; then notify "Screen recording saved" "${file/#$HOME/\~}"
-    else notify "Screen recording failed" "$(tail -1 "$state/log" 2>/dev/null)"; fi ;;
-  *)
-    echo "usage: omamobile-screenrecord start [mic|system|none]|stop|status" >&2; exit 2 ;;
+  status) running && echo on || echo off ;;
+  start) shift; start "$@" ;;
+  stop) stop user ;;
+  tidy) tidy ;;
+  locked) stop_at_lock "${2:-}" ;;
+  heat) g=$(int_conf HEAT_START ""); echo "$(heat) ${g:-off}" ;;
+  guard|supervise) "$@" ;;
+  *) echo "usage: omamobile-screenrecord start [--audio none|both|system|mic] [--area full|pick] [--geometry 'X,Y WxH']|stop|status|tidy|locked|heat" >&2; exit 2 ;;
 esac
