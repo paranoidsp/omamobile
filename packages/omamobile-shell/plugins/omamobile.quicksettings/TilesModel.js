@@ -27,6 +27,7 @@ var CATALOG = [
   { id: "mobile-data", label: "Mobile data" },
   { id: "airplane", label: "Airplane mode" },
   { id: "hotspot", label: "Hotspot" },
+  { id: "tailscale", label: "Tailscale" },
   { id: "dnd", label: "Do not disturb" },
   { id: "sound", label: "Sound mode" },
   { id: "torch", label: "Torch" },

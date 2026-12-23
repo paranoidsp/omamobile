@@ -402,3 +402,17 @@ grep -cx "root mobile_data off" "$log" >/dev/null && ! grep -q "connection down"
 grep -cx "root mobile_data on" "$log" >/dev/null && grep -cx "nmcli connection up uuid u-1" "$log" >/dev/null || fail "data on: kept and brought up"
 rm -f "$tmp/root.d/a.conf"; : >"$log"; radio tile-action.sh mobile-data on; ! grep -q "^root" "$log" || fail "no package action: none is asked for"
 pass "mobile data's choice is kept by the phone's package"
+
+# Tailscale: only the root helper's two actions, and a word when it goes off
+stub notify-send 'echo "notify $*" >>'"$log"
+stub ts-root 'echo "tsroot $*" >>'"$log"'; [ ! -e '"$tmp"'/state/ts-fail ]'
+ts() { env -i HOME="$tmp/home" OMAMOBILE_ROOT_SH="$fake/ts-root" PATH="$fake:$basic" sh "$dir/tile-action.sh" "$@"; }
+: >"$log"; ts tailscale on && ts tailscale-exit 100.64.0.2 && ts tailscale-exit none || fail "tailscale on and exit node"
+[[ $(cat "$log") == $'tsroot tailscale on\ntsroot tailscale_exit 100.64.0.2\ntsroot tailscale_exit none' ]] || fail "tailscale: what root is asked for"
+: >"$log"; ts tailscale off || fail "tailscale off"
+grep -q "^tsroot tailscale off$" "$log" && grep -q "^notify .*can't reach this phone" "$log" || fail "tailscale off says what stops working"
+: >"$log"; : >"$tmp/state/ts-fail"
+if ts tailscale off; then fail "a refused switch is a failure"; fi
+! grep -q "^notify" "$log" || fail "refused: nothing is said to be off"
+if ts tailscale none 2>/dev/null || ts wifi 100.64.0.2 2>/dev/null; then fail "an exit node is no value for another tile"; fi
+pass "the Tailscale tile connects, disconnects and picks an exit node through the root helper"

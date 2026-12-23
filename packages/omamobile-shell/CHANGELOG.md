@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.13 (unreleased)
+
+- New tile in quick settings: Tailscale. Tap it to connect or disconnect; the arrow or a long press shows this phone's name, which of your devices are online, and the exit node (none unless you choose one). It never signs you in or out. While it is off, your other devices can't reach the phone, and it says so. Add it with the pencil in quick settings.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
