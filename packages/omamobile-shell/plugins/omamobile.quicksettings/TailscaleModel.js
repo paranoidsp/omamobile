@@ -16,6 +16,14 @@ function usable(s) { return s.state !== "missing" && s.state !== "service" }
 // Switched on, connected or not yet.
 function switchedOn(s) { return s.state === "on" || s.state === "connecting" }
 
+// The "Tailscale is off" notices (tile-action.sh sends them) that no longer
+// say anything: all of them once it is on again, all but the newest while it
+// is off. entries: the shade's, newest first.
+function oldNotices(entries, now) {
+  var mine = entries.filter(function(e) { return e.app === "Tailscale" && e.summary === "Tailscale is off" })
+  return now === "on" ? mine : mine.slice(1)
+}
+
 // The tile's line. pending: "on" or "off" while a tap is carried out.
 function status(s, pending) {
   if (pending === "on") return "Connecting…"
@@ -60,6 +68,6 @@ function exitChoices(s) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parse: parse, usable: usable, switchedOn: switchedOn, status: status, explain: explain,
+  module.exports = { parse: parse, usable: usable, switchedOn: switchedOn, oldNotices: oldNotices, status: status, explain: explain,
                      deviceStatus: deviceStatus, exitChoices: exitChoices }
 }
