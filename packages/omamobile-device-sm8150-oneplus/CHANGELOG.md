@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.5.0 (unreleased)
+
+- When Wi-Fi drops out for a moment, or moves to another access point, apps use mobile data within about a second and don't hang until Wi-Fi is back.
+- When you turn Wi-Fi off or change networks, apps reconnect right away and don't wait on the old connection. What an app is doing over mobile data goes on when Wi-Fi comes back.
+
 ## 0.4.0 (unreleased)
 
 - A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five). Mobile data carries on until the Wi-Fi works again. While Wi-Fi works, this uses no mobile data.
