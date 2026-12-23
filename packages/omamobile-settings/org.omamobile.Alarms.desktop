@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Alarms
+Comment=Set, change and turn off alarms
+Exec=omamobile-alarms
+Icon=org.omamobile.Alarms
+Categories=Utility;Clock;
+StartupNotify=true
+StartupWMClass=org.omamobile.Alarms
+Keywords=Clock;Alarm;Wake;Timer;

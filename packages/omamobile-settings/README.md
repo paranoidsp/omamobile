@@ -110,6 +110,18 @@ verified them, and what it may use; open and remove; then the apps of the phone'
   page has the switch. Not fixable without a build of our own: a search result's Install button skips the app's page.
 - Tests: `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
 
+## Alarms
+
+`app/AlarmsPage.qml` runs `backends/alarms.sh`, which only calls `mobile-os alarm --json ...`: there is no second store, so
+the page, the assistant and the command show the same alarms (`~/.config/mobile-os/alarms`). `next` in the list is
+systemd's own answer; a row whose timer doesn't run says that it won't ring.
+
+- `mobile-os alarm on|off ID`: off keeps the alarm (`enabled=no` in its file) without a timer, also after a restart.
+  `edit ID [--when] [--repeat] [--label]` changes only what is given. `rm ID` deletes, `undo` brings the last one back.
+- One that is turned off or deleted while it rings stops. A damaged file, a snooze or a schedule written by hand has Delete, no form.
+- The drawer's "Alarms" (`omamobile-alarms`, `omamobile-settings --alarms`) is the same page in a window of its own.
+- Tests: `test/alarms-list.py` (the command, stand-in systemctl), `test/alarms-page [PICTURES_DIR]` (by touch, offscreen).
+
 ## About phone and `omamobile-version`
 
 `omamobile-version` (in the core package, no root, no network) answers "what am I running?": a headline such as

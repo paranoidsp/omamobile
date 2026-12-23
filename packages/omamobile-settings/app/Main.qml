@@ -48,6 +48,7 @@ ApplicationWindow {
         : loadingJournal ? "loading" : "classic:" + backend.page
     Binding { target: backend; property: "shown"; value: window.drawnView }
     function goBack() {
+        if (pageLoader.visible && pageLoader.item && pageLoader.item.inner === true) { pageLoader.item.back(); return }   // out of the page's own form
         if (journal && journalClassic) { journalClassic = false; backend.back(); return }
         if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
         if (journal && journalAbout) { journalAbout = false; return }
@@ -56,7 +57,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", alarms: "AlarmsPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
@@ -84,6 +85,7 @@ ApplicationWindow {
         ignoreUnknownSignals: true
         function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
         function onAppsRequested() { backend.navigate("apps") }
+        function onAlarmsRequested() { backend.navigate("alarms") }
     }
     Column {
         anchors.centerIn: parent
@@ -97,7 +99,7 @@ ApplicationWindow {
         spacing: 18
         visible: (!window.journal && !window.loadingJournal) || window.journalAbout || window.journalClassic
         SettingsButton {
-            visible: backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
+            visible: backend.alone ? pageLoader.item !== null && pageLoader.item.inner === true : backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
             Layout.preferredHeight: 52
             leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
             onClicked: window.goBack()

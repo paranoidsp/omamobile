@@ -27,6 +27,8 @@ class Backend : public QObject {
     // Settings), "about", "classic:<page>", or "loading". --page and Open() name a catalogue page; this says
     // whether that page is what's on screen (the journal covered the
     // catalogue, so --page changed only the window title).
+    // the page is an app of its own: nothing is behind it
+    Q_PROPERTY(bool alone READ alone CONSTANT)
     Q_PROPERTY(QString shown READ shown WRITE setShown NOTIFY shownChanged)
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -34,6 +36,8 @@ public:
     QVariantList rows() const { return m_rows; }
     QString page() const { return m_page; }
     QString title() const;
+    bool alone() const { return m_alone; }
+    void standAlone() { m_alone = true; m_history.clear(); }   // before the QML is loaded
     bool searching() const { return !m_query.isEmpty(); }
     QVariantMap themeTokens() const { return m_themeTokens; }
     QColor background() const { return m_background; }
@@ -86,6 +90,7 @@ private:
     QVariantList m_rows;
     QString m_page = "root", m_query, m_themeFile;
     QString m_shown;
+    bool m_alone = false;
     QStringList m_history;
     QStringList m_homeCommand{"omamobile-home"};
     QFileSystemWatcher m_watcher;

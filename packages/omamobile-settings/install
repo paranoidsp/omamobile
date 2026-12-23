@@ -13,6 +13,9 @@ if [ "$part" != core ]; then
 install -Dm755 "$build_dir/omamobile-settings" "$dest/usr/bin/omamobile-settings"
 install -Dm644 "$source_dir/org.omamobile.Settings.desktop" "$dest/usr/share/applications/org.omamobile.Settings.desktop"
 install -Dm644 "$source_dir/org.omamobile.Settings.svg" "$dest/usr/share/icons/hicolor/scalable/apps/org.omamobile.Settings.svg"
+install -Dm755 "$source_dir/bin/omamobile-alarms" "$dest/usr/bin/omamobile-alarms"
+install -Dm644 "$source_dir/org.omamobile.Alarms.desktop" "$dest/usr/share/applications/org.omamobile.Alarms.desktop"
+install -Dm644 "$source_dir/org.omamobile.Alarms.svg" "$dest/usr/share/icons/hicolor/scalable/apps/org.omamobile.Alarms.svg"
 install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-settings-app/LICENSE"
 fi
 [ "$part" != app ] || exit 0
@@ -21,6 +24,7 @@ install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settin
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
 install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
+install -Dm755 "$source_dir/backends/alarms.sh" "$dest/usr/lib/omamobile-settings/backends/alarms.sh"
 install -Dm755 "$source_dir/backends/apps.py" "$dest/usr/lib/omamobile-settings/backends/apps.py"
 install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-store.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-store.gschema.override"
 install -Dm755 "$source_dir/backends/omarchy.sh" "$dest/usr/lib/omamobile-settings/backends/omarchy.sh"
