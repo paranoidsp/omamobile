@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-37 (unreleased)
+
+- New: Alarms, in Settings and as an app of its own. See when each alarm rings, add, change or turn one off, delete it with Undo.
+- New: Settings > Connectivity > DNS server. Automatic as before, or Cloudflare, Google, AliDNS (encrypted where the network allows it) or your own server. Works on mobile data too, and your own devices stay reachable by name over Tailscale.
+- Settings > Apps can stop an app that is running.
+
 ## 0.2.0-35 (unreleased)
 
 - An alarm whose file got damaged still rings, as a plain alarm. Before, its timer was removed and it stayed silent. `mobile-os alarm list` shows it as damaged, with the command that deletes it.
