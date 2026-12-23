@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.36 (unreleased)
+
+- New tab in the system monitor: History. How long the screen was on, what the battery and the data went to, over a day, a week or a month, and by app. A tap on a bar shows that hour or day, a tap on an app opens its own page. Below: sleep, temperatures, signal and storage. It needs omamobile-battery-stats 0.5; screen time by app is counted from then on.
+- New tile: Timer. Add it in the quick settings, choose 1 to 60 minutes, and it rings like an alarm, also when the phone sleeps. The time left stands in the top bar while it runs. The page says when it won't ring because the phone is on silent.
+- Share: send to one of your own computers is back. It works without giving Tailscale's settings to the phone's user; only one of your own machines can be chosen, and nothing is sent while the phone is locked.
+- Share your Wi-Fi: tap the connected network on the Wi-Fi page and let a guest scan the code. It goes away when the phone locks, when the screen turns off, and after two minutes.
+
 ## 0.2.185-1.34 (unreleased)
 
 - The keyboard goes away when you swipe home from an app that keeps its text field, such as the terminal. Before, it stayed up on the home screen and pushed the icons up. Back in the app, it is there again.
