@@ -21,7 +21,7 @@ enforce = false
 
 ["connectivity.dns_encryption"]
 title = "Encrypt DNS"
-summary = "Hides from the network which names you look up (DNS over HTTPS). Only with a server chosen above. Paused while a Wi-Fi wants a login."
+summary = "Hides which names you look up from the network (DNS over HTTPS). When possible: without encryption where it is blocked. Always: no names at all there, and a notice."
 page = "Connectivity"
 section = "DNS"
 order = 20
@@ -32,6 +32,7 @@ default = "possible"
 scope = "system"
 get = ["/usr/bin/omamobile-dns", "get", "encryption"]
 get_path = "value"
+note_path = "note"
 set = ["/usr/bin/omamobile-dns", "set", "encryption", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-dns"]
 apply = "live"
@@ -49,6 +50,7 @@ scope = "system"
 get = ["/usr/bin/omamobile-dns", "get", "own"]
 get_path = "value"
 set = ["/usr/bin/omamobile-dns", "set", "own", "{value}"]
+verify = false   # it is kept tidied up: "9.9.9.9 1.1.1.1" reads back as "9.9.9.9, 1.1.1.1"
 requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-dns"]
 apply = "live"
 enforce = false

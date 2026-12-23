@@ -9,6 +9,9 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/bin/dnsproxy --config-path=/etc/omamobile/dns-proxy.yaml
+# it writes every name it couldn't look up: not into the journal
+StandardOutput=null
+StandardError=null
 Restart=always
 RestartSec=2
 DynamicUser=yes

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# The phone went down during a pause (a login page): the choice is in place again before any network comes up, so
+# nothing is asked unencrypted meanwhile. Enabled while a server is chosen.
+[Unit]
+Description=The chosen name server is in use from the start
+ConditionPathExists=!/etc/systemd/resolved.conf.d/95-omamobile-dns.conf
+After=systemd-resolved.service dbus.service
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-dns boot
+TimeoutStartSec=20
+
+[Install]
+WantedBy=NetworkManager.service
