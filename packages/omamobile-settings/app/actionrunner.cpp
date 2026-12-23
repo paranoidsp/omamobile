@@ -28,6 +28,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"accessibility", {}},
         // the list names every app on the phone; an app's id has capitals, dots and dashes
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
+        // the last argument of add and edit is the alarm's name: any text on one line
+        {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
     };
     return table;
 }
