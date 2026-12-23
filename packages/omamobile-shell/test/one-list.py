@@ -22,13 +22,14 @@ plugins = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent.pare
 bad = []
 code = {p: re.sub(r"(?m)^\s*//.*$", "", p.read_text()) for p in plugins.rglob("*.qml")}
 mains = {m.parent / e for m in plugins.glob("*/manifest.json") for e in json.loads(m.read_text())["entryPoints"].values()}
+scripts = {p: p.read_text() for p in plugins.rglob("*.js")}
 links = sorted(plugins.glob("*/*Link.js"))
 if len(links) < 4 or not mains <= set(code):
     sys.exit("one-list: the plugins aren't where this test looks")
 
 
 def by_name(name, text):
-    return re.findall(r"(?<![\w.])%s\s*\{[^\n]*" % name, text)
+    return re.findall(r"(?<!\w)%s\s*\{[^\n]*" % name, text)
 
 
 def on_file(path):
@@ -55,6 +56,10 @@ for js in links:
                 bad.append("%s loads %s without Qt.resolvedUrl" % (where, client.name))
             if not on_file(path):
                 bad.append("%s loads %s, but isn't a main file or loaded from one by Qt.resolvedUrl" % (where, client.name))
+
+    for path, text in scripts.items():
+        if re.search(r'(?m)^\s*\.import "[^"]*\b%s"' % re.escape(js.name), text):
+            bad.append("%s imports %s: only a main file and %s may" % (path.relative_to(plugins), js.name, client.name))
 
 for line in bad:
     print("not ok - " + line, file=sys.stderr)
