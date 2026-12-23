@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# omarchy-dns keeps the choice itself (also Omarchy's Setup > DNS menu), over restarts.
+["connectivity.dns"]
+title = "DNS server"
+summary = "Who turns names like example.com into addresses, on Wi-Fi and mobile data. With Cloudflare and Google that is encrypted; if a network blocks the encryption, names are looked up unencrypted. If a Wi-Fi's login page doesn't open, choose Automatic and turn Tailscale off until you're logged in."
+page = "Connectivity"
+section = "DNS"
+order = 10
+type = "enum"
+choices = ["automatic", "cloudflare", "google", "own"]
+labels = { automatic = "Automatic (from the network)", cloudflare = "Cloudflare", google = "Google", own = "Your own server" }
+default = "automatic"
+scope = "system"
+get = ["/usr/lib/omamobile-settings/backends/dns.sh", "get", "server"]
+get_path = "value"
+set = ["/usr/lib/omamobile-settings/backends/dns.sh", "set", "server", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-dns"]
+apply = "live"
+enforce = false
+
+["connectivity.dns_own"]
+title = "Your own DNS server"
+summary = "One to three addresses, for example 9.9.9.9. Not encrypted. Empty: automatic."
+page = "Connectivity"
+section = "DNS"
+order = 20
+type = "string"
+default = ""
+scope = "system"
+get = ["/usr/lib/omamobile-settings/backends/dns.sh", "get", "own"]
+get_path = "value"
+set = ["/usr/lib/omamobile-settings/backends/dns.sh", "set", "own", "{value}"]
+verify = false   # it is kept tidied up: "9.9.9.9 1.1.1.1" reads back as "9.9.9.9, 1.1.1.1"
+requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-dns"]
+apply = "live"
+enforce = false
