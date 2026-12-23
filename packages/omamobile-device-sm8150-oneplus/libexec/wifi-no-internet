@@ -17,8 +17,12 @@ What someone does by hand comes first:
 - Picking a network, disconnecting or turning Wi-Fi off while it is looking ends the search at once.
 "By hand" is what NetworkManager says: a live connection replaced by another one (it never does that by itself), or
 "disconnected by the user". A network picked while Wi-Fi had none looks like an automatic one and is treated so.
-WIFI_LEAVE_NO_INTERNET=0 in /etc/omamobile/sm8150-oneplus.conf turns the leaving off; mobile data still takes over.
-The log names no networks.
+The switch in Settings (Connectivity, "Leave Wi-Fi without internet") turns off both, the other network and mobile data:
+    wifi-no-internet switch get|on|off
+Off, mobile data gets a route metric behind that of a Wi-Fi without internet, in memory only: the saved profile stays as it is.
+What Wi-Fi alone has goes to /run/omamobile/wifi-internet for the status bar: ok, none, portal (asks to sign in), or
+nothing (no Wi-Fi, or not known). NetworkManager's overall answer can't tell: with mobile data on it is "full".
+Neither that file nor the log names a network.
 """
 import ipaddress, json, os, re, select, subprocess, sys, time
 from urllib.parse import urlsplit
@@ -33,6 +37,10 @@ PORTAL, FULL = 2, 4                     # NMConnectivityState
 NM = 'org.freedesktop.NetworkManager'
 NM_DEV = NM + '.Device'
 UNAVAILABLE, DEACTIVATING, FAILED = 20, 110, 120    # NMDeviceState; Wi-Fi turned off is UNAVAILABLE
+BEHIND, NORMAL = 30000, 700             # mobile data's route metric; a Wi-Fi without internet has 20600
+OFF = os.environ.get('WIFI_STAY_FILE', '/var/lib/omamobile/wifi-stay')
+TOLD = os.environ.get('WIFI_INTERNET_FILE', '/run/omamobile/wifi-internet')
+UNIT = 'omamobile-sm8150-wifi-no-internet.service'
 BY_USER, REPLACED = 39, 60                          # NMDeviceStateReason: USER_REQUESTED, NEW_ACTIVATION
 
 
@@ -102,6 +110,18 @@ class System:
         """NetworkManager's own check, all links; returns when it is through"""
         self.run('busctl', '--system', '--timeout=40', 'call', NM, '/org/freedesktop/NetworkManager', NM, 'CheckConnectivity', timeout=45)
 
+    def tell(self, what):
+        try:
+            # in place, so that who watches it doesn't lose it, and never empty on the way: the bar would take the sign away for 3 s.
+            # What is left of a longer word is cut off after; the bar reads the first line
+            f = os.open(TOLD, os.O_WRONLY | os.O_CREAT, 0o644)
+            try:
+                os.write(f, (what + '\n').encode()); os.ftruncate(f, len(what) + 1 if what else 0)
+            finally:
+                os.close(f)
+        except OSError:
+            pass
+
     def read(self, timeout):
         """True if a line came that says the state or the internet check changed; None if nothing came"""
         if not select.select([self.mon.stdout], [], [], timeout)[0]:
@@ -145,6 +165,24 @@ def matters(line):
         return False
 
 
+def mobile_data(s, behind):
+    """mobile data behind a Wi-Fi without internet, or back before it; False if a live connection didn't take it"""
+    good = True
+    for line in s.nmcli('-t', '-f', 'UUID,TYPE,DEVICE', 'connection', 'show')[1].splitlines():
+        uuid, kind, dev = (fields(line, 3) + [''] * 3)[:3]
+        if kind != 'gsm':
+            continue
+        now = s.nmcli('-g', 'ipv4.route-metric,ipv6.route-metric', 'connection', 'show', 'uuid', uuid)[1].split()
+        if (now == [str(BEHIND)] * 2) if behind else (str(BEHIND) not in now):
+            continue
+        want = str(BEHIND if behind else NORMAL)
+        if s.nmcli('connection', 'modify', '--temporary', 'uuid', uuid, 'ipv4.route-metric', want, 'ipv6.route-metric', want)[0]:
+            good = False
+        elif dev and s.nmcli('device', 'reapply', dev)[0]:     # else: connect again, a few seconds without mobile data
+            good = s.nmcli('--wait', '40', 'connection', 'up', 'uuid', uuid, timeout=50)[0] == 0 and good
+    return good
+
+
 class Watch:
     def __init__(self, s, leave=True):
         self.s, self.leave = s, leave
@@ -156,6 +194,7 @@ class Watch:
         self.hold_until, self.hold = 0, HOLD
         self.path = None                # the Wi-Fi device, and the connection on it, also one still connecting
         self.current = None
+        self.told = '?'                 # an old word in the file goes too
         self.replaced = False           # a live connection was replaced by hand; the next network is someone's pick
         self.picked, self.stay = None, False
 
@@ -175,6 +214,13 @@ class Watch:
 
     def wifi(self):
         """(uuid, 'ok' | 'portal' | 'none') of the connected Wi-Fi, or (None, None)"""
+        on, net = self.look_up()
+        if net != self.told:
+            self.told = net
+            self.s.tell(net or '')
+        return on, net
+
+    def look_up(self):
         self.current = None
         rc, out = self.s.nmcli('-t', '-f', 'GENERAL.TYPE,GENERAL.DEVICE,GENERAL.DBUS-PATH,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.IP4-CONNECTIVITY,'
                                'GENERAL.IP6-CONNECTIVITY', 'device', 'show')
@@ -293,6 +339,8 @@ class Watch:
         elif on and on != self.picked:
             self.picked = None
         if on != self.uuid:
+            if on and not self.leave:   # a mobile data profile made or loaded again meanwhile
+                mobile_data(self.s, True)
             self.uuid, self.had, self.lost = on, False, None
         if on is None or net == 'portal':
             self.lost = None
@@ -357,18 +405,33 @@ def once(w):
     return soonest(left, w.check())
 
 
+def switch(value):
+    """the switch in Settings; the service then starts again and moves mobile data"""
+    if value == 'get':
+        print('off' if os.path.exists(OFF) else 'on')
+        return 0
+    if value == 'off':
+        os.makedirs(os.path.dirname(OFF), exist_ok=True)
+        open(OFF, 'w').close()
+    elif value == 'on':
+        if os.path.exists(OFF):
+            os.unlink(OFF)
+    else:
+        print('usage: wifi-no-internet [switch get|on|off]', file=sys.stderr)
+        return 2
+    return subprocess.run(['systemctl', 'try-restart', UNIT], timeout=60).returncode
+
+
 def main():
-    conf = {}
-    try:
-        for line in open('/etc/omamobile/sm8150-oneplus.conf'):
-            k, eq, v = line.strip().partition('=')
-            conf[k] = v.strip('\'"') if eq else ''
-    except OSError:
-        pass
-    leave = conf.get('WIFI_LEAVE_NO_INTERNET') != '0'
+    if sys.argv[1:2] == ['switch']:
+        sys.exit(switch((sys.argv[2:] + [''])[0]))
+    leave = not os.path.exists(OFF)
     if not leave:
-        log('stays on a Wi-Fi without internet (configuration)')
-    w = Watch(System(), leave)
+        log('switched off: stays on a Wi-Fi without internet')
+    s = System()
+    if not mobile_data(s, not leave):
+        log('mobile data did not take its new place yet; it does when it connects again')
+    w = Watch(s, leave)
     while True:
         w.s.wait(once(w))
 

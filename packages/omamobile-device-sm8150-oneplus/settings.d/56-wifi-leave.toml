@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# One switch for both: another saved Wi-Fi, and mobile data. Set through the root helper (settings-root.d).
+["connectivity.wifi_leave"]
+title = "Leave Wi-Fi without internet"
+summary = "The phone then uses mobile data, or another saved network in range. Off: it stays, and mobile data waits."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 15
+type = "bool"
+default = true
+scope = "system"
+get = ["/usr/lib/omamobile/sm8150-oneplus/wifi-no-internet", "switch", "get"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "wifi_leave", "{value}"]
+requires = ["/usr/lib/omamobile/sm8150-oneplus/wifi-no-internet", "switch", "get"]
+risk = "safe"
+apply = "live"
