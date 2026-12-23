@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Settings > Lock & Security > Hide notification text: the lock screen then shows which app has a message, but not the message, and no music titles. Off by default.
+
 ## 0.1.66-1.20 (unreleased)
 
 - On the lock screen, "Enter your password once after a restart" no longer runs across the clock.
