@@ -158,7 +158,7 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 0, "moved past the threshold first: no voice, " + JSON.stringify(Quickshell.executed))
-      compare(ticks(), 0)
+      compare(ticks(), 1, "the one of recent apps, which opened at rest")
     }
 
     function test_a_tap_and_a_double_tap_never_open_voice() {
@@ -359,9 +359,9 @@ Item {
     function test_a_slide_goes_back_through_the_apps_and_forward_again() {
       zones({ app: true })
       openApps(["a", "b", "c"])
-      slide("pillStrip", 120); compare(front(), "b")
+      slide("pillStrip", 120); compare(front(), "b"); compare(ticks(), 1, "a tick")
       slide("pillStrip", 120); compare(front(), "a", "the second slide goes further back")
-      slide("pillStrip", 120); compare(front(), "a", "there is no more")
+      slide("pillStrip", 120); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
       slide("pillStrip", -120); compare(front(), "b")
       slide("keyboardStrip", -120); compare(front(), "c", "under the keyboard too")
       compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
