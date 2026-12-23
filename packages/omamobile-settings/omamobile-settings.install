@@ -7,10 +7,30 @@ preset_user_units() {
     omamobile-settings-tick.timer omamobile-autobrightness.service >/dev/null 2>&1 || true
 }
 
+# mobile-os (alarms, jobs) was copied to the phones by hand before it was in a package. Alarms that are already set start
+# it as /usr/local/bin/mobile-os, and that folder comes first in PATH: a file there becomes a copy of ours. A copy and not
+# a link: a link would point to nothing once this update is undone, and no alarm would ring. A file that isn't ours (one of
+# the three copied by hand, or a copy made here: line 2) is kept beside it. OMAMOBILE_ROOT: another root, for the test.
+alarm_tool() {
+  local new=${OMAMOBILE_ROOT:-}/usr/bin/mobile-os old=${OMAMOBILE_ROOT:-}/usr/local/bin/mobile-os sum
+  [[ -f $old && ! -L $old && -f $new ]] || return 0
+  cmp -s "$new" "$old" && return 0
+  sum=$(sha256sum <"$old") || return 0
+  case ${sum:0:16} in
+    8e1e1ec8f372d551 | e3354018733c9f54 | 86fe7fd5ba71b304) ;; # the three versions that were copied by hand
+    *) [[ $(sed -n 2p "$old") == '# SPDX-License-Identifier: MIT' ]] || cp -p "$old" "$old.${sum:0:8}" || return 0 ;;
+  esac
+  if install -m755 "$new" "$old.new" && mv -f "$old.new" "$old"; then return 0; fi
+  rm -f "$old.new"
+  echo "omamobile-settings: could not renew $old; alarms go on with the old one" >&2
+}
+
 post_install() {
   preset_user_units
+  alarm_tool
 }
 
 post_upgrade() {
   preset_user_units
+  alarm_tool
 }

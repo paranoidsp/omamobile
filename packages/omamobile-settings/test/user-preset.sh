@@ -15,7 +15,7 @@ done
 "$here/install" "$t/root" core >/dev/null
 [ -f "$t/root/usr/lib/systemd/user-preset/50-omamobile-settings.preset" ] || no "the preset is installed"
 printf '#!/bin/sh\necho "$*" >> "%s/log"\n' "$t" > "$t/sctl"; chmod +x "$t/sctl"
-OMAMOBILE_SYSTEMCTL=$t/sctl bash -c 'source "$1"; post_install; post_upgrade' _ "$here/omamobile-settings.install"
+OMAMOBILE_ROOT=$t/root OMAMOBILE_SYSTEMCTL=$t/sctl bash -c 'source "$1"; post_install; post_upgrade' _ "$here/omamobile-settings.install"
 [ "$(grep -c -- '--global preset omamobile-settings-restore.service omamobile-settings-tick.timer omamobile-autobrightness.service' "$t/log")" = 2 ] \
   || no "post_install and post_upgrade preset the user units globally ($(cat "$t/log"))"
 grep -cx '  install=omamobile-settings.install' "$here/PKGBUILD" >/dev/null || no "the core package carries the install script"
