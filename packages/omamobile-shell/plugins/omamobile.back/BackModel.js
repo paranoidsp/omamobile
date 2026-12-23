@@ -43,8 +43,17 @@ var BROWSERS = /^(?![a-z]+-web\.whatsapp\.com_)(?:(?:google-)?chrome(?:-stable)?
 function isBrowser(windowClass) {
   return BROWSERS.test(String(windowClass || ""))
 }
+// First of all: a sheet over the window. Hyprland's active window stays the app
+// underneath while quick settings, the drawer or Omarchy's menu has the
+// keyboard, so without this a page went back under the sheet, or a terminal
+// went home, and the sheet stayed. Such a layer wants the keyboard while it is
+// open, and gets Escape. `hyprctl layers` doesn't say; Lua does (as in
+// bin/omamobile-longpress-menu). No answer: as if there were none.
+var SHEET_LUA = 'for _,l in ipairs(hl.get_layers()) do if l.mapped and l.layer>=2 and l.keyboard_interactivity~=0 ' +
+                'then return "sheet="..l.namespace end end return "none"'
 var ESCAPE_ARGV = ["sh", "-c",
-                   'win=$(hyprctl activewindow -j 2>/dev/null); ' +
+                   'win=; case $(hyprctl repl "$5" 2>/dev/null) in sheet=*) ;; ' +
+                   '*) win=$(hyprctl activewindow -j 2>/dev/null) ;; esac; ' +
                    'cls=$(printf %s "$win" | jq -r ".class // empty" 2>/dev/null); ' +
                    'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; fi; ' +
                    'if command -v wtype >/dev/null 2>&1 && printf %s "$win" | jq -e --arg b "$4" ' +
@@ -52,7 +61,7 @@ var ESCAPE_ARGV = ["sh", "-c",
                    'then exec wtype -M alt -k Left -m alt; fi; ' +
                    'if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; ' +
                    'hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null',
-                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.source]
+                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.source, SHEET_LUA]
 
 // Home, for an app at its top level: Back is phone-wide, so an app goes back
 // one level on Escape while it has one, and at its top level runs this
@@ -88,7 +97,7 @@ function inwardFor(rightEdge, translationX) {
 
 if (typeof module !== "undefined") {
   module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal, BROWSERS: BROWSERS, isBrowser: isBrowser,
-    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
     progress: progress, fires: fires, inwardFor: inwardFor
   }
 }
