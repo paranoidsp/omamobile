@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# DNS over HTTPS for systemd-resolved, which has none itself. Runs only while Settings has encryption on and a server
+# chosen (omamobile-dns turns it on and off). On this phone only: 127.0.0.1.
+[Unit]
+Description=Encrypted name lookups (DNS over HTTPS)
+ConditionPathExists=/etc/omamobile/dns-proxy.yaml
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/dnsproxy --config-path=/etc/omamobile/dns-proxy.yaml
+# it writes every name it couldn't look up: not into the journal
+StandardOutput=null
+StandardError=null
+Restart=always
+RestartSec=2
+DynamicUser=yes
+MemoryMax=96M
+Environment=GOMEMLIMIT=40MiB
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
