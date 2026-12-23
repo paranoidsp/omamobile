@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-42 (unreleased)
+
+- `omamobile-settings --page keyboard` opens the keyboard's settings and nothing else. The menu of a held comma key uses it.
+- What's new has a sparkle as its icon, not a lock.
+
 ## 0.2.0-40 (unreleased)
 
 - Settings > System > Keyboard: the height of the keys and the one-handed keyboard can be chosen. Before, they were refused.

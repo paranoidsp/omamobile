@@ -1,0 +1,18 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.4"
+
+[[feature]]
+id = "keyboard-comma"
+text = "Hold the comma key for a small keyboard menu."
+how = "In any text box, hold the comma key."
+
+[[feature]]
+id = "keyboard-size"
+text = "Make the keys extra tall."
+try = "category:System"
+how = "Look for Height of the keys, or hold the comma key."
+
+[[feature]]
+id = "wifi-login"
+text = "Open a hotel's or train's Wi-Fi login page from a notice."
+how = "Join such a Wi-Fi and tap the notice."
