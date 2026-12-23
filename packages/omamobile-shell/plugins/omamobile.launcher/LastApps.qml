@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import QtQuick
-import Quickshell.Hyprland
 import Quickshell.Wayland
 import "LauncherModel.js" as LauncherModel
 
@@ -25,18 +24,11 @@ Item {
     used = [toplevel].concat(used.filter(function(w) { return w !== toplevel }))
   }
 
-  function workspaceOf(toplevel) {
-    var list = Hyprland.toplevels.values
-    for (var i = 0; i < list.length; i++)
-      if (list[i].wayland === toplevel) return list[i].workspace ? list[i].workspace.id : null
-    return null
-  }
-
   function current() {
     var active = ToplevelManager.activeToplevel
     if (run && rest.running && (run.at < 0 ? !appOnScreen : appOnScreen && run.windows[run.at] === active)) return run
     var open = ToplevelManager.toplevels.values
-    var windows = LauncherModel.appRun(open, used, workspaceOf)
+    var windows = LauncherModel.appRun(open, used)
     return { windows: windows, at: appOnScreen ? windows.indexOf(active) : -1 }
   }
 
