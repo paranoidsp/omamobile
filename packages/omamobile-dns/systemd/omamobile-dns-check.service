@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Does the chosen name server still answer?
+After=NetworkManager.service systemd-resolved.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-dns check
+TimeoutStartSec=180
