@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """wifi-no-internet against simulated networks and a simulated clock."""
-import importlib.machinery, importlib.util, json, os, sys, unittest
+import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest
 sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader('wni', os.path.join(here, '..', 'libexec', 'wifi-no-internet'))
@@ -17,6 +17,7 @@ class Air:
                            'joins': True}, **v) for k, v in networks.items()}
         self.t, self.on, self.moves, self.scans, self.picks, self.waits = 0.0, 'a', [], 0, [], 0
         self.connecting, self.ev, self.auto_back = None, [], None
+        self.metric, self.saved, self.reapplies, self.reapply_works, self.told = ['700', '700'], ['700', '700'], [], True, []
 
     def now(self):
         return self.t
@@ -53,7 +54,21 @@ class Air:
                 return
         self.t = min(end, self.limit)
 
+    def tell(self, what):
+        self.told.append((self.t, what))
+
     def nmcli(self, *argv, timeout=20):
+        if 'cell' in argv and '-g' in argv:
+            return 0, '\n'.join(self.metric) + '\n'
+        if 'modify' in argv:
+            assert argv[2:5] == ('--temporary', 'uuid', 'cell') and argv[5::2] == ('ipv4.route-metric', 'ipv6.route-metric')
+            self.metric = list(argv[6::2])
+            return 0, ''
+        if 'reapply' in argv or argv[-1] == 'cell':
+            self.reapplies.append(argv[-1])
+            return 0 if argv[-1] == 'cell' or self.reapply_works else 1, ''
+        if 'UUID,TYPE,DEVICE' in argv:
+            return 0, 'cell:gsm:cdc-wdm0\na:802-11-wireless:wlan0\n'
         if 'show' in argv and 'device' in argv:
             on, net = self.state()
             c = {'ok': '4 (full)', 'portal': '2 (portal)', 'none': '3 (limited)', None: '1 (none)'}[net]
@@ -389,6 +404,66 @@ class Messages(unittest.TestCase):
 
     def test_names_with_colons(self):
         self.assertEqual(W.fields(r'70:a\:b\\c:d', 2), ['70', r'a:b\c:d'])
+
+
+class Switch(unittest.TestCase):
+    """the switch in Settings: both parts or none"""
+    def test_off_puts_mobile_data_behind_a_dead_wifi_and_on_back(self):
+        a = Air(a={})
+        self.assertTrue(W.mobile_data(a, True))
+        self.assertEqual((a.metric, a.reapplies), (['30000'] * 2, ['cdc-wdm0']))
+        self.assertTrue(W.mobile_data(a, True))     # there already: the live connection is left alone
+        self.assertEqual(len(a.reapplies), 1)
+        self.assertTrue(W.mobile_data(a, False))
+        self.assertEqual((a.metric, len(a.reapplies)), (['700'] * 2, 2))
+
+    def test_on_leaves_other_metrics_alone(self):
+        a = Air(a={})
+        a.metric = ['-1', '650']
+        W.mobile_data(a, False)
+        self.assertEqual((a.metric, a.reapplies), (['-1', '650'], []))
+
+    def test_a_live_connection_that_refuses_connects_again(self):
+        a = Air(a={})
+        a.reapply_works = False
+        self.assertTrue(W.mobile_data(a, True))
+        self.assertEqual(a.reapplies, ['cdc-wdm0', 'cell'])
+
+    def test_off_a_profile_loaded_again_goes_behind_too(self):
+        a = Air(a={})
+        self.assertEqual(a.go(300, leave=False).metric, ['30000'] * 2)
+        self.assertEqual(Air(a={}).go(300).metric, ['700'] * 2)
+
+    def test_the_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, WIFI_STAY_FILE=d + '/lib/stay', PATH=d + ':' + os.environ['PATH'])
+            with open(d + '/systemctl', 'w') as f:
+                f.write('#!/bin/sh\necho "$@" >>%s/log\n' % d)
+            os.chmod(d + '/systemctl', 0o755)
+            run = lambda *v: subprocess.run([sys.executable, '-B', 'libexec/wifi-no-internet', 'switch', *v], env=env, capture_output=True, text=True)
+            got = [run('get').stdout, run('off').returncode, run('get').stdout, run('on').returncode, run('on').returncode, run('get').stdout, run('x').returncode, run().returncode]
+            self.assertEqual(got, ['on\n', 0, 'off\n', 0, 0, 'on\n', 2, 2])
+            self.assertEqual(open(d + '/log').read().split('\n')[:-1], ['try-restart ' + W.UNIT] * 3)
+
+
+class Sign(unittest.TestCase):
+    """what the status bar reads"""
+    def test_each_change_once(self):
+        a = Air(a=dies(1000))
+        a.picks = [(2000, None)]
+        a.go(3000)
+        self.assertEqual([x for _, x in a.told], ['ok', 'none', ''])
+
+    def test_with_the_switch_off_too(self):
+        self.assertEqual([x for _, x in Air(a=dies(1000)).go(2000, leave=False).told], ['ok', 'none'])
+
+    def test_sign_in(self):
+        self.assertEqual([x for _, x in Air(a={'net': lambda t: 'portal'}).go(500).told], ['portal'])
+
+    def test_no_wifi_clears_an_old_word(self):
+        a = Air(a={})
+        a.on = None
+        self.assertEqual([x for _, x in a.go(100).told], [''])
 
 
 if __name__ == '__main__':
