@@ -254,6 +254,7 @@ elif [[ $rc != 0 ]]; then
 else
   pass "the home pill under touch: a double tap toggles the keyboard, a tap does nothing, swipes go home, the hide key, the reserved strip, the search pill, the hold for voice"
 fi
+! grep -q 'color: root\.\(dock\|strip\)Shown' "$l" || fail "the dock's and the strip's windows are never made opaque: they stay mapped when away"
 grep -c '} else if (!recents) appFollow.end(0, home, home ? root.goHome : null)' "$l" >/dev/null || fail "a short swipe goes home"
 grep -c 'if (recents || root.opened) return' "$l" >/dev/null || fail "over the drawer a swipe opens no recent apps"
 grep -c 'if (swipeY < -120) {' "$l" >/dev/null || fail "a long swipe opens recent apps"
