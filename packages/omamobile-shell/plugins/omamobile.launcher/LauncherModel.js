@@ -182,19 +182,12 @@ function speedOf(samples, now) {
   return dt >= 8 ? (b.pos - a.pos) / dt * 1000 : 0
 }
 
-// Slides along the home pill (LastApps.qml): the open windows by last use,
-// one for each screen, since two apps side by side are left together. A window
-// the shell hasn't seen in use comes last, the newest first.
-function appRun(open, used, workspaceOf) {
+// Slides along the home pill (LastApps.qml): every open window by last use,
+// also those that share a screen. A window the shell hasn't seen in use comes
+// last, the newest first.
+function appRun(open, used) {
   var rest = open.filter(function(w) { return used.indexOf(w) < 0 }).reverse()
-  var seen = []
-  return used.filter(function(w) { return open.indexOf(w) >= 0 }).concat(rest).filter(function(w) {
-    var ws = workspaceOf(w)
-    if (ws === null || ws === undefined) return true
-    if (seen.indexOf(ws) >= 0) return false
-    seen.push(ws)
-    return true
-  })
+  return used.filter(function(w) { return open.indexOf(w) >= 0 }).concat(rest)
 }
 
 // How far along the pill (logical px) counts as a slide, and that it goes
