@@ -10,15 +10,24 @@ import qs.Ui
 import "Readable.js" as Readable
 import "SwitcherModel.js" as SwitcherModel
 
-// Recent apps, after Android: every open window as a card with a live
-// preview. Swipe sideways through them, tap one to switch to it, flick it up
-// to close it. Home shows the home screen (an empty workspace) and leaves the
+// Recent apps, after Android: every open window as a card with a picture
+// of it, taken as the view opens. Swipe sideways through them (the view
+// glides to a centred card), tap one to switch to it, flick it up to close
+// it. Home shows the home screen (an empty workspace) and leaves the
 // apps open. Summoned by swiping up on the dock (omamobile.launcher).
 //
 // Every app has a screen (workspace) of its own (omamobile-launch). Hold a
 // card for the two ways to change that: "Show with…" puts the app on another
 // app's screen, where the two tile as Omarchy tiles them, and "Move to its
 // own screen" gives it one back.
+//
+// A capture Hyprland fails ends for good, and the card stayed empty: each
+// card starts it again, and keeps a still of its window to show until its
+// capture has a frame, also when the card is rebuilt after another window
+// closed. The still is taken at each first frame a capture gets, at about
+// the card's logical size: this opening's, when a frame came before the
+// failure (the keyboard case), and otherwise the one from the last time
+// recent apps were open.
 //
 // On its side (TOUCH-PLAN 2.4: 1040x480) a card keeps the screen's shape,
 // so its preview isn't stretched, and the bottom actions keep their row.
@@ -42,11 +51,58 @@ Item {
 
   property bool opened: false
 
-  // Newest first, like Android's recents.
-  readonly property var windows: {
-    var list = ToplevelManager.toplevels.values.slice()
-    list.reverse()
-    return list
+  // Last used first, as iOS's app switcher and Android's recents order
+  // their cards: `used` is the windows by when each last had the focus, the
+  // latest first. A window that hasn't had it since the shell started comes
+  // after those, by Hyprland's own focus history where it is known, else the
+  // newest window first (SwitcherModel.byLastUse).
+  property var used: []
+
+  function noteUse(toplevel) {
+    if (!toplevel || used[0] === toplevel) return
+    var open = ToplevelManager.toplevels.values
+    var next = [toplevel]
+    for (var i = 0; i < used.length; i++)
+      if (used[i] !== toplevel && open.indexOf(used[i]) >= 0) next.push(used[i])
+    used = next
+  }
+
+  Connections {
+    target: ToplevelManager
+    function onActiveToplevelChanged() { root.noteUse(ToplevelManager.activeToplevel) }
+  }
+
+  Component.onCompleted: {
+    Hyprland.refreshToplevels()
+    noteUse(ToplevelManager.activeToplevel)
+  }
+
+  // Hyprland counts a window's place in its focus history from 0, the
+  // window that has the focus; -1 where it doesn't say.
+  function focusRank(toplevel) {
+    var hypr = hyprlandFor(toplevel)
+    var ipc = hypr ? (hypr.lastIpcObject || ({})) : ({})
+    var rank = Number(ipc.focusHistoryID)
+    return isFinite(rank) && rank >= 0 ? rank : -1
+  }
+
+  // The order is worked out again whenever Hyprland says anything about a
+  // window, a new page title too; `windows` changes only with the order, so
+  // the cards aren't made again under the finger.
+  readonly property var order: SwitcherModel.byLastUse(ToplevelManager.toplevels.values, used, focusRank)
+  property var windows: []
+  onOrderChanged: if (!SwitcherModel.sameList(order, windows)) windows = order
+
+  // Each open window's still, from the latest first frame its capture got
+  // (SwitcherModel's stills); a window that closed takes its still with it.
+  property var stills: []
+  onWindowsChanged: stills = SwitcherModel.prunedStills(stills, windows)
+  function keepStill(toplevel, result) {
+    if (windows.indexOf(toplevel) >= 0) stills = SwitcherModel.withStill(stills, toplevel, result)
+  }
+  function stillUrl(toplevel) {
+    var still = SwitcherModel.stillOf(stills, toplevel)
+    return still && still.url ? still.url : ""
   }
 
   // Host lifecycle (`shell summon` / `shell hide`).
@@ -294,13 +350,82 @@ Item {
 
       orientation: ListView.Horizontal
       spacing: Style.space(18)
-      snapMode: ListView.SnapToItem
-      highlightRangeMode: ListView.StrictlyEnforceRange
-      preferredHighlightBegin: (width - cardWidth) / 2
-      preferredHighlightEnd: (width + cardWidth) / 2
+      // Room either side, so the first and the last card can sit centred.
+      leftMargin: Math.max(0, (width - cardWidth) / 2)
+      rightMargin: leftMargin
       boundsBehavior: Flickable.StopAtBounds
-      highlightMoveDuration: 180
+      // The view never moves by itself: the finger moves it, and glide()
+      // takes it to a centred card when the finger lets go.
+      highlightFollowsCurrentItem: false
+      // Every card is made, and its picture taken, as the view opens: a
+      // card first made as it slid into view took its picture mid-glide,
+      // which showed as a stutter at the end of a swipe.
+      cacheBuffer: Math.round(pitch * 12)
       model: root.windows
+
+      // One move from the finger's release to a centred card. The list's own
+      // flick coasted to a stop and then slid the nearest card to the centre
+      // in a second, separate move (SnapToItem in a strictly enforced
+      // range), and the join between the two showed as a hitch. Here the
+      // card the throw would reach is chosen at the release, and one
+      // ease-out starting at the finger's speed carries the view there.
+      readonly property real pitch: cardWidth + spacing
+      // How far a throw carries, in seconds of its speed at the release.
+      readonly property real carry: 0.18
+      function contentXFor(index) { return index * pitch - leftMargin + originX }
+      function glide(velocity) {
+        if (count === 0) return
+        var here = (contentX - originX + leftMargin) / pitch
+        var i = Math.max(0, Math.min(count - 1, Math.round(here + velocity * carry / pitch)))
+        var to = contentXFor(i)
+        var distance = to - contentX
+        // An ease-out cubic starts at three times its mean speed: this
+        // length starts it at the finger's own speed, within limits.
+        var ms = Math.abs(velocity) > 1 && distance * velocity > 0 ? 3000 * Math.abs(distance / velocity) : 260
+        settle.duration = Math.max(180, Math.min(460, Math.round(ms)))
+        settle.to = to
+        currentIndex = i
+        keep()
+        settle.restart()
+      }
+      NumberAnimation {
+        id: settle
+        target: cards
+        property: "contentX"
+        easing.type: Easing.OutCubic
+      }
+      // The finger's speed as it lets go: over the drag's last moves, at
+      // most 90 ms of them. (The list's own horizontalVelocity read anything
+      // from 1300 to 3600 px/s for the same 1560 px/s drag.) A finger that
+      // rested before lifting threw nothing.
+      property var trail: []
+      property var clock: Date.now     // test/switcher-touch puts its own here
+      onContentXChanged: {
+        if (!dragging) return
+        var now = clock()
+        trail.push([now, contentX])
+        while (trail.length > 2 && now - trail[0][0] > 90) trail.shift()
+      }
+      function throwSpeed() {
+        if (trail.length < 2) return 0
+        var first = trail[0], last = trail[trail.length - 1]
+        var seconds = (last[0] - first[0]) / 1000
+        if (seconds < 0.012 || clock() - last[0] > 80) return 0
+        return (last[1] - first[1]) / seconds
+      }
+      // The list's own flick is off: it starts after dragging ends, and
+      // would move the view against the glide.
+      maximumFlickVelocity: 0
+      onFlickStarted: cancelFlick()
+      onDraggingChanged: {
+        if (dragging) { settle.stop(); trail = []; return }
+        glide(throwSpeed())
+      }
+      // A finger put down on a moving list stops it there.
+      TapHandler {
+        gesturePolicy: TapHandler.DragThreshold
+        onPressedChanged: if (pressed) settle.stop()
+      }
 
       // A card is always centred, its neighbours peeking in at the sides: a
       // swipe ends on the nearest card (SnapToItem in the strictly enforced
@@ -312,6 +437,7 @@ Item {
       function centreOn(index) {
         if (count === 0) return
         var i = Math.max(0, Math.min(count - 1, index))
+        settle.stop()
         currentIndex = i
         positionViewAtIndex(i, ListView.Center)
         keep()
@@ -332,7 +458,6 @@ Item {
         var i = keptWindow ? root.windows.indexOf(keptWindow) : -1
         centreOn(i >= 0 ? i : keptIndex)
       }
-      onMovementEnded: keep()
       onWidthChanged: Qt.callLater(cards.restore)
       onCountChanged: Qt.callLater(cards.restore)
       onModelChanged: Qt.callLater(cards.restore)
@@ -351,6 +476,49 @@ Item {
 
         width: cards.cardWidth
         height: cards.height
+
+        // Hyprland fails a capture now and then, most often while its window
+        // changes size (the keyboard closing as recent apps open), and
+        // Quickshell then just ends it ("Ending recording due to screencopy
+        // failure"): no frame, and no stopped signal either, which 0.3.2
+        // declares but never emits. So a card still without a frame a second
+        // on starts its capture again, three times at most while recent apps
+        // are open.
+        property bool resting: false
+        property int retries: 0
+        Timer {
+          interval: 1000
+          repeat: true
+          running: root.opened && !capture.hasContent && slot.retries < 3
+          onTriggered: {
+            slot.retries++
+            slot.resting = true                // the capture drops its context
+            slot.resting = false               // and makes a new one
+          }
+        }
+        Connections {
+          target: root
+          function onOpenedChanged() { slot.retries = 0; slot.resting = false }
+        }
+
+        // The capture's frame as this window's still, at about the card's
+        // logical size in pixels. grabToImage renders targetSize times the
+        // window's pixel ratio (Qt 6.12), so the target is the logical size
+        // divided by the screen's ratio. A still is an uncompressed image at 4
+        // bytes a pixel, kept until its window closes. Measured on a Pixel 9a,
+        // where the card's picture is 288x590, the screen's ratio is 3 and the
+        // window draws at 2.67: a still of 256x525 pixels, 0.5 MB. Grabbed at
+        // the card's size times the ratio it came out 2304x4720, 43.5 MB a
+        // window, and nine windows added about 400 MB to the shell.
+        // It shows for about a second, until the capture has a frame again.
+        function keepStill() {
+          if (!capture.hasContent || capture.width <= 0 || capture.height <= 0) return
+          var w = slot.modelData
+          var ratio = Math.max(1, Screen.devicePixelRatio)
+          capture.grabToImage(function(result) { root.keepStill(w, result) },
+                              Qt.size(Math.max(1, Math.round(capture.width / ratio)),
+                                      Math.max(1, Math.round(capture.height / ratio))))
+        }
 
         // The app's name, one line, centred over the card.
         Text {
@@ -385,15 +553,33 @@ Item {
           border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
           opacity: 1 - Math.min(0.8, Math.abs(drag.lift) / height)
 
+          // The window's still from an earlier frame, until the capture has one.
+          Image {
+            objectName: "cardStill"
+            anchors.fill: parent
+            anchors.margins: card.border.width
+            visible: !capture.hasContent && status === Image.Ready
+            source: root.stillUrl(slot.modelData)
+            cache: false
+          }
+
           ScreencopyView {
+            id: capture
+            objectName: "cardCapture"
             anchors.fill: parent
             anchors.margins: card.border.width
             // No live copy of a window that is about to be closed: with the copy
             // still running, the compositor ended it with the window and the
             // shell's next request was a protocol error, which took the whole
-            // shell down (it restarted, home screen and all).
-            captureSource: root.opened && !root.closingAll && !card.closing ? slot.modelData : null
-            live: true
+            // shell down (it restarted, home screen and all). `resting` drops
+            // the source for a moment to start a failed capture again.
+            captureSource: root.opened && !slot.resting && !root.closingAll && !card.closing ? slot.modelData : null
+            // A still picture, taken as recent apps open: a live copy of
+            // every window made the cards stutter under the finger (the
+            // compositor redraws each window for each frame of the copy),
+            // and iOS's and Android's cards are stills too.
+            live: false
+            onHasContentChanged: if (hasContent) Qt.callLater(slot.keepStill)
           }
 
           // Tap to switch; hold for "Show with…" and "Move to its own screen".
