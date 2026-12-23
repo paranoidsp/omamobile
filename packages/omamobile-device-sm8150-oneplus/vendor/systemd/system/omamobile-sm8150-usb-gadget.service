@@ -9,6 +9,8 @@ After=sys-kernel-config.mount systemd-modules-load.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/usb-gadget
+# every restart starts as a network card only, also one that keeps the kernel (systemctl soft-reboot)
+ExecStartPost=-/usr/bin/omamobile-sm8150-usb-mode boot
 
 [Install]
 WantedBy=multi-user.target

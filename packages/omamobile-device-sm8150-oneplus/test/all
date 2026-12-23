@@ -248,6 +248,15 @@ OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bas
 OMAMOBILE_USB_CONFIGFS=$cg OMAMOBILE_UDC_CLASS=$tmp/udc OMAMOBILE_UDC_WAIT=1 bash "$tmp/usb-gadget" | grep -c 'already bound' >/dev/null || fail "usb-gadget leaves a bound gadget alone"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-usb-gadget.service ]] || fail "usb-gadget is enabled"
 pass "USB gadget fallback"
+# USB connection: every restart is network, charging never cuts the only way in, a failed switch comes back
+python3 test/usb-mode.py >/dev/null 2>"$tmp/um" || { cat "$tmp/um" >&2; fail "USB connection (test/usb-mode.py)"; }
+grep -qxF 'ExecStartPost=-/usr/bin/omamobile-sm8150-usb-mode boot' vendor/systemd/system/omamobile-sm8150-usb-gadget.service || fail "a restart ends the USB console"
+for u in console charging; do
+  ! find vendor -name "omamobile-sm8150-usb-$u.service" -type l | grep . >/dev/null || fail "usb-$u is never enabled"
+done
+! grep -E '^ExecStart=.*(autologin|--login-options|-n )' vendor/systemd/system/omamobile-sm8150-usb-console.service || fail "the USB console asks for the password"
+grep -qx 'enforce = false' settings.d/55-usb-mode.toml || fail "Settings never puts the USB mode back"
+pass "USB connection: network after every restart, never cut off, back when a switch fails"
 # reboot-required: a restart marker for each regular user, none for system accounts or nologin
 rr=$tmp/rr; mkdir -p "$rr/home/kv" "$rr/home/sys"
 printf 'root:x:0:0::/root:/bin/bash\nkv:x:%s:%s::/home/kv:/bin/bash\nsvc:x:1001:1001::/home/sys:/usr/bin/nologin\n' "$(id -u)" "$(id -g)" > "$rr/passwd"
