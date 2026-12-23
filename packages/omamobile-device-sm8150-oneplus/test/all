@@ -39,10 +39,13 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
          usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer usr/lib/systemd/system/omamobile-sm8150-heartbeat.service \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
+         usr/share/wireplumber/wireplumber.conf.d/52-omamobile-sm8150-oneplus-headset.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
+grep -qx "  bluetooth.autoswitch-to-headset-profile = false" "$r/usr/share/wireplumber/wireplumber.conf.d/52-omamobile-sm8150-oneplus-headset.conf" ||
+  fail "a recording leaves a Bluetooth headset in music mode"
 [[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: 2026-12-20)"
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
