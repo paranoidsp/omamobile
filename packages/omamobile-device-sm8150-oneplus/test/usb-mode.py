@@ -24,8 +24,10 @@ STUBS = {
 case $verb in
 is-active) [ -e "$F/active/$1" ] ;;
 is-enabled) cat "$F/enabled/$1" 2>/dev/null || { echo not-found; exit 1; } ;;
-start) [ ! -e "$F/broken/$1" ] || exit 1; : >"$F/active/$1" ;;
-stop) rm -f "$F/active/$1" ;;
+start) [ ! -e "$F/broken/$1" ] || exit 1; [ ! -e "$F/active/$1" ] || exit 0
+  case $1 in *usb-charging*) [ -e "$F/ending" ] || : >"$F/active/$1"
+    setsid "$F/watcher.sh" 9>&- >/dev/null 2>>"$F/watchlog" </dev/null & ;; *) : >"$F/active/$1" ;; esac ;;
+stop) case $1 in *usb-charging*) kill "$(cat "$F/watcher.pid")" ;; *) rm -f "$F/active/$1" ;; esac ;;
 esac''',
     'ip': '''case "$*" in *"addr show dev usb0"*) cat "$F/usb0addr" 2>/dev/null ;; *"route show default"*) cat "$F/routes" 2>/dev/null ;; esac''',
     'ping': '[ -e "$F/router" ]',
@@ -47,12 +49,19 @@ class Port(unittest.TestCase):
         self.put('cgroup', '0::/user.slice/app.slice/settings.service\n')
         self.put('root.sh', f'#!/bin/sh\necho "$*" >>"$F/root"\n[ "$1" = usb_mode ] && exec "{TOOL}" set "$2"\n')
         os.chmod(self.d + '/root.sh', 0o755)
+        # the watcher's unit for real: the program, and what systemd runs once it has ended, however
+        self.put('watcher.sh', f'#!/bin/sh\nwhile [ -e "$F/ending" ]; do sleep 0.05; done\n: >"$F/active/{WATCH}"\n'
+                 f'"{TOOL}" watch & echo $! >"$F/watcher.pid"; wait $!\n: >"$F/ending"; rm -f "$F/active/{WATCH}"\n'
+                 f'sleep 0.3; "{TOOL}" unwatched\nrm -f "$F/ending"\n')
+        os.chmod(self.d + '/watcher.sh', 0o755)
+        self.addCleanup(self.end_watcher)
         self.env = dict(os.environ, F=self.d, PATH=f'{self.d}/bin:' + os.environ['PATH'],
                         OMAMOBILE_USB_CONFIGFS=self.d + '/cfs', OMAMOBILE_UDC_CLASS=self.d + '/udc',
                         OMAMOBILE_USB_NET=self.d + '/net', OMAMOBILE_USB_TTY=self.d + '/ttyGS0',
                         OMAMOBILE_USB_LOCK=self.d + '/lock', OMAMOBILE_USB_CGROUP=self.d + '/cgroup',
                         OMAMOBILE_USB_ROOT_SH=self.d + '/root.sh', OMAMOBILE_USB_WAIT='2',
-                        OMAMOBILE_USB_WATCH='0.2', OMAMOBILE_UDC_WAIT='1')
+                        OMAMOBILE_USB_TICK='0.1', OMAMOBILE_USB_LOOK='2',
+                        OMAMOBILE_USB_MARK=self.d + '/mark', OMAMOBILE_UDC_WAIT='1')
         self.computer = True       # a computer is on the cable
         self.refuses = None        # a function name that keeps the computer from seeing the phone
         self.drops = 0             # times the port was unbound
@@ -66,6 +75,17 @@ class Port(unittest.TestCase):
         self.eventually(lambda: self.state() == 'configured')
 
     # --- the fake phone ---
+    def end_watcher(self):
+        # a watcher ends by itself when the port is on, or has nothing left to look at
+        self.put('cfs/g1/UDC', UDC + '\n') if os.path.isdir(self.d + '/cfs/g1') else None
+        for _ in range(200):
+            if not self.watched():
+                return
+            time.sleep(0.05)
+
+    def watched(self):
+        return os.path.exists(f'{self.d}/active/{WATCH}') or os.path.exists(self.d + '/ending')
+
     def put(self, p, text):
         with open(f'{self.d}/{p}', 'w') as f:
             f.write(text)
@@ -114,8 +134,8 @@ class Port(unittest.TestCase):
         """What a restart leaves: the kernel's configfs is empty and the units run anew."""
         shutil.rmtree(self.d + '/cfs')
         os.mkdir(self.d + '/cfs')
-        for u in (CONSOLE, WATCH):
-            self.drop('active/' + u)
+        self.drop('active/' + CONSOLE)
+        self.drop('mark')           # /run is empty after a restart
         self.boot_units()
 
     def boot_units(self):
@@ -190,10 +210,10 @@ class Port(unittest.TestCase):
         r = self.run_tool('set', 'charging')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.bound, self.mode()), ('', 'charging'))
-        self.assertTrue(os.path.exists(f'{self.d}/active/{WATCH}'))
+        self.assertTrue(self.watched())
         self.assertEqual(self.run_tool('set', 'network').returncode, 0)
         self.network_is_back()
-        self.assertFalse(os.path.exists(f'{self.d}/active/{WATCH}'))
+        self.eventually(lambda: not self.watched())
 
     def test_console_to_charging_to_console(self):
         self.tailnet()
@@ -201,7 +221,7 @@ class Port(unittest.TestCase):
             r = self.run_tool('set', m)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(self.mode(), m)
-        self.assertFalse(os.path.exists(f'{self.d}/active/{WATCH}'))
+        self.eventually(lambda: not self.watched())
 
     def test_wrong_mode(self):
         for a in (('set', 'off'), ('set', ''), ('ask', 'mtp')):
@@ -289,22 +309,77 @@ class Port(unittest.TestCase):
     def test_the_cable_comes_back_when_the_other_way_is_lost(self):
         self.wifi()
         self.assertEqual(self.run_tool('set', 'charging').returncode, 0)
-        w = subprocess.Popen([TOOL, 'watch'], env=self.env, stderr=subprocess.DEVNULL)
-        self.addCleanup(w.kill)
-        time.sleep(1.2)
+        time.sleep(1.5)
         self.assertEqual(self.mode(), 'charging', 'as long as Wi-Fi is there')
         self.wifi(False)
-        self.assertEqual(w.wait(timeout=10), 0)
+        self.eventually(lambda: not self.watched(), 15)
         self.network_is_back()
+
+    # galadriel, 2026-12-23: two ways to have the port off with nobody to switch it on
+    def killed(self, want, at):
+        """`set want`, stopped where it calls the program `at` with the port off, and killed there with no chance to clean up"""
+        real = shutil.which(at)
+        self.put('bin/' + at, f'#!/bin/sh\nif [ -z "$(cat "$F/cfs/g1/UDC")" ]; then : >"$F/held"; exec sleep 60; fi\nexec {real} "$@"\n')
+        os.chmod(f'{self.d}/bin/{at}', 0o755)
+        p = subprocess.Popen([TOOL, 'set', want], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.eventually(lambda: os.path.exists(self.d + '/held'), 10)
+        self.assertEqual(self.bound, '')
+        time.sleep(0.5)
+        self.assertEqual(self.bound, '', 'the watcher leaves a switch alone that is still at work')
+        self.drop('bin/' + at)
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+
+    def test_a_switch_killed_with_the_port_off(self):
+        self.wifi()                 # also with another way in: nobody asked for charging
+        self.killed('console', 'mkdir')
+        self.eventually(lambda: self.bound and not self.watched(), 10)
+        self.network_is_back()
+
+    def test_a_switch_back_killed_with_the_port_off(self):
+        for before in ('console', 'charging'):
+            self.wifi()
+            self.assertEqual(self.run_tool('set', before).returncode, 0)
+            self.drop('held')
+            if before == 'console':
+                self.killed('network', 'rm')
+            else:
+                self.killed('console', 'mkdir')
+            self.eventually(lambda: self.bound and not self.watched(), 10)
+            self.network_is_back()
+
+    def test_the_watcher_is_stopped_or_killed(self):
+        self.wifi()
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            self.assertEqual(self.run_tool('set', 'charging').returncode, 0)
+            os.kill(int(self.get('watcher.pid')), sig)
+            self.eventually(lambda: self.bound and not self.watched(), 10)
+            self.network_is_back()
+
+    def test_off_again_while_the_last_watcher_is_still_ending(self):
+        self.wifi()
+        for _ in range(3):
+            self.assertEqual(self.run_tool('set', 'charging').returncode, 0)
+            self.assertEqual(self.run_tool('set', 'network').returncode, 0)
+            self.eventually(lambda: os.path.exists(self.d + '/ending'))
+
+    def test_no_switch_without_the_watcher(self):
+        self.wifi()
+        self.put('broken/' + WATCH, '')
+        for want in ('console', 'charging'):
+            self.assertEqual(self.run_tool('set', want).returncode, 2)
+            self.network_is_back()
+        self.assertEqual(self.drops, 0)
+
+    def test_the_unit_puts_the_port_back_however_it_ends(self):
+        with open(HERE + '/vendor/systemd/system/' + WATCH) as f:
+            self.assertIn('\nExecStopPost=/usr/bin/omamobile-sm8150-usb-mode unwatched\n', f.read())
 
     def test_a_short_gap_is_forgiven(self):
         self.wifi()
         self.assertEqual(self.run_tool('set', 'charging').returncode, 0)
         # Wi-Fi answers every third time
         self.put('bin/ping', '#!/bin/sh\nn=$(cat "$F/n" 2>/dev/null || echo 0); echo $((n + 1)) >"$F/n"; [ $((n % 3)) = 2 ]\n')
-        w = subprocess.Popen([TOOL, 'watch'], env=self.env, stderr=subprocess.DEVNULL)
-        self.addCleanup(w.wait)
-        self.addCleanup(w.kill)
         self.eventually(lambda: int(self.get('n') or 0) >= 7, 15)
         self.assertEqual(self.mode(), 'charging')
 
@@ -357,8 +432,7 @@ class Port(unittest.TestCase):
         self.wifi()
         for m in ('console', 'charging'):
             self.assertEqual(self.run_tool('set', m).returncode, 0)
-            for u in (CONSOLE, WATCH):
-                self.drop('active/' + u)
+            self.drop('active/' + CONSOLE)
             self.boot_units()
             self.network_is_back()
 
