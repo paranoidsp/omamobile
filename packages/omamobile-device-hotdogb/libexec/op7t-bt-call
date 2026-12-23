@@ -1,0 +1,182 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Opens a Bluetooth headset's call link for a phone call on the OnePlus 7T (EXPERIMENTAL, off by default).
+
+Runs in the user session, because PipeWire holds the headset. The sound itself never passes through here: the DSP and
+the Bluetooth chip exchange it directly. When op7t-call-audio says a call wants the headset (bluetooth.json), this
+  1. keeps WirePlumber from putting the headset back to music (it sees no app using the microphone),
+  2. switches the headset to its call profile, always the CVSD codec: the kernel side runs at 8 kHz,
+  3. has PipeWire open the link without touching its sound (the device property bluetoothOffloadActive),
+  4. tells the daemon, which moves the call only if it sees the link itself.
+After the call everything is put back. If a step fails, the call stays on the phone and the link is closed at once.
+Between calls it sleeps until bluetooth.json changes.
+
+op7t-bt-call          follow the call daemon
+op7t-bt-call status   what PipeWire knows about the headset
+"""
+import json, os, subprocess, sys, time
+
+RUN = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
+STATE = os.environ.get('OP7T_CALL_BT_STATE', os.path.join(RUN, 'bluetooth.json'))
+CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(RUN, 'control'))
+AUTOSWITCH = 'bluetooth.autoswitch-to-headset-profile'
+LINK_TIMEOUT = 8.0
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def run(argv):
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+
+
+def read_state(path=None):
+    try:
+        with open(path or STATE) as f:
+            d = json.load(f)
+        return bool(d.get('want')), bool(d.get('on')), bool(d.get('failed'))
+    except (OSError, ValueError, AttributeError):
+        return False, False, False
+
+
+def tell(line, path=None):
+    try:
+        fd = os.open(path or CONTROL, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        os.write(fd, (line + '\n').encode('ascii'))
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def call_profile(profiles):
+    """The call profile with the CVSD codec. PipeWire names the best codec's profile plainly headset-head-unit and adds
+    the codec to the others, so CVSD goes by either name."""
+    for p in profiles:
+        name = p.get('name', '')
+        if name == 'headset-head-unit-cvsd' or (name == 'headset-head-unit' and 'CVSD' in p.get('description', '')):
+            return p
+    return None
+
+
+def find_headset(dump):
+    """The first connected headset that can take calls: {'id', 'profile': its present one, 'call': the one to use}"""
+    for o in dump:
+        info = o.get('info') or {}
+        if info.get('props', {}).get('device.api') != 'bluez5' or not o.get('type', '').endswith(':Device'):
+            continue
+        params = info.get('params', {})
+        call = call_profile(params.get('EnumProfile') or [])
+        now = (params.get('Profile') or [{}])[0]
+        if call and 'index' in now:
+            return {'id': o['id'], 'profile': now['index'], 'call': call['index']}
+    return None
+
+
+class Link:
+    """One call's link. begin() and end() are safe to repeat."""
+
+    def __init__(self, run=run, tell=tell, state=read_state, sleep=time.sleep, now=time.monotonic):
+        self.run, self.tell, self.state, self.sleep, self.now = run, tell, state, sleep, now
+        self.headset = None      # as it was before the call
+        self.autoswitch = None   # WirePlumber's setting before the call
+
+    def find(self):
+        rc, out = self.run(['pw-dump', '--no-colors'])
+        try:
+            return find_headset(json.loads(out)) if rc == 0 else None
+        except ValueError:
+            return None
+
+    def set_profile(self, dev, index):
+        return self.run(['pw-cli', 'set-param', str(dev), 'Profile', '{ index: %d, save: false }' % index])[0] == 0
+
+    def offload(self, dev, on):
+        return self.run(['pw-cli', 'set-param', str(dev), 'Props',
+                         '{ bluetoothOffloadActive: %s }' % ('true' if on else 'false')])[0] == 0
+
+    def begin(self):
+        if self.headset:
+            return True
+        h = self.find()
+        if not h:
+            log('no headset for this call')
+            return False
+        self.headset = h
+        if 'true' in self.run(['wpctl', 'settings', AUTOSWITCH])[1]:
+            self.autoswitch = 'true'
+            self.run(['wpctl', 'settings', AUTOSWITCH, 'false'])      # until WirePlumber restarts at most: not saved
+        if h['profile'] != h['call']:
+            self.set_profile(h['id'], h['call'])
+        end = self.now() + LINK_TIMEOUT
+        while self.now() < end:
+            want, on, failed = self.state()
+            if not want or failed:
+                break
+            if on:
+                log('the call is on the headset')
+                return True
+            # repeated on purpose: PipeWire refuses it until the call profile is set up, and once it is on it is no change
+            self.offload(h['id'], True)
+            self.tell('bluetooth 1')
+            self.sleep(0.5)
+        log('no link to the headset, the call stays on the phone')
+        self.end()
+        return False
+
+    def end(self):
+        h, self.headset = self.headset, None
+        if not h:
+            return
+        self.offload(h['id'], False)
+        now = self.find()
+        if now and now['id'] == h['id'] and h['profile'] != h['call']:   # still there: back to music
+            self.set_profile(h['id'], h['profile'])
+        if self.autoswitch:
+            self.run(['wpctl', 'settings', AUTOSWITCH, self.autoswitch])
+            self.autoswitch = None
+        log('headset link closed')
+
+
+def main():
+    link = Link()
+    if sys.argv[1:] == ['status']:
+        print(json.dumps({'headset': link.find(), 'call': dict(zip(('want', 'on', 'failed'), read_state()))}))
+        return 0
+    if sys.argv[1:]:
+        print(__doc__, file=sys.stderr)
+        return 2
+    from gi.repository import Gio, GLib
+    seen = [False]
+
+    def changed(*_):
+        # The start and the end of a call count, and a failed voice path, which can come later, when the call is answered.
+        # "on" doesn't: it also goes false when the user picks the speaker.
+        want, _, failed = read_state()
+        want = want and not failed
+        if want != seen[0]:
+            seen[0] = want
+            link.begin() if want else link.end()
+
+    mon = Gio.File.new_for_path(STATE).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+    mon.connect('changed', changed)
+    loop = GLib.MainLoop()
+    for sig in (2, 15):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, loop.quit)
+    changed()
+    loop.run()
+    link.end()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
