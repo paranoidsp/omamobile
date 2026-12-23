@@ -25,7 +25,7 @@ if not m: sys.exit("no command for " + sys.argv[2])
 print("".join(json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))), end="")
 PY
 }
-read_sh=$(script 'command:') && [[ $read_sh == *history.json* ]] || fail "found the shade's read in $qs"
+read_sh=$(script $'id: notificationsRead\n    command:') && [[ $read_sh == *history.json* ]] || fail "found the shade's read in $qs"
 clear_sh=$(script 'clearProc.command =') || fail "found Clear all in $qs"
 
 mkdir -p "$tmp/bin"
