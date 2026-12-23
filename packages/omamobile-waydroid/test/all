@@ -191,6 +191,8 @@ NODES
 printf 'lxc.rootfs.path = /var/lib/waydroid/rootfs\n' > "$r/var/lib/waydroid/lxc/waydroid/config"
 # An app fills a phone's screen, unless the owner asks for windows
 for f in bin/omamobile-waydroid etc/omamobile/waydroid.conf; do grep -cx 'MULTI_WINDOWS=false' $f >/dev/null || fail "$f: apps would open in small windows"; done
+# Android has a share of memory of its own
+grep -cx 'lxc.cgroup2.memory.max = 3G' lib/lxc-omamobile.conf >/dev/null && grep -cx 'lxc.cgroup2.memory.swap.max = 1G' lib/lxc-omamobile.conf >/dev/null || fail "Android may take all of the phone's memory"
 h=lib/omamobile-waydroid-harden
 if python3 -I $h verify "$r" > /dev/null; then fail "verify passes before hardening"; fi
 python3 -I $h patch "$r" > /dev/null || fail "patch"
