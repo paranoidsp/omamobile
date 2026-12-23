@@ -17,7 +17,8 @@ CAP_SYS_ADMIN, so it could also make a block device node for the UFS and
 undo the storage guard's read-only flag. lxc-omamobile.conf denies every
 block device through the cgroup2 device controller.
 
-  omamobile-waydroid-harden patch  [ROOT]  patch Waydroid's Python (pacman hook)
+  omamobile-waydroid-harden patch  [ROOT]  patch Waydroid's Python (pacman hook),
+                                           then config, once Android is set up
   omamobile-waydroid-harden config [ROOT]  fix the generated LXC config (before
                                            each container start)
   omamobile-waydroid-harden verify [ROOT]  exit 1 unless both are in place, and
@@ -62,6 +63,12 @@ SWAPS = [
     (LXC_PY, '    pulse_host_socket = os.path.join(session["pulse_runtime_path"], "native")\n',
      '    pulse_host_socket = os.path.join(session["xdg_runtime_dir"], "omamobile-android", "native")  # omamobile-waydroid\n',
      "the phone's own sound server, one that only plays instead", "Android would get the phone's own sound server"),
+]
+
+# What an older version of this package put there: (file, pattern, what goes there instead). An upgrade of this package alone
+# leaves Waydroid's files as that version changed them.
+OLDER = [
+    (LXC_PY, re.compile(r'"-n", "waydroid", "-t", "(?!12")\d+"\]'), '"-n", "waydroid", "-t", "12"]'),
 ]
 
 # Lines the generated config_nodes must not carry (an older or unpatched
@@ -115,6 +122,10 @@ def patch(root):
             else:
                 print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
                 ok = False
+        for f, old, clean in OLDER:
+            if f == rel and old.search(new):
+                new = old.sub(clean, new)
+                print(f"{rel}: brought an older version's change up to date")
         for f, text, clean, what, _ in SWAPS:
             if f == rel and clean not in new:
                 if text in new:
@@ -130,6 +141,9 @@ def patch(root):
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
             os.replace(tmp, path)
     hide_icon(root)
+    # once Android is set up: its settings files too, not only at its next start
+    if os.path.exists(os.path.join(root, LXC_DIR, "config")):
+        ok = config(root) and ok
     return ok
 
 

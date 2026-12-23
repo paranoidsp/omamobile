@@ -200,6 +200,14 @@ python3 -I $h verify "$r" > /dev/null || fail "verify after hardening"
 grep -q '"waydroid", "-t", "12"\]' "$r/usr/lib/waydroid/tools/helpers/lxc.py" && ! grep -q '"-k"' "$r/usr/lib/waydroid/tools/helpers/lxc.py" \
   && grep -qx 'lxc.signal.halt = SIGTERM' lib/lxc-omamobile.conf || fail "Android is killed, not stopped cleanly"
 grep -q '"omamobile-android", "native")' "$r/usr/lib/waydroid/tools/helpers/lxc.py" && ! grep -q 'pulse_runtime_path' "$r/usr/lib/waydroid/tools/helpers/lxc.py" || fail "Android gets the phone's own sound server"
+# An upgrade from an older version of this package: its wait of 15 s in Waydroid's file, memory pools in the settings.
+# The install hook alone puts both right.
+sed -i 's/"waydroid", "-t", "12"\]/"waydroid", "-t", "15"]/' "$r/usr/lib/waydroid/tools/helpers/lxc.py"
+echo 'lxc.mount.entry = /dev/dma_heap/system dev/dma_heap/system none bind,create=file,optional 0 0' >> "$r/var/lib/waydroid/lxc/waydroid/config_nodes"
+if python3 -I $h verify "$r" > /dev/null; then fail "test setup: an older version's state passes"; fi
+python3 -I $h patch "$r" > /dev/null || fail "the install hook fails on an older version's state"
+python3 -I $h verify "$r" > "$t/older" || fail "an upgrade from an older version leaves: $(cat "$t/older")"
+python3 -I $h patch "$r" > "$t/again" && [[ ! -s $t/again ]] || fail "patch after an upgrade is not idempotent: $(cat "$t/again")"
 [[ $(grep -c 'lxc-omamobile.conf' "$r/var/lib/waydroid/lxc/waydroid/config") == 1 ]] || fail "include added twice"
 # A hand-opened config fails closed: Waydroid writes no device allow rule in
 # its generated files, so any uncommented one refuses the start, whatever its
