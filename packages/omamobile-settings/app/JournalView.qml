@@ -34,7 +34,7 @@ Item {
         if (stack.depth > 1) { stack.pop(); return true }
         return false
     }
-    function openCategory(name) { stack.push(categoryPage, { category: name }) }
+    function openCategory(name, only) { stack.push(categoryPage, { category: name, only: only || "" }) }
     // --page and D-Bus Open() (Main.qml routes them here): back to the home page, then the category on top of it
     function home() {
         if (passwordBusy) return
@@ -43,7 +43,7 @@ Item {
         if (query !== "") { search.clear(); query = "" }
         if (stack.depth > 1) stack.pop(null)
     }
-    function showCategory(name) { if (passwordBusy) return; home(); openCategory(name) }
+    function showCategory(name, only) { if (passwordBusy) return; home(); openCategory(name, only) }
     // what the stack draws, for backend.shown: the category on top, "home", or another view
     readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
                                     : stack.depth === 1 ? "home" : "other"
@@ -471,11 +471,12 @@ Item {
         PageScroll {
             id: cp
             property string category
+            property string only: ""      // one section of it and nothing else (the keyboard's own menu opens that)
             readonly property string scope: "category:" + category
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
+            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet) && (only === "" || s.section === only))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
@@ -483,7 +484,7 @@ Item {
             }
             readonly property string sectionKey: sections.join("\n")
             readonly property var info: (store.revision, store.category(category))
-            PageHeader { title: cp.category; subtitle: cp.info.checking ? "…" : cp.info.glance || "" }
+            PageHeader { title: cp.only || cp.category; subtitle: cp.info.checking ? "…" : cp.only ? "" : cp.info.glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
                 visible: cp.lockPage
@@ -526,7 +527,7 @@ Item {
                     readonly property string rowKey: root.ids(cp.rows.filter(s => (s.section || "") === modelData))
                     id: section
                     Layout.fillWidth: true; spacing: 8
-                    Caption { visible: modelData !== ""; text: modelData }
+                    Caption { visible: modelData !== "" && modelData !== cp.only; text: modelData }
                     Repeater {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
