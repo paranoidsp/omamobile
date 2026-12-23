@@ -1,0 +1,57 @@
+# Share on each entry of the clipboard page (omamobile-share, in
+# omamobile-shell): it opens a sheet with the ways to share that text or
+# picture; nothing is sent by the tap on the entry.
+
+diff --git i/shell/plugins/clipboard/Clipboard.qml w/shell/plugins/clipboard/Clipboard.qml
+--- i/shell/plugins/clipboard/Clipboard.qml
++++ w/shell/plugins/clipboard/Clipboard.qml
+@@ -246,6 +246,14 @@
+     Quickshell.execDetached([root.omarchyPath + "/bin/omarchy-clipboard-open", "--history-index", String(row.historyIndex)])
+   }
+ 
++  // omamobile (0061): by its number, as the text can be a password and a
++  // command line is no place for one.
++  function shareIndex(index) {
++    if (index < 0 || index >= displayModel.count) return
++    root.opened = false
++    Quickshell.execDetached(["omamobile-share", "--history", String(displayModel.get(index).historyIndex)])
++  }
++
+   Component.onCompleted: initProc.running = true
+ 
+   ListModel { id: displayModel }
+@@ -488,7 +496,7 @@
+                   Row {
+                     anchors.fill: parent
+                     anchors.leftMargin: Style.space(12)
+-                    anchors.rightMargin: Style.space(12)
++                    anchors.rightMargin: shareButton.width
+                     anchors.topMargin: Style.space(8)
+                     anchors.bottomMargin: Style.space(8)
+                     spacing: Style.space(10)
+@@ -530,6 +538,25 @@
+                       root.activateIndex(row.index)
+                     }
+                   }
++
++                  // omamobile (0061): opens the share sheet, sends nothing.
++                  MouseArea {
++                    id: shareButton
++                    anchors.right: parent.right
++                    width: Style.space(44)
++                    height: parent.height
++                    cursorShape: Qt.PointingHandCursor
++                    onClicked: root.shareIndex(row.index)
++
++                    Text {
++                      anchors.centerIn: parent
++                      text: "\u{f0497}"
++                      color: row.hasCursor ? root.selectedText : root.foreground
++                      opacity: 0.72
++                      font.family: root.fontFamily
++                      font.pixelSize: Style.font.title
++                    }
++                  }
+                 }
+               }
+             }
