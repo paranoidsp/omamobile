@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next (unreleased)
 
 - Settings > Lock & Security > Hide notification text: the lock screen then shows which app has a message, but not the message, and no music titles. Off by default.
+- While the phone charges, the lock screen shows how fast, under the date: "Charging · 1,234 mA". A slow cable or charger is seen at once.
 
 ## 0.1.66-1.20 (unreleased)
 
