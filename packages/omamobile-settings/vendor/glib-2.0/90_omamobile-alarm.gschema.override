@@ -1,0 +1,4 @@
+# Our alarm (omamobile-alarm-ring) follows Settings > Sound > Alarms, not the sound mode: feedbackd lets only the apps
+# named here past the mode. The first four are feedbackd's own defaults.
+[org.sigxcpu.feedbackd]
+allow-important=['mobi.phosh.Stevia', 'org.sigxcpu.FbdAlertSlider', 'org.gnome.clocks', 'sm.puri.OSK0', 'org.omamobile.alarm']

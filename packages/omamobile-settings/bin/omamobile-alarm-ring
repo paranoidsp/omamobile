@@ -1,0 +1,120 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""omamobile-alarm-ring [SECONDS]: ring an alarm the way Settings > Sound > Alarms says for the sound mode the phone is in.
+
+Runs until it is stopped (SIGTERM) or SECONDS are over (300). `--how [MODE]` only prints loud, vibrate or off.
+The sound goes out as an alarm, so it has the Alarms volume (feedbackd plays everything at the ringer's), and never
+below that volume's floor. The vibration is feedbackd's, past the sound mode (our entry in its allow-important list).
+In doubt it rings: an answer we can't read, a missing sound file or player must not keep an alarm quiet.
+ALARM_FAKE (tests): a directory with stand-ins for the programs.
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+FAKE = os.environ.get("ALARM_FAKE", "")
+HERE = os.path.dirname(os.path.realpath(__file__))
+HAPTICS = os.path.join(HERE, "../backends/haptics.py") if FAKE else "/usr/lib/omamobile-settings/backends/haptics.py"
+SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+FLOOR = 10
+
+
+def tool(name):
+    return os.path.join(FAKE or "/usr/bin", name)
+
+
+def how(*mode):
+    try:
+        r = subprocess.run([HAPTICS, "alarm", *mode], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.strip() in ("loud", "vibrate", "off"):
+            return r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "loud"
+
+
+def lift_volume():
+    """The Alarms volume never keeps an alarm quiet: muted or under the floor (by another tool), it goes to the floor."""
+    try:
+        r = subprocess.run([tool("omamobile-volume"), "get", "alarm", "--json"], capture_output=True, text=True, timeout=5)
+        d = json.loads(r.stdout)
+        if d.get("muted") or (d.get("level") is not None and d["level"] < FLOOR):
+            subprocess.run([tool("omamobile-volume"), "set", "alarm", str(max(FLOOR, d.get("level") or 0))], capture_output=True, timeout=5)
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        pass
+
+
+def fbcli(profile, seconds):
+    # its input stays open: fbcli ends the feedback at once when its input can be read, and /dev/null (a timer's
+    # service) always can. And without -w it stops watching, and ends the feedback, after 30 s.
+    try:
+        return subprocess.Popen([tool("fbcli"), "-A", "org.omamobile.alarm", "-E", "alarm-clock-elapsed", "-I", "-P", profile,
+                                 "-t", str(seconds), "-w", str(seconds + 5)],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+def play():
+    try:
+        return subprocess.Popen([tool("pw-play"), "--media-role", "Alarm", SOUND], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+def ring(seconds):
+    way = how()
+    if way == "off":
+        return
+    kids = {}
+    end = time.monotonic() + seconds
+    try:
+        kids["buzz"] = fbcli("quiet", seconds)
+        if way == "loud":
+            lift_volume()
+            kids["sound"] = play()
+            while time.monotonic() < end:
+                s = kids["sound"]
+                if s is None or s.poll() not in (None, 0):      # no player, no file, no sound server: feedbackd's own sound
+                    stop(kids)
+                    kids["buzz"] = fbcli("full", max(1, round(end - time.monotonic())))
+                    break
+                if s.poll() == 0:
+                    kids["sound"] = play()
+                time.sleep(.2)
+        time.sleep(max(0, end - time.monotonic()))
+    finally:
+        stop(kids)
+
+
+def stop(kids):
+    for p in kids.values():
+        if p and p.poll() is None:
+            p.terminate()
+    for p in kids.values():
+        if p:
+            try:
+                p.wait(2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+def main(argv):
+    if argv[:1] == ["--how"] and len(argv) < 3:
+        print(how(*argv[1:]))
+        return 0
+    if len(argv) > 1 or (argv and not argv[0].isdigit()):
+        print("usage: omamobile-alarm-ring [SECONDS | --how [MODE]]", file=sys.stderr)
+        return 2
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: sys.exit(0))
+    ring(int(argv[0]) if argv else 300)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

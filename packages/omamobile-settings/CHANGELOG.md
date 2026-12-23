@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next (unreleased)
 
 - Vibration no longer stops for good after a notification that came while the phone was busy. It then stayed off for calls and messages too, until the next restart. A notification is now two short buzzes closer together.
+- Alarms: on vibrate they ring out loud, on silent they stay off. Both can be changed under Sound & Haptics, Alarms. They have the Alarms volume, whatever the ringer's is.
 
 ## 0.2.0-27 (unreleased)
 
