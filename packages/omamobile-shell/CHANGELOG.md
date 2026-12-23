@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.9 (unreleased)
+
+- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves.
+
 ## 0.2.185-1.8 (unreleased)
 
 - Android apps always fill the screen, also with a second one open. Before, the app was then drawn in the top half. Tapping an Android app opens it even while Android's own home screen is open.
