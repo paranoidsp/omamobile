@@ -379,12 +379,12 @@ Item {
       t.release(0, item, x, y - dy).commit()
       wait(30)
     }
-    function test_a_long_swipe_and_a_rest_open_recents() {
+    function test_a_long_swipe_goes_home_and_a_rest_opens_recents() {
       zones({ app: true })
       up(280, 10, 0)
-      compare(calls("omamobile.switcher"), 1, "long: recent apps"); compare(calls("hl.dsp.focus"), 0)
+      compare(calls("hl.dsp.focus"), 1, "long: home"); compare(calls("omamobile.switcher"), 0)
       Quickshell.executed = []
-      up(100, 10, 600)
+      up(200, 10, 600)
       compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
     }
 
@@ -445,7 +445,7 @@ Item {
       zones({ app: true })
       var w = openApps(["n", "o"])
       Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
-      drag(0, -110, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
+      drag(0, -150, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
       compare(calls("hl.dsp.focus"), 0, "not before it is gone"); tryCompare(find(harness, "appFollow"), "visible", false); compare(calls("hl.dsp.focus"), 1)
       drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x); wait(200) })
       compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
@@ -455,7 +455,7 @@ Item {
       // Two apps on the screen: nothing to draw, and the swipe still works.
       Quickshell.executed = []
       Hyprland.focusedWorkspace = { toplevels: { values: w } }
-      drag(0, -110, function(f) { verify(!f.visible) })
+      drag(0, -150, function(f) { verify(!f.visible) })
       compare(calls("hl.dsp.focus"), 1)
       Hyprland.focusedWorkspace = { toplevels: { values: [] } }
     }
