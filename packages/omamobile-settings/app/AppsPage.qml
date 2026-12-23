@@ -16,6 +16,14 @@ Flickable {
     property string openedId: ""      // the row that is unfolded
     property string askingId: ""      // ... and asks before it removes
     property bool systemShown: false
+    property int stateId: -1
+    property int stopId: -1
+    property string runningId: ""     // the unfolded app, when it runs and can be stopped (backends/appmgr.sh)
+    property string stopNote: ""      // under the unfolded app: how Stop went
+    onOpenedIdChanged: { runningId = ""; stopNote = ""; stopId = -1; look() }
+    function look() { stateId = openedId ? actions.run("appmgr", ["state", openedId]) : -1 }
+    // the button stays enabled meanwhile: a tap on a disabled one goes through and folds the row
+    function stop(id) { if (stopId >= 0) return; stopNote = qsTr("Stopping..."); stopId = actions.run("appmgr", ["stop", id]) }
     readonly property var store: data_.store || ({})
     contentHeight: column.implicitHeight + 24
     clip: true
@@ -43,11 +51,16 @@ Flickable {
     // back from the store: what was installed or removed there shows
     Connections {
         target: Qt.application
-        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive && page.loaded && !page.busy) page.refresh() }
+        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive && page.loaded && !page.busy) { page.refresh(); if (page.stopId < 0) page.look() } }
     }
     Connections {
         target: actions
         function onFinished(tool, r, id) {
+            if (tool === "appmgr") {
+                if (id === page.stateId) page.runningId = r.units && r.units.length > 0 ? page.openedId : ""
+                else if (id === page.stopId) { page.stopId = -1; page.stopNote = r.error ? r.error : qsTr("Stopped."); page.look() }
+                return
+            }
             if (tool !== "apps") return
             if (id === page.reqId) page.apply(r)
             else if (id === page.changeId) {
@@ -152,8 +165,10 @@ Flickable {
                             visible: !row.asking
                             Layout.fillWidth: true; Layout.topMargin: 4; spacing: 8
                             SettingsButton { text: qsTr("Open"); onClicked: actions.run("apps", ["open", row.modelData.id]) }
+                            SettingsButton { visible: page.runningId === row.modelData.id; text: qsTr("Stop"); onClicked: page.stop(row.modelData.id) }
                             SettingsButton { visible: row.modelData.removable; enabled: !page.busy; text: qsTr("Remove"); onClicked: page.askingId = row.modelData.id }
                         }
+                        Note { visible: !row.asking && row.unfolded && page.stopNote !== ""; text: page.stopNote }
                         SettingsLabel {
                             visible: row.asking
                             text: page.busy ? qsTr("Removing %1...").arg(row.modelData.name) : qsTr("Remove %1? Its own data can stay for a later install.").arg(row.modelData.name)
@@ -197,16 +212,25 @@ Flickable {
                 required property var modelData
                 Layout.fillWidth: true
                 implicitHeight: Math.max(60, sysText.implicitHeight + 20)
-                onClicked: actions.run("apps", ["open", modelData.id])
-                contentItem: RowLayout {
+                readonly property bool unfolded: page.openedId === modelData.id
+                onClicked: { page.askingId = ""; page.openedId = unfolded ? "" : modelData.id }
+                contentItem: GridLayout {
                     id: sysText
-                    spacing: 10
+                    columns: 2
+                    columnSpacing: 10; rowSpacing: 6
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 2
                         SettingsLabel { text: sys.modelData.name; color: backend.foreground; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Note { visible: text !== ""; text: [sys.modelData.package, sys.modelData.version].filter(t => t).join(" "); elide: Text.ElideRight; wrapMode: Text.NoWrap }
                     }
                     SettingsLabel { text: page.size(sys.modelData.size); color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13) }
+                    Flow {
+                        visible: sys.unfolded
+                        Layout.columnSpan: 2; Layout.fillWidth: true; spacing: 8
+                        SettingsButton { text: qsTr("Open"); onClicked: actions.run("apps", ["open", sys.modelData.id]) }
+                        SettingsButton { visible: page.runningId === sys.modelData.id; text: qsTr("Stop"); onClicked: page.stop(sys.modelData.id) }
+                    }
+                    Note { visible: sys.unfolded && page.stopNote !== ""; text: page.stopNote; Layout.columnSpan: 2 }
                 }
             }
         }

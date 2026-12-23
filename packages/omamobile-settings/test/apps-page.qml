@@ -15,8 +15,16 @@ Rectangle {
         signal finished(string tool, var result, int id)
         property var calls: []
         property int n: 0
-        function run(tool, args) { calls.push(args.join(" ")); return ++n }
-        function answer(r) { finished("apps", r, n) }
+        property int looked: 0; property int stopping: 0
+        // Stop's questions are kept apart: they come with every tap on a row
+        function run(tool, args) {
+            ++n
+            if (tool === "appmgr") { if (args[0] === "stop") stopping = n; else looked = n }
+            if (tool !== "appmgr" || args[0] === "stop") { calls.push(args.join(" ")); listed = n }
+            return n
+        }
+        property int listed: 0
+        function answer(r) { finished("apps", r, listed) }
     }
     readonly property var wide: [{ level: 2, text: "Read and change all your files" }, { level: 1, text: "Play sound and use the microphone, without asking" }, { level: 0, text: "Use the internet" }]
     function world(o) {
@@ -84,7 +92,17 @@ Rectangle {
         }
         function test_6_system() {
             fresh(); verify(!says("nautilus")); press("Came with the phone (2)  ›"); verify(says("nautilus 51-1")); shot("system")
-            press("Foot"); compare(actions.calls, ["open foot"])
+            press("Foot"); compare(actions.calls.length, 0); press("Open"); compare(actions.calls, ["open foot"])
+        }
+        function running(yes) { actions.finished("appmgr", { id: page.openedId, units: yes ? ["app-x.scope"] : [] }, actions.looked); wait(30) }
+        function test_8_stop() {
+            fresh(); press("Maps"); verify(item("Stop") === null, "not before it is known to run"); running(false); verify(item("Stop") === null)
+            press("Maps"); press("Maps"); running(true); shot("running"); press("Stop"); compare(actions.calls, ["stop org.gnome.Maps"]); verify(says("Stopping..."))
+            press("Stop"); compare(actions.calls.length, 1, "once")
+            actions.finished("appmgr", { ok: true, stopped: ["app-x.scope"] }, actions.stopping); running(false); verify(says("Stopped.") && item("Stop") === null)
+            press("Came with the phone (2)  ›"); press("Foot"); verify(!says("Stopped."), "said under its own app only"); running(true); shot("system-running")
+            press("Stop"); actions.finished("appmgr", { error: "could not stop it" }, actions.stopping); wait(30); verify(says("could not stop it"))
+            const late = actions.looked; press("Files"); actions.finished("appmgr", { units: ["app-foot.scope"] }, late); wait(30); verify(item("Stop") === null, "a late answer about another app")
         }
         function test_7_fits() {
             fresh(); press("A player with a rather long name for a phone"); press("Remove")
