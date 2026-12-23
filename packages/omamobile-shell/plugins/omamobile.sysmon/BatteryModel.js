@@ -24,6 +24,14 @@ function rangeArgv(range, perApp) {
   return ["omamobile-battery", "timeline"].concat((RANGES[range] || RANGES.day).argv, perApp ? ["--use"] : [], ["--json"])
 }
 
+// What a call brought. asked: it was with --use. again: ask once more now, without it. perApp: how to ask from now on; an answer
+// that names per_app comes from battery stats that know --use, so the call before only failed once.
+function answered(text, asked) {
+  var t = parse(text), knows = !!(t && t.per_app)
+  if (knows && !asked) t.withoutUse = true
+  return { timeline: t, again: !t && asked, perApp: t ? asked || knows : !asked }
+}
+
 function parse(text) {
   try {
     var t = JSON.parse(String(text || ""))
@@ -434,6 +442,7 @@ function measuredNote(t, i, part, setting, none) {
     var gap = part.seen < part.cover * 0.9 ? "Measured for " + roughly(part.seen) + " of these " + roughly(part.cover) + "." : ""
     return part.rows.length ? gap : none + (gap ? " " + gap : "")
   }
+  if (t.withoutUse) return "Couldn't be read just now. It's tried again within a minute."
   var state = t.per_app ? t.per_app[i] : null
   if (state === null) return "Not measured yet. It needs newer battery stats (0.4)."
   if (state === "on") return "Not measured yet in these hours."
@@ -667,7 +676,7 @@ function appFacts(a, s) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, appName: appName, wakeName: wakeName, span: span,
+  module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, answered: answered, appName: appName, wakeName: wakeName, span: span,
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
                      timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, longRange: longRange, dayRanges: dayRanges, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
                      snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,

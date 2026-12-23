@@ -226,6 +226,17 @@ test("data use per app: the biggest first, the total once, and what wasn't measu
   assert.strictEqual(M.perApp(quiet, apps.to - 6 * 3600, apps.to).data.note, "No app used data here.")
 })
 
+test("one failed call: asked without apps at once, and with them again after that", () => {
+  const plain = JSON.stringify(Object.assign({}, apps, { buckets: apps.buckets.map((b) => Object.assign({}, b, { n: undefined, c: undefined, seen: undefined })) }))
+  const ask = (text, asked) => { const g = M.answered(text, asked); return [g.again, g.perApp, !!g.timeline] }
+  assert.deepStrictEqual(ask("", true), [true, false, false])
+  assert.deepStrictEqual(ask(plain, false), [false, true, true], "newer battery stats: the next call asks for apps again")
+  assert.deepStrictEqual(ask(JSON.stringify(day), false), [false, false, true], "before 0.4 it stays without")
+  assert.deepStrictEqual(ask(JSON.stringify(apps), true), [false, true, true])
+  assert.deepStrictEqual(ask("", false), [false, true, false], "both failed: no loop, the next minute tries all of it")
+  assert.ok(/^Couldn't be read just now/.test(M.perApp(M.answered(plain, false).timeline, apps.from, apps.to).data.note))
+})
+
 test("wake-ups per app count the screen-off ones, and 'Everything smaller' comes last", () => {
   const t = Object.assign({}, apps, { users: [["(other)", "other"], ["a", "app"], ["b", "app"]],
     buckets: [{ t0: apps.to - 900, t1: apps.to, bat: 1, seen: [900, 900], c: [[0, 90, 90], [1, 500, 3], [2, 20, 20]] }] })

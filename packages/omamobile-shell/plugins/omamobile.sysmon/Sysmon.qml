@@ -149,13 +149,13 @@ Item {
     property string range: "day"
     stdout: StdioCollector { id: batteryOut; waitForEnd: true }
     onExited: {
-      var answer = BatteryModel.parse(batteryOut.text)
-      if (!answer && root.batteryPerApp && batteryProc.command.indexOf("--use") >= 0) {
-        root.batteryPerApp = false
+      var got = BatteryModel.answered(batteryOut.text, batteryProc.command.indexOf("--use") >= 0)
+      root.batteryPerApp = got.perApp
+      if (got.again) {
         Qt.callLater(root.refreshBattery)
         return
       }
-      root.setTimeline(batteryProc.range, answer)
+      root.setTimeline(batteryProc.range, got.timeline)
       // the other range was asked for meanwhile
       if (root.opened && root.tab === "battery" && root.batteryRange !== batteryProc.range) root.refreshBattery()
     }
