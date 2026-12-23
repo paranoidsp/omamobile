@@ -76,6 +76,7 @@ ShellRoot {
         nowMs: shell.now
         muted: !!shell.shot && shell.shot.muted === true
         route: shell.shot && shell.shot.route ? shell.shot.route : "earpiece"
+        headset: !!shell.shot && shell.shot.headset === true
         replies: shell.shot && shell.shot.replies ? shell.shot.replies : []
         showReplies: !!shell.shot && shell.shot.showReplies === true
       }

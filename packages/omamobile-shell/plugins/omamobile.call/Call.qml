@@ -81,6 +81,7 @@ Item {
   function hangup() { run(CallModel.hangupArgv(currentCall ? currentCall.id : "")) }
   function toggleMute() { run(CallModel.muteArgv(!callState.muted)) }
   function toggleSpeaker() { run(CallModel.routeArgv(callState.route === "speaker" ? "earpiece" : "speaker")) }
+  function toggleHeadset() { CallModel.headsetArgvs(callState.route !== "bluetooth").forEach(run) }
   function reply(text) {
     var c = ringingCall
     if (!c || !c.number) return
@@ -165,12 +166,14 @@ Item {
       nowMs: root.nowMs
       muted: root.callState.muted
       route: root.callState.route
+      headset: root.callState.headset
       replies: root.callState.replies
       onAnswer: root.answer()
       onDecline: root.decline()
       onHangup: root.hangup()
       onToggleMute: root.toggleMute()
       onToggleSpeaker: root.toggleSpeaker()
+      onToggleHeadset: root.toggleHeadset()
       onReply: function(text) { root.reply(text) }
       onFold: root.fold()
     }
