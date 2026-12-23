@@ -81,7 +81,7 @@ held = on(charging, 78, -240, plugged=False, limit=80, can_limit=True, held=True
 weak = on(charging, 55, -180)
 filled = on(charging, 100, 0)
 phone["battery"].update(live(day)["battery"], status="Discharging")
-print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "apps": load("battery-apps"), "week": load("battery-week"), "month": month, "year": year, "charging": charging, "shots": [
+print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "apps": load("battery-apps"), "week": load("battery-week"), "month": month, "year": year, "charging": charging, "h-day": load("history-day"), "h-week": load("history-week"), "h-month": load("history-month"), "shots": [
     shot("portrait", 480, 1040, "phone"),
     shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
     shot("landscape", 1040, 480, "phone"),
@@ -103,6 +103,15 @@ print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live
     shot("battery-full", 480, 1040, "on-full", tab="battery", timeline="full"),
     shot("battery-landscape", 1040, 480, "phone", tab="battery", timeline="day"),
     shot("battery-missing", 480, 1040, "phone", tab="battery"),
+    shot("history-day", 480, 1040, "phone", tab="history", history="h-day"),
+    shot("history-week", 480, 1040, "phone", tab="history", history="h-week", range="week"),
+    shot("history-week-one", 480, 1040, "phone", tab="history", history="h-week", range="week", metric="battery", slot=3),
+    shot("history-month", 480, 1040, "phone", tab="history", history="h-month", range="month", metric="data"),
+    shot("history-end", 480, 1040, "phone", tab="history", history="h-week", range="week", scroll=1),
+    shot("history-app", 480, 1040, "phone", tab="history", history="h-week", range="week", app="org.chromium.Chromium"),
+    shot("history-system", 480, 1040, "phone", tab="history", history="h-week", range="week", app="system"),
+    shot("history-landscape", 1040, 480, "phone", tab="history", history="h-week", range="week"),
+    shot("history-missing", 480, 1040, "phone", tab="history"),
 ]+ ([shot("battery-month", 480, 1040, "phone", tab="battery", timeline="month", range="month")] if month else [])
 + ([shot("battery-year", 480, 1040, "phone", tab="battery", timeline="year", range="year")] if year else [])}))
 PY
