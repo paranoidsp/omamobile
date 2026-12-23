@@ -6,8 +6,9 @@ set -uo pipefail
 root=${WAYDROID_ROOT:-/var/lib/waydroid} mounts=${MOUNTS:-/proc/self/mounts}
 lxc=(-P "$root/lxc" -n waydroid)
 state=$(timeout -k 1 3 lxc-info "${lxc[@]}" -sH 2>/dev/null)
-if [[ -n $state && $state != STOPPED ]]; then
-  echo "Android was still there ($state): killed"
+# no answer counts as running: its mounts must not go away under it
+if [[ $state != STOPPED ]]; then
+  echo "Android may still be there (${state:-LXC did not answer}): killed"
   timeout -k 1 5 lxc-stop "${lxc[@]}" -k
 fi
 # the last mounted first
