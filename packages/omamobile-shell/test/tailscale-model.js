@@ -24,4 +24,9 @@ c = M.exitChoices(of("on", { exit: "", exits: [] }))
 assert.deepStrictEqual(c.map((x) => [x.id, x.selected]), [["none", true]])
 // the exit node is gone from the list: None is not shown as chosen
 assert.strictEqual(M.exitChoices(of("on", { exit: "unknown", exits: [] }))[0].selected, false)
+// its own notices only: all of them once it is on, all but the newest while it is off
+const n = (key, app, summary) => ({ key, app, summary })
+const shade = [n("4", "Signal", "Tailscale is off"), n("3", "Tailscale", "Tailscale is off"), n("2", "Tailscale", "Update"), n("1", "Tailscale", "Tailscale is off")]
+assert.deepStrictEqual(M.oldNotices(shade, "off").map((e) => e.key), ["1"])
+assert.deepStrictEqual(M.oldNotices(shade, "on").map((e) => e.key), ["3", "1"])
 console.log("ok - Tailscale tile: words, switch and exit choices")
