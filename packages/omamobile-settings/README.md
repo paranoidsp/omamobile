@@ -161,8 +161,9 @@ apply = "live"                             # live, session (next login) or reboo
 - A GSettings key needs no code: `backends/gsettings.sh get|set SCHEMA KEY {value}` (`requires`: `gsettings range`).
 - Root: `set = [".../backends/root.sh", "my_action", "{value}"]` and one line in the package's
   `settings-root.d/*.conf`: `my_action (on|off) /usr/bin/my-tool set {value}`. Never a second way to root.
-- Omarchy's own menu or command changes it too (theme, font): `enforce = "once"`. A value from Settings or a profile is
-  applied once; after that a session start leaves what the phone has, until the recorded value itself changes.
+- Omarchy's own menu or command changes it too (theme, font, power profile, window layout): `enforce = "once"`. A value
+  from Settings or a profile is applied once; after that a session start leaves what the phone has, until the recorded
+  value itself changes. Only for something the phone keeps over a restart by itself.
 - Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
 - Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
   changes it; a restart, reset, undo or rollback never does.
