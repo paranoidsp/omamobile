@@ -9,7 +9,7 @@ and fires a feedbackd event for each new notification. feedbackd's profile then 
 full = sound + vibration, quiet = vibration only, silent = nothing (the alert slider and the tiles set it).
 
   event by notification                              not fired for
-  category im.received / app is a chat app           an update (replaces_id != 0, progress bars, OSDs)
+  category im.received / app is a chat app           an update (replaces_id != 0, progress bars, OSDs), but for hint x-omamobile-alert
       message-new-instant                            urgency low, hint suppress-sound / transient OSD tags
   category email.arrived  message-new-email          Do not disturb on (qs ipc notifications isDnd)
   category sms / omamessages  message-new-sms        more than one in BURST seconds
@@ -38,7 +38,7 @@ def exe(name, default):
 
 def event_for(app, replaces_id, hints):
     """The feedbackd event for one Notify call, or None for no feedback. hints: plain dict of the hint values."""
-    if replaces_id:
+    if replaces_id and hints.get("x-omamobile-alert") not in (True, 1, "true"):  # the hint: news in the old card's place
         return None
     if hints.get("suppress-sound") in (True, 1, "true"):
         return None
