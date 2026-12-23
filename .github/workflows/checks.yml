@@ -10,7 +10,7 @@ name: checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, elrond/ci-v1.1.1-d]
 
 permissions:
   contents: read
