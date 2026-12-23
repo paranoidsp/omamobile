@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The bottom edge of a full-screen page (omamobile.back/PageEdge.qml) under
+# touch, offscreen in qmltestrunner, its layer-shell window a plain Window.
+# Exits 77 without qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "page-edge: no qmltestrunner" >&2; exit 77; }
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+sed -E -e '/^[[:space:]]*(WlrLayershell\.|exclusionMode:|anchors \{ left: true)/d' \
+  -e 's/^([[:space:]]*)PanelWindow \{$/\1Window { objectName: "edgeWindow"; width: 412; height: edge.band/' -e '/^[[:space:]]*implicitHeight:/d' \
+  "$here/../plugins/omamobile.back/PageEdge.qml" > "$work/PageEdge.qml"
+grep -c 'Window { objectName' "$work/PageEdge.qml" >/dev/null || { echo "page-edge: no PanelWindow to stand in for" >&2; exit 1; }
+cat > "$work/tst_page_edge.qml" <<'QML'
+import QtQuick
+import QtTest
+Item {
+  id: top
+  property int closed: 0
+  property bool opened: true
+  Loader {
+    id: page
+    source: "PageEdge.qml"
+    onLoaded: { item.close = function() { top.closed++ }; item.active = Qt.binding(function() { return top.opened }) }
+  }
+  TestCase {
+    name: "PageEdge"
+    when: windowShown
+    property var win: null
+    function init() {
+      top.closed = 0; top.opened = true
+      for (var i = 0; i < page.item.data.length; i++) if (page.item.data[i].objectName === "edgeWindow") win = page.item.data[i]
+      verify(win); tryVerify(function() { return win.visible }); waitForRendering(win.contentItem)
+    }
+    function swipe(dx, dy) {
+      var t = touchEvent(win.contentItem), x = 200, y = 30
+      t.press(0, win.contentItem, x, y).commit()
+      for (var i = 1; i <= 8; i++) { wait(10); t.move(0, win.contentItem, x + dx * i / 8, y + dy * i / 8).commit() }
+      t.release(0, win.contentItem, x + dx, y + dy).commit()
+    }
+    function test_swipe_up_closes_once() { swipe(0, -160); compare(top.closed, 1) }
+    function test_twice() { swipe(0, -160); swipe(0, -160); compare(top.closed, 2) }
+    function test_short_down_sideways_and_tap_dont() { swipe(0, -18); swipe(0, 60); swipe(120, 0); swipe(0, 0); compare(top.closed, 0) }
+    function test_gone_with_the_page() { top.opened = false; tryVerify(function() { return !win.visible }) }
+  }
+}
+QML
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+exec "$runner" -import "$here/qml-stubs" -input "$work/tst_page_edge.qml"
