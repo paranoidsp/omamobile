@@ -177,7 +177,7 @@ def gen_alarm(d):
     once = d.get("repeat", "once") == "once"
     timer = MARK + "[Unit]\nDescription=Mobile OS alarm: %s\n\n[Timer]\nOnCalendar=%s\nWakeSystem=true\nPersistent=%s\nAccuracySec=1s\nRemainAfterElapse=no\n\n[Install]\nWantedBy=timers.target\n" % (
         esc(d.get("label", ident)), d["calendar"], "true" if once else "false")
-    svc = MARK + "[Unit]\nDescription=Mobile OS alarm firing: %s\n\n[Service]\nType=oneshot\nExecStart=%s _fire alarm %s\n" % (esc(d.get("label", ident)), SELF, ident)
+    svc = MARK + "[Unit]\nDescription=Mobile OS alarm firing: %s\n\n[Service]\nType=oneshot\nTimeoutStartSec=infinity\nExecStart=%s _fire alarm %s\n" % (esc(d.get("label", ident)), SELF, ident)
     return timer, svc
 
 
@@ -199,7 +199,10 @@ def gen_job(d):
     return timer, svc
 
 
-def sync(quiet=False):
+def sync(quiet=False, firing=False):
+    """What the definitions ask for, first loaded and started, only then what they no longer ask for removed. firing: called
+    by an alarm's own service. A reload after its file is gone would leave the running service without its settings, and
+    systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself."""
     os.makedirs(UNITDIR, exist_ok=True)
     want = {}
     for d in all_defs("alarm"):
@@ -219,15 +222,6 @@ def sync(quiet=False):
             if not os.path.exists(p) or open(p).read() != text:
                 open(p, "w").write(text)
                 changed = True
-    for ident, kind in sorted(have - set(want)):
-        tn, sn = unit_names(kind, ident)
-        sctl("disable", "--now", tn)
-        for n in (tn, sn):
-            try:
-                os.remove(os.path.join(UNITDIR, n))
-            except FileNotFoundError:
-                pass
-        changed = True
     if changed:
         sctl("daemon-reload")
     for (ident, kind) in want:
@@ -235,6 +229,18 @@ def sync(quiet=False):
         r = sctl("enable", "--now", tn)
         if r.returncode:
             print("warning: enabling %s failed: %s" % (tn, r.stderr.strip()), file=sys.stderr)
+    gone = sorted(have - set(want))
+    if gone:                                     # together, and before any file goes: this reloads as well
+        sctl("disable", "--now", *(unit_names(kind, ident)[0] for ident, kind in gone))
+    for ident, kind in gone:
+        tn, sn = unit_names(kind, ident)
+        for n in (tn, sn):
+            try:
+                os.remove(os.path.join(UNITDIR, n))
+            except FileNotFoundError:
+                pass
+    if gone and not firing:
+        sctl("daemon-reload")
     if not quiet:
         print("synced %d alarm(s), %d job(s)" % (len(all_defs("alarm")), len(all_defs("job"))))
 
@@ -408,7 +414,7 @@ def fire_alarm(ident):
                 os.remove(path)
         except (FileNotFoundError, SystemExit):
             pass
-    sync(quiet=True)                                                     # a repeating alarm's snooze too
+    sync(quiet=True, firing=True)                                        # a repeating alarm's snooze too
 
 
 def notification_service():

@@ -10,6 +10,10 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - An alarm nobody answers for 5 minutes leaves "Missed alarm" instead of a card whose buttons do nothing.
 - A row says "Stay off" where it said "Off".
 
+## 0.2.0-30 (2026-12-23)
+
+- Snooze also works on an alarm that has rung for more than a minute and a half. Before, that snooze could be lost, and the alarm didn't ring again.
+
 ## 0.2.0-29 (2026-12-23)
 
 - An alarm no longer goes quiet after a few seconds while Do not disturb is on or an app is in full screen. Only Dismiss or Snooze ends it: swiped away, or after a restart of the shell, it keeps ringing and comes back, for up to 5 minutes.
