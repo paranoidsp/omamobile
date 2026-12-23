@@ -31,6 +31,11 @@ cat >"$t/fake/omamobile-volume" <<F
 case \$1 in get) cat "$t/volume" ;; set) echo "volume \$2 \$3" >>"$t/log" ;; esac
 F
 chmod 755 "$t"/fake/*
+cat >"$t/fake/omarchy-shell" <<F
+#!/bin/sh
+echo "light \$*" >>"$t/log"; echo ok
+F
+chmod 755 "$t/fake/omarchy-shell"
 echo '{"level": 60, "muted": false}' >"$t/volume"
 export HAPTICS_FAKE=$t/fake ALARM_FAKE=$t/fake XDG_CONFIG_HOME=$t/conf XDG_STATE_HOME=$t/state
 b=$here/backends/haptics.py; ring=$here/bin/omamobile-alarm-ring
@@ -79,8 +84,15 @@ for v in '{"level": 0, "muted": false}:10' '{"level": 40, "muted": true}:40'; do
 done
 echo '{"level": 60, "muted": false}' >"$t/volume"; rings; grep -q "^volume" "$t/log" && no "a good volume is left alone"
 ok "an Alarms volume that is muted or at nothing is lifted, any other left alone"
+grep -qx "light lock wake" "$t/log" || no "the screen"
+"$b" set profile silent; rings; [[ ! -s $t/log ]] || no "an alarm that stays off leaves the screen dark"
+"$b" set profile vibrate; ok "it lights the screen as a call does, and not when it stays off"
 touch "$t/noplay"; rings; grep -q "^buzz full important" "$t/log" || no "no sound from the player: feedbackd plays it"
-rm "$t/noplay"; ok "without a working player feedbackd's own alarm sound plays"
+: >"$t/log"; "$ring" 9 & p=$!; sleep 2; rm "$t/noplay"; wait $p; tail -4 "$t/log" | grep -q "^sound Alarm" || no "the player is tried again"
+tail -n +2 "$t/log" | grep "^buzz" | tail -1 | grep -q "^buzz quiet" || no "feedbackd's sound goes when ours plays"
+ok "without a working player feedbackd's own alarm sound plays, until ours works"
+mv "$t/fake/fbcli" "$t/fbcli"; : >"$t/log"; "$ring" 5 & p=$!; sleep 1.5; mv "$t/fbcli" "$t/fake/fbcli"; wait $p
+grep -q "^buzz quiet" "$t/log" || no "the vibration is tried again"; ok "due while the phone starts: it vibrates as soon as feedbackd is there"
 touch "$t/broken"; "$b" set alarms-vibrate off; rings; [[ $(does) == loud ]] || no "unknown mode"; rm "$t/broken"
 echo '{"alarms-vibrate": "nonsense"}' >"$t/state/omamobile/alarms.json"; "$b" set profile vibrate; rings; [[ $(does) == loud ]] || no "a damaged choice"
 echo '[' >"$t/state/omamobile/alarms.json"; rings; [[ $(does) == loud ]] || no "a damaged file"
@@ -94,4 +106,28 @@ if [[ -f $here/test/fixtures/org.sigxcpu.feedbackd.gschema.xml ]] && command -v 
   glib-compile-schemas --strict "$t/s" || no "the override compiles"
 fi
 ok "feedbackd's list lets our alarm past the sound mode"
+
+# The command around it, as its timer runs it: input /dev/null, the notification service up only at the third try
+export MOBILE_OS_CONF=$t/mo MOBILE_OS_STATE=$t/mos HOME=$t/home PATH=$t/cmd:$PATH
+mkdir -p "$t/cmd" "$t/mo/alarms" "$t/home"
+cat >"$t/cmd/notify-send" <<F
+#!/bin/sh
+echo x >>"$t/tries"; [ \$(wc -l <"$t/tries") -ge 3 ] || exit 1
+sleep 1; cat "$t/answer"
+F
+for c in systemctl busctl systemd-inhibit; do printf '#!/bin/sh\nexit 0\n' >"$t/cmd/$c"; done
+printf '#!/bin/sh\necho start >>"%s/log"; trap "echo stop >>%s/log; exit 0" TERM; while :; do sleep .1; done\n' "$t" "$t" >"$t/cmd/omamobile-alarm-ring"
+chmod 755 "$t"/cmd/*
+fire() { : >"$t/log"; : >"$t/tries"; echo "$2" >"$t/answer"; "$here/bin/mobile-os" _fire alarm "$1" </dev/null; }
+def() { printf 'id=%s\nlabel=Up\nrepeat=%s\ncalendar=%s\n' "$1" "$2" "$3" >"$t/mo/alarms/$1.alarm"; }
+def a once "$(date '+%F %T')"; fire a dismiss
+[[ $(paste -sd' ' "$t/log") == "start stop" && $(wc -l <"$t/tries") == 3 && ! -e $t/mo/alarms/a.alarm ]] || no "a one-time alarm: rings until Dismiss, then gone"
+ok "the alarm rings until Dismiss, also when the notification service comes up late"
+def a once "$(date '+%F %T')"; fire a snooze; [[ -e $t/mo/alarms/a-snz.alarm && ! -e $t/mo/alarms/a.alarm ]] || no snooze
+sed -i "s/^calendar=.*/calendar=$(date '+%F %T')/" "$t/mo/alarms/a-snz.alarm"; fire a-snz snooze
+[[ -e $t/mo/alarms/a-snz.alarm ]] || no "snoozed a second time, it is lost"
+def d daily "*-*-* 07:00:00"; fire d snooze
+[[ -e $t/mo/alarms/d.alarm && -e $t/home/.config/systemd/user/mobile-os-alarm-d-snz.timer ]] || no "a daily alarm's snooze gets its timer"
+grep -q "^WakeSystem=true" "$t/home/.config/systemd/user/mobile-os-alarm-d-snz.timer" || no "it wakes the phone"
+ok "Snooze works again and again, and for a daily alarm"
 echo "1..$n"

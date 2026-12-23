@@ -5,7 +5,8 @@
 Runs until it is stopped (SIGTERM) or SECONDS are over (300). `--how [MODE]` only prints loud, vibrate or off.
 The sound goes out as an alarm, so it has the Alarms volume (feedbackd plays everything at the ringer's), and never
 below that volume's floor. The vibration is feedbackd's, past the sound mode (our entry in its allow-important list).
-In doubt it rings: an answer we can't read, a missing sound file or player must not keep an alarm quiet.
+In doubt it rings: an answer we can't read, a missing sound file or player must not keep an alarm quiet, and what isn't
+up yet (an alarm that was due while the phone started) is tried again until the end. It lights the screen as a call does.
 ALARM_FAKE (tests): a directory with stand-ins for the programs.
 """
 import json
@@ -66,27 +67,49 @@ def play():
         return None
 
 
+def light():
+    """The screen, as omamobile-call-watch does it for a call; nobody waits for it."""
+    try:
+        return subprocess.Popen(["/bin/sh", "-c", '[ "$(timeout 5 "$1" lock wake 2>/dev/null)" = ok ] || exec timeout 5 "$2" on', "sh",
+                                 tool("omarchy-shell"), tool("omarchy-brightness-display")], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=dict({"OMARCHY_PATH": "/usr/share/omarchy"}, **os.environ))
+    except OSError:
+        return None
+
+
 def ring(seconds):
     way = how()
     if way == "off":
         return
-    kids = {}
+    kids = {"screen": light()}
     end = time.monotonic() + seconds
+    own = way == "loud"        # our own player; False: feedbackd plays the sound as well, until ours works
+    again = {"buzz": 0, "sound": 0}                              # not before
+    started = 0
+
+    def buzz():
+        kids["buzz"] = fbcli("quiet" if own or way == "vibrate" else "full", max(1, round(end - time.monotonic())))
+        again["buzz"] = time.monotonic() + 2
+
     try:
-        kids["buzz"] = fbcli("quiet", seconds)
+        buzz()
         if way == "loud":
             lift_volume()
-            kids["sound"] = play()
-            while time.monotonic() < end:
-                s = kids["sound"]
-                if s is None or s.poll() not in (None, 0):      # no player, no file, no sound server: feedbackd's own sound
-                    stop(kids)
-                    kids["buzz"] = fbcli("full", max(1, round(end - time.monotonic())))
-                    break
-                if s.poll() == 0:
-                    kids["sound"] = play()
-                time.sleep(.2)
-        time.sleep(max(0, end - time.monotonic()))
+        while (now := time.monotonic()) < end:
+            if (kids["buzz"] is None or kids["buzz"].poll() is not None) and now >= again["buzz"]:
+                buzz()                                           # it never ends by itself: feedbackd wasn't up, or restarted
+            s = kids.get("sound")
+            done = s is not None and s.poll() is not None
+            works = s is not None and (s.poll() == 0 or not done and now - started > 1)
+            if way == "loud" and started and works != own and (works or s is None or done):
+                own = works                                      # ours failed (no player, file or sound server yet), or works now
+                stop({"buzz": kids["buzz"]})
+                buzz()
+            if way == "loud" and (s is None or done) and now >= again["sound"]:
+                kids["sound"], started = play(), now
+                again["sound"] = now if works or not s else now + 2
+            time.sleep(.2)
     finally:
         stop(kids)
 
