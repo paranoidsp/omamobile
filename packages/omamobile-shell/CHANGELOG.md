@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next
 
 - The keyboard goes away when you swipe home from an app that keeps its text field, such as the terminal. Before, it stayed up on the home screen and pushed the icons up.
+- The slide along the pill counts every open app, also two that share a screen. Before, the second of them was skipped.
 
 ## 0.2.185-1.30 (unreleased)
 
