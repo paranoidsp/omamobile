@@ -30,7 +30,7 @@ Never run on a phone yet. It needs a kernel with the Bluetooth chip's SLIMbus; o
   to the earpiece. Speaker on takes the call off the headset, speaker off puts it back.
 - **The Bluetooth button:** the session's CallAudio service has a second interface, `org.omamobile.CallHeadset1`:
   `Available` (a headset is connected and this call can use it), `Route` (where the sound really is) and `Use(true|false)`
-  (to the headset, to the earpiece). The shell's call card uses it. `Use(true)` is also the second try after a failure, and
+  (to the headset, to the earpiece). The shell's call card and the Phone app use it. `Use(true)` is also the second try after a failure, and
   the way onto a headset that connected during the call.
 - **Not there yet:** moving to a headset that connects during a call by itself, 16 kHz sound, the volume keys (use the headset's).
   Other sounds sent to the headset during the call are not heard.
