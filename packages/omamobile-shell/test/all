@@ -1524,6 +1524,9 @@ fi
 pass "omamobile-call-proximity: which calls, a missing, stuck or silent sensor, and the screen on again after a call's end, a stop or a kill"
 python3 -B test/wifi-login.py >/dev/null || { python3 -B test/wifi-login.py | grep -v '^ok'; fail "omamobile-wifi-login"; }
 python3 -B test/wifi-login-review.py >/dev/null || { python3 -B test/wifi-login-review.py | grep -v "^ok"; fail "omamobile-wifi-login: something stays off"; }
+if command -v dbus-run-session >/dev/null && python3 -c 'import dbus, gi' 2>/dev/null; then
+  out=$(dbus-run-session -- python3 -B test/wifi-login-watch.py . 2>&1) || { grep -v "^ok" <<<"$out"; fail "omamobile-wifi-login: the running service"; }
+fi
 pass "omamobile-wifi-login: mobile data and Tailscale's names come back after every kind of login"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
 python3 -B test/longpress-menu.py >/dev/null || { python3 -B test/longpress-menu.py | grep -v '^ok'; fail "omamobile-longpress-menu"; }

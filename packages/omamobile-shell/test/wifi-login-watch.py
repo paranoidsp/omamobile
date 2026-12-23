@@ -28,4 +28,27 @@ w.kill()
 p=Phone("wifi","data","names"); w=p.start("watch"); q=p.start("open"); until(lambda:p.has("page")); time.sleep(2)
 check("watch leaves a login under way alone", not p.has("data") and p.saved().get("data")=="d-1", p.saved())
 q.wait(40); check("... and all is back after it", p.has("data") and p.has("names") and not p.saved(), p.saved())
-w.kill(); sys.exit(bad>0)
+w.kill(); w.wait()
+# (arwen) L1: a device that becomes ready again (airplane mode off) is a reason to try now, a refused try isn't.
+# L3: mobile data turned on during a login is not a login that worked.
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus=dbus.SessionBus(); name=dbus.service.BusName("org.freedesktop.NetworkManager",bus)
+class Dev(dbus.service.Object):
+    @dbus.service.signal("org.freedesktop.NetworkManager.Device",signature="uuu")
+    def StateChanged(self,new,old,reason): pass
+dev=Dev(bus,"/org/freedesktop/NetworkManager/Devices/9")
+def say(new,old):
+    dev.StateChanged(new,old,0); GLib.MainContext.default().iteration(False); bus.flush()
+os.environ["OMAMOBILE_WIFI_LOGIN_RETRY"]="600"
+p=Phone("wifi","noup",state={"data":"d-1"}); w=p.start("watch"); time.sleep(3)
+tries=lambda: open(p.d+"/calls").read().count("connection up")
+n=tries(); say(30,120); time.sleep(3)
+check("a refused try doesn't start the next one", tries()==n, (n,tries()))
+os.remove(p.d+"/noup"); say(30,20)
+check("airplane mode off: mobile data is tried at once", until(lambda: p.has("data") and not p.saved(),6), p.saved())
+w.kill(); w.wait()
+p=Phone("wifi","data","names"); q=p.start("open"); until(lambda:p.has("page")); time.sleep(.3); open(p.d+"/data","w").close(); q.wait(40)
+check("mobile data turned on during a login: it doesn't say the login worked", "Mobile data is on" in p.said() and "login worked" not in p.said() and not p.saved(), p.said())
+sys.exit(bad>0)
