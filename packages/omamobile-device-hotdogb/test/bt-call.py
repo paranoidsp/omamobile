@@ -174,6 +174,14 @@ class Daemon(unittest.TestCase):
         self.assertTrue(self.on_phone() and self.a.is_open)
         self.assertEqual(self.mixer['AMIC MUX0'], 'ZERO')
 
+    def test_a_call_that_ends_without_a_voice_path_is_over(self):
+        """The move fails and the earpiece doesn't open again either; then the caller hangs up."""
+        self.a.route(); self.a.open()
+        with mock.patch.object(M.VoicePcm, 'open', lambda a: False):
+            self.a.set_bluetooth(True)
+        self.a.close(); self.a.unroute()      # Controller.step at the end of the call
+        self.assertFalse(self.state('audio')['in_call'], 'the phone thinks it is in a call until the next one')
+
     def test_mute_never_leaves_the_headset_microphone_open(self):
         self.a.route(); self.a.open(); self.a.set_bluetooth(True)
         M.control_line(self.a, 'mute 1')
