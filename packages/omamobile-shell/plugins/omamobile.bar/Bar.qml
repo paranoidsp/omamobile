@@ -3,6 +3,7 @@ import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.UPower
@@ -158,8 +159,93 @@ Item {
   Timer {
     interval: 1000
     repeat: true
-    running: root.callChip !== ""
+    running: root.callChip !== "" || root.recStarted > 0
     onTriggered: root.nowMs = Date.now()
+  }
+
+  // Screen recording (omamobile-screenrecord): its state directory holds
+  // "started" (epoch seconds) while a recording runs. A red chip with the
+  // time shows beside the clock; a tap stops and saves. Read through a
+  // watched file, re-read every 2 s while recording and every 10 s idle
+  // (a file read, no process), in case a watch misses the create/delete.
+  property double recStarted: 0
+  readonly property string recChip: recStarted > 0 ? StatusModel.recChip(recStarted, nowMs) : ""
+  FileView {
+    id: recFile
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omamobile-screenrecord/started"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { var n = parseInt(String(text()).trim(), 10); root.recStarted = isNaN(n) ? 0 : n }
+    onLoadFailed: root.recStarted = 0
+  }
+  Timer {
+    interval: root.recStarted > 0 ? 2000 : 10000
+    repeat: true
+    running: true
+    onTriggered: recFile.reload()
+  }
+
+  // A recording whose watchers were killed leaves its chip and sound link.
+  Timer { interval: 3000; running: true; onTriggered: Quickshell.execDetached(["omamobile-screenrecord", "tidy"]) }
+
+  // A fullscreen window (a video, a game) covers the bar and its red chip.
+  // While one is up a red dot in the top right corner says that a recording
+  // runs. It takes no touch. As omamobile.back finds a fullscreen window, but
+  // only while recording.
+  property int hyprRevision: 0
+  readonly property bool fullscreenOnScreen: {
+    var revision = hyprRevision
+    var workspace = Hyprland.focusedWorkspace
+    var windows = workspace && workspace.toplevels ? workspace.toplevels.values : []
+    for (var i = 0; i < windows.length; i++)
+      if ((Number((windows[i].lastIpcObject || {}).fullscreen) & 2) !== 0) return true
+    return false
+  }
+  onRecStartedChanged: if (recStarted > 0) hyprRefresh.restart()
+  Connections {
+    target: Hyprland
+    enabled: root.recStarted > 0
+    function onRawEvent(event) {
+      switch (event.name) {
+      case "fullscreen": case "openwindow": case "closewindow": case "movewindowv2":
+      case "activewindowv2": case "workspacev2": case "focusedmonv2":
+        hyprRefresh.restart()
+      }
+    }
+  }
+  Timer {
+    id: hyprRefresh
+    interval: 100
+    onTriggered: { Hyprland.refreshToplevels(); hyprSettle.restart() }
+  }
+  Timer {
+    id: hyprSettle
+    interval: 250
+    onTriggered: root.hyprRevision++
+  }
+  LazyLoader {
+    active: root.recStarted > 0 && root.fullscreenOnScreen
+    PanelWindow {
+      objectName: "recDot"
+      anchors { top: true; right: true }
+      margins { top: Style.space(18); right: Style.space(18) }
+      implicitWidth: Style.space(12)
+      implicitHeight: Style.space(12)
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-recording"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      mask: Region {}
+      Rectangle {
+        anchors.fill: parent
+        radius: width / 2
+        color: "#d32f2f"
+        border.width: 1
+        border.color: "white"
+      }
+    }
   }
 
   // Unread notifications: the files in Omarchy's notification history newer
@@ -441,6 +527,7 @@ Item {
         // its first item ended under the camera cutout. The strip's tap
         // opens the shade.
         Rectangle {
+          id: unreadPill
           objectName: "unreadNotifications"
           visible: root.showUnread && root.unread > 0
           anchors.left: callChipPill.visible ? callChipPill.right : clockText.right
@@ -460,6 +547,39 @@ Item {
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
             font.bold: true
+          }
+        }
+
+        // A screen recording in progress: a red chip with its time, after the
+        // unread count when that shows (else they would draw on one spot); a tap
+        // stops it (the file is saved and a notification offers Open).
+        Rectangle {
+          id: recChipPill
+          objectName: "recChip"
+          visible: root.recChip !== ""
+          z: 2
+          anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          height: Math.round(root.barSize * 0.66)
+          width: recRow.implicitWidth + Style.spacing.lg * 2
+          radius: height / 2
+          color: recTap.pressed ? Qt.darker("#d32f2f", 1.2) : "#d32f2f"
+
+          Row {
+            id: recRow
+            anchors.centerIn: parent
+            spacing: Style.spacing.xs
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: String.fromCodePoint(0xF044A); color: "white"; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.recChip; color: "white"; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+          }
+
+          MouseArea {
+            id: recTap
+            anchors.centerIn: parent
+            width: parent.width
+            height: Math.max(parent.height, root.barSize)
+            onClicked: Quickshell.execDetached(["omamobile-screenrecord", "stop"])
           }
         }
 
