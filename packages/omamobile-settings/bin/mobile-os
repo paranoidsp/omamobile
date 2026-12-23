@@ -16,7 +16,7 @@ See docs/decisions/2026-12-14-sleep-jobs-alarms.md.
 This file is edited in the fork: packages/omamobile-settings/bin/mobile-os, which brings it to the phones as
 /usr/bin/mobile-os. The copy in the mobile-os repo's rootfs-overlay is for images and is kept the same.
 """
-import argparse, datetime as dt, glob, hashlib, os, re, shlex, subprocess, sys, time
+import argparse, datetime as dt, glob, hashlib, os, re, shlex, signal, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("MOBILE_OS_CONF", os.path.join(HOME, ".config/mobile-os"))
@@ -433,9 +433,16 @@ def show_until_gone(argv, end):
             return p.communicate(timeout=1)[0].strip()
         except subprocess.TimeoutExpired:
             now = notification_service()
-            if time.monotonic() >= end or (by and now and now != by):
+            if by and now and now != by:
                 p.kill()
                 return p.communicate()[0].strip()
+            if time.monotonic() >= end:
+                p.send_signal(signal.SIGINT)     # it takes its notification down: the buttons would do nothing any more
+                try:
+                    return p.communicate(timeout=3)[0].strip()
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    return p.communicate()[0].strip()
             by = by or now
 
 
@@ -468,6 +475,7 @@ def ring(d, ident, label):
         # the shell reports what it closes by itself just as it does a swipe.
         while (action := show_until_gone(argv, end)) not in ("dismiss", "snooze"):
             if time.monotonic() >= end:          # it has rung; a service still running would keep the next day's alarm from starting
+                action = "missed"
                 break
             time.sleep(2)
     except FileNotFoundError:                    # nothing to show it with: it still rings
@@ -476,6 +484,8 @@ def ring(d, ident, label):
         fb.terminate()
         fb.wait()
     inh.terminate()
+    if action == "missed":
+        notify("Missed alarm: " + label, "was due at %s" % argv[-1], "normal", "alarm-symbolic", "Alarm")
     if action == "snooze":
         w = (dt.datetime.now() + dt.timedelta(minutes=5)).replace(microsecond=0)
         write_def("alarm", ident + "-snz" if not ident.endswith("-snz") else ident,
