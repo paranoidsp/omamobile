@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+# A sign-in code from an SMS, offered to the on-screen keyboard
+# (bin/omamobile-sms-code). It waits for omatel's agent on the session bus
+# and reads its message store; it needs no network, and a crash leaves no
+# core file, which could hold a message.
+[Unit]
+Description=Omamobile codes from messages for the keyboard
+PartOf=graphical-session.target
+After=graphical-session.target
+# A keyboard that shows the code says so with this file (its package has it).
+ConditionPathExists=/usr/share/omamobile/keyboard-sms-code
+
+[Service]
+ExecStart=/usr/bin/omamobile-sms-code watch
+ExecStopPost=/usr/bin/omamobile-sms-code clear
+Restart=on-failure
+RestartSec=5
+LimitCORE=0
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target
