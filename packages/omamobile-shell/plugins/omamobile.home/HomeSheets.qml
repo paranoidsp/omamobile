@@ -1452,6 +1452,15 @@ Item {
                 + "Ported from " + sheets.settingsSpec.credit + " in Simon Schubert's omarchy-widgets (MIT)."
           }
 
+          // -- agent limits: who is asked, and how often
+          Label {
+            visible: !!settingsFlick.item && settingsFlick.item.type === "agentLimits"
+            width: parent.width
+            text: "The 5-hour and weekly limits of Claude Code and Codex, when you are signed in to them on this phone. "
+              + "Omarchy's own usage commands ask Anthropic and OpenAI with that sign-in, at most every 5 minutes and only while you look at the widget. "
+              + "They don't renew a sign-in: when an agent hasn't run here for some hours, the last numbers stay, with their age, until you start it."
+          }
+
           // -- the rest
           Label {
             visible: settingsFlick.item && ["battery", "media", "agenda", "toggles"].indexOf(settingsFlick.item.type) >= 0
