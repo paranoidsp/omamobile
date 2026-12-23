@@ -32,7 +32,7 @@ sudo omamobile-sm8150-cellular on <APN>   # needs this phone's /var/lib/mobile-o
 
 About 1 boot in 4 to 12 the ADSP comes up half-dead and there is no sound card. `omamobile-guacamoleb-card-guard.service`
 (enabled by a vendor wants link) waits for the ADSP, allows 45 s, and if `/proc/asound/cards` is empty it reboots once
-(`camera-teardown`: sensors and `qcom_camss` only, never the camera clock driver; then `systemctl reboot`; it never stops or restarts the ADSP). `/var/lib/omamobile/card-guard` counts the attempt and a boot with
+(`camera-teardown` stops sound and checks that the camera is off, the camera drivers stay loaded; then `systemctl reboot`; it never stops or restarts the ADSP). `/var/lib/omamobile/card-guard` counts the attempt and a boot with
 a card resets it, so there is at most one retry in a row. It waits instead of rebooting during a call, while there was touch or key input in the last 60 s,
 or while pacman or an update runs (giving up after 10 minutes; `guard-busy` and `guard-lib` in omamobile-device-sm8150-oneplus). It does not reboot if the counter cannot be written and read back. Opt out with
 `sudo touch /etc/omamobile/card-guard-off`. Logs: `journalctl -t omamobile-card-guard` and the kernel log. Tests: `test/card-guard`.

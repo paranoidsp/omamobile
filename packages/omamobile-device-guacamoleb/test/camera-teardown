@@ -16,9 +16,8 @@ run() {
   PATH=$t/bin:$PATH CT_PROC=$t/proc CT_SYS=$t/sys CT_SETTLE=0 CT_TRIES=1 libexec/camera-teardown >"$t/out" 2>&1
 }
 echo suspended >"$S/runtime_status"
-run || fail "idle camera: unloads and succeeds ($(<"$t/out"))"
-[[ $(sort "$t/removed" | xargs) == "imx471 imx481 imx586 qcom_camss" && $(tail -n1 "$t/removed") == qcom_camss ]] || fail "removes the sensors, then camss, nothing else (got: $(xargs <"$t/removed"))"
-grep -q '^camcc_sm8150 ' "$t/mods" && grep -q '^i2c_qcom_cci ' "$t/mods" || fail "camcc and CCI stay loaded"
-echo active >"$S/runtime_status"; ! run && [[ ! -s $t/removed ]] || fail "a powered camera: refuse, unload nothing"
-echo suspended >"$S/runtime_status"; ln -s /dev/video0 "$t/proc/42/fd/7"; ! run && [[ ! -s $t/removed ]] || fail "a held camera: refuse, unload nothing"
-echo "ok - camera-teardown: sensors and camss only (never camcc or CCI), refuses while the camera is in use"
+run || fail "idle camera: succeeds ($(<"$t/out"))"
+[[ ! -s $t/removed ]] || fail "no driver is unloaded (got: $(xargs <"$t/removed"))"
+echo active >"$S/runtime_status"; ! run && [[ ! -s $t/removed ]] || fail "a powered camera: refuse"
+echo suspended >"$S/runtime_status"; ln -s /dev/video0 "$t/proc/42/fd/7"; ! run && [[ ! -s $t/removed ]] || fail "a held camera: refuse"
+echo "ok - camera-teardown: unloads no driver, refuses while the camera is in use"
