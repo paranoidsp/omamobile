@@ -214,6 +214,20 @@ Item {
       onClicked: root.dismiss()
     }
 
+    // A swipe up from the bottom edge closes the page.
+    Loader {
+      id: pageEdge
+      z: 100
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
+    }
+    Connections {
+      target: pageEdge.item
+      function onSwiped() { root.dismiss() }
+    }
+    // Off while an APN is typed: the keyboard is there then.
+    Binding { target: pageEdge.item; property: "active"; value: root.opened && !apnField.activeFocus && !attachField.activeFocus }
+
     BorderSurface {
       id: card
       objectName: "mobileNetworkCard"
@@ -237,7 +251,7 @@ Item {
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
-        anchors.bottomMargin: card.contentBottomInset
+        anchors.bottomMargin: Math.max(card.contentBottomInset, (pageEdge.item ? pageEdge.item.band : 0) - Style.gapsOut)
         anchors.leftMargin: card.contentLeftInset
 
         Item {
