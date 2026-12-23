@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Send a file to an own computer (omamobile-share)
+
+[Socket]
+ListenStream=/run/omamobile-share-send.sock
+SocketMode=0660
+SocketGroup=wheel
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target
