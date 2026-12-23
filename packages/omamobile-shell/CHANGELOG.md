@@ -7,6 +7,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Recent apps: the app used last comes first, so the one before is always the next card. They open sooner, and a swipe glides to a card in one move.
 - Recent apps opened while the keyboard is up no longer show empty cards.
 - The app list no longer jumps back half open when something else opens or closes it while a finger is still on it.
+- A swipe up from the bottom edge closes the Wi-Fi, Bluetooth, mobile network, system monitor, battery and update pages. Before, it did nothing, or opened recent apps over them.
+- A swipe up on the notifications in the shade closes the shade.
 
 ## 0.2.185-1.11 (unreleased)
 
