@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Stage omamobile-dns into DESTDIR. Never activates anything.
+set -eu
+cd "$(dirname "$0")"
+dest=${1:?Usage: ./install DESTDIR}
+case $dest in /) echo "Use a staging directory" >&2; exit 1 ;; /*) ;; *) echo "Use an absolute staging directory" >&2; exit 1 ;; esac
+install -Dm755 bin/omamobile-dns "$dest/usr/bin/omamobile-dns"
+install -Dm755 dispatcher.d/70-omamobile-dns "$dest/usr/lib/NetworkManager/dispatcher.d/70-omamobile-dns"
+for u in systemd/*.service systemd/*.timer; do install -Dm644 "$u" "$dest/usr/lib/systemd/system/${u##*/}"; done
+install -Dm644 settings.d/57-dns.toml "$dest/usr/share/omamobile/settings.d/57-dns.toml"
+install -Dm644 settings-root.d/60-dns.conf "$dest/usr/share/omamobile/settings-root.d/60-dns.conf"
+install -Dm644 LICENSE "$dest/usr/share/licenses/omamobile-dns/LICENSE"

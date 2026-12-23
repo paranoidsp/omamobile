@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+# Who answers names, on Wi-Fi and mobile data alike (omamobile-dns). The phone keeps these itself, over restarts.
+["connectivity.dns"]
+title = "DNS server"
+summary = "Who turns names like example.com into addresses, on every network. It is tried first and kept only if it answers."
+page = "Connectivity"
+section = "DNS"
+order = 10
+type = "enum"
+choices = ["automatic", "cloudflare", "quad9", "google", "own"]
+labels = { automatic = "Automatic (from the network)", cloudflare = "Cloudflare", quad9 = "Quad9 (blocks known harmful sites)", google = "Google", own = "Your own server" }
+default = "automatic"
+scope = "system"
+get = ["/usr/bin/omamobile-dns", "get", "provider"]
+get_path = "value"
+note_path = "note"
+set = ["/usr/bin/omamobile-dns", "set", "provider", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-dns"]
+apply = "live"
+enforce = false
+
+["connectivity.dns_encryption"]
+title = "Encrypt DNS"
+summary = "Hides which names you look up from the network (DNS over HTTPS). When possible: without encryption where it is blocked. Always: no names at all there, and a notice."
+page = "Connectivity"
+section = "DNS"
+order = 20
+type = "enum"
+choices = ["off", "possible", "always"]
+labels = { off = "Off", possible = "When possible", always = "Always" }
+default = "possible"
+scope = "system"
+get = ["/usr/bin/omamobile-dns", "get", "encryption"]
+get_path = "value"
+note_path = "note"
+set = ["/usr/bin/omamobile-dns", "set", "encryption", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-dns"]
+apply = "live"
+enforce = false
+
+["connectivity.dns_own"]
+title = "Your own DNS server"
+summary = "One or two addresses, for example 9.9.9.9 or https://dns.quad9.net/dns-query. Then choose \"Your own server\" above."
+page = "Connectivity"
+section = "DNS"
+order = 30
+type = "string"
+default = ""
+scope = "system"
+get = ["/usr/bin/omamobile-dns", "get", "own"]
+get_path = "value"
+set = ["/usr/bin/omamobile-dns", "set", "own", "{value}"]
+verify = false   # it is kept tidied up: "9.9.9.9 1.1.1.1" reads back as "9.9.9.9, 1.1.1.1"
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-dns"]
+apply = "live"
+enforce = false
