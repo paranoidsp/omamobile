@@ -29,3 +29,17 @@ fcitx5-chinese-addons
 fcitx5-hangul
 fcitx5-mozc
 fcitx5-table-extra
+# New in Omarchy 4.6's list. The migrations that would bring these to an
+# updated phone are held (packages/omamobile-omarchy, omarchy-migrate), so a
+# new image leaves them out too, and the two agree.
+# Proprietary; the phone's browser stays Chromium (packages.base)
+google-chrome
+# An image maker and generated music, for a computer
+fantasi
+flowtunes
+# Local AI models and coding agents
+omarchy-local-ai
+podman
+crun
+pi-coding-agent
+playwright-cli
