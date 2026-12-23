@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "StatusModel.js" as StatusModel
+import "WakeLink.js" as WakeLink
 
 // Phone status bar, a full `bar` option that replaces omarchy.bar.
 //
@@ -98,8 +99,63 @@ Item {
 
   // ---------------------------------------------------------------- state
 
+  // The bar hears logind itself, so it wakes its own clock directly. On the
+  // list it was never told: while the shell loads the bar, WakeLink.js runs
+  // twice, and the bar's client was on the copy that nobody notifies.
+  WakeLinkClient { id: wakeClient; listed: false }
+  function woke() {
+    wakeClient.trigger()
+    WakeLink.notify()
+  }
+
+  property bool sleepWatchStopped: false
+  property int sleepWatchFailures: 0
+
+  function parsePrepareForSleep(line) {
+    try {
+      var msg = JSON.parse(String(line || "").trim())
+      return !!(msg && Array.isArray(msg.data) && msg.data[0] === false)
+    } catch (e) {
+      return false
+    }
+  }
+
+  // Wait for logind PrepareForSleep(false) with zero polling during sleep
+  // and wake every registered SystemClock immediately on resume.
+  // One subscription for good: a wait that ends at each signal has to start
+  // again between "going to sleep" and the freeze, and can miss the wake.
+  // stdbuf, because busctl holds back what it writes to a pipe. Left behind
+  // by a crashed shell, it ends at the next signal (its pipe is closed).
+  Process {
+    id: sleepWatch
+    command: ["stdbuf", "-oL", "busctl", "--system", "--json=short", "--limit-messages=infinity", "wait",
+              "org.freedesktop.login1", "/org/freedesktop/login1",
+              "org.freedesktop.login1.Manager", "PrepareForSleep"]
+    running: !root.sleepWatchStopped
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (root.parsePrepareForSleep(line)) root.woke()
+      }
+    }
+    onExited: function(code) {
+      if (root.sleepWatchStopped) return
+      if (code === 0) {
+        root.sleepWatchFailures = 0
+        sleepWatchRestart.restart()
+        return
+      }
+      root.sleepWatchFailures += 1
+      if (root.sleepWatchFailures < 5) sleepWatchRetry.restart()
+    }
+  }
+  Timer { id: sleepWatchRestart; interval: 10; onTriggered: if (!root.sleepWatchStopped) sleepWatch.running = true }
+  Timer { id: sleepWatchRetry; interval: 30000; onTriggered: if (!root.sleepWatchStopped) sleepWatch.running = true }
+  Component.onDestruction: { sleepWatchStopped = true; sleepWatch.running = false }
+
   SystemClock {
     id: clock
+    objectName: "barClock"
+    enabled: !wakeClient.waking
     precision: SystemClock.Minutes
   }
 
