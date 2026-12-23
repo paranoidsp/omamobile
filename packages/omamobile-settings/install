@@ -52,6 +52,7 @@ EOF
 chmod 755 "$dest/usr/bin/omamobile-set"
 install -Dm755 "$source_dir/bin/omamobile-version" "$dest/usr/bin/omamobile-version"
 install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
+install -Dm755 "$source_dir/bin/mobile-os" "$dest/usr/bin/mobile-os"
 install -Dm755 "$source_dir/bin/omamobile-alarm-ring" "$dest/usr/bin/omamobile-alarm-ring"
 install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-alarm.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-alarm.gschema.override"
 for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
