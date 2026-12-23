@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.
+
 ## 0.1.66-1.20 (unreleased)
 
 - On the lock screen, "Enter your password once after a restart" no longer runs across the clock.
