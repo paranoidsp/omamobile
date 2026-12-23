@@ -523,7 +523,7 @@ Item {
 
   // Over an app, where the dock is hidden: a thin bar-coloured strip with a
   // pill, as on iOS. Swipe up on it to go home (the empty workspace, where
-  // the dock is back); swipe up and hold (or a long swipe) for recent apps,
+  // the dock is back); swipe up and hold for recent apps,
   // as on Android.
   //
   // It reserves its height (an exclusive zone), as Android's gesture-nav
@@ -1263,7 +1263,7 @@ Item {
   }
 
   // Where a home swipe starts. Swipe up and let go: home. Swipe up and hold
-  // still for a moment (or swipe far up): recent apps, while the finger is
+  // still for a moment: recent apps, while the finger is
   // still down, as Android's gesture navigation does. Double-tap: show or
   // hide the on-screen keyboard. Slide sideways: the app used before, or
   // forward again (LastApps.qml); the pill goes along. Hold still: ask the agent by voice
@@ -1343,12 +1343,12 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
-        if (swipeY < -120) {
-          recents = true
-          hold.stop()
-          root.tick()
-          root.showRecents()
-        } else if (swipeY < -24) {
+        // However far the finger goes, it is home; recent apps are for one
+        // that rests. A resting finger still moves a little: the wait starts
+        // over only once it has left the spot by 8 px.
+        if (swipeY >= -24) hold.stop()
+        else if (!hold.running || Math.abs(swipeY - hold.from) > 8) {
+          hold.from = swipeY
           hold.restart()
         }
       }
@@ -1381,6 +1381,7 @@ Item {
     // meanwhile; 200 is still longer than a swipe home's slowest moment.
     Timer {
       id: hold
+      property real from: 0
       interval: 200
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
