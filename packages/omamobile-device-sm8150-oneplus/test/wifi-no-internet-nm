@@ -118,4 +118,20 @@ until_via wifi0 15; sleep 3; : >/run/seen; sleep 14
 [[ $(grep -c 192.168.50.2 /run/seen) -ge 2 && $(grep -c 100.70.0.2 /run/seen) == 0 ]] || { echo "not ok - $me: while Wi-Fi works it is asked, mobile data isn't: $(sort /run/seen | uniq -c | xargs)" >&2; exit 1; }
 ip -n net route add blackhole 192.168.50.2/32; until_via cell0 35
 ip -n net route del blackhole 192.168.50.2/32; until_via wifi0 35
-kill $! 2>/dev/null; echo "ok - mobile data takes over from a Wi-Fi without internet and gives back, with nothing asked over it meanwhile"
+kill $! 2>/dev/null; wait $! 2>/dev/null || true
+# the switch: a dead Wi-Fi keeps the traffic, a live one too, and only without Wi-Fi mobile data carries it; back on, it takes over again
+printf '#!/bin/bash\n%s "$@" | sed "/cell0/s/:802-3-ethernet:/:gsm:/"\n' "$(command -v nmcli)" >"$t/bin/nmcli"
+behind() { PATH=$t/bin:$PATH python3 -B - "$1" <<'P'
+import importlib.machinery as m, importlib.util as u, sys
+l = m.SourceFileLoader('w', 'libexec/wifi-no-internet'); w = u.module_from_spec(u.spec_from_loader('w', l)); l.exec_module(w)
+s = w.System(); ok = w.mobile_data(s, sys.argv[1] == 'off'); s.mon.terminate(); sys.exit(0 if ok else 1)
+P
+}
+ask() { busctl --system --timeout=40 call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager CheckConnectivity >/dev/null; sleep 1; }
+behind off || { echo "not ok - $me: the live connection did not take it" >&2; exit 1; }
+sleep 1; [[ $(via) == "dev wifi0" ]]; ip -n net route add blackhole 192.168.50.2/32; ask
+[[ $(via) == "dev wifi0" ]] || { echo "not ok - $me: switched off, a dead Wi-Fi still went to mobile data" >&2; ip route >&2; exit 1; }
+grep -qx route-metric=700 /etc/NetworkManager/system-connections/cell.nmconnection || { echo "not ok - $me: the saved profile was changed" >&2; exit 1; }
+nmcli -w 15 connection down home >/dev/null; until_via cell0 10; nmcli -w 15 connection up home >/dev/null; ask; until_via wifi0 5
+behind on; until_via cell0 10; echo "ok - switched off, mobile data waits behind a dead Wi-Fi and works without one; on, it takes over again"
+echo "ok - mobile data takes over from a Wi-Fi without internet and gives back, with nothing asked over it meanwhile"
