@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+# Phone only, not for upstream: omarchy-channel-set and omarchy-refresh-pacman
+# refuse on a phone and point at RELEASES.md section 5.4. Both copy Omarchy's
+# x86_64 pacman.conf and mirrorlist over the phone's (no [omamobile], no Arch
+# Linux ARM) and then upgrade everything from them; the menu offers that as
+# Update > Channel, and omarchy-reinstall-pkgs calls the refresh too
+# (TOUCH-PLAN 0.2). omamobile-update, which this package installs, is the
+# phone's test, as in 0012. omamobile-setup-user hides Update > Channel too;
+# this keeps a terminal from doing the same.
+#
+# Against Omarchy 4.0.6 (stable 4.0.6-1).
+#
+# Omarchy 4.5: Guard the platform and channel reset entry points before they can replace
+# the phone's repositories.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
+
+diff --git i/bin/omarchy-channel-set w/bin/omarchy-channel-set
+index eceb6d720..e83b93ba7 100755
+--- i/bin/omarchy-channel-set
++++ w/bin/omarchy-channel-set
+@@ -1,5 +1,12 @@
+ #!/bin/bash
+ 
++# A phone's pinned package repository and Arch Linux ARM mirrors are owned
++# by omamobile-update, never the desktop channel/reset commands.
++if [[ -x /usr/bin/omamobile-update ]]; then
++  echo "omarchy-channel-set: use 'omarchy update' on Omamobile; see docs/RELEASES.md 5.4." >&2
++  exit 1
++fi
++
+ # omarchy:summary=Set the Omarchy package channel.
+ # omarchy:args=<stable|rc|edge|dev>
+ # omarchy:requires-sudo=true
+diff --git i/bin/omarchy-refresh-pacman w/bin/omarchy-refresh-pacman
+index ba05b618f..bc7d59cd5 100755
+--- i/bin/omarchy-refresh-pacman
++++ w/bin/omarchy-refresh-pacman
+@@ -1,5 +1,12 @@
+ #!/bin/bash
+ 
++# A phone's pinned package repository and Arch Linux ARM mirrors are owned
++# by omamobile-update, never the desktop channel/reset commands.
++if [[ -x /usr/bin/omamobile-update ]]; then
++  echo "omarchy-refresh-pacman: use 'omarchy update' on Omamobile; see docs/RELEASES.md 5.4." >&2
++  exit 1
++fi
++
+ # omarchy:summary=Overwrite the package configuration for /etc/pacman with the Omarchy default of using its dedicated mirrors and repositories, then update all packages.
+ # omarchy:requires-sudo=true
+ 

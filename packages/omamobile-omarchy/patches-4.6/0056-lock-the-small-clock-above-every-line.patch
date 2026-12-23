@@ -1,0 +1,66 @@
+# The PIN view's small clock is over every line there (on 0023, 0039, 0053):
+# 0053's "Enter your password once after a restart" lies between the field and
+# the clock, but the clock was still placed over the field (or 0003's
+# fingerprint line), so the words ran across its digits; with both lines the
+# upper one could leave the screen (OP7, 2026-12-22). The clock now goes over
+# whichever line is topmost, and the pad and the field leave room for all.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
+
+diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
+index a1cc41980..147c037ff 100644
+--- i/shell/plugins/lock/LockView.qml
++++ w/shell/plugins/lock/LockView.qml
+@@ -118,6 +118,14 @@ Item {
+   }
+   // Whichever line sits above the field with the number pad, for its room.
+   readonly property Item keypadLineAbove: keypadHint.visible || !unavailableNotice.visible ? keypadHint : unavailableNotice
++  // omamobile (0056): the topmost thing of the PIN view, which the small clock
++  // goes over, and the room for all the lines there and the clock.
++  readonly property Item pinTopItem: patternReasonNote.visible ? patternReasonNote
++    : keypadLineAbove.visible ? keypadLineAbove : inputField
++  readonly property real linesAboveHeight: (keypadLineAbove.visible ? keypadLineAbove.height + Style.space(18) : 0)
++    + (patternReasonNote.visible ? patternReasonNote.height + Style.space(14) : 0)
++  readonly property real roomAboveField: linesAboveHeight > 0
++    ? linesAboveHeight + pinClockTop + Math.round(Style.font.display * 1.3) + Style.space(22) : pinTopReserve
+ 
+   readonly property string placeholderText: padShown ? "Enter PIN" : Commons.I18n.t("lock.enterPassword")
+   // The field's line over the pattern grid (0053).
+@@ -388,8 +396,7 @@ Item {
+       anchors.bottom: parent.bottom
+       anchors.bottomMargin: root.keypadBottomMargin
+       // what is left above it for the field, the line over it and a margin
+-      maxHeight: parent.height - root.keypadBottomMargin - root.fieldHeight - Style.space(40)
+-        - (root.keypadLineAbove.visible ? root.keypadLineAbove.height + Style.space(18) : 0) - root.pinTopReserve
++      maxHeight: parent.height - root.keypadBottomMargin - root.fieldHeight - Style.space(40) - root.roomAboveField
+       onDigit: function(value) {
+         root.wakeRequested()
+         if (root.failureMessage.length > 0) root.clearFailureRequested()
+@@ -415,8 +422,7 @@ Item {
+       anchors.horizontalCenter: parent.horizontalCenter
+       anchors.bottom: parent.bottom
+       anchors.bottomMargin: root.keypadBottomMargin
+-      maxHeight: parent.height - root.keypadBottomMargin - root.fieldHeight - Style.space(40)
+-        - (root.keypadLineAbove.visible ? root.keypadLineAbove.height + Style.space(18) : 0) - root.pinTopReserve
++      maxHeight: parent.height - root.keypadBottomMargin - root.fieldHeight - Style.space(40) - root.roomAboveField
+       onTouched: {
+         root.wakeRequested()
+         root.patternTouched()
+@@ -443,7 +449,7 @@ Item {
+       // centred on a computer.
+       y: root.patternShown ? patternPad.y - Style.space(40) - height
+         : root.padShown ? numberPad.y - Style.space(40) - height
+-        : root.keypad ? Math.round(parent.height * 0.22)
++        : root.keypad ? Math.max(Math.round(parent.height * 0.22), root.roomAboveField)
+         : Math.round((parent.height - height) / 2)
+       color: Commons.Color.lock.background
+       borderSpec: root.inputBorderSpec
+@@ -746,7 +752,7 @@ Item {
+       id: glance
+       anchors.fill: parent
+       lock: root
+-      pinTop: root.keypadClearsSensor ? keypadHint.y : inputField.y
++      pinTop: root.pinTopItem.y
+     }
+ 
+     // The battery, top right, over the glance and the PIN view alike; shown

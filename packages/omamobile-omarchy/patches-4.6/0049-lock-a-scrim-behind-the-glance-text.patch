@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+# Lock: a scrim behind the glance view's time, date and cards. The glance's
+# text is the theme's lock.text straight over the lock's blurred wallpaper
+# (blur and a -0.08 contrast, no dimming), so on a bright wallpaper it is
+# hard to read: on the default pink and orange one the date measured
+# 2.1-2.6:1 and the time 2.9:1 (a OnePlus 7T, 2026-12-19; WCAG asks 4.5:1
+# for text). A black gradient, 55 % at the top to none by two thirds of the
+# way down, sits under the glance's content and fades with it, so the PIN
+# view and a desktop's lock keep the wallpaper as they were.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0023 and 0039.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
+
+diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
+index 6f8eb5a8a..a71f7c04a 100644
+--- i/shell/plugins/lock/LockGlance.qml
++++ w/shell/plugins/lock/LockGlance.qml
+@@ -418,6 +418,26 @@ Item {
+     enabled: glance.showing
+     opacity: glance.progress
+ 
++    // A scrim behind the time, the date and the cards: the lock's text is
++    // the theme's lock.text straight over the blurred wallpaper, and over a
++    // bright one (the default pink and orange) the date measured 2.1-2.6:1
++    // and the time 2.9:1 (a OnePlus 7T, 2026-12-19). Darkest at the top,
++    // gone by two thirds of the way down, where the hint has its own dark
++    // ground on most wallpapers; it fades with the glance, so the PIN view
++    // keeps the wallpaper as it was.
++    Rectangle {
++      objectName: "lockGlanceScrim"
++      anchors.left: parent.left
++      anchors.right: parent.right
++      anchors.top: parent.top
++      height: Math.round(parent.height * 0.66)
++      gradient: Gradient {
++        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.55) }
++        GradientStop { position: 0.45; color: Qt.rgba(0, 0, 0, 0.45) }
++        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0) }
++      }
++    }
++
+     Item {
+       id: content
+       anchors.fill: parent

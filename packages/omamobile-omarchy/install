@@ -58,6 +58,10 @@ install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/h
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-omarchy/LICENSE"
 install -Dm644 LICENSE.omarchy "$d/usr/share/licenses/omamobile-omarchy/omarchy-MIT"
 install -Dm644 version "$d/usr/share/omamobile/omarchy/version"
+# The same series for Omarchy 4.6.2; the installed version picks one.
+for f in patches-4.6/*.patch; do
+  install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches-4.6/${f##*/}"
+done
 for f in legacy-4.0.6/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/legacy-4.0.6/${f##*/}"
 done

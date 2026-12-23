@@ -34,6 +34,7 @@ for f in omarchy-snapshot omarchy-update-aur-pkgs omarchy-update-orphan-pkgs oma
   [[ -x $t/stage/usr/lib/omamobile-omarchy/update-bin/$f ]] || fail "stand-in not staged: $f"
 done
 [[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches" | wc -l) == $(ls patches/*.patch | wc -l) ]] || fail "every patch staged"
+[[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches-4.6" | wc -l) == $(ls patches-4.6/*.patch | wc -l) ]] || fail "every 4.6 patch staged"
 pass "install stages the tools, stand-ins, series and hook"
 
 hook=libalpm/95-omamobile-omarchy-patches.hook
@@ -120,7 +121,7 @@ grep -c SKIP "$t/pw.out" >/dev/null && grep SKIP "$t/pw.out"
 pass "change password: checked, put back when it fails, never logged (test/password-change.py)"
 
 # Every patch file says what it is for, before its first diff
-for p in patches/*.patch; do
+for p in patches/*.patch patches-4.6/*.patch; do
   [[ $(sed -n '1p' "$p") == \#* || $(sed -n '1p' "$p") == commit* ]] || fail "$p starts with a header"
 done
 pass "every patch has a header"

@@ -10,12 +10,24 @@ select = module['default_series']
 
 assert select('/fixture', [('omarchy', '4.0.6-2', None)]).endswith('/legacy-4.0.6')
 assert select('/fixture', [('omarchy', '4.5.0-3', None)]).endswith('/patches')
-try:
-    select('/fixture', [('omarchy', '4.6.0-1', None)])
-except module['Failure']:
-    pass
-else:
-    raise AssertionError('unsupported source family accepted')
+assert select('/fixture', [('omarchy', '4.6.2-1', None)]).endswith('/patches-4.6')
+for unknown in ('4.6.0-1', '4.6.1-1', '4.7.0-1'):
+    try:
+        select('/fixture', [('omarchy', unknown, None)])
+    except module['Failure']:
+        pass
+    else:
+        raise AssertionError('unsupported source family accepted: %s' % unknown)
+
+# A fix that lands in the 4.5 series goes into the 4.6 one too, or is named
+# here with the reason it has nothing to do there.
+gone = {'0006',  # 4.6's screensaver is a program, not a terminal
+        '0009',  # 4.6's lock has the wake call
+        '0024',  # 4.6 indexes an icon's largest PNG first
+        '0032'}  # 4.6 re-arms the idle monitor on a new timeout
+numbers = lambda folder: {p.name[:4] for p in (package / folder).glob('*.patch')}
+assert numbers('patches') - numbers('patches-4.6') == gone, \
+    sorted((numbers('patches') - numbers('patches-4.6')) ^ gone)
 
 # Pinned, not counted (L-637): a new legacy fix adds a name here instead of
 # breaking a literal count that every other PR also bumps.

@@ -8,7 +8,8 @@
   omamobile-omarchy-patches restore [--root DIR]   Omarchy's own files back
 
 The installed Omarchy version selects the series under
-/usr/share/omamobile/omarchy: legacy-4.0.6/ for 4.0.6, patches/ for 4.5.
+/usr/share/omamobile/omarchy: legacy-4.0.6/ for 4.0.6, patches/ for 4.5.0,
+patches-4.6/ for 4.6.2.
 Each family applies *.patch in name order against Omarchy's source tree.
 Every run starts again from Omarchy's own files, never from the patched ones:
 
@@ -67,6 +68,7 @@ import tempfile
 
 OMARCHY = "usr/share/omarchy"
 SERIES = "usr/share/omamobile/omarchy/patches"
+SERIES_46 = "usr/share/omamobile/omarchy/patches-4.6"
 STATE_DIR = "var/lib/omamobile/omarchy-patches"
 LOG = "var/log/omamobile/omarchy-patches.log"
 LOCAL_DB = "var/lib/pacman/local"
@@ -502,10 +504,10 @@ def reverse_recover(root, rels, owned, series_dirs, work, log):
 
 
 def default_series(root, packages):
-    """Only the two independently qualified source families have a series.
+    """Only the independently qualified source families have a series.
 
-    Keep 4.0.6 available while preparing an upgrade; never apply 4.5 contexts
-    to the currently running old package. Explicit --series remains the
+    Keep the older ones available while preparing an upgrade; never apply a
+    newer version's contexts to the currently running old package. Explicit --series remains the
     offline prospective rehearsal interface.
     """
     families = {v.rsplit("-", 1)[0] for _n, v, _p in packages}
@@ -513,6 +515,8 @@ def default_series(root, packages):
         return os.path.join(root, "usr/share/omamobile/omarchy/legacy-4.0.6")
     if families == {"4.5.0"}:
         return os.path.join(root, SERIES)
+    if families == {"4.6.2"}:
+        return os.path.join(root, SERIES_46)
     raise Failure("Omarchy version has no qualified mobile patch series; refusing")
 
 
