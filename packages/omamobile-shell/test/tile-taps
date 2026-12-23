@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Taps on tiles of the real quick settings, offscreen, while their state is
 # still being read (every opening starts the reads; here each takes 1 s, and
-# a switch 0.1 s): the tile must end up showing what is really set. Tailscale:
+# a switch 0.1 s, or 0.6 s for quick taps): the tile must end up showing what is really set. Tailscale:
 # "Turning off…" can be read, and its old notices go. Everything the tiles
-# call is a stand-in. Skips without quickshell or Omarchy's shell; about 45 s.
+# call is a stand-in. Skips without quickshell or Omarchy's shell; about 2 min.
 # OMAMOBILE_QS_PLUGINS tries another tree's plugins.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -27,7 +27,7 @@ export ST=$h/st HOME=$h/home
 notes=$HOME/.local/state/omarchy/notifications
 mkdir -p "$ST" "$h/bin" "$h/run" "$HOME/.config/omamobile" "$HOME/.local/state/omarchy/current" "$notes"
 ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
-for t in dnd torch night-light location; do echo off >"$ST/$t"; done; echo on >"$ST/tailscale"
+for t in dnd torch night-light location nfc rotation-lock; do echo off >"$ST/$t"; done; echo on >"$ST/tailscale"
 python3 - "$notes" <<'PY'
 import json, sys
 def row(i, app, summary):
@@ -40,7 +40,7 @@ cat >"$h/quicksettings/tile-state.sh" <<'X'
 s=$(cat "$ST/night-light"); sleep 1; echo "nightlight=$s"
 X
 cat >"$h/quicksettings/tile-action.sh" <<'X'
-[ "$1" = dnd ] || { sleep .1; echo "$2" >"$ST/$1"; }
+[ "$1" = dnd ] || { sleep "${SWITCH:-.1}"; echo "$2" >"$ST/$1"; }
 X
 cat >"$h/bin/omamobile-tailscale" <<'X'
 #!/bin/sh
@@ -48,32 +48,60 @@ s=$(cat "$ST/tailscale"); sleep .3; echo "{\"state\":\"$s\"}"
 X
 cat >"$h/bin/omamobile-gnss" <<'X'
 #!/bin/sh
-case $1 in status) s=$(cat "$ST/location"); sleep 1; echo "{\"installed\":true,\"location\":\"$s\"}" ;; *) sleep .1; echo "$1" >"$ST/location" ;; esac
+case $1 in status) s=$(cat "$ST/location"); sleep 1; echo "{\"installed\":true,\"location\":\"$s\"}" ;; *) sleep "${SWITCH:-.1}"; echo "$1" >"$ST/location" ;; esac
 X
 cat >"$h/bin/qs" <<'X'
 #!/bin/sh
 for last; do :; done
-case "$*" in *isDnd) s=$(cat "$ST/dnd"); sleep 1; echo "$s" ;; *setDnd*) sleep .1; echo "$last" >"$ST/dnd" ;; *forget*) echo "$last" >>"$ST/forgotten" ;; esac
+case "$*" in *isDnd) s=$(cat "$ST/dnd"); sleep 1; echo "$s" ;; *setDnd*) sleep "${SWITCH:-.1}"; echo "$last" >"$ST/dnd" ;; *forget*) echo "$last" >>"$ST/forgotten" ;; esac
 X
 cat >"$h/bin/brightnessctl" <<'X'
 #!/bin/sh
 case "$*" in
   *leds*) s=$(cat "$ST/torch"); sleep 1; [ "$s" = on ] && echo white:flash,leds,100,100%,100 || echo white:flash,leds,0,0%,100 ;;
-  *flash*100%) sleep .1; echo on >"$ST/torch" ;;
-  *flash*) sleep .1; echo off >"$ST/torch" ;;
+  *flash*100%) sleep "${SWITCH:-.1}"; echo on >"$ST/torch" ;;
+  *flash*) sleep "${SWITCH:-.1}"; echo off >"$ST/torch" ;;
 esac
+X
+cat >"$h/bin/rfkill" <<'X'
+#!/bin/sh
+case $1 in
+  block) sleep "${SWITCH:-.1}"; echo off >"$ST/nfc" ;;
+  unblock) sleep "${SWITCH:-.1}"; echo on >"$ST/nfc" ;;
+  *) s=$(cat "$ST/nfc"); sleep 1; [ "$s" = on ] && echo nfc unblocked || echo nfc blocked ;;
+esac
+X
+# rotation lock: a sensor, the lock file and the service that turns the screen
+cat >"$h/bin/busctl" <<'X'
+#!/bin/sh
+case "$*" in *HasAccelerometer*) echo "b true" ;; *) exit 1 ;; esac
+X
+cat >"$h/bin/touch" <<'X'
+#!/bin/sh
+sleep "${SWITCH:-.1}"; : >"$1"; echo on >"$ST/rotation-lock"
+X
+cat >"$h/bin/systemctl" <<'X'
+#!/bin/sh
+case "$*" in *enable*) sleep "${SWITCH:-.1}"; echo off >"$ST/rotation-lock" ;; esac
 X
 chmod +x "$h"/bin/*
 status=0
-run() { # TILES WAITS
+run() { # TILES WAITS [TAPS]
   printf '{"version":1,"tiles":["%s"]}\n' "${1//,/\",\"}" >"$HOME/.config/omamobile/quicksettings.json"
-  TILES=$1 WAITS=$2 PATH=$h/bin:$PATH XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  TILES=$1 WAITS=$2 TAPS=${3:-1} PATH=$h/bin:$PATH XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 120 quickshell -p "$h/tile-taps.qml" >"$h/log" 2>&1 || true
   sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
   grep -oE '(GOOD|BAD) .*' "$h/log" || true
   if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then status=1; grep -E 'Error|ERROR' "$h/log" | sed -n 1,10p || true; fi
 }
 run dnd,torch,night-light,location 350,900
+# A second and a third tap while the first is still being carried out: the last one counts
+export SWITCH=.6
+for taps in 2 3; do
+  run dnd,torch,rotation-lock,nfc 350 $taps
+  run location 350 $taps
+done
+unset SWITCH
 run tailscale 500
 # at least 1 s of the 50 ms looks (this switch and its read take 0.4 s)
 said=$(sed -n 's/.*"Turning off…":\([0-9]*\).*/\1/p' "$h/log"); [[ ${said:-0} -ge 900 ]] || { echo "BAD \"Turning off…\" was there for ${said:-0} ms"; status=1; }
@@ -81,4 +109,4 @@ said=$(sed -n 's/.*"Turning off…":\([0-9]*\).*/\1/p' "$h/log"); [[ ${said:-0} 
 rm -f "$ST/forgotten"; run tailscale 500
 [[ $(sort "$ST/forgotten" 2>/dev/null | xargs) == "n1 n3" ]] || { echo "BAD switched on, forgotten: $(xargs <"$ST/forgotten" 2>/dev/null)"; status=1; }
 [[ $status == 0 ]] || { echo "not ok - tile-taps" >&2; exit 1; }
-echo "ok - a tile shows what a tap set, also while its state was being read; Tailscale's words and notices"
+echo "ok - a tile shows what a tap set, also while its state was being read or the last tap was carried out; Tailscale's words and notices"
