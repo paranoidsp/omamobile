@@ -5,6 +5,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.12.7 (unreleased)
 
+- With Bluetooth earphones on, a recording or voice typing uses the phone's own microphone, and the music keeps playing in full quality. Before, the music dropped to call quality and the recording was silent.
 - The graphics chip sleeps 20 ms after it falls idle, on kernels that have the fix for it.
 - The phone no longer waits for mobile data before it counts as started, and the modem is ready sooner.
 
