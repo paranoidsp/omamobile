@@ -15,6 +15,12 @@ T.TextField {
     selectionColor: SettingsStyle.selection
     selectedTextColor: SettingsStyle.foreground
     verticalAlignment: TextInput.AlignVCenter
+    // The keyboard's Hide key leaves the focus here, and Qt tells the keyboard
+    // nothing when a field in focus is tapped and its cursor stays in place
+    // (in an empty one, always). So this asks for it, as another field's focus would.
+    property real focusedAt: 0
+    onActiveFocusChanged: focusedAt = Date.now()
+    onReleased: if (activeFocus && !readOnly && Date.now() - focusedAt > 600) backend.showKeyboard()
     Text {
         id: placeholder
         objectName: "nativePlaceholder"

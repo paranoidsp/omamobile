@@ -9,6 +9,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A theme or font chosen in Omarchy's own menu, or with the dark theme tile, stays after a restart, and Settings shows it.
 - The same for the power profile (battery saver tile, power card) and the window layout.
 - Choosing in Settings what a tile had switched away from works at the first tap.
+- After the keyboard's Hide key, tapping the same text field brings the keyboard back.
 
 ## 0.2.0-25 (unreleased)
 
