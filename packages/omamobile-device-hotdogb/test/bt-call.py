@@ -131,6 +131,26 @@ class Daemon(unittest.TestCase):
         self.assertTrue(self.a.is_open)
         self.assertFalse(self.state()['on'])
 
+    def test_no_path_to_the_headset_when_the_call_is_answered(self):
+        """The link opened while it rang; the voice path to it does not. The call must not stay silent."""
+        self.a.route()
+        M.control_line(self.a, 'bluetooth 1')
+        self.fail_bt = True
+        for _ in range(3):                # Controller.step tries again every 5 s and ignores the result
+            if not self.a.is_open:
+                self.a.open()
+        self.assertTrue(self.a.is_open, 'no sound at all for as long as the link is up')
+        self.assertTrue(self.on_phone())
+
+    def test_a_failed_path_is_not_tried_again_and_again(self):
+        """op7t-bt-call repeats 'bluetooth 1' twice a second for 8 s; each try cuts the running call."""
+        self.a.route(); self.a.open()
+        self.fail_bt = True
+        self.events.clear()
+        for _ in range(16):
+            M.control_line(self.a, 'bluetooth 1')
+        self.assertLessEqual(self.events.count(('close',)), 2, 'the call on the earpiece was cut each time')
+
     def test_mute_never_leaves_the_headset_microphone_open(self):
         self.a.route(); self.a.open(); self.a.set_bluetooth(True)
         M.control_line(self.a, 'mute 1')
