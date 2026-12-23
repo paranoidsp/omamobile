@@ -34,6 +34,7 @@ Item {
 
   property bool opened: false
   property var device: null
+  property string trouble: ""        // of the connected network: "", "none" or "portal"
   property color foreground: Commons.Color.popups.text
 
   // The back glyph: the owner closes this and brings quick settings back.
@@ -71,6 +72,7 @@ Item {
       opened: opened,
       device: device ? device.name : null,
       enabled: wifiOn,
+      trouble: trouble,
       connected: rows.connected ? rows.connected.ssid : null,
       available: rows.available.map(function(row) { return { ssid: row.ssid, signal: row.signal, secured: row.secured, known: row.known } }),
       savedOutOfRange: savedRows.map(function(profile) { return profile.name }),
@@ -697,7 +699,7 @@ Item {
                 width: Style.font.display
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
-                text: entryItem.isSaved ? "󰤮" : WifiModel.wifiIcon(entryItem.row.signal)
+                text: entryItem.isSaved ? "󰤮" : WifiModel.wifiIcon(entryItem.row.signal, entryItem.row.connected ? root.trouble : "")
                 color: entryItem.row.connected ? Commons.Color.accent : root.foreground
                 opacity: entryItem.isSaved ? 0.5 : 1
                 font.family: Style.font.family
@@ -727,7 +729,7 @@ Item {
                   width: parent.width
                   textFormat: Text.PlainText
                   text: entryItem.isSaved ? (entryItem.failure || "Saved")
-                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure)
+                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure, root.trouble)
                   color: entryItem.failure ? Commons.Color.urgent : Qt.darker(root.foreground, 1.4)
                   font.family: Style.font.family
                   font.pixelSize: Readable.px(Style.font.caption)
