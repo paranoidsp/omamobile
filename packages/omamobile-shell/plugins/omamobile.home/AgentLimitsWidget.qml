@@ -180,13 +180,13 @@ Item {
               anchors.rightMargin: Style.spacing.md
               anchors.verticalCenter: parent.verticalCenter
               height: Math.max(Style.space(4), Math.round(Style.spacing.controlHeight * 0.14))
-              radius: height / 2
+              radius: Math.min(Style.cornerRadius, height / 2)
               color: Util.alpha(widget.fg, 0.2)
 
               Rectangle {
                 width: parent.width * Math.max(0, row.modelData.percent)
                 height: parent.height
-                radius: parent.radius
+                radius: Math.min(Style.cornerRadius, height / 2)
                 color: row.ink
               }
               // A model's own allowance on the same clock.
@@ -196,7 +196,7 @@ Item {
                   required property var modelData
                   width: Math.max(2, Math.round(track.height * 0.5))
                   height: track.height * 2.5
-                  radius: width / 2
+                  radius: Math.min(Style.cornerRadius, width / 2)
                   anchors.verticalCenter: parent.verticalCenter
                   x: Math.max(0, (track.width - width) * modelData.percent)
                   color: modelData.percent >= 0.9 ? Commons.Color.urgent : widget.fg
