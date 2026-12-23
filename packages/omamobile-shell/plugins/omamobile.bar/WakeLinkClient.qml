@@ -13,6 +13,8 @@ Item {
   property int wakeCount: 0
   property int wakeToken: 0
   property bool alive: true
+  // Off: only its owner calls trigger() (the bar, which has the signal).
+  property bool listed: true
 
   function trigger() {
     if (!alive) return
@@ -24,6 +26,6 @@ Item {
     })
   }
 
-  Component.onCompleted: WakeLink.watch(client, function() { client.trigger() })
+  Component.onCompleted: if (listed) WakeLink.watch(client, function() { client.trigger() })
   Component.onDestruction: { alive = false; WakeLink.unwatch(client) }
 }

@@ -29,7 +29,7 @@ def extract_between(text, start_marker, end_marker):
 bar_src = (plugins / "omamobile.bar/Bar.qml").read_text()
 bar_block = extract_between(
     bar_src,
-    "  WakeLinkClient { id: wakeClient }",
+    "  WakeLinkClient { id: wakeClient;",
     "  readonly property var networkDevices:",
 )
 
@@ -169,6 +169,18 @@ TestCase {
     compare(b.parsePrepareForSleep("not json"), false, "invalid json ignored")
     compare(b.sleepWatch.command.join(" "),
             "stdbuf -oL busctl --system --json=short --limit-messages=infinity wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PrepareForSleep")
+  }
+
+  // In the real shell the bar's client can be on another copy of WakeLink.js
+  // than the one the bar notifies: an empty list here.
+  function test_barRefreshesWithoutTheList() {
+    var b = make(barComp)
+    WakeLink.clear()
+    var t1 = Quickshell.clockMs + 3 * 60 * 1000
+    Quickshell.clockMs = t1
+    b.sleepWatch.emitStdout('{"type":"b","data":[false]}')
+    tryCompare(b.wakeClient, "waking", false, 500)
+    compare(b.clock.date.getTime(), t1, "the bar's clock is right without the list")
   }
 
   function test_barAndQuickSettingsRefreshOnPrepareForSleepFalse() {

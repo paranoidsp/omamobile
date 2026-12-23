@@ -99,7 +99,14 @@ Item {
 
   // ---------------------------------------------------------------- state
 
-  WakeLinkClient { id: wakeClient }
+  // The bar hears logind itself, so it wakes its own clock directly. On the
+  // list it was never told: while the shell loads the bar, WakeLink.js runs
+  // twice, and the bar's client was on the copy that nobody notifies.
+  WakeLinkClient { id: wakeClient; listed: false }
+  function woke() {
+    wakeClient.trigger()
+    WakeLink.notify()
+  }
 
   property bool sleepWatchStopped: false
   property int sleepWatchFailures: 0
@@ -127,7 +134,7 @@ Item {
     running: !root.sleepWatchStopped
     stdout: SplitParser {
       onRead: function(line) {
-        if (root.parsePrepareForSleep(line)) WakeLink.notify()
+        if (root.parsePrepareForSleep(line)) root.woke()
       }
     }
     onExited: function(code) {
