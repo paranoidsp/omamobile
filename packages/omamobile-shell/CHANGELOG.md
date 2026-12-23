@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.18 (unreleased)
+
+- A tile in quick settings does what the tap says, also right after opening. Before, a tap in the first moment could be undone, and the next one did nothing.
+- The Tailscale tile shows "Turning off…" and "Connecting…" long enough to read. Once it is on again, the old "Tailscale is off" notices go.
+- The battery page keeps asking for data use and wake-ups per app when one try fails. Before, it said "not measured" until the page was opened again.
+
 ## 0.2.185-1.17 (unreleased)
 
 - The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.
