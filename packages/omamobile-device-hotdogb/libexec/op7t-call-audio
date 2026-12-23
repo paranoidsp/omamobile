@@ -21,11 +21,12 @@ usage: op7t-call-audio daemon            follow ModemManager (op7t-call-audio.se
        op7t-call-audio dial - [--hold SEC]   dial the number read from stdin (also: op7t-dial -); never logs the number
        op7t-call-audio verify            print audio/mode evidence of the running call (also: op7t-call-verify)
        op7t-call-audio amp-gain ADDR [N]  read / set one TFA9874's TDMSPKG gain (measurements; root)
+       op7t-call-audio amp-watch [SEC]    what both amps report, once a second, read-only (root; check it with a tone)
        op7t-call-audio cycle [SEC]       route, open, hold, close, unroute the call audio without a call (tests)
        omamobile-call-volume get|set STEP [--json]   in-call volume step 0..10 of the current route (root to set)
 Settings (/etc/default/op7t-call, read by omamobile-hotdogb-call-audio.service, or env): see CONFIG below.
 """
-import ctypes, json, os, re, selectors, subprocess, sys, time
+import ctypes, json, os, re, selectors, subprocess, sys, threading, time
 
 # ---- config ----
 CARD = os.environ.get('OP7T_CALL_CARD', 'O7T')
@@ -40,6 +41,11 @@ MIC_VOLUME = os.environ.get('OP7T_CALL_MIC_VOLUME', '90')
 # neither his echo nor anything from the phone (23:45 and 00:05 calls), so NONE stays the default; ECNS is opt-in
 # until voice calibration is loaded.
 TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
+# Echo cancellation for one call, a test ('echo 1' in the control FIFO, off again at the next call): the canceller mutes the
+# microphone without a calibration, so it needs a kernel that can load one and the file's name in ECHO_CAL (a kernel
+# parameter). On a headset it stays off: the calibration is for the phone's own microphone and earpiece.
+ECHO_TOPOLOGY, NO_TOPOLOGY = 0x10F71, 0x10F70
+ECHO_CAL = os.environ.get('OP7T_CALL_ECHO_CAL', '/sys/module/q6voice/parameters/tx_cal')
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
 # (default 0x35; on the 9874 by turning its amplifier stage off); empty = off. Volatile amp state only.
@@ -56,9 +62,8 @@ TFA_MANMUTE = {0x74: (0x00, 1 << 3, False), 0x94: (0x12, 1 << 5, True)}
 # wcd9340 RX/EAR volumes are not in that path. The only stage left is the TFA9874's TDMSPKG field (register 0x61 bits
 # 6..9, "total gain depending on INPLEV", internal name ctrl_att_spkr). The stock container (tfa98xx.cnt sha256 6326d292)
 # sets 4 in the 'speaker' profile both amps run now (music and calls), and 0xd with INPLEV=1 (-6 dB input) and the DC-DC
-# boost off in the top amp's 'receiver' profile. Which direction is louder and the dB per step are measured by
-# `op7t-call-audio amp-gain` + a measurement before a default is set; empty = the container's
-# value (no change). No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
+# boost off in the top amp's 'receiver' profile. A lower field is louder (see the call volume below);
+# empty = the volume step decides. No speaker protection runs here (stock runs it in the ADSP), so steps are held to the route's offset
 # range around the amp's own value, and the original value is put back when the call ends or the route changes.
 EAR_AMP = os.environ.get('OP7T_CALL_EAR_AMP', '0x34')            # top amp = earpiece
 EAR_GAIN = os.environ.get('OP7T_CALL_EAR_GAIN', '')              # TDMSPKG for the top amp in earpiece calls
@@ -66,25 +71,59 @@ SPK_GAIN = os.environ.get('OP7T_CALL_SPK_GAIN', '')              # TDMSPKG for b
 SPK_AMPS = ('0x34', '0x35')
 TFA_SPKG = (0x61, 6, 4)                                          # register, shift, width
 TFA_SPKG_RANGE = range(0, 16)                                    # the 4-bit field
+# The hard limit, checked where the field is written, so for the steps, OP7T_CALL_EAR_GAIN / _SPK_GAIN, `amp-gain` and
+# every put-back alike. A lower field is louder: earpiece at most 6 steps (about 6 dB) above its own 13, loudspeaker
+# never above its own 4.
+TFA_SPKG_LOUDEST = {0x34: 7, 0x35: 4}
 # Call volume (omamobile-call-volume get|set STEP [--json]; settings and the volume keys call it, docs/decisions/
 # 2026-12-20-separate-volumes.md). Steps 0..CALL_STEPS per route, persisted in CALL_VOLUME_FILE. A step is an offset
 # in TDMSPKG steps from the amp's own value when the call starts (measured 2026-12-20: top amp 13 = the container's
 # 'receiver' profile, bottom amp 4 = 'speaker'; the driver does not rewrite it per stream, so the value read is the
 # base, not a constant): offset = step - CALL_STEP_ZERO, held to the route's
-# [min, max] (earpiece -4..+6, speaker -6..+4: no speaker protection runs, so at most +6 above music on the small top
-# unit and +4 on both). Which TDMSPKG direction is louder is set by OP7T_CALL_GAIN_DIRECTION (+1 or -1) once
-# tools/op7t-amp-gain-probe.sh has measured it; until then (empty) steps are stored but the amps are left alone.
+# [min, max]: earpiece -4..+6, so never more than field 7 (OnePlus's own 'speaker' profile runs the same amp at 4);
+# loudspeaker -6..0, so never louder than without the steps: no speaker protection runs, and it isn't measured there.
+# A LOWER field is louder, about 1 dB a step: measured on the top amp 2026-12-22 with three tones and the phone's own
+# microphone, field 9 against 13 = +3.5, +4.0 and +4.0 dB. OP7T_CALL_GAIN_DIRECTION (-1 or +1) sets the direction;
+# 'off' stores steps and leaves the amps alone.
 # OP7T_CALL_EAR_GAIN / OP7T_CALL_SPK_GAIN (raw TDMSPKG) override the steps for measurements.
+# Low power mode of the earpiece amp in calls (register 0x64 bits 14..15, LPM1MODE). In its 'receiver' profile the top amp
+# runs 0 (it may drop into low power mode 1 at a low level and reports itself there: LP1 set, its own sensors stopped,
+# 2026-12-22); the 'speaker' profile both by OnePlus and here uses 2, which the bottom amp runs and which never shows
+# that state. 2 = keep the earpiece amp out of it for the length of a call; empty = leave it alone. It doesn't change how
+# loud a steady tone is (at most 0.3 dB, 2026-12-22): the amp plays in that mode too.
+EAR_LPM = os.environ.get('OP7T_CALL_EAR_LPM', '')
+TFA_LPM = (0x64, 14, 2)
 CALL_STEPS = 10
 CELLULAR_FLAG = os.environ.get('OP7T_CALL_CELLULAR_FLAG', '/etc/omamobile/sm8150-cellular')   # the service's condition
 CALL_STEP_ZERO = {'earpiece': 4, 'speaker': 6}       # the step that keeps the container's level (offset 0)
-CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 4)}
-GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '')
+CALL_OFFSET_RANGE = {'earpiece': (-4, 6), 'speaker': (-6, 0)}
+# The base of the steps: each amp's own setting from the container, not what the register holds. After a daemon that died
+# in a call the register can still hold a raised value, and steps counted from there would add up past the limit.
+CONTAINER_GAIN = {0x34: 13, 0x35: 4}
+GAIN_DIRECTION = os.environ.get('OP7T_CALL_GAIN_DIRECTION', '-1')
 CALL_VOLUME_FILE = os.environ.get('OP7T_CALL_VOLUME_FILE', '/var/lib/omamobile/hotdogb/call-volume.json')
-AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(os.environ.get('OP7T_CALL_STATE', '/run/op7t-call'),
-                                                                    'audio.json'))
+STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
+AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', os.path.join(STATE_DIR, 'audio.json'))
+# Calls through a Bluetooth headset (EXPERIMENTAL, off by default, never run on a phone; `op7t-call-audio setting
+# bluetooth set on`). The call's sound then goes ADSP -> SLIMBUS_7 -> Bluetooth chip -> radio, never through PipeWire.
+# Needs a kernel with the chip's SLIMbus: without the control BT_RATE nothing here does anything.
+# Order: this daemon asks for the link in BT_STATE when a call starts, op7t-bt-call (user session) has PipeWire open it
+# and writes 'bluetooth 1' to the FIFO, and only with the link up are the voice ports moved. The daemon watches the link
+# itself during the call and goes back to the earpiece when it is gone, also if the session side died.
+BLUETOOTH = os.environ.get('OP7T_CALL_BLUETOOTH', '')
+BT_RATE = 'BT SCO Rate'
+BT_HZ = 8000                 # CVSD, the codec every headset has; op7t-bt-call picks that profile
+BT_STATE = os.environ.get('OP7T_CALL_BT_STATE', os.path.join(STATE_DIR, 'bluetooth.json'))
 # voice PCM close order at the end of a call: 'playback-first' (as opened) or 'capture-first' (see VoicePcm.close)
 CLOSE_ORDER = os.environ.get('OP7T_CALL_CLOSE_ORDER', 'playback-first')
+# Amp trace (2026-12-22, an answered call: nothing on the earpiece until the loudspeaker was switched on and off, with
+# no register, route or PCM difference in the log): for this many seconds after the voice path opens and after each
+# route change, one log line a second says what each amp reports. Read-only, no audio is recorded. 0 = off.
+AMP_TRACE = float(os.environ.get('OP7T_CALL_AMP_TRACE', '30'))
+# Seconds between a call going active and opening the voice path (0 = at once, as always). For the silent start above:
+# on the OnePlus 8 Pro (darknagel/oneplus-instantnoodlep-nura-unofficial, modem/README.md) a voice session opened before
+# the modem has set up its own stays silent in one direction. Untested here, so off by default.
+OPEN_DELAY = float(os.environ.get('OP7T_CALL_OPEN_DELAY', '0'))
 # network policy: 'auto' = switch modes around calls, 'audio-only' = never touch the modem mode
 POLICY = os.environ.get('OP7T_CALL_POLICY', 'auto')
 CS_MODES = os.environ.get('OP7T_CALL_CS_MODES', 'gsm|umts')   # qmicli --nas-set-system-selection-preference value
@@ -92,9 +131,10 @@ IDLE_MODES = os.environ.get('OP7T_CALL_IDLE_MODES', 'lte')    # 'lte' keeps data
 GRACE = float(os.environ.get('OP7T_CALL_GRACE', '20'))        # seconds after the last call before leaving CS mode
 CS_TIMEOUT = float(os.environ.get('OP7T_CALL_CS_TIMEOUT', '75'))
 LTE_TIMEOUT = float(os.environ.get('OP7T_CALL_LTE_TIMEOUT', '90'))
-STATE_DIR = os.environ.get('OP7T_CALL_STATE', '/run/op7t-call')
 # In-call speaker and mic mute from the session: op7t-callaudio (the org.mobian_project.CallAudio service omatel-agent
 # talks to, run in the user session) writes one command per line to this FIFO: 'speaker 0|1', 'mute 0|1', 'mode 0|1'.
+# For tests during a call: 'reopen 1' (new voice session), 'echo 0|1' (echo canceller, see ECHO_TOPOLOGY), 'restart-ear-amp 1' (the earpiece amp's output stage),
+# 'ear-low-power 0' (keep that amp out of its low power mode; 1 = its own setting back).
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(STATE_DIR, 'control'))
 # the unit that brings mobile data back after a call (omamobile-device-sm8150-oneplus)
 DATA_UNIT = os.environ.get('OP7T_CALL_DATA_UNIT', 'omamobile-sm8150-mobile-data')
@@ -136,6 +176,9 @@ MIC_VOLUME_HIFI_DEFAULT = '90'   # used only when the level before the call coul
 
 # --- voice PCM ---
 class VoicePcm:
+    play_channels, play_rate = 2, 48000   # what the playback back end takes: the amps here, 1 and BT_HZ for Bluetooth
+    start_must_work = False               # a stream that doesn't start is only logged, as ever; for Bluetooth it is a failure
+
     def __init__(self):
         a = self.a = ctypes.CDLL('libasound.so.2')
         VP, UL = ctypes.c_void_p, ctypes.c_ulong
@@ -175,12 +218,13 @@ class VoicePcm:
             r = a.snd_pcm_open(ctypes.byref(p), dev.encode(), stream, 0)
             if r < 0:
                 log('open %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
-                self.close()
+                VoicePcm.close(self)   # only the streams: the call goes on, so nothing is told that it ended
                 return False
             self.pcms.append(p)
             # S16_LE, interleaved (prepares). The QUAT_MI2S_RX back end (TFA amps) only takes 48 kHz stereo (DPCM restricts the
             # front end to it; 8 kHz mono gives EINVAL); the SLIMBUS_0_TX capture back end takes 8 kHz mono. No audio flows here.
-            r = a.snd_pcm_set_params(p, 2, 3, 2 if stream == 0 else 1, 48000 if stream == 0 else 8000, 0, 500000)
+            ch, hz = (self.play_channels, self.play_rate) if stream == 0 else (1, 8000)
+            r = a.snd_pcm_set_params(p, 2, 3, ch, hz, 0, 500000)
             sw, bnd = self.VP(), self.UL()
             a.snd_pcm_sw_params_malloc(ctypes.byref(sw))
             a.snd_pcm_sw_params_current(p, sw)
@@ -190,12 +234,15 @@ class VoicePcm:
             a.snd_pcm_sw_params_free(sw)
             if r < 0:
                 log('set_params %s stream %d: %s' % (dev, stream, a.snd_strerror(r).decode()))
-                self.close()
+                VoicePcm.close(self)   # only the streams: the call goes on, so nothing is told that it ended
                 return False
         for p in self.pcms:
             r = a.snd_pcm_start(p)
             if r < 0:
                 log('start %s: %s' % (dev, a.snd_strerror(r).decode()))
+                if self.start_must_work:
+                    VoicePcm.close(self)
+                    return False
         log('voice path on (%s)' % dev)
         return True
 
@@ -231,6 +278,25 @@ ROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIM
 HIFI_MIC = [('AIF1_CAP Mixer SLIM TX0', 1), ('CDC_IF TX0 MUX', 'DEC0'), ('ADC MUX0', 'AMIC'), ('AMIC4_5 SEL', 'AMIC4'),
             ('AMIC MUX0', 'ADC4'), ('ADC4 Volume', 14)]
 UNROUTE = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 0), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 0)] + HIFI_MIC
+
+# The ports of a headset call. A mixer put also sets the port the next voice session uses, so "off" goes before "on".
+PHONE_PORTS = [('QUAT_MI2S_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_0_TX' % VOICE_PCM, 1)]
+BT_PORTS = [('SLIMBUS_7_RX Voice Mixer %s' % VOICE_PCM, 1), ('%s Capture Mixer SLIMBUS_7_TX' % VOICE_PCM, 1)]
+
+
+def echo_calibration():
+    """name of the canceller's calibration file, '' if this kernel can't load one or none is set"""
+    try:
+        with open(ECHO_CAL) as f:
+            name = f.read().strip()
+    except OSError:
+        return ''
+    return '' if name == '(null)' else name
+
+
+def ports_off(ports):
+    return [(n, 0) for n, _ in ports]
+
 
 DIALING, RINGING_OUT, RINGING_IN, ACTIVE, UNKNOWN = 'dialing', 'ringing-out', 'ringing-in', 'active', 'unknown'
 LIVE = (UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, 'held', 'waiting')
@@ -373,6 +439,7 @@ class Controller:
         self.routed = False
         self.t_routed = 0.0
         self.last_try = 0.0
+        self.t_active = None
         self.idle_since = sysi.now()
         self.in_cs = False          # we switched to CS and have not switched back
         self.switch_failed = 0
@@ -447,13 +514,19 @@ class Controller:
         live = [c for c in calls if c['state'] in LIVE]
         # audio: route on dialing/ringing, open the voice PCM once ringing-out/active (unchanged r19 behaviour)
         st = [c['state'] for c in live if c['state'] in (DIALING, RINGING_OUT, RINGING_IN, ACTIVE)]
+        if ACTIVE not in st:
+            self.t_active = None
+        elif self.t_active is None:
+            self.t_active = now
+        settled = RINGING_OUT in st or (self.t_active is not None and now - self.t_active >= OPEN_DELAY)
         if st:
             self.idle_since = now
             self.had_call = True
+            self.audio.check_bluetooth()
             if not self.routed:
                 self.audio.route(); self.routed = True; self.t_routed = now
                 log('earpiece + mic routed (%s)' % st)
-            if not self.audio.is_open and any(x in (RINGING_OUT, ACTIVE) for x in st) and now - self.t_routed > 2.5 \
+            if not self.audio.is_open and settled and now - self.t_routed > 2.5 \
                     and now - self.last_try > 5:
                 self.last_try = now
                 self.audio.open()
@@ -533,7 +606,10 @@ class Controller:
 def run_daemon():
     ctl = Controller(Sys(), VoicePcmAudio(), notify=notify_user)
     log('call handling daemon up (policy %s)' % POLICY)
+    amps_own_gain()
     ctl.recover_on_start()
+    if BLUETOOTH == '1':
+        bt_state_write(False, False)     # what a daemon that died in a call left behind; a running call asks again
     mon = None
     sel = selectors.DefaultSelector()
     cfd = open_control()
@@ -688,6 +764,7 @@ TOPOLOGIES = {'none': 0x10F70, 'sm-ecns': 0x10F71, 'dm-fluence': 0x10F72}
 SETTINGS = {
     # key: (env var, choices, value as written to the file for each choice, packaged default)
     'mute_amp': ('OP7T_CALL_MUTE_AMP', ('off', '0x34', '0x35'), {'off': '', '0x34': '0x34', '0x35': '0x35'}, '0x35'),
+    'bluetooth': ('OP7T_CALL_BLUETOOTH', ('off', 'on'), {'off': '', 'on': '1'}, 'off'),
     'tx_topology': ('OP7T_CALL_TX_TOPOLOGY', tuple(TOPOLOGIES), {k: '0x%X' % v for k, v in TOPOLOGIES.items()}, 'none'),
 }
 
@@ -755,10 +832,10 @@ def call_may_be_up(sysi=None):
 
 
 def cmd_setting(args):
-    """op7t-call-audio setting <mute_amp|tx_topology> get | set VALUE. set needs root; it refuses during a call
+    """op7t-call-audio setting <mute_amp|tx_topology|bluetooth> get | set VALUE. set needs root; it refuses during a call
     (restarting the daemon would drop the call audio) and restarts the daemon so the value applies to the next call."""
     if len(args) < 2 or args[0] not in SETTINGS or args[1] not in ('get', 'set') or (args[1] == 'set') != (len(args) == 3):
-        print('usage: op7t-call-audio setting mute_amp|tx_topology get | set VALUE', file=sys.stderr)
+        print('usage: op7t-call-audio setting mute_amp|tx_topology|bluetooth get | set VALUE', file=sys.stderr)
         return 1
     key = args[0]
     if args[1] == 'get':
@@ -767,6 +844,9 @@ def cmd_setting(args):
     why = call_may_be_up()
     if why:
         print(json.dumps({'error': 'not changing call audio: %s' % why}))
+        return 2
+    if key == 'bluetooth' and args[2] == 'on' and cget_value(BT_RATE) is None:
+        print(json.dumps({'error': 'this kernel has no call sound over Bluetooth'}))
         return 2
     err = setting_set(key, args[2])
     if err:
@@ -802,6 +882,8 @@ def main():
         return cmd_setting(args[1:])
     if mode == 'amp-gain':
         return cmd_amp_gain(args[1:])
+    if mode == 'amp-watch':
+        return cmd_amp_watch(args[1:])
     if mode == 'call-volume':
         return cmd_call_volume(args[1:])
     if mode == 'on':
@@ -837,7 +919,7 @@ def tfa_find_bus(addr, root='/sys/bus/i2c/devices'):
 
 def tfa_set_mute(addr, on, dev=None):
     """Set/clear MANMUTE on one TFA9894 (16-bit big-endian registers). The driver owns the device, so this uses
-    I2C_SLAVE_FORCE; each transfer is locked by the kernel. Returns True on success."""
+    I2C_SLAVE_FORCE. Reads go through tfa_regs: one transfer each, so the amp trace can't come in between. Returns True on success."""
     import fcntl
     I2C_SLAVE_FORCE = 0x0706
     if dev is None:
@@ -852,9 +934,7 @@ def tfa_set_mute(addr, on, dev=None):
             fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
 
             def rd(reg):
-                os.write(fd, bytes([reg]))
-                hi, lo = os.read(fd, 2)
-                return (hi << 8) | lo
+                return tfa_regs(addr, (reg,), dev)[0]
             rev = rd(TFA_REG_REV) & 0xff
             if rev not in TFA_MANMUTE:
                 log('mute amp 0x%x: unknown TFA revision 0x%02x' % (addr, rev))
@@ -877,20 +957,17 @@ def tfa_set_mute(addr, on, dev=None):
         return False
 
 
-def tfa_spkg(addr, value=None, dev=None):
-    """Read (value None) or set the TDMSPKG gain field of one TFA9874. Returns (old, now) or None on failure.
-    Refuses other TFA revisions and values outside TFA_SPKG_RANGE."""
+def tfa_field(addr, field, value=None, dev=None, name='field'):
+    """Read (value None) or set one field (register, shift, width) of one TFA9874. Returns (old, now) or None on
+    failure. Refuses other TFA revisions."""
     import fcntl
     I2C_SLAVE_FORCE = 0x0706
-    reg, shift, width = TFA_SPKG
+    reg, shift, width = field
     mask = ((1 << width) - 1) << shift
-    if value is not None and value not in TFA_SPKG_RANGE:
-        log('amp 0x%x gain %r refused (allowed %d..%d)' % (addr, value, TFA_SPKG_RANGE[0], TFA_SPKG_RANGE[-1]))
-        return None
     if dev is None:
         bus = tfa_find_bus(addr)
         if bus is None:
-            log('gain amp 0x%x: not found' % addr)
+            log('amp 0x%x: not found' % addr)
             return None
         dev = '/dev/i2c-%d' % bus
     try:
@@ -899,12 +976,10 @@ def tfa_spkg(addr, value=None, dev=None):
             fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
 
             def rd(r):
-                os.write(fd, bytes([r]))
-                hi, lo = os.read(fd, 2)
-                return (hi << 8) | lo
+                return tfa_regs(addr, (r,), dev)[0]
             rev = rd(TFA_REG_REV) & 0xff
             if rev != 0x74:
-                log('gain amp 0x%x: TDMSPKG is only known on the TFA9874, revision 0x%02x' % (addr, rev))
+                log('amp 0x%x: %s is only known on the TFA9874, revision 0x%02x' % (addr, name, rev))
                 return None
             v = rd(reg)
             old = (v & mask) >> shift
@@ -913,13 +988,112 @@ def tfa_spkg(addr, value=None, dev=None):
             nv = (v & ~mask) | (value << shift)
             os.write(fd, bytes([reg, nv >> 8, nv & 0xff]))
             now = (rd(reg) & mask) >> shift
-            log('amp 0x%x gain TDMSPKG %d -> %d (reads %d)' % (addr, old, value, now))
+            log('amp 0x%x %s %d -> %d (reads %d)' % (addr, name, old, value, now))
             return old, now
         finally:
             os.close(fd)
     except (OSError, ValueError) as e:
-        log('gain amp 0x%x failed: %s' % (addr, e))
+        log('amp 0x%x %s failed: %s' % (addr, name, e))
         return None
+
+
+def tfa_spkg(addr, value=None, dev=None):
+    """Read or set the TDMSPKG gain field of one TFA9874; refuses values outside TFA_SPKG_RANGE"""
+    if value is not None and value not in TFA_SPKG_RANGE:
+        log('amp 0x%x gain %r refused (allowed %d..%d)' % (addr, value, TFA_SPKG_RANGE[0], TFA_SPKG_RANGE[-1]))
+        return None
+    if value is not None and value < TFA_SPKG_LOUDEST.get(addr, 0):
+        log('amp 0x%x gain %d is louder than the limit: %d instead' % (addr, value, TFA_SPKG_LOUDEST[addr]))
+        value = TFA_SPKG_LOUDEST[addr]
+    return tfa_field(addr, TFA_SPKG, value, dev, 'gain TDMSPKG')
+
+
+def amps_own_gain():
+    """At daemon start: put back a gain that a daemon or a test killed during a call left raised"""
+    for addr, own in CONTAINER_GAIN.items():
+        r = tfa_spkg(addr)
+        if r is not None and r[1] < own:
+            log('amp 0x%x: gain was left at %d, back to %d' % (addr, r[1], own))
+            tfa_spkg(addr, own)
+
+
+def tfa_regs(addr, regs, dev=None):
+    """[value, ...] of 16-bit registers, each read as one combined i2c transfer (register write + read with no stop in
+    between), so a read here can't mix with the driver's own transfers. Read-only. Raises OSError."""
+    import fcntl
+    I2C_RDWR, I2C_M_RD = 0x0707, 0x0001
+
+    class Msg(ctypes.Structure):
+        _fields_ = [('addr', ctypes.c_uint16), ('flags', ctypes.c_uint16), ('len', ctypes.c_uint16),
+                    ('buf', ctypes.POINTER(ctypes.c_uint8))]
+
+    class Xfer(ctypes.Structure):
+        _fields_ = [('msgs', ctypes.POINTER(Msg)), ('nmsgs', ctypes.c_uint32)]
+    if dev is None:
+        bus = tfa_find_bus(addr)
+        if bus is None:
+            raise OSError('amp 0x%x not found' % addr)
+        dev = '/dev/i2c-%d' % bus
+    fd = os.open(dev, os.O_RDWR)
+    try:
+        out = []
+        for reg in regs:
+            w, rd = (ctypes.c_uint8 * 1)(reg), (ctypes.c_uint8 * 2)()
+            m = (Msg * 2)(Msg(addr, 0, 1, w), Msg(addr, I2C_M_RD, 2, rd))
+            fcntl.ioctl(fd, I2C_RDWR, Xfer(m, 2))
+            out.append((rd[0] << 8) | rd[1])
+        return out
+    finally:
+        os.close(fd)
+
+
+# TFA9874 fields (tfa9874_tfafieldnames.h): 0x00 system control (PWDN bit 0, AMPE bit 3), 0x11 bit 13 SWS "amplifier
+# engage", 0x61 bits 6..9 TDMSPKG, 0x6e bit 1 LP1 "low power mode 1 detection" (the amp's own low-level detector, so it
+# should be clear while the amp gets speech; to be confirmed with a tone, op7t-call-audio amp-watch).
+AMP_WATCH_REGS = (0x00, 0x11, 0x61, 0x6e)
+
+
+def amp_sample(addr):
+    """{'reg0', 'sws', 'gain', 'low'} of one amp, or None when it can't be read"""
+    try:
+        r0, r11, r61, r6e = tfa_regs(addr, AMP_WATCH_REGS)
+    except (OSError, ValueError):
+        return None
+    return {'reg0': r0, 'sws': r11 >> 13 & 1, 'gain': r61 >> 6 & 15, 'low': r6e >> 1 & 1}
+
+
+def amp_line(addr, samples):
+    """one amp's second: last register state, and in how many samples it was switching / not in its low-level state"""
+    ok = [x for x in samples if x]
+    if not ok:
+        return '0x%x unreadable' % addr
+    return '0x%x reg0 0x%04x gain %d on %d/%d signal %d/%d' % (
+        addr, ok[-1]['reg0'], ok[-1]['gain'], sum(x['sws'] for x in ok), len(ok), sum(not x['low'] for x in ok), len(ok))
+
+
+def amp_watch(seconds, stop=None, out=log, sample=amp_sample, now=time.monotonic, sleep=time.sleep):
+    """Log both amps once a second for `seconds` (20 samples a second), until stop() says so"""
+    addrs = [int(a, 0) for a in SPK_AMPS]
+    t0 = now()
+    while now() - t0 < seconds and not (stop and stop()):
+        t1, got = now(), {a: [] for a in addrs}
+        while now() - t1 < 1.0 and not (stop and stop()):
+            for a in addrs:
+                got[a].append(sample(a))
+            sleep(0.05)
+        out('amps +%.0f s: %s' % (t1 - t0, '; '.join(amp_line(a, got[a]) for a in addrs)))
+
+
+def cmd_amp_watch(args):
+    try:
+        sec = float(args[0]) if args else 10.0
+    except ValueError:
+        sec = 0
+    if len(args) > 1 or not 0 < sec <= 600:
+        print('usage: op7t-call-audio amp-watch [SECONDS 1..600]', file=sys.stderr)
+        return 1
+    amp_watch(sec, out=lambda m: print(m, flush=True))
+    return 0
 
 
 def gain_value(s):
@@ -965,6 +1139,10 @@ def volume_load(path=None):
     try:
         with open(path or CALL_VOLUME_FILE) as f:
             d = json.load(f)
+        # Steps stored while the keys did nothing say nothing about loudness (pressing on without an effect ends at the
+        # loudest), so they don't count once the steps work, nor after a direction change.
+        if d.get('direction', '') != GAIN_DIRECTION:
+            return v
         for r in v:
             if isinstance(d.get(r), int) and 0 <= d[r] <= CALL_STEPS:
                 v[r] = d[r]
@@ -978,7 +1156,7 @@ def volume_save(v, path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.new'
     with open(tmp, 'w') as f:
-        json.dump(v, f)
+        json.dump(dict(v, direction=GAIN_DIRECTION), f)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
@@ -1010,7 +1188,7 @@ def audio_state_read(path=None):
     try:
         with open(path or AUDIO_STATE) as f:
             d = json.load(f)
-        return bool(d.get('in_call')), d.get('route') if d.get('route') in ('earpiece', 'speaker') else 'earpiece'
+        return bool(d.get('in_call')), d.get('route') if d.get('route') in ('earpiece', 'speaker', 'bluetooth') else 'earpiece'
     except (OSError, ValueError, AttributeError):
         return False, 'earpiece'
 
@@ -1034,6 +1212,11 @@ def cmd_call_volume(args, sysi=None):
         return 3
     in_call, route = audio_state_read()
     v = volume_load()
+    if route == 'bluetooth':   # no amp in this path: the headset has its own keys. Don't move the earpiece's step unseen
+        if args[0] == 'set':
+            print('omamobile-call-volume: the headset sets the volume of this call', file=sys.stderr)
+            return 4
+        v[route] = v['earpiece']
     if args[0] == 'set':
         try:
             step = int(args[1])
@@ -1056,9 +1239,39 @@ def cmd_call_volume(args, sysi=None):
             except OSError as e:
                 log('call volume: daemon not told (%s)' % e)
     out = {'step': v[route], 'steps': CALL_STEPS, 'route': route, 'in_call': in_call,
-           'applies': step_spkg(route, v[route], 0) is not None}
+           'applies': route != 'bluetooth' and step_spkg(route, v[route], 0) is not None}
     print(json.dumps(out) if js else '%s %d/%d%s' % (route, out['step'], CALL_STEPS, ' (in call)' if in_call else ''))
     return 0
+
+
+def sco_link_up():
+    """True when a call link (SCO or eSCO) to a Bluetooth device is up, asked from the kernel; False when it can't tell."""
+    import fcntl, socket, struct
+    HCIGETCONNLIST = 0x800448D4      # _IOR('H', 212, int)
+    SCO_LINKS, CONNECTED, ROOM = (0x00, 0x02), 1, 16
+    info = struct.Struct('=H6sBBHI')  # struct hci_conn_info: handle, address, type, out, state, link mode
+    buf = bytearray(struct.pack('=HH', 0, ROOM) + bytes(info.size * ROOM))
+    try:
+        with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as s:
+            fcntl.ioctl(s, HCIGETCONNLIST, buf)
+    except (OSError, AttributeError):
+        return False
+    n = min(struct.unpack_from('=HH', buf)[1], ROOM)
+    links = [info.unpack_from(buf, 4 + i * info.size) for i in range(n)]
+    return any(l[2] in SCO_LINKS and l[4] == CONNECTED for l in links)
+
+
+def bt_state_write(want, on, failed=False, ask=0, path=None):
+    """What op7t-bt-call follows: want = a call wants the headset's link, on = the call's sound is on it, failed = there
+    is no voice path to the headset in this call: let go of the link, ask = goes up each time the user asks for a new one."""
+    path = path or BT_STATE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.new', 'w') as f:
+            json.dump({'want': want, 'on': on, 'failed': failed, 'ask': ask}, f)
+        os.replace(path + '.new', path)
+    except OSError as e:
+        log('bluetooth state: %s' % e)
 
 
 MIC_ON, MIC_OFF = [('AMIC MUX0', 'ADC4')], [('AMIC MUX0', 'ZERO')]
@@ -1066,7 +1279,16 @@ MIC_ON, MIC_OFF = [('AMIC MUX0', 'ADC4')], [('AMIC MUX0', 'ZERO')]
 
 class VoicePcmAudio(VoicePcm):
     """VoicePcm + the mixer routing, as the Controller's audio object. Earpiece mode keeps the bottom amp
-    (MUTE_AMP) off against echo; speaker mode lets it play. Mic mute disconnects the handset mic from DEC0."""
+    (MUTE_AMP) off against echo; speaker mode lets it play. Mic mute disconnects the handset mic from DEC0.
+    Bluetooth (see BLUETOOTH above) moves both voice ports to the headset; every change of port needs a new voice
+    session, about half a second without sound."""
+
+    bluetooth = False      # the call's sound is on the headset
+    bt_capable = False     # switched on, and the kernel can do it
+    bt_failed = False      # no voice path to the headset: the call stays on the phone unless the user asks again
+    bt_choice = True       # the user hasn't sent this call from the headset to the phone
+    bt_ask = 0
+    bt_link = staticmethod(sco_link_up)
 
     def __init__(self):
         super().__init__()
@@ -1088,11 +1310,7 @@ class VoicePcmAudio(VoicePcm):
             if fixed:
                 g = gain_value(fixed)
             else:
-                base = self.gain_saved.get(addr)
-                if base is None:
-                    r = tfa_spkg(addr)
-                    base = r[0] if r else None
-                g = None if base is None else step_spkg(route, vol[route], base)
+                g = step_spkg(route, vol[route], CONTAINER_GAIN[addr])
             if g is not None:
                 want[addr] = g
         for addr in [a for a in self.gain_saved if a not in want]:
@@ -1100,31 +1318,82 @@ class VoicePcmAudio(VoicePcm):
         for addr, g in want.items():
             r = tfa_spkg(addr, g)
             if r is not None and addr not in self.gain_saved:
-                self.gain_saved[addr] = r[0]
+                self.gain_saved[addr] = r[0] if fixed else CONTAINER_GAIN[addr]
 
     def restore_gain(self):
         for addr, g in list(self.gain_saved.items()):
-            tfa_spkg(addr, g)
+            if (tfa_spkg(addr, g) or (None, None))[1] != g:
+                tfa_spkg(addr, g)                         # once more: the bus was busy (the next daemon start checks too)
         self.gain_saved = {}
 
+    lpm_saved = None
+
+    def ear_low_power(self, mode):
+        """LPM1MODE of the earpiece amp for this call: 0..3, or None to put its own value back"""
+        addr = int(EAR_AMP, 0)
+        if mode is None:
+            if self.lpm_saved is not None:
+                tfa_field(addr, TFA_LPM, self.lpm_saved, name='low power mode')
+                self.lpm_saved = None
+            return True
+        r = tfa_field(addr, TFA_LPM, mode, name='low power mode')
+        if r and self.lpm_saved is None:
+            self.lpm_saved = r[0]
+        return bool(r) and r[1] == mode
+
+    echo = False           # echo canceller switched on for this call
     mic_vol_saved = None
+    trace_id = 0
+
+    def trace(self, why):
+        """(Re)start the amp trace; the previous one, if still running, stops. A thread, so the call loop never waits."""
+        self.trace_id += 1
+        if AMP_TRACE <= 0:
+            return
+        mine = self.trace_id
+        log('amp trace: %s' % why)
+        threading.Thread(target=amp_watch, daemon=True,
+                         args=(AMP_TRACE, lambda: self.trace_id != mine or not self.is_open)).start()
 
     def route(self):
         self.routed = True
+        self.bt_capable = BLUETOOTH == '1' and cget_value(BT_RATE) is not None
+        if self.bt_capable:
+            cset(ports_off(BT_PORTS))     # a daemon that died in a headset call left them on
         if self.mic_vol_saved is None:   # review F11: keep the user's HiFi mic level across a call
             self.mic_vol_saved = cget_value('DEC0 Volume')
         cset(ROUTE)
         if self.mic_muted:
             cset(MIC_OFF)
+        if self.bt_capable:
+            bt_state_write(True, False, ask=self.bt_ask)
 
     def unroute(self):
+        if self.bt_capable:
+            cset(ports_off(BT_PORTS))
+            bt_state_write(False, False, ask=self.bt_ask)
+        self.bluetooth = self.bt_capable = self.bt_failed = False
+        self.bt_choice = True
+        if audio_state_read()[0]:      # no path was open at the end, so close() had nothing to report
+            audio_state_write(False, 'earpiece')
         cset(UNROUTE)
         cset([('DEC0 Volume', self.mic_vol_saved or MIC_VOLUME_HIFI_DEFAULT)])
         self.mic_vol_saved = None
         self.routed = False
-        self.speaker = self.mic_muted = False   # every call starts on the earpiece, unmuted
+        self.speaker = self.mic_muted = self.echo = False   # every call starts on the earpiece, unmuted
 
     def open(self):
+        if self.bluetooth:
+            self.play_channels, self.play_rate, self.start_must_work = 1, BT_HZ, True
+            if super().open():
+                audio_state_write(True, 'bluetooth')
+                return True
+            log('no voice path to the headset: this call stays on the earpiece')
+            self.bluetooth, self.bt_failed = False, True
+            cset(self.ports())
+            bt_state_write(True, False, True, self.bt_ask)
+            time.sleep(0.3)
+        self.play_channels, self.play_rate, self.start_must_work = 2, 48000, False
         ok = super().open()
         if ok and MUTE_AMP and not self.speaker:
             time.sleep(0.5)  # the amps start (TFA warm start) when the PCM opens; mute after that
@@ -1135,13 +1404,22 @@ class VoicePcmAudio(VoicePcm):
                 if not (MUTE_AMP and not self.speaker):
                     time.sleep(0.5)  # same warm start wait: the driver writes the container's gain when the amps start
                 self.apply_gain()
+            if EAR_LPM in ('0', '1', '2', '3'):
+                self.ear_low_power(int(EAR_LPM))
+            self.trace('voice path open')
         return ok
 
     def close(self):
         if self.is_open:
             audio_state_write(False, 'earpiece')
+        return self.stop_path()
+
+    def stop_path(self):
+        """close() without telling the session that the call is over"""
+        if self.is_open:
+            self.ear_low_power(None)
             self.restore_gain()   # media gets the container's gain back (the driver also rewrites it at the next start)
-        if MUTE_AMP and self.is_open and not self.speaker:
+        if MUTE_AMP and self.is_open and not self.speaker and not self.bluetooth:
             tfa_set_mute(int(MUTE_AMP, 0), False)  # never leave the speaker muted for media
         return super().close()
 
@@ -1149,14 +1427,61 @@ class VoicePcmAudio(VoicePcm):
         if not self.call_up():   # review F5: between calls this would leak into the next one
             log('speaker %s ignored: no call' % ('on' if on else 'off'))
             return False
+        if on and self.bluetooth:
+            return self.move(bluetooth=False, speaker=True)
+        if self.bluetooth:
+            return True      # it is off already
+        if not on and self.speaker and self.bt_capable and self.bt_choice and not self.bt_failed and self.bt_link():
+            return self.move(bluetooth=True)      # off means back to the headset while its link is up
         if on != self.speaker and MUTE_AMP and self.is_open:
             tfa_set_mute(int(MUTE_AMP, 0), not on)
         self.speaker = on
         if self.is_open:
             audio_state_write(True, 'speaker' if on else 'earpiece')
             self.apply_gain()
+            self.trace('speaker on' if on else 'speaker off')
         log('speaker %s' % ('on' if on else 'off (earpiece)'))
         return True
+
+    def reopen(self):
+        """Test of a silent call: end the ADSP voice session and start a new one (both PCMs, both amps) in the same call.
+        The far end hears a gap of about a second."""
+        if not self.is_open:
+            log('reopen ignored: no voice path')
+            return False
+        self.stop_path()   # not close(): the call goes on
+        time.sleep(0.3)
+        ok = self.open()   # on failure the call loop tries again by itself
+        log('voice path reopened' if ok else 'voice path reopen failed')
+        return ok
+
+    def topology(self):
+        """Mixer setting for the microphone's processing on the present route"""
+        t = ECHO_TOPOLOGY if self.echo else TX_TOPOLOGY
+        return [('%s TX Topology' % VOICE_PCM, NO_TOPOLOGY if self.bluetooth else t)]
+
+    def set_echo(self, on):
+        """Test: echo canceller on or off in the running call, with a new voice session (about half a second of silence)"""
+        if not self.is_open or self.bluetooth:
+            log('echo canceller ignored: no call on the phone itself')
+            return False
+        if on and not echo_calibration():
+            log('echo canceller refused: no calibration, it would mute the microphone')
+            return False
+        self.echo = on
+        cset(self.topology())
+        log('echo canceller %s' % ('on' if on else 'off'))
+        return self.reopen()
+
+    def restart_ear_amp(self):
+        """Test of a silent call: only the earpiece amp's output stage off and on again; the voice path stays up"""
+        if not self.is_open:
+            log('ear amp restart ignored: no voice path')
+            return False
+        addr = int(EAR_AMP, 0)
+        tfa_set_mute(addr, True)
+        time.sleep(0.2)
+        return tfa_set_mute(addr, False)
 
     def set_mute(self, on):
         if not self.call_up():   # review F5: AMIC MUX0 ZERO between calls kills the shared HiFi mic
@@ -1164,8 +1489,78 @@ class VoicePcmAudio(VoicePcm):
             return False
         self.mic_muted = on
         cset(MIC_OFF if on else MIC_ON)
+        if self.bluetooth:
+            self.move(bluetooth=True)
         log('mic %s' % ('muted' if on else 'unmuted'))
         return True
+
+    def ports(self):
+        """Mixer settings for the present route. A muted headset call takes its microphone from the phone's, which is
+        disconnected: there is no mute for the headset's own microphone that we know to work."""
+        if not self.bluetooth:
+            return self.topology() + ports_off(BT_PORTS) + PHONE_PORTS
+        rx, tx = BT_PORTS
+        if self.mic_muted:
+            return self.topology() + ports_off([PHONE_PORTS[0], tx]) + [rx, PHONE_PORTS[1]]
+        return self.topology() + ports_off(PHONE_PORTS) + [(BT_RATE, str(BT_HZ)), rx, tx]
+
+    def move(self, bluetooth, speaker=False):
+        """Put the call on another route: stop the voice session, move the ports, start a new one."""
+        was_open = self.is_open
+        if was_open:
+            self.stop_path()
+        self.bluetooth, self.speaker = bluetooth, speaker
+        cset(self.ports())
+        ok = True
+        if was_open:
+            time.sleep(0.3)
+            ok = self.open() and self.bluetooth == bluetooth      # open() itself falls back to the earpiece
+        log('call sound on the %s' % ('headset' if self.bluetooth else 'speaker' if self.speaker else 'earpiece'))
+        if self.bt_capable:
+            bt_state_write(True, self.bluetooth, self.bt_failed, self.bt_ask)
+        return ok
+
+    def set_bluetooth(self, on):
+        """op7t-bt-call says that the link is up. What the user pressed meanwhile counts more."""
+        if not (self.bt_capable and self.call_up()):
+            log('bluetooth %s ignored: %s' % ('on' if on else 'off', 'no call' if self.bt_capable else 'switched off'))
+            return False
+        if on == self.bluetooth:
+            return True
+        if on and (self.bt_failed or self.speaker or not self.bt_choice):
+            return False      # one failure is enough: every try cuts the call
+        if on and not self.bt_link():
+            return False      # the link comes first; op7t-bt-call asks again
+        return self.move(bluetooth=on)
+
+    def choose_headset(self, on):
+        """The call screen's Bluetooth button: to the headset (also after a failure, the only second try there is) or back
+        to the earpiece."""
+        if not (self.bt_capable and self.call_up()):
+            log('headset button ignored')
+            return False
+        self.bt_choice = on
+        if not on:
+            return self.move(bluetooth=False) if self.bluetooth else True
+        if self.bluetooth:
+            return True
+        if not self.bt_failed and self.bt_link():
+            return self.move(bluetooth=True)
+        if self.speaker:
+            self.set_speaker(False)      # while the link opens
+        self.bt_failed = False
+        self.bt_ask += 1
+        bt_state_write(True, False, ask=self.bt_ask)      # op7t-bt-call opens it and says so with 'bluetooth 1'
+        return True
+
+    def check_bluetooth(self):
+        """Called about once a second during a call: the headset went away -> earpiece."""
+        if not self.bluetooth or self.bt_link():
+            return
+        time.sleep(0.3)
+        if not self.bt_link():
+            log('the headset link is gone')
+            self.move(bluetooth=False)
 
 
 def control_line(audio, line):
@@ -1178,8 +1573,22 @@ def control_line(audio, line):
         return audio.set_speaker(on)
     if parts[0] == 'mute':
         return audio.set_mute(on)
+    if parts[0] == 'bluetooth':
+        audio.set_bluetooth(on)
+        return True
+    if parts[0] == 'headset':
+        audio.choose_headset(on)
+        return True
     if parts[0] == 'mode':
         return True   # call mode follows ModemManager's calls here
+    if parts[0] == 'reopen':
+        return on and audio.reopen()
+    if parts[0] == 'echo':
+        return audio.set_echo(on)
+    if parts[0] == 'ear-low-power':   # 0 = keep the earpiece amp awake, 1 = its own setting back
+        return audio.is_open and audio.ear_low_power(None if on else 2)
+    if parts[0] == 'restart-ear-amp':
+        return on and audio.restart_ear_amp()
     if parts[0] == 'volume':
         if audio.is_open:
             audio.apply_gain()   # omamobile-call-volume saved a new step: apply it to the running call

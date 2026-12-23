@@ -7,6 +7,9 @@
     <file>BatteryPage.qml</file>
     <file>AccessibilityPage.qml</file>
     <file>AppsPage.qml</file>
+    <file>AlarmsPage.qml</file>
+    <file>WhatsNewPage.qml</file>
+    <file>icons/alarm.svg</file>
     <file>icons/apps.svg</file>
     <file>icons/battery.svg</file>
     <file>icons/display.svg</file>
@@ -24,6 +27,7 @@
     <file>icons/profile.svg</file>
     <file>icons/advanced.svg</file>
     <file>icons/pinned.svg</file>
+    <file>icons/new.svg</file>
     <file>JournalView.qml</file>
     <file>EnrolPad.qml</file>
     <file>PatternModel.js</file>

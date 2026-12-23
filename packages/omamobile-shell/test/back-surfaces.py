@@ -32,6 +32,7 @@ EXPECT = {
     "omamobile.launcher/Launcher.qml": ["app list"],
     "omamobile.quicksettings/QuickSettings.qml": ["quick settings"],
     "omamobile.switcher/Switcher.qml": ["recent apps"],
+    "omamobile.share/Share.qml": ["share sheet"],
     "omamobile.home/Home.qml": ["home screen"],
     "omamobile.home/OwlCell.qml": ["widget screen"],
 }
@@ -150,6 +151,7 @@ TestCase {
   Component { id: list; SurfAppList {} }
   Component { id: quick; SurfQuickSettings {} }
   Component { id: recents; SurfRecentApps {} }
+  Component { id: share; SurfShareSheet {} }
   Component { id: home; SurfHomeScreen {} }
   Component { id: wscreen; SurfWidgetScreen {} }
   Component { id: plain; BackLinkClient {} }
@@ -181,6 +183,11 @@ TestCase {
   function test_appList() { alone(make(list), "app list", function(o) { o.fake.opened = true }, "back") }
   function test_quickSettings() { alone(make(quick), "quick settings", function(o) { o.fake.opened = true }, "back") }
   function test_recentApps() { alone(make(recents), "recent apps", function(o) { o.fake.opened = true }, "back") }
+  function test_shareSheet() {
+    var o = make(share)
+    alone(o, "share sheet", function(o) { o.fake.opened = true }, "")
+    verify(!o.fake.opened)
+  }
   // Quick settings pulled down over the app list: the one on top first.
   function test_quickSettingsOverTheAppList() {
     var l = make(list), q = make(quick)

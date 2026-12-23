@@ -520,6 +520,7 @@ if command -v node >/dev/null; then
   node test/wifi-model.js || fail "Wi-Fi model"
   bash test/wifi-internet || fail "the sign for Wi-Fi without internet (test/wifi-internet)"
   node test/bluetooth-model.js || fail "Bluetooth model"
+  bash test/typed-password || fail "a finger beside a sheet with something typed (test/typed-password)"
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
@@ -527,6 +528,8 @@ if command -v node >/dev/null; then
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
   node test/home-model.js || fail "home screen model"
+  node test/agent-limits-model.js || fail "agent limits widget model"
+  bash test/agent-limits || fail "agent limits widget"
   node test/back-model.js || fail "back gesture model"
   node test/bubble-model.js || fail "screen agent bubble model"
   # 2026-12-20: a long press must not hide the bubble; dragging it onto the bottom X does
@@ -1298,6 +1301,25 @@ fi
 if command -v node >/dev/null; then
   node test/access-model.js >/dev/null || fail "permission sheet model"
 fi
+# The share sheet: its model, the program with stand-ins for all that leaves
+# the phone, and where the sheet shows.
+if command -v node >/dev/null; then
+  node test/share-model.js >/dev/null || fail "share sheet model"
+fi
+if command -v magick >/dev/null && command -v ffmpeg >/dev/null; then
+  if ! out=$(python3 -B test/share.py 2>&1); then
+    grep '^not ok' <<<"$out" >&2
+    fail "omamobile-share"
+  fi
+  if ! out=$(python3 -B test/share-review.py 2>&1); then
+    tail -20 <<<"$out" >&2
+    fail "omamobile-share, the review's cases"
+  fi
+  pass "omamobile-share: receivers by name, the place taken out, nothing without a tap or while locked, no text left behind"
+fi
+python3 -c 'import json; assert {"id": "omamobile.share"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile has the share sheet"
+grep -c 'add_plugin omamobile.share' bin/omamobile-setup-user >/dev/null || fail "existing users get the share sheet"
+if grep -n 'above_lock' hypr/phone.lua | grep -c 'omamobile-share' >/dev/null; then fail "the share sheet never shows over the lock"; fi
 # Calls: the model, the watcher against a fake agent on a private bus, the
 # wiring, and (in the OWL container) offscreen shots.
 if command -v node >/dev/null; then
@@ -1577,6 +1599,17 @@ if [[ -r /usr/share/omarchy/bin/omarchy-brightness-display ]]; then
   python3 -B test/call-ear-review.py >/dev/null || fail "omamobile-call-proximity: a panel that stays off although Hyprland says it is on"
 fi
 pass "omamobile-call-proximity: which calls, a missing, stuck or silent sensor, and the screen on again after a call's end, a stop or a kill"
+if ! out=$(dbus-run-session -- python3 -B test/sms-code.py 2>&1); then
+  grep -v '^ok' <<<"$out" >&2
+  fail "omamobile-sms-code"
+fi
+pass "omamobile-sms-code: which messages carry a code, the offer, its end, and nothing in the log"
+python3 -B test/wifi-login.py >/dev/null || { python3 -B test/wifi-login.py | grep -v '^ok'; fail "omamobile-wifi-login"; }
+python3 -B test/wifi-login-review.py >/dev/null || { python3 -B test/wifi-login-review.py | grep -v "^ok"; fail "omamobile-wifi-login: something stays off"; }
+if command -v dbus-run-session >/dev/null && python3 -c 'import dbus, gi' 2>/dev/null; then
+  out=$(dbus-run-session -- python3 -B test/wifi-login-watch.py . 2>&1) || { grep -v "^ok" <<<"$out"; fail "omamobile-wifi-login: the running service"; }
+fi
+pass "omamobile-wifi-login: mobile data and Tailscale's names come back after every kind of login"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
 python3 -B test/longpress-menu.py >/dev/null || { python3 -B test/longpress-menu.py | grep -v '^ok'; fail "omamobile-longpress-menu"; }
 pass "omamobile-longpress-menu: long presses, the screen transform and where a press lands"
@@ -1595,6 +1628,7 @@ u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
   [[ -x $tmp/root/usr/bin/omamobile-sysmon && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.sysmon/Sysmon.qml ]] ||
   fail "install stages the System monitor entry, its sampler and plugin"
 [[ -f $tmp/root/usr/share/applications/omamobile-battery.desktop ]] || fail "install stages the Battery entry"
+[[ -x $tmp/root/usr/bin/omamobile-share && -f $tmp/root/usr/share/applications/omamobile-share.desktop && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.share/ShareSheet.qml ]] || fail "install stages the share sheet"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "System monitor desktop entry validates"
   desktop-file-validate "$tmp/root/usr/share/applications/omamobile-battery.desktop" || fail "Battery desktop entry validates"
@@ -1662,6 +1696,14 @@ grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doublet
    $(readlink "$u/graphical-session.target.wants/omamobile-call-proximity.service") == ../omamobile-call-proximity.service &&
    ! -e $tmp/root/usr/share/omamobile/call-proximity ]] \
   || fail "the call proximity guard is staged, and off without a device's opt-in"
+# Codes from messages: staged for every session, off without a keyboard that shows them.
+[[ -x $tmp/root/usr/bin/omamobile-sms-code && ! -e $tmp/root/usr/share/omamobile/keyboard-sms-code &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-sms-code.service") == ../omamobile-sms-code.service ]] \
+  && grep -qx 'ConditionPathExists=/usr/share/omamobile/keyboard-sms-code' "$u/omamobile-sms-code.service" \
+  && grep -qx 'LimitCORE=0' "$u/omamobile-sms-code.service" \
+  || fail "codes from messages: staged, off without the keyboard's file, no core file"
+[[ -x $tmp/root/usr/bin/omamobile-wifi-login && -f $u/omamobile-wifi-login.service &&
+   $(readlink "$u/graphical-session.target.wants/omamobile-wifi-login.service") == ../omamobile-wifi-login.service ]] || fail "the Wi-Fi login notice is not staged"
 # Long press for the context menu: staged for every session, but off until
 # the owner's toggle file exists (Settings > Accessibility).
 [[ -x $tmp/root/usr/bin/omamobile-longpress-menu && -f $u/omamobile-longpress-menu.service &&

@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.5 (unreleased)
+
+- The volume keys now change the earpiece volume during a call, up to about 6 dB louder than before. On the loudspeaker
+  they can only make a call quieter for now.
+
 ## 0.2.4 (2026-12-23)
 
 - A notification that comes while the phone is busy no longer switches vibration off for good (feedbackd's timer fault); it is two short buzzes closer together.

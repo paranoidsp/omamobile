@@ -2,6 +2,21 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.26 (unreleased)
+
+- LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.
+- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves, also after a failed try or a restart, unless you turned mobile data off yourself. The notice also opens the login page from the notification list; an old one, tapped when the Wi-Fi already works, changes nothing.
+
+## 0.2.185-1.24 (unreleased)
+
+- Quick settings: a second tap on flashlight, rotation lock, location or NFC right after the first counts. Before, it was ignored while the first was still being carried out.
+- Wi-Fi and Bluetooth pages: a touch beside the box keeps the password, code or name you typed. Before, it closed the box and the text was gone. Cancel and Back still close it.
+- New: Share. On the notice of a screenshot, on each entry of the clipboard page, and in "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale) if Tailscale lets your user send files, or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
+- Share on a photo or a screenshot can also copy the text in it, and read a QR code. Both happen on the phone. A code is shown first, with the name of the site its link leads to; it opens only when you tap Open link.
+- Location and camera details are removed from photos and videos you share, except for your own devices. The original stays as it is.
+- A sign-in code that comes by SMS is offered to the keyboard for 3 minutes; it shows once the keyboard can show it. Off: Settings > System > Keyboard > Codes from messages.
+- New widget for the home screen: Agent limits. It shows how much of the 5-hour and weekly limits of Claude Code and Codex is used, and when they start over, for the ones you are signed in to on the phone. It is off until you add it and turn it on. Old numbers show their age. The numbers and the look come from Omarchy's Agents panel.
+
 ## 0.2.185-1.20 (unreleased)
 
 - Screen recording: a red chip with the time in the status bar while it records; a tap on it stops. Record the whole screen or an area you draw, with the phone's sound, your voice, both or none.

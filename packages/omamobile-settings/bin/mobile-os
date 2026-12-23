@@ -16,7 +16,7 @@ See docs/decisions/2026-12-14-sleep-jobs-alarms.md.
 This file is edited in the fork: packages/omamobile-settings/bin/mobile-os, which brings it to the phones as
 /usr/bin/mobile-os. The copy in the mobile-os repo's rootfs-overlay is for images and is kept the same.
 """
-import argparse, datetime as dt, glob, hashlib, json, os, re, shlex, signal, subprocess, sys, time
+import argparse, datetime as dt, fcntl, glob, hashlib, json, os, re, shlex, signal, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("MOBILE_OS_CONF", os.path.join(HOME, ".config/mobile-os"))
@@ -30,7 +30,12 @@ KINDS = {"alarm": ("alarms", ".alarm"), "job": ("jobs", ".job")}
 LATE_SECONDS = 15 * 60  # a one-shot alarm older than this at fire time is "missed", not rung
 
 
+JSON = False                                     # `alarm --json`: an error is an answer too
+
+
 def die(msg, code=1):
+    if JSON:
+        print(json.dumps({"error": msg}))
     print("mobile-os: " + msg, file=sys.stderr)
     sys.exit(code)
 
@@ -141,7 +146,7 @@ def parse_when(s, now=None):
         txt = re.sub(r"(\d+)\s*days?", r"\1d", txt).replace(" and ", " ")
         return now + dt.timedelta(seconds=parse_interval(txt))
     m = re.fullmatch(r"(?:(today|tomorrow)\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?", t)
-    if m:
+    if m and int(m.group(2)) < 24 and int(m.group(3)) < 60:
         c = now.replace(hour=int(m.group(2)), minute=int(m.group(3)), second=int(m.group(4) or 0))
         if m.group(1) == "tomorrow":
             c += dt.timedelta(days=1)
@@ -188,7 +193,7 @@ def unit_names(kind, ident):
 
 
 def esc(s):
-    return s.replace("%", "%%").replace("\n", " ")
+    return s.replace("%", "%%").replace("\n", " ").rstrip("\\")   # a backslash at its end would swallow the unit's next line
 
 
 def gen_alarm(d):
@@ -219,15 +224,31 @@ def gen_job(d):
 
 
 def sync(quiet=False, firing=False):
+    """One at a time: another that starts between reading the files and looking at the timers may have set a new alarm, whose
+    timer would then seem to belong to nothing and be removed."""
+    os.makedirs(UNITDIR, exist_ok=True)
+    lock = os.open(UNITDIR, os.O_RDONLY)         # the folder itself: no file to leave behind or to have no room for
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)         # until it is closed, also when this program is killed
+    except OSError as e:                         # better without it than no alarm
+        print("no lock for the timers: %s" % e, file=sys.stderr)
+    try:
+        sync_timers(quiet, firing)
+    finally:
+        os.close(lock)
+
+
+def sync_timers(quiet, firing):
     """What the definitions ask for, first loaded and started, only then what they no longer ask for removed. firing: called
     by an alarm's own service. A reload after its file is gone would leave the running service without its settings, and
     systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself.
     A damaged definition keeps the timer it had: only a file that is gone takes its timer with it."""
-    os.makedirs(UNITDIR, exist_ok=True)
     want, kept = {}, set()
     for kind, gen in (("alarm", gen_alarm), ("job", gen_job)):
         broken = set()
         for d in all_defs(kind, broken):
+            if d.get("enabled") == "no" and "calendar" in d:             # turned off: no timer, also after a restart
+                continue
             try:
                 want[d["id"], kind] = gen(d)
             except (KeyError, ValueError) as e:
@@ -283,8 +304,8 @@ def cmd_alarm_add(a):
     when = parse_when(a.when)
     ident = valid_id(a.id) if a.id else new_id(a.label)
     hhmmss = when.strftime("%H:%M:%S")
-    d = {"label": a.label}
-    if a.repeat:
+    d = {"label": one_line(a.label)}
+    if a.repeat and a.repeat != "once":
         d["repeat"] = a.repeat
         d["calendar"] = repeat_calendar(a.repeat, hhmmss)
     else:
@@ -298,7 +319,211 @@ def cmd_alarm_add(a):
         d["ring"] = "no"
     write_def("alarm", ident, d)
     sync(quiet=True)
-    print("%s  %s  next: %s  (%s)" % (ident, d["calendar"], next_elapse("alarm", ident), a.label))
+    changed(a, ident, "%s  %s  next: %s  (%s)" % (ident, d["calendar"], next_elapse("alarm", ident), d["label"]))
+
+
+def one_line(label):
+    return " ".join(label.split()) or "Alarm"
+
+
+def changed(a, ident, text):
+    """The end of every alarm command: a line for people, or with --json the alarm's id and the whole list."""
+    print(json.dumps({"id": ident, **alarms_json()}) if a.json else text)
+
+
+SIMPLE = re.compile(r"(?:([A-Za-z,.]+) )?\*-\*-\* (\d\d):(\d\d)(?::\d\d)?")
+
+
+def read_calendar(d):
+    """(the time "07:00", its days [0..6] with Monday as 0, the date of a one-time alarm); (None, None, None) for a calendar
+    written by hand that only systemd understands."""
+    try:
+        t = dt.datetime.strptime(d["calendar"], "%Y-%m-%d %H:%M:%S")
+        return t.strftime("%H:%M"), [], t
+    except ValueError:
+        m = SIMPLE.fullmatch(d["calendar"])
+    if not m:
+        return None, None, None
+    days = set()
+    for part in (m.group(1) or "Mon..Sun").lower().split(","):
+        ends = [DAYS.index(x[:3]) if x[:3] in DAYS else None for x in part.split("..")]
+        if None in ends or len(ends) > 2 or ends[0] > ends[-1]:
+            return None, None, None
+        days |= set(range(ends[0], ends[-1] + 1))
+    return "%s:%s" % (m.group(2), m.group(3)), sorted(days), None
+
+
+def next_times(idents):
+    """When systemd will ring each of them, in seconds since 1970; 0: it has no running timer and won't ring; None: systemd
+    doesn't say."""
+    if not idents:
+        return {}
+    names = {unit_names("alarm", i)[0]: i for i in idents}
+    r = sctl("show", "--timestamp=unix", "-p", "Id", "-p", "NextElapseUSecRealtime", *names)
+    if r.returncode:
+        return dict.fromkeys(idents)
+    out = dict.fromkeys(idents, 0)
+    for block in r.stdout.split("\n\n"):
+        v = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if v.get("Id") in names and re.fullmatch(r"@\d+", v.get("NextElapseUSecRealtime", "")):
+            out[names[v["Id"]]] = int(v["NextElapseUSecRealtime"][1:])
+    return out
+
+
+def alarms_json():
+    """For Settings > Alarms (backends/alarms.sh)."""
+    broken = set()
+    defs = all_defs("alarm", broken)
+    broken |= {d["id"] for d in defs if "calendar" not in d}
+    nxt = next_times([d["id"] for d in defs] + sorted(broken - {d["id"] for d in defs}))
+    now = ringing()
+    out = [{"id": i, "damaged": True, "next": nxt[i]} for i in sorted(broken)]
+    for d in defs:
+        if d["id"] in broken:
+            continue
+        hhmm, days, date = read_calendar(d)
+        out.append({"id": d["id"], "label": d.get("label", d["id"]), "on": d.get("enabled") != "no", "next": nxt[d["id"]],
+                    "time": hhmm, "days": days, "date": date.strftime("%Y-%m-%d") if date else None, "calendar": d["calendar"],
+                    "snooze": d["id"].endswith("-snz"), "ringing": bool(now and now["id"] == d["id"])})
+    out.sort(key=lambda x: (x.get("time") or "", x["id"]))
+    return {"alarms": out, "stay_off": alarm_way() == "off", "undo": bool(deleted())}
+
+
+def get_alarm(ident):
+    p = fpath("alarm", ident)
+    if not os.path.exists(p):
+        die("no such alarm: %s" % ident)
+    try:
+        d = read_def(p)
+    except (OSError, ValueError):
+        d = {}
+    if "calendar" not in d:
+        die("this alarm is damaged, it can only be deleted: %s" % ident)
+    return d
+
+
+def end_ringing(ident):
+    """One that is turned off or deleted while it rings is answered as well."""
+    r = ringing()
+    if r and r["id"] == ident:
+        give_answer(r["pid"], "dismiss")
+
+
+def drop_snooze(ident):
+    """A snooze that waits, or rings, goes with its alarm. (Another file: a one-time alarm's own is gone by then.)"""
+    end_ringing(ident + "-snz")
+    try:
+        os.remove(fpath("alarm", ident + "-snz"))
+    except FileNotFoundError:
+        pass
+
+
+def not_past(d):
+    """A one-time alarm whose moment is over rings at the next such time of day."""
+    _, _, date = read_calendar(d)
+    if date and date <= dt.datetime.now():
+        d["calendar"] = parse_when(date.strftime("%H:%M:%S")).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def cmd_alarm_on(a):
+    d = get_alarm(a.id)
+    d.pop("enabled", None)
+    not_past(d)
+    write_def("alarm", a.id, d)
+    sync(quiet=True)
+    changed(a, a.id, "%s is on, next: %s" % (a.id, next_elapse("alarm", a.id)))
+
+
+def cmd_alarm_off(a):
+    if a.id.endswith("-snz"):                    # a snooze that won't ring has nothing left to be turned on for
+        return cmd_alarm_rm(a)
+    d = get_alarm(a.id)
+    d["enabled"] = "no"
+    write_def("alarm", a.id, d)
+    end_ringing(a.id)
+    drop_snooze(a.id)
+    sync(quiet=True)
+    changed(a, a.id, "%s is off until `mobile-os alarm on %s`" % (a.id, a.id))
+
+
+def cmd_alarm_edit(a):
+    """Only what is given changes. A new time or new days turn the alarm on; a one-time alarm keeps its date."""
+    d = get_alarm(a.id)
+    hhmm, days, date = read_calendar(d)
+    if a.label is not None:
+        d["label"] = one_line(a.label)
+    if a.when is not None or a.repeat is not None:
+        rep = a.repeat or ("once" if date else ",".join(DAYS[i] for i in days) if days else "")
+        if not rep or (a.when is None and hhmm is None):
+            die("%s has a schedule of its own (%s): give both --when and --repeat" % (a.id, d["calendar"]))
+        time_only = a.when is None or re.fullmatch(r"\d{1,2}:\d{2}", a.when.strip())
+        when = parse_when(a.when or hhmm)
+        if rep != "once":
+            d["calendar"] = repeat_calendar(rep, when.strftime("%H:%M:%S"))
+        elif date and time_only:
+            d["calendar"] = when.replace(year=date.year, month=date.month, day=date.day).strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            if when <= dt.datetime.now():
+                die("time %s is in the past" % when)
+            d["calendar"] = when.strftime("%Y-%m-%d %H:%M:%S")
+        d["repeat"] = rep
+        d.pop("enabled", None)
+        not_past(d)
+    write_def("alarm", a.id, d)
+    sync(quiet=True)
+    changed(a, a.id, "%s  %s  next: %s  (%s)" % (a.id, d["calendar"], next_elapse("alarm", a.id), d.get("label")))
+
+
+# The alarm deleted last, as its file was: `mobile-os alarm undo` and the page's Undo bring it back.
+def deleted():
+    return sorted(glob.glob(os.path.join(STATE, "deleted-alarm", "*.alarm")))
+
+
+def cmd_alarm_rm(a):
+    p = fpath("alarm", a.id)
+    if not os.path.exists(p):
+        die("no such alarm: %s" % a.id)
+    d = os.path.join(STATE, "deleted-alarm")
+    os.makedirs(d, exist_ok=True)
+    try:
+        data = open(p, "rb").read()
+        for old in deleted():
+            os.remove(old)
+        with open(os.path.join(d, a.id + ".alarm"), "wb") as f:
+            f.write(data)
+    except OSError as e:                         # a full disk, or a file that can't be read: it goes all the same
+        print("it can't be brought back later: %s" % e, file=sys.stderr)
+        for old in deleted():                    # half of it, or another alarm
+            os.remove(old)
+    os.remove(p)
+    end_ringing(a.id)
+    drop_snooze(a.id)
+    sync(quiet=True)
+    changed(a, a.id, "removed alarm %s (`mobile-os alarm undo` brings it back)" % a.id)
+
+
+def cmd_alarm_undo(a):
+    old = deleted()
+    if not old:
+        die("no deleted alarm to bring back")
+    ident = os.path.basename(old[0])[:-6]
+    p = fpath("alarm", ident)
+    if os.path.exists(p):
+        die("there is an alarm %s again" % ident)
+    with open(old[0], "rb") as f, open(p + ".new", "wb") as g:
+        g.write(f.read())
+    os.replace(p + ".new", p)
+    os.remove(old[0])
+    try:
+        d = read_def(p)
+        date = read_calendar(d)[2] if "calendar" in d else None
+        if date and date <= dt.datetime.now():   # its moment passed meanwhile: back, but not to ring at once
+            d["enabled"] = "no"
+            write_def("alarm", ident, d)
+    except (OSError, ValueError):                # it was damaged before
+        pass
+    sync(quiet=True)
+    changed(a, ident, "%s is back, next: %s" % (ident, next_elapse("alarm", ident)))
 
 
 def cmd_list(kind):
@@ -314,7 +539,7 @@ def cmd_list(kind):
             ident, next_elapse(kind, ident), kind, kind, shlex.quote(ident)))
     for d in defs:
         if kind == "alarm":
-            print("%-24s next=%s  %s  repeat=%s  label=%s%s" % (d["id"], next_elapse(kind, d["id"]), d.get("calendar"), d.get("repeat"), d.get("label"), "  cmd=" + d["cmd"] if d.get("cmd") else ""))
+            print("%-24s next=%s  %s  repeat=%s  label=%s%s" % (d["id"], "off" if d.get("enabled") == "no" else next_elapse(kind, d["id"]), d.get("calendar"), d.get("repeat"), d.get("label"), "  cmd=" + d["cmd"] if d.get("cmd") else ""))
         else:
             last = ""
             lp = os.path.join(STATE, "jobs", d["id"] + ".last")
@@ -520,9 +745,13 @@ def cmd_alarm_answer(a):
     r = ringing()
     if not r:
         die("no alarm is ringing")
-    with open(answer_file(r["pid"]) + ".new", "w") as f:
-        f.write(a.answer)
-    os.replace(answer_file(r["pid"]) + ".new", answer_file(r["pid"]))
+    give_answer(r["pid"], a.answer)
+
+
+def give_answer(pid, answer):
+    with open(answer_file(pid) + ".new", "w") as f:
+        f.write(answer)
+    os.replace(answer_file(pid) + ".new", answer_file(pid))
 
 
 def close_notification(p):
@@ -793,13 +1022,20 @@ def main():
     ap = argparse.ArgumentParser(prog="mobile-os", description="alarms, background jobs and sleep holds (systemd user timers)")
     sub = ap.add_subparsers(dest="c", required=True)
 
-    al = sub.add_parser("alarm").add_subparsers(dest="s", required=True)
+    al = sub.add_parser("alarm")
+    al.add_argument("--json", action="store_true", help="answer with the list as JSON, or {\"error\": ...}")
+    al = al.add_subparsers(dest="s", required=True)
     p = al.add_parser("add", help="alarm add <when> <label> [--repeat daily] [--cmd ...]")
     p.add_argument("when"); p.add_argument("label")
-    p.add_argument("--repeat"); p.add_argument("--cmd"); p.add_argument("--id"); p.add_argument("--silent", action="store_true", help="notification only, no ring/vibrate")
+    p.add_argument("--repeat", help="daily|weekdays|weekends|mon,wed,..."); p.add_argument("--cmd"); p.add_argument("--id"); p.add_argument("--silent", action="store_true", help="notification only, no ring/vibrate")
     p.set_defaults(f=cmd_alarm_add)
-    al.add_parser("list").set_defaults(f=lambda a: cmd_list("alarm"))
-    p = al.add_parser("rm"); p.add_argument("id"); p.set_defaults(f=lambda a: cmd_rm("alarm", a.id))
+    al.add_parser("list").set_defaults(f=lambda a: print(json.dumps(alarms_json())) if a.json else cmd_list("alarm"))
+    for name, f, h in (("on", cmd_alarm_on, "turn an alarm on again"), ("off", cmd_alarm_off, "keep it, but don't ring, also after a restart"),
+                       ("rm", cmd_alarm_rm, "delete it; undo brings the last one back")):
+        p = al.add_parser(name, help=h); p.add_argument("id"); p.set_defaults(f=f)
+    al.add_parser("undo", help="bring the alarm back that was deleted last").set_defaults(f=cmd_alarm_undo)
+    p = al.add_parser("edit", help="alarm edit <id> [--when 07:30] [--repeat once|daily|mon,wed,...] [--label ...]"); p.add_argument("id")
+    p.add_argument("--when"); p.add_argument("--repeat"); p.add_argument("--label"); p.set_defaults(f=cmd_alarm_edit)
     p = al.add_parser("answer", help="dismiss or snooze the alarm that rings now"); p.add_argument("answer", choices=["dismiss", "snooze"])
     p.set_defaults(f=cmd_alarm_answer)
     p = al.add_parser("test", help="ring an alarm now without waiting"); p.add_argument("id"); p.set_defaults(f=cmd_alarm_test)
@@ -844,7 +1080,14 @@ def main():
     p = sub.add_parser("_cond"); p.add_argument("id"); p.set_defaults(f=lambda a: cond(a.id))
 
     a = ap.parse_args()
-    a.f(a)
+    global JSON
+    JSON = getattr(a, "json", False)
+    try:
+        a.f(a)
+    except OSError as e:
+        if not JSON:
+            raise
+        die("it could not be saved: %s" % (e.strerror or e))
 
 
 if __name__ == "__main__":

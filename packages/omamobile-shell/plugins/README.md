@@ -22,6 +22,7 @@ logical at scale 3).
 | `omamobile.update` | `panel` (keepLoaded) | The update sheet: Omarchy's update for a phone, in place of its terminal update |
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
+| `omamobile.share` | `panel` (keepLoaded) | The share sheet, for `omamobile-share FILE...`, `--text` and `--clipboard`; nothing is sent before a tap, and each row names the receiver |
 | `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape (in a browser or a web app Alt+Left, the page before); an app at its top level then asks for home (`omamobile-home`) |
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
 | `omamobile.sysmon` | `panel` (keepLoaded) | The system monitor, Omarchy's btop for a thumb: CPU load and frequency per cluster, memory, swap and zram, the GPU, temperatures, the battery (and the top apps by energy when `omamobile-battery-stats` is installed), network rates and the busiest processes with a confirmed tap to end one. From the app drawer, the System monitor quick-settings tile, or `omarchy-shell shell summon omamobile.sysmon '{}'`. Samples every 2 s through `omamobile-sysmon watch` only while open; sections the hardware lacks are hidden. Portrait stacks the sections, landscape uses two columns |
@@ -613,15 +614,24 @@ wallpaper, swiped sideways, with page dots above the dock.
 | Note | 1x1-4x6 | Your text, kept in `home.json`; tap to edit |
 | Quick toggles | 2x1-4x2 | Wi-Fi, Bluetooth, do-not-disturb (quick settings' own `toggleTile`) and More |
 | Text or command | 1x1-4x6 | Fixed text, or the first lines of a command run every N s (at least 30, killed after 10 s); optional tap command |
+| Agent limits | 3x1-4x3 | Off until turned on; then the 5-hour and weekly limits of Claude Code and Codex when signed in on the phone, drawn as Omarchy's Agents panel does |
 
-Privacy. Only the weather widget uses the network, and only after you turn
-it on in its settings: it asks Open-Meteo's geocoder for the place's
+Privacy. Only the weather and agent limits widgets use the network, and only
+after you turn them on in their settings. Weather asks Open-Meteo's geocoder for the place's
 coordinates once, then for that point's forecast every 30 minutes, with the
 coordinates rounded to about 1 km. No key or account. Location from GeoClue
 (`omamobile-gnss`) is not used: a typed place needs no location permission
 and no GNSS power. The calendar reads khal's local store; syncing it is
 vdirsyncer's job. The text/command widget runs only what you typed into your
 own `home.json`.
+
+Agent limits. `AgentUsage.qml` runs Omarchy's `omarchy-agent-usage-claude` and
+`omarchy-agent-usage-codex` with `--limits-only`, at most every 5 minutes and
+only while the widget can be seen. They ask the agent's own service with the
+sign-in already on the phone and print limits and a status, never a token. They
+don't renew a sign-in, and neither do we: Claude Code's lapses some hours after
+it last ran, and then the last numbers stay, fainter and with their age, with a
+line saying to start it. A limit that has started over since shows a dash.
 
 Idle. Widgets run only while someone can see them: their page is the one on
 screen (the neighbours too while you swipe), the screen is on, and no app,
@@ -874,6 +884,15 @@ folds the keyboard on demand (showing closes the sheet).
 IPC: `omarchy-shell shell call omamobile.keyboard showKeyboard|hideKeyboard|toggleKeyboard|state ''`
 (not `show`/`hide`: the IPC command line takes `show` for itself).
 
+**A code from an SMS** (`bin/omamobile-sms-code`, a user service): when
+omatel announces a message that carries a sign-in code, the service writes
+`$XDG_RUNTIME_DIR/omamobile-sms-code/offer`, `{"code", "expires" (unix
+seconds), "id"}`, mode 0600. The keyboard watches the folder, shows the code
+above its keys, types it on a tap and removes the file. It goes after 3
+minutes or with a newer code. It isn't shown on the lock screen, and neither
+side logs, learns or copies it. The service runs only with a keyboard whose
+package has `/usr/share/omamobile/keyboard-sms-code`.
+
 **The language sheet** (0.2.65): the one thing it draws, and only when
 asked. squeekboard's globe key opened its own GTK popover, drawn at mouse
 size, sticking out above the keyboard's surface where taps didn't land, with
@@ -934,6 +953,7 @@ back instead; start it further in.
    | Surface | Back |
    | --- | --- |
    | Permission sheet (`omamobile.access`) | Closes the request unanswered: nothing is remembered and the app asks again. Only a button allows or refuses for good |
+   | Share sheet (`omamobile.share`) | Closes it; nothing is shared |
    | Fingerprint setup (`omamobile.fingerprint`) | Its Cancel (stops a running enrollment), or Done after one. Not while polkit asks |
    | Voice settings; the voice bar's check before Ask, and its error (`omamobile.voice`) | Closes; the check's text is discarded, as its Discard |
    | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Settings > What's new. Prints one line of JSON.
+
+  whatsnew.py list                  the newest release's features, then older ones that have no answer yet
+  whatsnew.py rate ID good|bad|none what the person thinks of one
+  whatsnew.py note ID TEXT          a note with it; an empty one takes it back. ID "other" is for anything else
+  whatsnew.py preview               the text that Send would send
+  whatsnew.py send                  all answers not sent yet, as one issue
+
+The features come from /usr/share/omamobile/whats-new/VERSION.toml, one file per release, from any package (README).
+
+Answers are private. They are kept in one file only the person can read, never in a log, and an error never repeats them.
+They go nowhere unless ~/.config/omamobile/feedback.toml or /etc/omamobile/feedback.toml names a place: repo = "OWNER/NAME".
+That must be a private repository. If it can't be reached, or the phone has no GitHub sign-in yet, the text waits in
+~/.local/state/omamobile/feedback/, the folder of the feedback skill. The next Send takes it along, in the same one issue.
+"""
+import datetime as dt, fcntl, glob, json, os, re, shutil, subprocess, sys, tomllib
+
+HOME = os.path.expanduser("~")
+STATE = (os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state") + "/omamobile"
+ANSWERS = STATE + "/whats-new.json"
+OUTBOX = STATE + "/feedback"
+FILES = os.environ.get("WHATSNEW_DIR", "/usr/share/omamobile/whats-new")
+CONFIG = [HOME + "/.config/omamobile/feedback.toml", os.environ.get("WHATSNEW_ETC", "/etc/omamobile/feedback.toml")]
+TOKEN = HOME + "/.config/omamobile/github-credentials"
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+OTHER = "other"
+
+
+class Fail(Exception):
+    pass
+
+
+# ---- the features --------------------------------------------------------------------------------------------------
+def releases():
+    """[(version, [feature])], the newest first. A file that can't be read is left out, not the page."""
+    out = []
+    for path in glob.glob(FILES + "/*.toml"):
+        version = os.path.basename(path)[:-5]
+        if not re.fullmatch(r"\d+(\.\d+)*", version):
+            continue
+        try:
+            with open(path, "rb") as f:
+                rows = tomllib.load(f).get("feature", [])
+            found = [{k: str(r.get(k, "")) for k in ("id", "text", "try", "how")} for r in rows]
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        out.append((version, [f for f in found if ID.fullmatch(f["id"]) and f["id"] != OTHER and f["text"]]))
+    return sorted(out, key=lambda r: [int(n) for n in r[0].split(".")], reverse=True)
+
+
+# ---- the answers ---------------------------------------------------------------------------------------------------
+class Answers:
+    """The file, held for as long as it is read and changed. {"answers": {ID: {text, version, vote, note, state}}, "waiting": NAME}
+    state: "" not sent, "waiting" in the outbox file NAME, "sent"."""
+
+    def __enter__(self):
+        os.makedirs(STATE, exist_ok=True)
+        self.lock = os.open(STATE, os.O_RDONLY)
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        self.data = {"answers": {}, "waiting": ""}
+        try:
+            with open(ANSWERS) as f:
+                kept = json.load(f)
+            if not isinstance(kept["answers"], dict) or not all(isinstance(a, dict) for a in kept["answers"].values()):
+                raise ValueError
+            self.data.update(kept)
+        except FileNotFoundError:
+            pass
+        except (ValueError, KeyError, TypeError):
+            os.replace(ANSWERS, ANSWERS + ".damaged-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
+        self.all = self.data["answers"]
+        # taken from the outbox by the one who files it: sent
+        if self.data["waiting"] and not os.path.exists(f"{OUTBOX}/{self.data['waiting']}"):
+            for a in self.all.values():
+                if a.get("state") == "waiting":
+                    a["state"] = "sent"
+            self.data["waiting"] = ""
+        return self
+
+    def save(self):
+        write(ANSWERS, json.dumps(self.data, ensure_ascii=False, indent=1))
+
+    def __exit__(self, *_):
+        os.close(self.lock)
+
+    def unsent(self):
+        return {i: dict(a) for i, a in self.all.items() if a.get("state") != "sent" and (a.get("vote") or a.get("note"))}
+
+
+def write(path, text):
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def listing():
+    with Answers() as s:
+        out, seen = [], set()
+        for n, (version, features) in enumerate(releases()):
+            for f in features:
+                a = s.all.get(f["id"], {})
+                if f["id"] in seen or (n > 0 and a.get("state") == "sent"):
+                    continue
+                seen.add(f["id"])
+                out.append({**f, "version": version, "vote": a.get("vote", ""), "note": a.get("note", ""), "state": a.get("state", "")})
+        o = s.all.get(OTHER, {})
+        unsent = s.unsent()
+        return {"features": out, "other": {"note": o.get("note", ""), "state": o.get("state", "")}, "unsent": len(unsent),
+                "waiting": bool(unsent) and all(a.get("state") == "waiting" for a in unsent.values()), "can_send": bool(repo())}
+
+
+def change(i, key, value):
+    known = {f["id"]: (f["text"], v) for v, fs in reversed(releases()) for f in fs}
+    known[OTHER] = ("Anything else", "")
+    if i not in known:
+        raise Fail("that feature is not in the list")
+    with Answers() as s:
+        a = s.all.get(i, {})
+        if a.get(key, "") != value:
+            if i == OTHER and a.get("state") == "sent":
+                a = {}
+            s.all[i] = {**a, "text": known[i][0], "version": known[i][1], key: value, "state": ""}
+            s.save()
+    return listing()
+
+
+# ---- sending -------------------------------------------------------------------------------------------------------
+def repo():
+    for path in CONFIG:
+        try:
+            with open(path, "rb") as f:
+                r = tomllib.load(f).get("repo", "")
+        except (OSError, ValueError):
+            continue
+        if isinstance(r, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", r):
+            return r
+    return ""
+
+
+def model():
+    try:
+        with open("/proc/device-tree/model") as f:
+            return f.read().strip("\0\n ") or "a phone"
+    except OSError:
+        return "a computer"
+
+
+def text(answers):
+    """(title, body)"""
+    good = [a for a in answers.values() if a.get("vote") == "good"]
+    bad = [a for a in answers.values() if a.get("vote") == "bad"]
+    rest = [a for a in answers.values() if not a.get("vote")]
+    counts = [f"{len(x)} {w}" for x, w in ((good, "good"), (bad, "not good"), (rest, "with a note only")) if x]
+    newest = (releases() or [("?", [])])[0][0]
+    lines = []
+    for head, group in (("Not good", bad), ("Good", good), ("Notes", rest)):
+        if group:
+            lines += [f"## {head}", ""]
+            for a in group:
+                lines.append(f"- {a['text']}" + (f" (v{a['version']})" if a.get("version") else ""))
+                if a.get("note"):
+                    lines.append(f"  > {a['note']}")
+            lines.append("")
+    lines += [f"**Phone:** {model()}, {dt.datetime.now():%Y-%m-%d %H:%M}", "", "Sent from Settings > What's new."]
+    return f"What's new in v{newest}: {', '.join(counts)}", "\n".join(lines) + "\n"
+
+
+def gh(*argv, stdin=""):
+    """(exit code, stdout). Its messages are not passed on."""
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1")
+    if not env.get("GH_TOKEN"):
+        try:
+            with open(TOKEN) as f:
+                m = re.search(r"^https://[^:\s]+:([^@\s]+)@github\.com", f.read(), re.M)
+            if m:
+                env["GH_TOKEN"] = m[1]
+        except OSError:
+            pass
+    try:
+        p = subprocess.run(["gh", *argv], input=stdin, capture_output=True, text=True, timeout=30, env=env)
+        return p.returncode, p.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def send():
+    where = repo()
+    if not where:
+        raise Fail("this phone has no place to send to; your answers stay here")
+    with Answers() as s:
+        s.save()
+        answers = s.unsent()
+    if not answers:
+        raise Fail("there is nothing to send")
+    title, body = text(answers)
+    link = ""
+    if shutil.which("gh"):
+        rc, private = gh("api", f"repos/{where}", "--jq", ".private")
+        if rc == 0 and private != "true":
+            raise Fail("the place to send to is public, so nothing was sent; your answers stay here")
+        if rc == 0:
+            rc, out = gh("issue", "create", "-R", where, "--title", title, "--body-file", "-", "--label", "feedback", stdin=body)
+            link = out.splitlines()[-1] if rc == 0 and out else ""
+    with Answers() as s:
+        name = s.data["waiting"]
+        if link:
+            if name:
+                os.remove(f"{OUTBOX}/{name}")
+        else:
+            os.makedirs(OUTBOX, mode=0o700, exist_ok=True)
+            name = name or f"{dt.datetime.now():%Y-%m-%d-%H%M%S}-whats-new.md"
+            write(f"{OUTBOX}/{name}", f"# {title}\nlabels: feedback\n\n{body}")
+        s.data["waiting"] = "" if link else name
+        for i, a in answers.items():
+            now = s.all.get(i, {})
+            if (now.get("vote"), now.get("note")) == (a.get("vote"), a.get("note")):     # not changed meanwhile
+                now["state"] = "sent" if link else "waiting"
+        s.save()
+    return {**listing(), "sent": bool(link), "link": link}
+
+
+def main(a):
+    if a == ["list"]:
+        return listing()
+    if len(a) == 3 and a[0] == "rate" and a[2] in ("good", "bad", "none") and a[1] != OTHER:
+        return change(a[1], "vote", "" if a[2] == "none" else a[2])
+    if len(a) == 3 and a[0] == "note":
+        return change(a[1], "note", " ".join(a[2].split())[:1000])
+    if a == ["preview"]:
+        with Answers() as s:
+            answers = s.unsent()
+        title, body = text(answers)
+        return {"preview": f"{title}\n\n{body}"}
+    if a == ["send"]:
+        return send()
+    raise Fail("usage: list | rate ID good|bad|none | note ID TEXT | preview | send")
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(sys.argv[1:])))
+    except Fail as e:
+        print(json.dumps({"error": str(e)}))
+        sys.exit(2)
+    except OSError as e:
+        print(json.dumps({"error": f"the answers can't be saved: {e.strerror}"}))
+        sys.exit(2)

@@ -25,6 +25,20 @@
         "page": "accessibility"
       },
       {
+        "id": "whatsnew",
+        "title": "What's new",
+        "detail": "Try what this release brought and say how it is",
+        "icon": "new",
+        "page": "whatsnew"
+      },
+      {
+        "id": "alarms",
+        "title": "Alarms",
+        "detail": "Set, change and turn off alarms",
+        "icon": "alarm",
+        "page": "alarms"
+      },
+      {
         "id": "apps",
         "title": "Apps",
         "detail": "App store, who made an app, what it may use, remove",
@@ -71,12 +85,24 @@
     "title": "Display",
     "rows": []
   },
+  "keyboard": {
+    "title": "Keyboard",
+    "rows": []
+  },
   "battery": {
     "title": "Battery",
     "rows": []
   },
   "accessibility": {
     "title": "Accessibility",
+    "rows": []
+  },
+  "whatsnew": {
+    "title": "What's new",
+    "rows": []
+  },
+  "alarms": {
+    "title": "Alarms",
     "rows": []
   },
   "apps": {

@@ -27,7 +27,13 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"charge", {}},
         {"accessibility", {}},
         // the list names every app on the phone; an app's id has capitals, dots and dashes
+        // state reads pacman's database, stop waits for the app to close
+        {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
+        // the last argument of note is any text on one line; send asks GitHub twice
+        {"whatsnew", {3, 1 << 20, 20000, {{"send", 90000}}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,1000}\\z")}},
+        // the last argument of add and edit is the alarm's name: any text on one line
+        {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
     };
     return table;
 }

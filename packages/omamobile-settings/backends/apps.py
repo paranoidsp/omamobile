@@ -5,6 +5,7 @@
   apps.py list                      the store's state, every Flatpak app (publisher, Flathub's verification, what it
                                     may use, sizes) and the apps that came with the system
   apps.py open ID                   start one of them, as the app drawer does
+  apps.py info ID                   one app's name, desktop entry and package, for appmgr.sh
   apps.py remove ID keep|delete     take a Flatpak app off; its own data stays or goes too
   apps.py clean                     remove shared parts (runtimes) no app needs any more
   apps.py store verified|all        Bazaar shows only apps with a verified publisher, or all
@@ -316,6 +317,17 @@ def listing():
     return ans
 
 
+def info(i):
+    """The packages' own entry, else a Flatpak's."""
+    for folder in [SYSTEM_APPS] + [r + "/exports/share/applications" for r in ROOTS.values()]:
+        path = f"{folder}/{i}.desktop"
+        e = entry(path)
+        if e:
+            pkg = run("pacman", "-Qqo", "--", path)[1].strip() if folder == SYSTEM_APPS else ""
+            return {"id": i, "name": e["Name"], "path": path, "package": pkg}
+    raise Fail("no such app")
+
+
 # ---- changes -------------------------------------------------------------------------------------------------------
 def mine():
     return {r[0] for r in table("flatpak", "list", "--app", "--user", "--columns=application")}
@@ -324,6 +336,8 @@ def mine():
 def main(a):
     if a == ["list"]:
         return listing()
+    if len(a) == 2 and a[0] == "info" and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", a[1]):
+        return info(a[1])
     if len(a) == 2 and a[0] == "open" and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", a[1]):
         # a desktop that started before flatpak was installed doesn't look in flatpak's folders yet
         dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
@@ -354,7 +368,7 @@ def main(a):
         if store()["verified_only"] is not want:
             raise Fail("the store did not take that setting")
         return {"ok": True, "store": store()}
-    raise Fail("usage: list | open ID | remove ID keep|delete | clean | store verified|all")
+    raise Fail("usage: list | open ID | info ID | remove ID keep|delete | clean | store verified|all")
 
 
 if __name__ == "__main__":
