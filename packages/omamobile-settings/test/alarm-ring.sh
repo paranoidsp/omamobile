@@ -52,7 +52,7 @@ does() {                                                                    # wh
   echo "${s:-off}"
 }
 
-# KV's defaults, 2026-12-23
+# The defaults
 for m in ring:loud vibrate:loud silent:off; do
   "$b" set profile ${m%:*}; rings; [[ $(does) == ${m#*:} && $("$ring" --how) == ${m#*:} ]] || no "default on ${m%:*}: $(does)"
 done
