@@ -90,6 +90,11 @@ say "Android's port from the phone (adb)" "$(python3 -I -c 'import socket; print
 out 10; say "mobile data: the internet, not the network's private addresses" "$(t android 1.1.1.1 443)$(p 10.10.0.2)" "yes no "
 out 11; say "an interface that turned up later" "$(t android 1.1.1.1 443)" "no "; say "  the phone itself uses it" "$(ping -c1 -W1 1.1.1.1 >/dev/null && echo yes)" yes; out 9
 ip route add 9.9.9.9 dev tailscale0 via 100.90.1.1 onlink; say "a public address through Tailscale (exit node)" "$(p 9.9.9.9)" "no "; ip route del 9.9.9.9
+# a Tailscale exit node as tailscaled sets it: everything through table 52. Nothing for Android then, not even around it; the phone itself is fine
+tail_; ip route add default dev tailscale0 table 52; ip -6 route add default dev tailscale0 table 52; ip neigh add 1.1.1.1 lladdr "$a" dev tailscale0
+say "exit node on: tailnet, home computer, internet" "$(p 100.90.1.1)$(p 10.9.0.2)$(p 1.1.1.1)$(t android 1.1.1.1 443)" "no no no no "
+say "  the phone itself gets out through it" "$(ip route get 1.1.1.1 | grep -o 'dev [a-z0-9]*') $(ping -c1 -W1 1.1.1.1 >/dev/null && echo yes)" "dev tailscale0 yes"
+ip route del default table 52; ip -6 route del default table 52; look "exit node off again" "$shut"
 kill $pid; wait $pid || :; nd; look "systemd-networkd restarted" "$shut"
 ip link del usb0; sleep 1; usb; sleep 3; look "usb0 made anew" "$shut"
 nft flush ruleset; say "another program empties the firewall" "$(check)" set; nft "$nat"; look "  afterwards" "$shut"

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stop Android when nobody uses it: while it runs it costs memory and battery, also with its window out of sight.
+
+  omamobile-waydroid-idle later   from LXC's start (it adds words of its own); never holds up or fails the start
+  omamobile-waydroid-idle watch   omamobile-waydroid-idle@UID.service, as the user; ends when Android is off
+  omamobile-waydroid-idle now     says whether Android is in use, and by what
+
+In use means one of these, looked at twice a minute:
+- one of its windows is in view, with the screen on and the phone unlocked;
+- it plays sound (reading aloud, music), also with the screen off;
+- it moves data (a download).
+After ANDROID_STOP_AFTER minutes without any (/etc/omamobile/waydroid.conf) it is stopped as by "Stop Android". Time asleep counts.
+If the screen can't be asked, that counts as in use.
+"""
+import json, os, re, subprocess, sys, time
+
+CONF = os.environ.get('OMAMOBILE_WAYDROID_CONF', '/etc/omamobile/waydroid.conf')
+SESSION = os.environ.get('WAYDROID_SESSION_CONF', '/var/lib/waydroid/lxc/waydroid/config_session')
+NET = os.environ.get('WAYDROID_NET', '/sys/class/net/waydroid0/statistics/')
+EVERY, BUSY = 30, 200_000               # seconds; bytes in that time that count as a download
+DEFAULT, LEAST, MOST = 10, 2, 240       # minutes
+
+
+def run(*argv):
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+        return p.stdout if p.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def limit():
+    """minutes, or None for never; what makes no sense is the default"""
+    value = ''
+    try:
+        for line in open(CONF):
+            m = re.match(r'\s*ANDROID_STOP_AFTER=(.*)', line)
+            if m:
+                value = m[1].split('#')[0].strip().strip('\'"')
+    except OSError:
+        pass
+    if value == 'never':
+        return None
+    if re.fullmatch(r'\d{1,6}', value):
+        return min(max(int(value), LEAST), MOST)
+    if value:
+        print('ANDROID_STOP_AFTER=%s is no number of minutes and not "never": %d' % (value, DEFAULT), flush=True)
+    return DEFAULT
+
+
+def session():
+    """is there an Android? None: no answer. Never starts the service."""
+    out = run('busctl', '--system', '--auto-start=no', 'call', 'id.waydro.Container', '/ContainerManager', 'id.waydro.ContainerManager', 'GetSession')
+    return None if out is None else out.startswith('a{ss} ') and not out.startswith('a{ss} 0')
+
+
+def desktop():
+    base = os.path.join(os.environ.get('XDG_RUNTIME_DIR', ''), 'hypr')
+    try:
+        os.environ['HYPRLAND_INSTANCE_SIGNATURE'] = max(os.listdir(base), key=lambda n: os.stat(os.path.join(base, n)).st_mtime)
+    except (OSError, ValueError):
+        pass
+
+
+def ask(what):
+    try:
+        return json.loads(run('hyprctl', '-j', what) or '')
+    except ValueError:
+        return None
+
+
+def in_view():
+    desktop()
+    screens = ask('monitors')
+    if not isinstance(screens, list):
+        return 'the screen could not be asked'
+    seen = {(m.get(k) or {}).get('name') for m in screens if m.get('dpmsStatus') for k in ('activeWorkspace', 'specialWorkspace')} - {'', None}
+    lock = ask('locked')
+    if not seen or isinstance(lock, dict) and lock.get('locked'):
+        return ''
+    windows = ask('clients')
+    if not isinstance(windows, list):
+        return 'the screen could not be asked'
+    return 'in view' if any(re.match(r'waydroid(\.|$)', w.get('class') or '', re.I) and (w.get('workspace') or {}).get('name') in seen for w in windows) else ''
+
+
+def sound():
+    """does Android's own sound server (omamobile-android-sound.service) play? The server tells no client's name, but its process id"""
+    pid = (run('systemctl', '--user', 'show', '-P', 'MainPID', 'omamobile-android-sound.service') or '0').strip()
+    if pid in ('', '0'):
+        return ''
+    try:
+        dump = json.loads(run('pw-dump') or '[]')
+    except ValueError:
+        return ''
+    props = lambda o: (o.get('info') or {}).get('props') or {}
+    ours = {o['id'] for o in dump if o.get('type', '').endswith(':Client') and str(props(o).get('pipewire.sec.pid')) == pid}
+    return 'sound' if any(o.get('type', '').endswith(':Node') and props(o).get('media.class') == 'Stream/Output/Audio' and props(o).get('client.id') in ours
+                          and o['info'].get('state') == 'running' for o in dump) else ''
+
+
+def moved():
+    n = 0
+    for f in ('rx_bytes', 'tx_bytes'):
+        try:
+            n += int(open(NET + f).read())
+        except (OSError, ValueError):
+            pass
+    return n
+
+
+def clock():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)      # goes on while the phone sleeps
+
+
+def watch():
+    used, bytes_, gone = clock(), moved(), 0
+    while True:
+        time.sleep(EVERY)
+        there = session()
+        gone = 0 if there else gone + 1
+        if there is False or gone > 3:
+            return
+        n = moved(); busy = abs(n - bytes_) > BUSY; bytes_ = n
+        if in_view() or busy or sound():
+            used = clock()
+            continue
+        after = limit()
+        if after is None or clock() - used < after * 60:
+            continue
+        print('not used for %d minutes: Android is stopped' % after, flush=True)
+        if run_close(after):
+            return
+        used = clock()                  # it said that it couldn't; again after as long
+
+
+def run_close(minutes):
+    return subprocess.run(['omamobile-waydroid', 'close', 'unused', str(minutes)]).returncode == 0
+
+
+def later():
+    try:
+        uid = re.search(r'/run/user/(\d+)/', open(SESSION).read())
+        if uid:
+            subprocess.run(['systemctl', 'restart', '--no-block', 'omamobile-waydroid-idle@%s.service' % uid[1]], timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print('omamobile-waydroid-idle: %s' % e, file=sys.stderr)
+
+
+if __name__ == '__main__':
+    what = sys.argv[1] if len(sys.argv) > 1 else ''
+    if what == 'later':
+        later()
+    elif what == 'watch':
+        watch()
+    elif what == 'now':
+        a = moved(); time.sleep(3)
+        print(', '.join(x for x in (in_view(), sound(), 'data' if abs(moved() - a) > BUSY * 3 / EVERY else '') if x) or 'not in use')
+    else:
+        print(__doc__, file=sys.stderr); sys.exit(2)

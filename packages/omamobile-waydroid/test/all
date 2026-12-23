@@ -10,7 +10,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 for f in bin/omamobile-waydroid lib/omamobile-waydroid-check lib/omamobile-waydroid-timezone lib/omamobile-waydroid-stopped install omamobile-waydroid.install etc/omamobile/waydroid.conf; do
   bash -n "$f" || fail "syntax: $f"
 done
-for f in lib/omamobile-waydroid-fence lib/omamobile-waydroid-harden lib/omamobile-waydroid-mesa; do
+for f in lib/omamobile-waydroid-fence lib/omamobile-waydroid-idle lib/omamobile-waydroid-harden lib/omamobile-waydroid-mesa; do
   python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "python: $f"
 done
 
@@ -21,6 +21,7 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 for f in usr/bin/omamobile-waydroid usr/lib/omamobile-waydroid/omamobile-waydroid-check usr/lib/omamobile-waydroid/omamobile-waydroid-fence \
          usr/lib/omamobile-waydroid/omamobile-waydroid-harden usr/lib/omamobile-waydroid/omamobile-waydroid-mesa \
          usr/lib/omamobile-waydroid/omamobile-waydroid-timezone usr/lib/omamobile-waydroid/omamobile-waydroid-stopped usr/lib/systemd/system/omamobile-waydroid-timezone.service \
+         usr/lib/omamobile-waydroid/omamobile-waydroid-idle usr/lib/systemd/system/omamobile-waydroid-idle@.service \
          usr/share/omamobile-waydroid/lxc-omamobile.conf usr/lib/systemd/system/omamobile-waydroid-fence.service usr/share/pipewire/omamobile-android-sound.conf \
          usr/lib/systemd/user/omamobile-android-sound.service usr/lib/systemd/user/sockets.target.wants/omamobile-android-sound.socket \
          usr/lib/systemd/system/waydroid-container.service.d/omamobile.conf \
@@ -437,7 +438,13 @@ want() { local got; got=$(ow "$1" "$2"); [[ $got == skip || $got == "$3" ]] || f
 echo STOPPED > "$t/fake/state"; want open 'not set up' "rc 1 1"; touch "$t/work/waydroid.cfg"
 want open 'Starting Android' "rc 0 1"; want open 'show-full-ui' "rc 0 1"
 echo RUNNING > "$t/fake/state"; want open 'Starting Android' "rc 0 0"
-want close 'Android is off' "rc 0 1"; echo RUNNING > "$t/fake/state"; touch "$t/fake/stuck"; want close 'did not stop' "rc 1 1"
+want close 'Android is off' "rc 0 1"
+python3 -B test/idle.py >/dev/null 2>"$t/idle" || { cat "$t/idle" >&2; fail "Android stops by itself (test/idle.py)"; }
+grep -qx "lxc.hook.start-host = /usr/lib/omamobile-waydroid/omamobile-waydroid-idle later" lib/lxc-omamobile.conf || fail "nobody starts the one that stops Android"
+# a Tailscale exit node on: open says that Android has no internet
+printf '#!/bin/bash\necho "1.1.1.1 dev $(cat "$FAKE/dev") table 52 src 100.64.0.1"\n' > "$t/fake/ip"; chmod +x "$t/fake/ip"
+echo tailscale0 > "$t/fake/dev"; want open "exit node is on" "rc 0 1"; echo wlan0 > "$t/fake/dev"; want open "no internet" "rc 0 0"; echo qmapmux0.0 > "$t/fake/dev"; want open "no internet" "rc 0 0"
+echo RUNNING > "$t/fake/state"; touch "$t/fake/stuck"; want close 'did not stop' "rc 1 1"
 # Android's downloads come out as the user's own files, into a new folder
 mkdir -p "$t/home/.local/share/waydroid/data/media/0/Download/sub" "$t/sudo"; echo hi > "$t/home/.local/share/waydroid/data/media/0/Download/sub/a b.txt"
 printf '#!/bin/bash\nexec "$@"\n' > "$t/sudo/sudo"; chmod +x "$t/sudo/sudo"
