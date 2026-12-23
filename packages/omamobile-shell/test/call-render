@@ -58,6 +58,7 @@ print(json.dumps({"shots": [
     shot("incoming-number", "incoming", bare, replies=replies),
     shot("replies", "incoming", ada, replies=replies, showReplies=True),
     shot("in-call", "in-call", live, muted=True, route="speaker"),
+    shot("in-call-headset", "in-call", live, headset=True, route="bluetooth"),
     shot("heads-up", "heads-up", ada, under="app"),
     shot("waiting", "heads-up", waiting, under="app"),
     shot("mini", "mini", live),
@@ -65,6 +66,7 @@ print(json.dumps({"shots": [
     wide("incoming", "incoming", ada, replies=replies),
     wide("replies", "incoming", ada, replies=replies, showReplies=True),
     wide("in-call", "in-call", live, muted=True, route="speaker"),
+    wide("in-call-headset", "in-call", live, headset=True),
     wide("heads-up", "heads-up", ada, under="app"),
     wide("emergency", "emergency", None),
 ]}))
@@ -86,14 +88,16 @@ def apart(a, b): return a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"] o
 expect = {
     "incoming": ["answerHandle"], "incoming-number": ["answerHandle"], "replies": ["answerHandle"],
     "in-call": ["muteToggle", "speakerToggle", "endButton", "foldButton"],
+    "in-call-headset": ["muteToggle", "speakerToggle", "headsetToggle", "endButton", "foldButton"],
     "heads-up": ["declineButton", "answerButton"], "waiting": ["declineButton", "answerButton"], "mini": ["endSmall"], "emergency": ["emergencyClose"],
 }
-for name in ["incoming", "replies", "in-call", "heads-up", "emergency"]: expect["landscape-" + name] = expect[name]
+for name in ["incoming", "replies", "in-call", "in-call-headset", "heads-up", "emergency"]: expect["landscape-" + name] = expect[name]
 ok = len(geo) == len(expect) and not bad
 if len(geo) != len(expect): print("not ok - %s: %d of %d shots taken" % (theme, len(geo), len(expect)))
 for name, controls in expect.items():
     g = geo.get(name, {})
     good = name in geo and all(c in g and on_screen(g[c], name) and min(g[c]["w"], g[c]["h"]) >= 48 for c in controls)
+    if name.endswith("in-call") and good: good = "headsetToggle" not in g
     if name.endswith("heads-up") and good:
         good = g["declineButton"]["x"] < g["answerButton"]["x"]
     print("%s - %s %s: %s on screen, at least 48 px" % ("ok" if good else "not ok", theme, name, ", ".join(controls)))
