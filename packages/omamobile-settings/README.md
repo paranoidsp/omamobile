@@ -108,7 +108,11 @@ verified them, and what it may use; open and remove; then the apps of the phone'
   `flatpak info --show-permissions` in words; level 2 (red) means as good as no box at all.
 - The store is Bazaar, unchanged. `90_omamobile-store.gschema.override` makes "verified results only" its default and the
   page has the switch. Not fixable without a build of our own: a search result's Install button skips the app's page.
-- Tests: `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
+- Stop (`backends/appmgr.sh`, from omamobile PR 1015 by Somnius) shows on an app that runs. It stops only the app's own
+  units in `app*.slice`, never by process name; what doesn't close in 10 s is ended. Stop on a browser also ends the web
+  apps that run inside it. An app that started another way (by D-Bus, or a wrapper that exits) has no unit of its own name:
+  no Stop then.
+- Tests: `test/appmgr-backend.sh` (Stop, stand-in systemctl), `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
 
 ## Alarms
 
