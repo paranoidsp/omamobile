@@ -5,6 +5,7 @@
   omamobile-share FILE...            opens the share sheet for the files
   omamobile-share --text TEXT        ... for a text or a link
   omamobile-share --clipboard        ... for what is on the clipboard
+  omamobile-share --history N        ... for entry N of the clipboard page
   omamobile-share do ID ACTION [--to MACHINE] [--keep-place]
                                      what a tap in the sheet runs:
                                      copy, send, message or nearby
@@ -112,6 +113,22 @@ def clipboard():
             subprocess.run(["wl-paste", "--type", "image/png"], stdout=f)
         return [path], ""
     text = subprocess.run(["wl-paste", "--no-newline", "--type", "text"], capture_output=True, text=True, errors="replace").stdout
+    return [], text
+
+
+def history(index):
+    """Entry `index` of Omarchy's clipboard page as (files, text)."""
+    try:
+        with open(os.path.expanduser("~/.local/state/omarchy/clipboard-history.json")) as f:
+            entry = json.load(f)[index]
+        if entry["type"] == "image":
+            return [str(entry["path"])], ""
+        text = str(entry["text"])
+    except (OSError, ValueError, LookupError, TypeError):
+        raise Problem("It isn't on the clipboard page any more.")
+    lines = text.split()
+    if lines and all(line.startswith("file:///") for line in lines):
+        return lines, ""
     return [], text
 
 
@@ -378,6 +395,8 @@ def main(argv):
                 return do(argv[1], argv[2], to, keep)
         elif argv == ["--clipboard"]:
             return show(*clipboard())
+        elif argv[:1] == ["--history"] and len(argv) == 2 and argv[1].isdecimal():
+            return show(*history(int(argv[1])))
         elif argv[:1] == ["--text"] and len(argv) == 2:
             return show([], argv[1])
         elif argv and not argv[0].startswith("-"):
@@ -390,7 +409,7 @@ def main(argv):
         notify("Not shared", "Something went wrong.")
         print("omamobile-share: %s" % type(e).__name__, file=sys.stderr)
         return 1
-    print("usage: omamobile-share FILE... | --text TEXT | --clipboard", file=sys.stderr)
+    print("usage: omamobile-share FILE... | --text TEXT | --clipboard | --history N", file=sys.stderr)
     return 2
 
 
