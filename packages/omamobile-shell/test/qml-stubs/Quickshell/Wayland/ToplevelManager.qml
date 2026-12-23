@@ -6,4 +6,5 @@ import QtQuick
 // appId, title, activate() and close().
 QtObject {
   property QtObject toplevels: QtObject { property var values: [] }
+  property var activeToplevel: null
 }
