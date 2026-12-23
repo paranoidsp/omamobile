@@ -1,0 +1,4 @@
+# Bazaar (the app store) shows only apps whose publisher Flathub has verified, until someone turns that off in
+# Settings > Apps. Without Bazaar on the phone this does nothing.
+[io.github.kolunmi.Bazaar]
+show-only-verified=true
