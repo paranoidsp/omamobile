@@ -52,6 +52,8 @@ public:
     // The command that shows the home screen (omamobile-shell's); the tests
     // name a stand-in, or nothing.
     void setHomeCommand(const QStringList &command) { m_homeCommand = command; }
+    // The on-screen keyboard comes up, if it runs; one that is off stays off.
+    Q_INVOKABLE void showKeyboard();
     Q_INVOKABLE QString icon(const QString &name) const;
     // The people on the Credits page: GitHub logins only (no names), from the credits.json that
     // tools/gen-credits.py writes. Parsing is strict; a malformed file gives an empty list.
