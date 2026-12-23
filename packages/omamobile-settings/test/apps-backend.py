@@ -76,6 +76,8 @@ def catalogue(verified="true"):
 <custom><value key="flathub::verification::verified">{verified}</value><value key="flathub::verification::method">website</value>
 <value key="flathub::verification::website">good.org</value></custom></component>
 <component type="desktop-application"><id>org.plain.Player.desktop</id><summary>Plays</summary><developer_name>Somebody</developer_name></component>
+<component type="desktop-application"><id>org.gone.Successor</id><developer_name>Another One</developer_name>
+<provides><id>org.gone.Tool</id></provides><custom><value key="flathub::verification::verified">true</value></custom></component>
 <component><id>org.other.Thing</id><developer_name>Big Company</developer_name><custom><value key="flathub::verification::verified">true</value></custom></component>
 </components>""".encode())
 
