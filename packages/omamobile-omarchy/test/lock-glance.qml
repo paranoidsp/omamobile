@@ -167,8 +167,10 @@ Item {
       harness.supplies = "Battery\t1\t87\tDischarging\t\nUSB\t\t\tCharging\t1\n"
       harness.suppliesHang = false
       Mpris.players.values = []
-      Quickshell.vars = { HOME: harness.home, OMARCHY_PATH: harness.home + "/omarchy" }
+      Quickshell.vars = { HOME: harness.home, OMARCHY_PATH: harness.home + "/omarchy", XDG_RUNTIME_DIR: harness.home + "/run" }
       Quickshell.started = []
+      Quickshell.executed = []
+      writeFile("run/omamobile-alarm.json", "")
       Quickshell.responder = function(argv) {
         var cmd = argv.join(" ")
         // The notifications service's forget: the file goes.
@@ -219,6 +221,126 @@ Item {
       harness.view.blankSerial += 1
       harness.view.displayDark = true
       settle()
+    }
+
+    // A ringing alarm (patch 0058).
+    function ringing(label, seconds) {
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: label, at: "07:00",
+                                                             until: Date.now() / 1000 + (seconds || 300) }))
+      settle()
+    }
+    function answers() {
+      return Quickshell.executed.filter(function(a) { return a[0] === "mobile-os" }).map(function(a) { return a.join(" ") })
+    }
+
+    function test_alarm_buttons_only_while_it_rings() {
+      harness.notificationsRaw = entry("Signal", 60000, 1, "Ann", "hello") + "\n"
+      show()
+      compare(one("lockAlarm").visible, false)
+      compare(visibleCards().length, 1)
+      ringing("Work")
+      verify(one("lockAlarm-snooze").visible && one("lockAlarm-dismiss").visible)
+      compare(one("lockAlarmTitle").text, "Alarm 07:00")
+      compare(one("lockAlarmLabel").text, "Work")
+      compare(visibleCards().length, 0, "the buttons take the cards' place")
+      compare(visiblePinParts(), [])
+      verify(topOf("lockAlarm-snooze") > topOf("lockAlarm-dismiss"), "Snooze is nearer to the thumb")
+      tapOn(one("lockAlarm-snooze"))
+      compare(answers(), ["mobile-os alarm answer snooze"])
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 1, "one answer at a time")
+      compare(glance().showing, true, "the lock stays as it is")
+      compare(harness.submitted, [])
+      writeFile("run/omamobile-alarm.json", "")
+      settle()
+      compare(one("lockAlarm").visible, false)
+      compare(visibleCards().length, 1, "the cards are back")
+      tapOn(one("lockAlarm-snooze"))
+      compare(answers().length, 1, "nothing to tap once it is over")
+    }
+
+    function test_alarm_dismiss() {
+      show()
+      ringing("")
+      compare(one("lockAlarmLabel").visible, false)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), ["mobile-os alarm answer dismiss"])
+      wait(3200)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 2, "still ringing after 3 s, it can be answered again")
+    }
+
+    function test_alarm_label_hidden_with_the_text() {
+      writeFile(".local/state/omarchy/toggles/lock-hide-notification-text", "1")
+      ringing("Doctor")
+      compare(one("lockAlarmLabel").visible, false)
+      compare(findAll(harness.view, function(i) { return String(i.text || "").indexOf("Doctor") >= 0 }), [])
+      verify(one("lockAlarm-snooze").visible, "the buttons stay")
+    }
+
+    function test_alarm_comes_over_the_pin_view_and_stays_lit() {
+      toPin()
+      compare(glance().showing, false)
+      ringing("Work")
+      compare(glance().showing, true, "an alarm brings its buttons up")
+      harness.wakes = 0
+      wait(4300)
+      verify(harness.wakes > 0, "the screen stays lit")
+      blank()
+      harness.wakes = 0
+      wait(4300)
+      compare(harness.wakes, 0, "but not once the power key has turned it off")
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), [], "a touch on the dark screen answers nothing")
+      show()
+      harness.view.displayDark = false
+      wait(500)
+      swipeUp(harness.view, 240, 300)
+      settle()
+      compare(glance().showing, false, "the PIN view can still be reached")
+      compare(findChild(glance(), "lockGlanceIdle").returnAfter, 8000)
+    }
+
+    function test_alarm_over_or_unreadable() {
+      ringing("Old", -5)
+      compare(one("lockAlarm").visible, false)
+      writeFile("run/omamobile-alarm.json", "{")
+      settle()
+      compare(one("lockAlarm").visible, false)
+      ringing("Work", 2)
+      compare(one("lockAlarm").visible, true)
+      tryCompare(one("lockAlarm"), "visible", false, 5000)
+    }
+
+    function test_alarm_not_on_a_computer_or_a_preview() {
+      harness.view.inputEnabled = false
+      ringing("Work")
+      compare(one("lockAlarm").visible, false, "the style preview's copy")
+      harness.view.inputEnabled = true
+      harness.view.keypad = false
+      settle()
+      compare(one("lockAlarm").visible, false, "a computer's lock")
+    }
+
+    function test_alarm_fits_data() {
+      return [{ tag: "small", w: 360, h: 640, s: "" }, { tag: "phone", w: 432, h: 960, s: "" },
+              { tag: "sensor", w: 432, h: 960, s: '{"x":540,"y":2005,"r":95,"w":1080,"h":2400}' }]
+    }
+    function test_alarm_fits(data) {
+      harness.width = data.w
+      harness.height = data.h
+      Quickshell.vars = Object.assign({}, Quickshell.vars, data.s ? { OMAMOBILE_LOCK_AROUND_SENSOR: "1" } : {})
+      setSensor(data.s)
+      harness.view.destroy()
+      harness.view = createTemporaryObject(lockComponent, harness)
+      writeFile(".local/state/omamobile/weather.json", JSON.stringify({ at: Date.now(), temperature: 12, text: "Rain" }))
+      ringing("Take the early train to the airport and don't forget the passport")
+      console.log(data.tag, "room", one("lockAlarm").room, "takes", one("lockAlarm").height)
+      verify(bottomOf("lockGlanceWeather") <= topOf("lockAlarm"), "below the date and the weather")
+      verify(bottomOf("lockAlarm-snooze") < topOf("lockGlanceHint"), "above the hint")
+      if (data.s) verify(bottomOf("lockAlarm-snooze") < glance().sensorTop, "above the fingerprint sensor")
+      verify(one("lockAlarm-snooze").height >= 60 && one("lockAlarm-snooze").width >= 300, "big")
+      if (TestEnv.SHOTS) grabImage(harness.view).save(TestEnv.SHOTS + "/alarm-" + data.tag + ".png")
     }
 
     function test_glance_first_and_alone() {

@@ -135,13 +135,39 @@ echo x >>"$t/tries"; [ \$(wc -l <"$t/tries") -ge 3 ] || exit 1
 sleep 1; cat "$t/answer"
 F
 for c in systemctl busctl systemd-inhibit; do printf '#!/bin/sh\nexit 0\n' >"$t/cmd/$c"; done
-printf '#!/bin/sh\necho start >>"%s/log"; trap "echo stop >>%s/log; exit 0" TERM; while :; do sleep .1; done\n' "$t" "$t" >"$t/cmd/omamobile-alarm-ring"
+printf '#!/bin/sh\n[ "$1" != --how ] || { echo loud; exit; }\necho start >>"%s/log"; trap "echo stop >>%s/log; exit 0" TERM; while :; do sleep .1; done\n' "$t" "$t" >"$t/cmd/omamobile-alarm-ring"
 chmod 755 "$t"/cmd/*
 fire() { : >"$t/log"; : >"$t/tries"; echo "$2" >"$t/answer"; "$here/bin/mobile-os" _fire alarm "$1" </dev/null; }
 def() { printf 'id=%s\nlabel=Up\nrepeat=%s\ncalendar=%s\n' "$1" "$2" "$3" >"$t/mo/alarms/$1.alarm"; }
 def a once "$(date '+%F %T')"; fire a dismiss
 [[ $(paste -sd' ' "$t/log") == "start stop" && $(wc -l <"$t/tries") == 3 && ! -e $t/mo/alarms/a.alarm ]] || no "a one-time alarm: rings until Dismiss, then gone"
 ok "the alarm rings until Dismiss, also when the notification service comes up late"
+# The lock screen and a volume key answer with a command of their own; the notification then goes too
+export XDG_RUNTIME_DIR=$t/rt; mkdir -p "$t/rt"
+cat >"$t/cmd/notify-send" <<F
+#!/usr/bin/python3
+import signal, sys, time
+def off(*_): print("card closed", file=open("$t/log", "a")); sys.exit(0)
+signal.signal(signal.SIGINT, off); time.sleep(60)
+F
+printf '#!/bin/sh\n[ "$1" != --how ] || { cat "%s/way"; exit; }\necho start >>"%s/log"; trap "echo stop >>%s/log; exit 0" TERM; while :; do sleep .1; done\n' "$t" "$t" "$t" >"$t/cmd/omamobile-alarm-ring"
+now=$t/rt/omamobile-alarm.json; m=$here/bin/mobile-os
+for a in snooze dismiss; do
+  echo loud >"$t/way"; def a once "$(date '+%F %T')"; fire a "" & p=$!; sleep 1.5
+  python3 -c 'import json, sys, time; d = json.load(open(sys.argv[1])); assert d["label"] == "Up" and len(d["at"]) == 5 and 280 < d["until"] - time.time() <= 300, d' "$now" || no "it says that it rings"
+  "$m" alarm answer $a || no "$a from the lock screen"
+  s=$SECONDS; wait $p; ((SECONDS - s <= 2)) || no "$a takes too long"
+  [[ $(paste -sd' ' "$t/log") == "start card closed stop" && ! -e $now && -z $(ls "$t/rt") ]] || no "$a from the lock screen ends it, notification and all"
+  [[ -e $t/mo/alarms/a-snz.alarm ]] && s=snooze || s=dismiss; [[ $s == $a ]] || no "$a, not $s"; rm -f "$t/mo/alarms/a-snz.alarm"
+done
+"$m" alarm answer snooze 2>/dev/null && no "nothing rings, nothing to answer"
+echo '{"pid": 999999999, "until": 99999999999}' >"$now"; "$m" alarm answer snooze 2>/dev/null && no "a file left behind is no alarm"; rm "$now"
+echo off >"$t/way"; def a once "$(date '+%F %T')"; fire a "" & p=$!; sleep 1.5; [[ ! -e $now ]] || no "an alarm that stays off leaves the lock screen alone"
+kill $(pgrep -P $p -f _fire) $p 2>/dev/null; wait $p || true
+echo loud >"$t/way"; def a once "$(date '+%F %T')"; "$m" _fire alarm a </dev/null & p=$!; sleep 1.5; [[ -e $now ]] || no "it says that it rings"
+kill $p; wait $p || true; [[ ! -e $now ]] || no "stopped from outside, it no longer says that it rings"
+pkill -f "$t/cmd/" || true; sleep .5
+ok "Dismiss and Snooze from the lock screen or a volume key, only while an alarm really rings"
 # However it goes away without a button (put away at once, swiped or cleared later, an error): it rings on and is shown again
 cat >"$t/cmd/notify-send" <<F
 #!/bin/sh

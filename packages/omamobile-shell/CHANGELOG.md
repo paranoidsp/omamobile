@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next
 
+- A volume key snoozes a ringing alarm, also on the locked phone.
 - The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video it leaves the video.
 - Recent apps: the app used last comes first, so the one before is always the next card. They open sooner, and a swipe glides to a card in one move.
 - Recent apps opened while the keyboard is up no longer show empty cards.

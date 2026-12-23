@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: MIT
+# Lock: Snooze and Dismiss for a ringing alarm on the glance view, so that
+# nobody has to unlock the phone to stop it.
+#
+# `mobile-os` (omamobile-settings) keeps $XDG_RUNTIME_DIR/omamobile-alarm.json
+# while an alarm can be heard or felt. The glance reads it and shows the time,
+# the alarm's label and two wide buttons in the cards' place, above the
+# fingerprint sensor. A tap runs `mobile-os alarm answer snooze|dismiss`,
+# which does nothing when no alarm rings; the phone stays locked and nothing
+# else becomes reachable. The label is left out with "Hide notification text"
+# (the lock-hide-notification-text toggle, 0023). An alarm set to stay off
+# in the present sound mode writes no file and shows nothing here.
+#
+# An alarm brings the glance up over a PIN view with no attempt under way,
+# and while it rings a lit lock stays lit: the lock's own blank came after
+# 10 s with the alarm still ringing. The power key still turns the screen off.
+#
+# Against Omarchy 4.5.0-3, after 0023, 0027, 0038, 0049 and 0057.
+
+diff --git i/shell/plugins/lock/LockAlarm.qml w/shell/plugins/lock/LockAlarm.qml
+new file mode 100644
+index 0000000..a905e61
+--- /dev/null
++++ w/shell/plugins/lock/LockAlarm.qml
+@@ -0,0 +1,120 @@
++import QtQuick
++import Quickshell
++import qs.Commons
++import qs.Commons as Commons
++import qs.Ui
++
++// A ringing alarm on the lock's glance view: Snooze and Dismiss, each as wide
++// as the cards and up to 96 px high, in the thumb's reach and above the fingerprint
++// sensor. Snooze is the lower one, nearer to the thumb: it is the answer that
++// does no harm when it is hit half asleep.
++//
++// Both only run `mobile-os alarm answer`, which does nothing unless an alarm
++// rings. Nothing else is reachable from here, and the phone stays locked.
++Item {
++  id: root
++
++  // {label, at} of the alarm that rings (LockGlance.js alarm()), or null.
++  property var alarm: null
++  property bool hideText: false
++  // Asked before a tap counts: false for the touch that woke the screen.
++  property var accepts: function() { return true }
++  // An answer is on its way. The alarm ends within a second; one that still
++  // rings after three can be answered again.
++  property bool answering: false
++  // The height there is. On a small screen the buttons get lower, then the
++  // line with the time goes (the clock is right above), then the label.
++  property real room: 1000
++  readonly property real gap: column.spacing
++  readonly property real least: 2 * Style.space(60) + gap
++  readonly property bool labelFits: room >= least + label.implicitHeight + gap
++  readonly property bool titleFits: room >= least + title.implicitHeight + gap + (label.visible ? label.implicitHeight + gap : 0)
++  readonly property real buttonHeight: Math.max(Style.space(60), Math.min(Style.space(96),
++    (room - gap - (title.visible ? title.height + gap : 0) - (label.visible ? label.height + gap : 0)) / 2))
++
++  implicitHeight: column.implicitHeight
++  visible: !!alarm
++  onAlarmChanged: if (!alarm) answering = false
++
++  function answer(what) {
++    if (!alarm || answering) return
++    answering = true
++    Quickshell.execDetached(["mobile-os", "alarm", "answer", what])
++  }
++
++  Timer {
++    objectName: "lockAlarmAgain"
++    interval: 3000
++    running: root.answering
++    onTriggered: root.answering = false
++  }
++
++  Column {
++    id: column
++    width: parent.width
++    spacing: Style.space(16)
++
++    Text {
++      id: title
++      objectName: "lockAlarmTitle"
++      visible: root.titleFits
++      width: parent.width
++      horizontalAlignment: Text.AlignHCenter
++      textFormat: Text.PlainText
++      text: root.alarm ? "Alarm " + root.alarm.at : ""
++      color: Commons.Color.lock.text
++      font.family: Style.font.family
++      font.pixelSize: Style.font.display
++      elide: Text.ElideRight
++    }
++
++    Text {
++      id: label
++      objectName: "lockAlarmLabel"
++      width: parent.width
++      visible: text.length > 0 && root.labelFits
++      horizontalAlignment: Text.AlignHCenter
++      textFormat: Text.PlainText
++      text: root.alarm && !root.hideText ? root.alarm.label : ""
++      color: Commons.Color.lock.text
++      font.family: Style.font.family
++      font.pixelSize: Style.font.heading
++      wrapMode: Text.Wrap
++      maximumLineCount: 2
++      elide: Text.ElideRight
++    }
++
++    Repeater {
++      model: [{ what: "dismiss", text: "Dismiss" }, { what: "snooze", text: "Snooze 5 min" }]
++
++      delegate: BorderSurface {
++        id: button
++        required property var modelData
++        objectName: "lockAlarm-" + modelData.what
++        width: column.width
++        height: root.buttonHeight
++        radius: Style.cornerRadius
++        opacity: root.answering ? 0.5 : 1
++        color: tap.pressed ? Commons.Color.lock.selection : Commons.Color.lock.background
++        borderSpec: Border.surfaceSpec("lock", "border-active", Commons.Color.lock.borderActive, 2, "border-alpha")
++
++        Text {
++          anchors.centerIn: parent
++          textFormat: Text.PlainText
++          text: button.modelData.text
++          color: Commons.Color.lock.text
++          font.family: Style.font.family
++          font.pixelSize: Style.font.display
++        }
++
++        MouseArea {
++          id: tap
++          anchors.fill: parent
++          property bool counts: false
++          onPressed: counts = root.accepts()
++          onClicked: if (counts) root.answer(button.modelData.what)
++        }
++      }
++    }
++  }
++}
+diff --git i/shell/plugins/lock/LockGlance.js w/shell/plugins/lock/LockGlance.js
+index 911acb1..c4b73ec 100644
+--- i/shell/plugins/lock/LockGlance.js
++++ w/shell/plugins/lock/LockGlance.js
+@@ -162,3 +162,14 @@ function weatherLine(raw, now) {
+   var text = String(w.text || "").trim()
+   return Math.round(w.temperature) + "°" + (text ? ", " + text.charAt(0).toLowerCase() + text.slice(1) : "")
+ }
++
++// omamobile (0058): the alarm that rings, from the file `mobile-os` keeps
++// meanwhile: {"label": "Work", "at": "07:00", "until": <s since epoch>}. Null
++// when unreadable or over.
++function alarm(raw, now) {
++  var a
++  try { a = JSON.parse(String(raw || "")) } catch (e) { return null }
++  if (!a || typeof a.until !== "number" || !(a.until * 1000 > Number(now))) return null
++  var at = String(a.at || "")
++  return { at: /^[0-9]{2}:[0-9]{2}$/.test(at) ? at : "", label: String(a.label || "").slice(0, 120) }
++}
+diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
+index ccbec10..15f4d9a 100644
+--- i/shell/plugins/lock/LockGlance.qml
++++ w/shell/plugins/lock/LockGlance.qml
+@@ -54,6 +54,13 @@ Item {
+   property string weatherRaw: ""
+   // "Charging · 1,234 mA" from the lock's battery (LockBattery), or "".
+   property string chargeText: ""
++  // omamobile (0058): the alarm that rings, from the file that `mobile-os`
++  // keeps while one can be heard or felt; null without one, and never on the
++  // style preview's copy. Its two buttons take the cards' place.
++  property var alarmRead: null
++  readonly property var alarm: active && lock.inputEnabled ? alarmRead : null
++  readonly property bool ringing: !!alarm
++  onRingingChanged: if (ringing) show()
+   readonly property double now: clock.date.getTime()
+   readonly property bool twelveHour: Glance.twelveHour(barClockFormat)
+   // Swiped away: hidden at once by file name, until a read no longer finds
+@@ -215,6 +222,7 @@ Item {
+ 
+   // The card under a point of the glance, or null.
+   function cardAt(item, x, y) {
++    if (ringing) return null
+     for (var i = 0; i < cardsRepeater.count; i++) {
+       var card = cardsRepeater.itemAt(i)
+       if (!card || !card.visible) continue
+@@ -247,7 +255,7 @@ Item {
+     target: glance.lock
+     enabled: glance.active
+     function onInputEnabledChanged() { if (glance.lock.inputEnabled) glance.show() }
+-    function onWakeSerialChanged() { glance.armWakeGuard(); glance.show() }
++    function onWakeSerialChanged() { glance.armWakeGuard(); glance.show(); alarmFile.reload() }
+     function onBlankSerialChanged() { glance.show() }
+     function onDisplayDarkChanged() { if (!glance.lock.displayDark) glance.armWakeGuard() }
+     function onWakeRequested() { glance.noteActivity() }
+@@ -264,7 +272,9 @@ Item {
+   Timer {
+     id: idleTimer
+     objectName: "lockGlanceIdle"
+-    property int returnAfter: 15000
++    // Sooner while an alarm rings: the lock goes dark 10 s after the last
++    // input, and the alarm's buttons are on the glance.
++    property int returnAfter: glance.ringing ? 8000 : 15000
+     // When the PIN view last had input, or the countdown began.
+     property double since: 0
+     interval: 1000
+@@ -358,6 +368,30 @@ Item {
+     onFileChanged: reload()
+   }
+ 
++  FileView {
++    id: alarmFile
++    path: glance.active ? Quickshell.env("XDG_RUNTIME_DIR") + "/omamobile-alarm.json" : ""
++    watchChanges: true
++    printErrors: false
++    onLoaded: glance.alarmRead = Glance.alarm(text(), Date.now())
++    onLoadFailed: glance.alarmRead = null
++    onFileChanged: reload()
++  }
++
++  // While it rings, a lit lock stays lit, so that the buttons can be found; the
++  // power key still turns the screen off. Each look also ends an alarm whose
++  // time is over (one that was killed leaves its file).
++  Timer {
++    objectName: "lockAlarmLit"
++    interval: 4000
++    repeat: true
++    running: glance.ringing
++    onTriggered: {
++      alarmFile.reload()
++      if (glance.showing && !glance.lock.displayDark) glance.lock.wakeRequested()
++    }
++  }
++
+   FileView {
+     // The bar's clock format, read whatever the lock shows, at once (a small
+     // file), again on every change and each time the glance comes back. A
+@@ -520,6 +554,7 @@ Item {
+         y: header.y + header.height + Style.space(40)
+         width: header.width
+         height: Math.max(0, hint.y - Style.space(24) - y)
++        visible: !glance.ringing
+         onHeightChanged: Qt.callLater(glance.refit)
+ 
+         Column {
+@@ -704,7 +739,7 @@ Item {
+         }
+         if (Math.abs(moved) < Style.space(12) && Math.abs(mouse.x - startX) < Style.space(12)) {
+           // A media control's tap; elsewhere on the media card, nothing.
+-          var control = glanceMedia.visible ? glanceMedia.buttonAt(swipe, mouse.x, mouse.y) : null
++          var control = glanceMedia.visible && !glance.ringing ? glanceMedia.buttonAt(swipe, mouse.x, mouse.y) : null
+           if (control) {
+             glanceMedia.run(control.action)
+             return
+@@ -723,5 +758,18 @@ Item {
+         swipeCard = null
+       }
+     }
++
++    // Over the swipe area, whose card and media taps are off meanwhile.
++    LockAlarm {
++      objectName: "lockAlarm"
++      anchors.horizontalCenter: parent.horizontalCenter
++      width: header.width
++      height: implicitHeight
++      y: hint.y - Style.space(24) - height
++      room: cardsArea.height
++      alarm: glance.alarm
++      hideText: glance.hideText
++      accepts: function() { return !glance.wakeTouch() }
++    }
+   }
+ }
