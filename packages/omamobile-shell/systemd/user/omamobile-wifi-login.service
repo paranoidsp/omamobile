@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# A notice when the Wi-Fi asks for a login (bin/omamobile-wifi-login), for every
+# user's graphical session.
+[Unit]
+Description=Omamobile Wi-Fi login page
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-wifi-login watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
