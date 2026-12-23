@@ -1035,6 +1035,9 @@ function drawerSwipeAllowed(appOnScreen, editing, sheet) {
 // through the host when the finger lets go: a fling up, or 80 px up.
 var DRAWER_FALLBACK_PX = 80
 var DRAWER_FALLBACK_FLING = 350
+// How far down (logical px) a swipe on the home screen opens the shade.
+var SHADE_TRAVEL = 48
+
 function drawerFallbackOpens(travel, speed) {
   var v = Number(speed) || 0
   if (v >= DRAWER_FALLBACK_FLING) return false
@@ -1111,7 +1114,7 @@ if (typeof module !== "undefined") {
     backLevel: backLevel, sheetBack: sheetBack, settingsChanged: settingsChanged,
     BACK_FURNITURE: BACK_FURNITURE, overAfter: overAfter, homeTakesBack: homeTakesBack,
     PAGE_FLING: PAGE_FLING, PAGE_FLING_MIN: PAGE_FLING_MIN, pageAfterSwipe: pageAfterSwipe, settleMs: settleMs,
-    addSample: addSample, speedOf: speedOf, drawerSwipeAllowed: drawerSwipeAllowed, drawerFallbackOpens: drawerFallbackOpens,
+    addSample: addSample, speedOf: speedOf, drawerSwipeAllowed: drawerSwipeAllowed, drawerFallbackOpens: drawerFallbackOpens, SHADE_TRAVEL: SHADE_TRAVEL,
     LAUNCH: LAUNCH, appLaunchArgv: appLaunchArgv, commandLaunchArgv: commandLaunchArgv, urlLaunchArgv: urlLaunchArgv,
     VERSION: VERSION, GRID: GRID, LIMITS: LIMITS, REGISTRY: REGISTRY, DEFAULT_APPS: DEFAULT_APPS,
     WIDGET_ORDER: WIDGET_ORDER, PORTED: PORTED, PORTED_ORDER: PORTED_ORDER,

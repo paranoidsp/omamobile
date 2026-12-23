@@ -38,6 +38,7 @@ Item {
   property bool linkOn: true
   readonly property var drawer: linkOn && link.item ? link.item.drawer : null
   property int fallbacks: 0
+  property int shades: 0
   // The clock finger speeds are measured by: advanced by the tests with
   // each move, so a speed never depends on how busy the machine is.
   property real now: 1000
@@ -99,6 +100,7 @@ Item {
     clock: function() { return view.now }
     active: !homeStub.editing && homeStub.sheet === ""
     onFallbackOpen: view.fallbacks++
+    onShade: view.shades++
   }
 
   TestCase {
@@ -117,6 +119,7 @@ Item {
       homeStub.editRequests = 0
       view.linkOn = true
       view.fallbacks = 0
+      view.shades = 0
       fakeDrawer.reset()
       pager.goTo(0, false)
       waitForRendering(pager)
@@ -252,10 +255,19 @@ Item {
       swipeFinger(Qt.point(300, 200), 0, 200, 10, 20, 0)
       compare(fakeDrawer.begins, 0)
       compare(pager.page, 0)
+      compare(view.shades, 1, "but the shade, once")
+      swipeFinger(Qt.point(300, 200), 0, 40, 10, 20, 0)
+      compare(view.shades, 1, "not for a short one")
+      swipeFinger(Qt.point(300, 500), 0, 200, 10, 20, 0)
+      compare(view.shades, 1, "a widget that scrolls keeps its swipe")
+      swipeFinger(empty, 0, -250, 10, 20, 0)
+      compare(view.shades, 1)
     }
 
     function test_no_swipe_while_editing_or_with_a_sheet() {
       homeStub.editing = true
+      swipeFinger(empty, 0, 200, 10, 20, 0)
+      compare(view.shades, 0)
       swipeFinger(empty, 0, -250, 10, 20, 0)
       homeStub.editing = false
       homeStub.sheet = "apps"

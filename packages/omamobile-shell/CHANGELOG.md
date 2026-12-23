@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## Next
 
 - Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
+- Swipe down anywhere on the home screen for the notifications and quick settings. A widget that scrolls keeps its own swipe.
 
 ## 0.2.185-1.26 (unreleased)
 
