@@ -72,6 +72,7 @@ class FakeAudio:
     def unroute(self): self.log.append('unroute')
     def open(self): self.log.append('open'); self.is_open = True; return True
     def close(self): self.log.append('close'); self.is_open = False
+    def check_bluetooth(self): pass
 
 
 class T(unittest.TestCase):
