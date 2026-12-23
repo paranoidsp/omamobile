@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# The login on the USB serial port while "USB connection" is "Network and console". Started by
+# omamobile-sm8150-usb-mode, never enabled. Its own unit and not serial-getty@ttyGS0, so that no automatic login
+# someone sets for that one applies here: it always asks for the password.
+[Unit]
+Description=Login on the USB serial port
+After=systemd-user-sessions.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=-/usr/bin/agetty --keep-baud 115200,57600,38400,9600 ttyGS0 vt220
+Restart=always
+RestartSec=1
+UtmpIdentifier=ttyGS0
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/ttyGS0
+TTYReset=yes
+TTYVHangup=yes
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=5

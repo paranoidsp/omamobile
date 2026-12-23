@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.0 (unreleased)
+
+- New: Settings > Connectivity > USB connection. Network is how the phone always starts. Network and console adds a text login over the cable that asks for your password. Charging only shows the computer nothing.
+- After every restart it is Network again. Charging only is refused when the cable is the only way to reach the phone, and ends by itself when Wi-Fi and Tailscale are both gone for 3 minutes.
+
 ## 0.2.2 (unreleased)
 
 - The parts of the flash that hold the modem's calibration (IMEI), the bootloaders and Android are read-only while the phone runs, so a wrong command can't erase them. Active after the next restart.

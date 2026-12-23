@@ -1,0 +1,209 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# What the phone is to a computer on its USB port (Settings > Connectivity > USB connection):
+#   omamobile-sm8150-usb-mode get        network | console | charging, read from the port itself
+#   omamobile-sm8150-usb-mode set MODE   (root) switch
+#   omamobile-sm8150-usb-mode ask MODE   what Settings runs: the checks, then `set` through the settings' root helper
+#   omamobile-sm8150-usb-mode way        exit 0 when the phone can be reached without the cable; says how, or why not
+#   omamobile-sm8150-usb-mode boot       (root, usb-gadget service) drop a console left by a restart of userspace only
+#   omamobile-sm8150-usb-mode watch      (root, its service) runs while Charging only is on
+# network: the USB network card, as the phone starts. console: the same card and a serial port with a login that asks
+# for the password. charging: the port shows the computer nothing.
+#
+# The cable is often the only way into the phone, so:
+# - No mode is saved anywhere. The mode is the state of the port, which every restart makes anew: always network.
+# - The network card stays in every mode but charging, and is never taken apart (usb0 keeps its name and addresses).
+# - charging is refused unless the phone can be reached another way, and ends when that way is gone for 3 minutes.
+# - A switch that isn't up in 10 s, or is interrupted, goes back to network.
+# The console's USB function is unlinked, never removed: rmdir waits forever while a login has the serial port open.
+# OMAMOBILE_USB_* and OMAMOBILE_UDC_CLASS (tests) point at scratch directories.
+set -euo pipefail
+CONFIGFS=${OMAMOBILE_USB_CONFIGFS:-/sys/kernel/config/usb_gadget}
+UDC_CLASS=${OMAMOBILE_UDC_CLASS:-/sys/class/udc}
+NET=${OMAMOBILE_USB_NET:-/sys/class/net}
+TTY=${OMAMOBILE_USB_TTY:-/dev/ttyGS0}
+LOCK=${OMAMOBILE_USB_LOCK:-/run/omamobile-usb-mode.lock}
+CGROUP=${OMAMOBILE_USB_CGROUP:-/proc/self/cgroup}
+ROOT_SH=${OMAMOBILE_USB_ROOT_SH:-/usr/lib/omamobile-settings/backends/root.sh}
+WAIT=${OMAMOBILE_USB_WAIT:-10}         # seconds a new mode has to come up
+EVERY=${OMAMOBILE_USB_WATCH:-60}       # seconds between two looks at the other way in
+CONSOLE=omamobile-sm8150-usb-console.service
+WATCH=omamobile-sm8150-usb-charging.service
+
+say() { echo "usb-mode: $*" >&2 || true; }   # nobody may be reading any more
+# Settings shows one line of {"error"}, and root.sh takes the reason from the journal under the root helper's name
+fail() { ((EUID)) || logger -t omamobile-settings-root -- "$1" 2>/dev/null || true; printf '{"error":"%s"}\n' "$1" 2>/dev/null || true; exit 2; }
+
+g='' c='' fn=''
+find_gadget() {   # the gadget with a network card: made by the initramfs, or by the usb-gadget service
+  local l
+  for l in "$CONFIGFS"/*/configs/*/{ncm,rndis,ecm}.*; do
+    [[ -L $l ]] || continue
+    c=${l%/*}; fn=${l##*/}; g=${c%/configs/*}
+    return 0
+  done
+  return 1
+}
+bound() { local u=''; { read -r u <"$g/UDC"; } 2>/dev/null || true; [[ -n $u ]]; }
+udc_name() { local u; for u in "$UDC_CLASS"/*; do [[ -e $u ]] && { echo "${u##*/}"; return 0; }; done; return 1; }
+host_there() { local s='' u; u=$(udc_name) && { read -r s <"$UDC_CLASS/$u/state"; } 2>/dev/null || true; [[ $s == configured ]]; }
+card() { local i; { read -r i <"$g/functions/$fn/ifname"; } 2>/dev/null && [[ -n $i && $i != *%* ]] && echo "$i" || echo usb0; }
+address() { [[ -n $(ip -4 -o addr show dev "$(card)" 2>/dev/null) ]]; }
+mode() {
+  if ! bound; then echo charging; elif [[ -L $c/acm.GS0 ]]; then echo console; else echo network; fi
+}
+
+# --- another way in ---
+unit_on() { systemctl is-active --quiet "$1" 2>/dev/null; }
+unit_wanted() {   # yes when in doubt: only a clear "off" counts as off
+  case $(systemctl is-enabled "$1" 2>/dev/null) in disabled|masked|masked-runtime|not-found) return 1 ;; esac
+}
+firewall_lets_ssh_in() {   # on interface $1; only root can ask, and without an active ufw nothing is in the way
+  local s
+  ((EUID)) && return 0
+  command -v ufw >/dev/null || return 0
+  s=$(LC_ALL=C timeout 5 ufw status 2>/dev/null) || return 1
+  grep -q '^Status: active' <<<"$s" || return 0
+  grep -qE "^(22|22/tcp|OpenSSH|SSH|Anywhere)( on $1)? +(ALLOW|LIMIT)" <<<"$s"
+}
+way() {
+  local gw dev ts
+  if ! unit_on sshd.service && ! unit_on sshd.socket; then
+    if ! unit_wanted sshd.service && ! unit_wanted sshd.socket; then
+      echo "Remote login is off: nobody gets in over the cable either."; return 0
+    fi
+    echo "Remote login (SSH) isn't running."; return 1
+  fi
+  if command -v tailscale >/dev/null &&
+     ts=$(timeout 5 tailscale status --json --peers=false 2>/dev/null) &&
+     python3 -Ic 'import json, sys
+d = json.load(sys.stdin)
+sys.exit(not (d.get("BackendState") == "Running" and (d.get("Self") or {}).get("Online") is True))' <<<"$ts" 2>/dev/null; then
+    echo "Reachable over Tailscale."; return 0
+  fi
+  while read -r gw dev; do
+    [[ -e $NET/$dev/wireless || -e $NET/$dev/phy80211 ]] || continue
+    # an answer from the router, not only an address: a dead Wi-Fi keeps its address for a while
+    timeout 4 ping -4 -n -q -c 1 -W 2 -I "$dev" "$gw" >/dev/null 2>&1 || continue
+    firewall_lets_ssh_in "$dev" || { echo "The firewall lets no SSH in over Wi-Fi."; return 1; }
+    echo "Reachable over Wi-Fi."; return 0
+  done < <(ip -4 route show default 2>/dev/null |
+    awk '{ g = d = ""; for (i = 1; i < NF; i++) { if ($i == "via") g = $(i+1); if ($i == "dev") d = $(i+1) } if (g && d) print g, d }')
+  echo "No Wi-Fi or Tailscale."; return 1
+}
+
+# --- switching ---
+unbind() { ! bound || echo "" >"$g/UDC"; }
+bind() {
+  local u n
+  bound && return 0
+  for ((n = 0; n < 10; n++)); do
+    if u=$(udc_name) && { echo "$u" >"$g/UDC"; } 2>/dev/null && bound; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+up() {   # is mode $1 up? with a computer there before ($2), it has to see the phone again
+  bound || return 1
+  [[ -e $NET/$(card) ]] || return 1
+  [[ $3 == 0 ]] || address || return 1
+  [[ $2 == 0 ]] || host_there || return 1
+  [[ $1 != console ]] || { [[ -c $TTY || -n ${OMAMOBILE_USB_TTY:-} && -e $TTY ]] && unit_on "$CONSOLE"; }
+}
+wait_up() {
+  local n
+  for ((n = 0; n < WAIT * 4; n++)); do up "$@" && return 0; sleep 0.25; done
+  up "$@"
+}
+to_network() {   # also the way back from everything that went wrong: does what it can, whatever fails
+  systemctl stop --no-block "$WATCH" 2>/dev/null || true
+  if [[ -L $c/acm.GS0 ]]; then
+    timeout 8 systemctl stop "$CONSOLE" 2>/dev/null || say "the console login didn't stop"
+    unbind || true
+    rm -f "$c/acm.GS0" || say "could not take the serial port out"
+  fi
+  bind
+}
+switching=0
+back() {   # EXIT: a switch that didn't finish, for whatever reason, ends in network
+  local rc=$?
+  ((switching)) || return 0
+  switching=0
+  if to_network; then say "back to network"; else say "the USB port did not come back; a restart brings it back"; fi
+  exit $((rc ? rc : 1))
+}
+switch() {
+  local want=$1 now host=0 addr=0 why
+  now=$(mode)
+  [[ $want != "$now" ]] || { [[ $want != charging ]] || unit_on "$WATCH" || systemctl start "$WATCH"; return 0; }
+  if [[ $want == charging ]]; then
+    why=$(way) || fail "$why The cable is the only way in, so it stays on."
+    say "$why"
+  fi
+  ! host_there || host=1
+  ! address || addr=1
+  # an SSH session over this cable may hang up while the port is away: finish anyway
+  trap '' HUP PIPE; trap 'exit 1' INT TERM; trap back EXIT
+  switching=1
+  case $want in
+    network) to_network ;;
+    console)
+      systemctl stop --no-block "$WATCH" 2>/dev/null || true
+      unbind
+      mkdir -p "$g/functions/acm.GS0"
+      ln -s "$g/functions/acm.GS0" "$c/acm.GS0"   # after the network card, which so keeps its name on the computer
+      bind
+      systemctl start --no-block "$CONSOLE" ;;
+    charging)
+      [[ $now != console ]] || to_network
+      # first what brings the network back, then the network goes
+      systemctl start "$WATCH" || fail "Could not start what brings the cable link back."
+      unbind
+      ! bound || fail "The port didn't switch off." ;;
+  esac
+  if [[ $want != charging ]] && ! wait_up "$want" "$host" "$addr"; then
+    fail "$want didn't come up in $WAIT s. The cable is back to Network."
+  fi
+  switching=0
+  say "$now -> $want"
+}
+
+cmd=${1:-get} want=${2:-}
+case $cmd in
+  way) way; exit ;;
+  get|set|ask|boot|watch) ;;
+  *) echo "usage: omamobile-sm8150-usb-mode get | set|ask network|console|charging | way" >&2; exit 2 ;;
+esac
+find_gadget || { [[ $cmd != boot ]] || exit 0; say "this phone has no USB network card set up"; exit 1; }
+case $cmd in
+  set|ask) [[ $want =~ ^(network|console|charging)$ ]] || fail "the mode is network, console or charging" ;;
+esac
+case $cmd in
+  get) mode ;;
+  ask)
+    # Settings puts old values back when the session starts badly three times. That is after a restart, where the
+    # answer is always network, so it only says so (an error would stop the other values from going back).
+    if [[ $want != network ]] && grep -q 'omamobile-settings-restore\.service' "$CGROUP" 2>/dev/null; then
+      say "$want is not put back after a restart"; exit 0
+    fi
+    [[ $want != "$(mode)" ]] || exit 0
+    if [[ $want == charging ]]; then why=$(way) || fail "$why The cable is the only way in, so it stays on."; fi
+    exec "$ROOT_SH" usb_mode "$want" ;;
+  set)
+    exec 9>"$LOCK"; flock -w 40 9 || fail "another switch is still running"
+    switch "$want" 9>&9 ;;
+  boot)
+    exec 9>"$LOCK"; flock -w 40 9 || exit 0
+    [[ $(mode) == network ]] || to_network ;;
+  watch)
+    lost=0
+    while sleep "$EVERY"; do
+      if ! find_gadget || bound; then exit 0; fi    # not in charging any more
+      if why=$(way); then lost=0; continue; fi
+      lost=$((lost + 1)); say "$why ($lost of 3)"
+      ((lost >= 3)) || continue
+      exec 9>"$LOCK"; flock -w 40 9 || continue
+      bound || { say "no other way in: the cable link comes back"; bind || { exec 9>&-; continue; }; }
+      exit 0
+    done ;;
+esac
