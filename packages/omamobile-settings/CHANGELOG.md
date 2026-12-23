@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Vibration no longer stops for good after a notification that came while the phone was busy. It then stayed off for calls and messages too, until the next restart. A notification is now two short buzzes closer together.
+
 ## 0.2.0-27 (unreleased)
 
 - Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.

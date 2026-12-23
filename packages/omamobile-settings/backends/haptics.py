@@ -31,9 +31,12 @@ KEY_EVENTS = ("key-pressed", "button-pressed")
 # The default theme's full (ring) profile only has sounds for incoming calls and message-new-instant, so a plain
 # notification, an SMS or an email made none (found 2026-12-20): ring them with the freedesktop sound theme.
 RING_EVENTS = {"notification-new-generic": "message", "message-new-sms": "message-new-instant", "message-new-email": "message"}
-# event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength
+# event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength.
+# The exception is the plain notification, there a pattern of 50, 250 and 50 ms: when feedbackd is held up for more than
+# 50 ms, the last step starts after the pattern's end and the motor counts as busy for good. From then on it drops
+# every vibration, calls too, until it restarts (OP7, 2026-12-23). Two rumbles (50 ms, 125 ms apart) can't do that.
 NOTE_EVENTS = {
-    "notification-new-generic": {"type": "VibraPattern", "magnitudes": [1.0, 0.0, 1.0], "durations": [50, 250, 50]},
+    "notification-new-generic": {"type": "VibraRumble", "duration": 350, "count": 2, "pause": 125},
     "message-new-instant": {"type": "VibraRumble", "duration": 150},
     "message-new-sms": {"type": "VibraRumble", "duration": 500, "count": 2, "pause": 100},
     "message-new-email": {"type": "VibraRumble", "duration": 750, "count": 3, "pause": 100},
@@ -120,13 +123,9 @@ def theme(s):
         feedbacks.append({"event-name": e, "type": "VibraPattern", "magnitudes": mag, "durations": dur})
     n = s["notification"] / 100
     for e, fb in NOTE_EVENTS.items():
-        fb = dict(fb, **{"event-name": e})
-        if fb["type"] == "VibraPattern":
-            fb["magnitudes"] = [round(m * n, 2) for m in fb["magnitudes"]]
-        else:
-            fb["magnitude"] = round(n, 2)
-            if not n:
-                fb["duration"] = 1
+        fb = dict(fb, **{"event-name": e, "magnitude": round(n, 2)})
+        if not n:
+            fb["duration"] = 1
         feedbacks.append(fb)
     ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
     return {"name": THEME, "parent-name": parent,

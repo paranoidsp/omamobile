@@ -32,6 +32,14 @@
         {
           "event-name": "button-released",
           "type": "Dummy"
+        },
+        {
+          "event-name": "notification-new-generic",
+          "type": "VibraRumble",
+          "duration": 350,
+          "count": 2,
+          "pause": 125,
+          "magnitude": 0.25
         }
       ]
     },
