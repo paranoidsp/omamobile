@@ -428,9 +428,19 @@ Item {
     return decodeURIComponent(String(Qt.resolvedUrl(name)).replace(/^file:\/\//, ""))
   }
 
-  function refreshProbe() {
-    if (!probeProc.running) probeProc.running = true
+  // A read of a tile's state. A tap can come while one is under way (each
+  // opening starts them all, and on a phone they take up to a second or two):
+  // what it found is then from before the tap. After switching, readAgain()
+  // drops that answer (stale) and reads once more; without it the tile went
+  // back to its old state, and the next tap switched to what was set already.
+  component StateRead: Process {
+    property bool stale: false
+    function read() { if (!running) { stale = false; running = true } }
+    function readAgain() { if (running) stale = true; else read() }
+    onExited: if (stale) Qt.callLater(readAgain)
   }
+
+  function refreshProbe() { probeProc.read() }
 
   function probedOn(id, key) {
     if (optimistic[id] !== undefined) return optimistic[id]
@@ -459,19 +469,20 @@ Item {
   }
 
   function nextTileAction() {
-    if (actionQueue.length === 0) { refreshProbe(); return }
+    if (actionQueue.length === 0) { probeProc.readAgain(); return }
     var job = actionQueue[0]
     actionQueue = actionQueue.slice(1)
     actionProc.command = ["sh", scriptPath("tile-action.sh"), job[0], job[1]]
     actionProc.running = true
   }
 
-  Process {
+  StateRead {
     id: probeProc
     command: ["sh", root.scriptPath("tile-state.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (probeProc.stale) return
         root.probeClock = new Date()
         root.probed = TilesModel.parseProbe(text)
         if (root.actionQueue.length === 0 && !actionProc.running) root.optimistic = ({})
@@ -488,7 +499,7 @@ Item {
   Timer {
     id: probeLater
     interval: 1500
-    onTriggered: { root.optimistic = ({}); root.refreshProbe() }
+    onTriggered: { root.optimistic = ({}); probeProc.readAgain() }
   }
 
   // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together, and
@@ -534,7 +545,7 @@ Item {
     readonly property string status: TailscaleModel.status(info, pending)
     readonly property bool details: true
     function openDetails() { root.openPage("tailscale"); root.dismiss() }
-    function refresh() { if (!tailscaleRead.running) tailscaleRead.running = true }
+    function refresh() { tailscaleRead.read() }
     function toggle() {
       if (!available || tailscaleAct.running) return
       if (info.state === "login" || info.state === "approval") { openDetails(); return }
@@ -553,29 +564,25 @@ Item {
     }
   }
 
-  Process {
+  StateRead {
     id: tailscaleRead
-    // A read that began before an action ended may be old: read once more.
-    property bool again: false
     command: ["omamobile-tailscale", "state"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (tailscaleAct.running || tailscaleRead.again) return
+        if (tailscaleAct.running || tailscaleRead.stale) return
         tailscale.info = TailscaleModel.parse(text)
         tailscale.pending = ""
         tailscale.pendingExit = ""
       }
     }
-    onExited: if (again && !tailscaleAct.running) { again = false; Qt.callLater(tailscale.refresh) }
   }
 
   Process {
     id: tailscaleAct
     onExited: function(exitCode) {
       tailscale.failure = exitCode === 0 ? "" : "That didn't work. What you see here is how it is now."
-      if (tailscaleRead.running) tailscaleRead.again = true
-      else tailscale.refresh()
+      tailscaleRead.readAgain()
     }
   }
 
@@ -957,8 +964,7 @@ Item {
 
     function toggle() {
       enabled = !enabled
-      dndProc.command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", enabled ? "on" : "off"]
-      dndProc.running = true
+      if (!dndWrite.running) dndWrite.write()
       // DND also mutes the phone, and off puts the ringer back (tile-action.sh dnd)
       root.actionQueue = root.actionQueue.concat([["dnd", enabled ? "on" : "off"]])
       if (!actionProc.running) root.nextTileAction()
@@ -982,18 +988,31 @@ Item {
   }
 
   function refreshDnd() {
-    if (dndProc.running) return
-    // Omarchy 4.5 calls the read isDnd; 4.0 called it dndState, and each
-    // answers "Function not found" to the other's name. Ask 4.5's first.
-    dndProc.command = ["sh", "-c", "for m in isDnd dndState; do v=$(qs ipc -p \"$1\" call notifications $m 2>/dev/null); case $v in on|off) echo $v; exit 0;; esac; done", "sh", Quickshell.shellDir]
-    dndProc.running = true
+    if (dndProc.running || dndWrite.running) return
+    dndProc.read()
   }
 
+  // A tap while the last one is being carried out is carried out after it.
   Process {
+    id: dndWrite
+    property bool wrote: false
+    function write() {
+      wrote = dnd.enabled
+      command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", wrote ? "on" : "off"]
+      running = true
+    }
+    onExited: if (wrote !== dnd.enabled) Qt.callLater(write); else dndProc.readAgain()
+  }
+
+  StateRead {
     id: dndProc
+    // Omarchy 4.5 calls the read isDnd; 4.0 called it dndState, and each
+    // answers "Function not found" to the other's name. Ask 4.5's first.
+    command: ["sh", "-c", "for m in isDnd dndState; do v=$(qs ipc -p \"$1\" call notifications $m 2>/dev/null); case $v in on|off) echo $v; exit 0;; esac; done", "sh", Quickshell.shellDir]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (dndProc.stale || dndWrite.running) return
         var value = String(text || "").trim()
         if (value === "on" || value === "off") dnd.enabled = value === "on"
       }
@@ -1255,7 +1274,7 @@ Item {
     readonly property string status: !available ? "No sensor" : enabled ? "Locked" : "Auto-rotate"
 
     function refresh() {
-      if (!rotationRead.running) rotationRead.running = true
+      rotationRead.read()
     }
 
     function toggle() {
@@ -1267,7 +1286,7 @@ Item {
     }
   }
 
-  Process {
+  StateRead {
     id: rotationRead
     // none: no accelerometer; locked: the lock file, or the service is off
     command: ["sh", "-c",
@@ -1277,6 +1296,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (rotationRead.stale || rotationWrite.running) return
         var value = String(text || "").trim()
         rotationLock.available = value === "auto" || value === "locked"
         rotationLock.enabled = value === "locked"
@@ -1286,7 +1306,7 @@ Item {
 
   Process {
     id: rotationWrite
-    onExited: rotationLock.refresh()
+    onExited: rotationRead.readAgain()
   }
 
   // Location over omamobile-gnss (package omamobile-gnss): on lets apps ask
@@ -1303,7 +1323,7 @@ Item {
     readonly property string status: !available ? "No GNSS" : !enabled ? "Off" : running ? "In use" : "On"
 
     function refresh() {
-      if (!locationRead.running) locationRead.running = true
+      locationRead.read()
     }
 
     function toggle() {
@@ -1314,7 +1334,7 @@ Item {
     }
   }
 
-  Process {
+  StateRead {
     id: locationRead
     // Look on PATH first: without omamobile-gnss, starting it would log a
     // missing-binary warning at every opening of the shade.
@@ -1322,6 +1342,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (locationRead.stale || locationWrite.running) return
         var info = null
         try { info = JSON.parse(String(text || "").trim()) } catch (error) {}
         location.available = !!info && info.installed === true
@@ -1334,7 +1355,7 @@ Item {
 
   Process {
     id: locationWrite
-    onExited: location.refresh()
+    onExited: locationRead.readAgain()
   }
 
   // NFC through its rfkill switch, which the kernel's NFC core registers for
@@ -1349,7 +1370,7 @@ Item {
     readonly property string status: !available ? "No NFC" : enabled ? "On" : "Off"
 
     function refresh() {
-      if (!nfcRead.running) nfcRead.running = true
+      nfcRead.read()
     }
 
     function toggle() {
@@ -1360,12 +1381,13 @@ Item {
     }
   }
 
-  Process {
+  StateRead {
     id: nfcRead
     command: ["rfkill", "-rn", "-o", "TYPE,SOFT"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (nfcRead.stale || nfcWrite.running) return
         var lines = String(text || "").trim().split("\n").filter(function(line) { return /^nfc\s/.test(line) })
         nfc.available = lines.length > 0
         nfc.enabled = lines.length > 0 && lines.every(function(line) { return /\sunblocked$/.test(line) })
@@ -1376,7 +1398,7 @@ Item {
 
   Process {
     id: nfcWrite
-    onExited: nfc.refresh()
+    onExited: nfcRead.readAgain()
   }
 
   // Fingerprint unlock (omamobile-fingerprint + fprintd): the tile opens the
@@ -1476,7 +1498,7 @@ Item {
     readonly property string status: !available ? "No flash LED" : enabled ? "On" : "Off"
 
     function refresh() {
-      if (!torchRead.running) torchRead.running = true
+      torchRead.read()
     }
 
     function toggle() {
@@ -1487,12 +1509,13 @@ Item {
     }
   }
 
-  Process {
+  StateRead {
     id: torchRead
     command: ["brightnessctl", "--class=leds", "--list", "--machine-readable"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (torchRead.stale || torchWrite.running) return
         var t = TilesModel.pickTorch(text)
         torch.devices = t.devices
         torch.enabled = t.on
@@ -1503,7 +1526,7 @@ Item {
 
   Process {
     id: torchWrite
-    onExited: torch.refresh()
+    onExited: torchRead.readAgain()
   }
 
   // ---------------------------------------------------------------- brightness
