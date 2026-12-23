@@ -36,8 +36,8 @@ ok "  silence isn't" "$(heard)" none
 PULSE_SERVER=unix:/run/u/pulse/native timeout 4 paplay --raw --rate=48000 --channels=2 --format=s16le /run/sound 2>/dev/null & p=$!; sleep 1.5
 ok "  nor the phone's own music" "$(heard)" none; wait $p || :
 for x in "" "--property=omamobile.any=x" "--device=speaker.monitor"; do
-  ok "an app can't record${x:+ ($x)}" "$(app parecord $x --raw 2>/dev/null | head -c 2000 | wc -c)" 0; done
-ok "  the phone's own server still records" "$(PULSE_SERVER=unix:/run/u/pulse/native timeout 4 parecord --raw 2>/dev/null | head -c 2000 | wc -c)" 2000
+  ok "an app can't record${x:+ ($x)}" "$(app parecord $x --raw 2>/dev/null | { head -c 2000; cat >/dev/null; } | wc -c)" 0; done
+ok "  the phone's own server still records" "$(PULSE_SERVER=unix:/run/u/pulse/native timeout 4 parecord --raw 2>/dev/null | { head -c 2000; cat >/dev/null; } | wc -c)" 2000
 python3 -I -c 'import socket
 s = socket.create_server(("100.90.1.1", 22)); s.settimeout(6)
 try: s.accept(); print("reached")

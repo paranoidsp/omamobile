@@ -240,7 +240,7 @@ grep -q 'dev/null' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "drop
 grep -q 'renderD128' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "dropped the render node"
 if grep -Eq 'video|fb0|kernel/debug|dma_heap' "$r/var/lib/waydroid/lxc/waydroid/config_nodes"; then fail "hardware binds left"; fi
 grep -q '^ *"/dev/ion",' "$r/usr/lib/waydroid/tools/actions/container_manager.py" || fail "patched too much"
-if grep -v '^#' "$r"/usr/lib/waydroid/tools/{helpers/lxc,actions/container_manager}.py | grep -q dma_heap; then fail "the memory pools are opened"; fi
+if grep -v '^#' "$r"/usr/lib/waydroid/tools/{helpers/lxc,actions/container_manager}.py | grep -c dma_heap >/dev/null; then fail "the memory pools are opened"; fi
 python3 -I -c 'import ast, sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' \
   "$r/usr/lib/waydroid/tools/helpers/lxc.py" "$r/usr/lib/waydroid/tools/actions/container_manager.py" \
   || fail "patched Python does not parse"
