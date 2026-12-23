@@ -1327,6 +1327,8 @@ if command -v magick >/dev/null && command -v ffmpeg >/dev/null; then
     fail "omamobile-share-send"
   fi
   pass "omamobile-share: receivers by name, the place taken out, nothing without a tap or while locked, no text left behind"
+else
+  pass "omamobile-share # SKIP no ImageMagick or ffmpeg"
 fi
 python3 -c 'import json; assert {"id": "omamobile.share"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile has the share sheet"
 grep -c 'add_plugin omamobile.share' bin/omamobile-setup-user >/dev/null || fail "existing users get the share sheet"
