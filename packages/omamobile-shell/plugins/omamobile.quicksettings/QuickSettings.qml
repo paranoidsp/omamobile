@@ -12,6 +12,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "TilesModel.js" as TilesModel
 import "TailscaleModel.js" as TailscaleModel
+import "TimerModel.js" as TimerModel
 import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
@@ -64,7 +65,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale") {
+    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer") {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -73,6 +74,7 @@ Item {
     wifiPicker.close()
     bluetoothPanelItem.close()
     tailscalePage.close()
+    timerPage.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -292,7 +294,8 @@ Item {
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
-    "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon
+    "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon,
+    "timer": timer
   })
 
   // ---------------------------------------------------------------- layout
@@ -734,6 +737,65 @@ Item {
     }
   }
 
+  // The timer: an alarm of mobile-os, so it rings and wakes the phone as one.
+  // The tile always opens its page; the seconds count only while the sheet or
+  // the page shows them.
+  QtObject {
+    id: timer
+    property double end: 0
+    property double now: Date.now()
+    property string failure: ""
+    readonly property string remaining: TimerModel.left(end, now)
+    readonly property bool available: root.probedHas("timer")
+    readonly property bool enabled: remaining !== ""
+    readonly property string icon: "󰔛"
+    readonly property string status: !available ? "Not installed" : enabled ? remaining : "Off"
+    function toggle() { if (available) { root.openPage("timer"); root.dismiss() } }
+    function act(command) {
+      if (timerAct.running) return
+      failure = ""
+      timerAct.command = command
+      timerAct.running = true
+    }
+  }
+
+  FileView {
+    id: timerFile
+    path: Quickshell.env("HOME") + TimerModel.FILE
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { timer.now = Date.now(); timer.end = TimerModel.endOf(text()) }
+    onLoadFailed: timer.end = 0
+  }
+
+  Process {
+    id: timerAct
+    onExited: function(exitCode) {
+      if (exitCode !== 0) timer.failure = "That didn't work. What you see here is how it is now."
+      timerFile.reload()
+    }
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: timer.end > 0 && (root.opened || timerPage.opened)
+    onTriggered: timer.now = Date.now()
+  }
+
+  TimerPanel {
+    id: timerPage
+    remaining: timer.remaining
+    busy: timerAct.running
+    failure: timer.failure
+    onBackRequested: root.backToSheet(timerPage)
+    onStartRequested: function(minutes) { timer.act(TimerModel.start(minutes)) }
+    onMoreRequested: timer.act(TimerModel.more(timer.end, Date.now()))
+    onStopRequested: timer.act(TimerModel.stop())
+  }
+
   Timer {
     id: screenshotLater
     interval: 450
@@ -904,10 +966,12 @@ Item {
     if (page !== "bluetooth") bluetoothPanelItem.close()
     if (page !== "record") recordPanelItem.close()
     if (page !== "tailscale") tailscalePage.close()
+    if (page !== "timer") timerPage.close()
     if (page === "wifi") wifiPicker.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
+    else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerPage.open() }
   }
 
   RecordPanel {
