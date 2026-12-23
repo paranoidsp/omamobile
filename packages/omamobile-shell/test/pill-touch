@@ -21,7 +21,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/launcher"
-cp "$plugin/"{LastApps.qml,LauncherModel.js} "$work/launcher/"
+cp "$plugin/"{LastApps.qml,AppFollow.qml,LauncherModel.js} "$work/launcher/"
 python3 -B - "$plugin/Launcher.qml" "$work/launcher/PillHarness.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
@@ -80,6 +80,8 @@ assert bottoms == ["omamobile-dock", "omamobile-home-strip"], bottoms
 content = window_content("omamobile-home-strip")
 out = """import QtQuick
 import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -112,6 +114,8 @@ Item {
   // Tests set voice settings through a stand-in with no methods.
   property var voice: null
   LastApps { id: lastApps; appOnScreen: root.appOnScreen }
+  property bool softwareRender: false
+  AppFollow { id: appFollow; objectName: "appFollow"; anchors.fill: parent }
   // What the dock's search pill reads, and its tap (the drawer opening,
   // recorded as a command so the tests can count it).
   readonly property bool hasAgent: false
