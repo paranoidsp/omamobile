@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.4 (unreleased)
+
+- When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering.
+
 ## 0.1.68-1.3 (unreleased)
 
 - The phone shell no longer crashes now and then right after a start: on Omarchy 4.6 it took its icons through a part of KDE that has that fault. It takes them as it did before; apps are not changed.
