@@ -471,7 +471,10 @@ Item {
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
       exclusionMode: ExclusionMode.Ignore
-      color: root.dockShown ? Commons.Color.bar.background : "transparent"
+      // Never the bar's colour here: a window made with an opaque colour has no
+      // alpha for as long as it lives, so once the dock was away it stayed an
+      // opaque hole over the strip (after every start with no app open).
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-dock"
       // Bottom, not Top: fullscreen windows (the screensaver, video) cover
       // it. On Top it was drawn over a fullscreen window when it re-mapped
@@ -484,6 +487,8 @@ Item {
         id: dockContent
         visible: root.dockShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         DragHandler {
           target: null
@@ -771,7 +776,8 @@ Item {
       // end above it; away, nothing.
       exclusionMode: ExclusionMode.Normal
       exclusiveZone: root.stripShown ? root.stripHeight : 0
-      color: root.stripShown ? Commons.Color.bar.background : "transparent"
+      // As the dock: transparent from the start, the colour is in the content.
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-home-strip"
       // Bottom, under the keyboard's Top: see the comment above.
       WlrLayershell.layer: WlrLayer.Bottom
@@ -781,6 +787,8 @@ Item {
         id: stripContent
         visible: root.stripShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         HomePill {
           anchors.centerIn: parent

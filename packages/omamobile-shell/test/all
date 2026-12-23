@@ -207,10 +207,12 @@ strip, dock = window("omamobile-home-strip"), window("omamobile-dock")
 assert "WlrLayershell.layer: WlrLayer.Bottom" in strip, "strip on the Bottom layer"
 assert "exclusiveZone: root.stripShown ? root.stripHeight : 0" in strip, "strip reserves its height while it shows"
 assert "implicitHeight: root.stripHeight" in strip
-assert 'color: root.stripShown ? Commons.Color.bar.background : "transparent"' in strip, "bar-coloured"
 for w, flag, content in ((strip, "stripShown", "stripContent"), (dock, "dockShown", "dockContent")):
     assert "mask: Region { item: root.%s ? %s : null }" % (flag, content) in w, "away, it takes no touch"
     assert "id: %s\n        visible: root.%s\n" % (content, flag) in w, "away, it draws nothing"
+    # Made in an opaque colour a window has no alpha for life: away, a hole.
+    assert re.findall(r"^      color: (.*)$", w, re.M) == ['"transparent"'], "the window itself is always transparent"
+    assert "        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }\n" in w, "bar-coloured content"
 def vis(w):
     v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1).replace(" || !root.softwareRender", "")
     # A named condition on the launcher's root reads as its definition.
