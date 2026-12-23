@@ -89,8 +89,20 @@ def write_def(kind, ident, d):
         raise
 
 
-def all_defs(kind):
-    return [read_def(p) for p in sorted(glob.glob(os.path.join(kdir(kind), "*" + KINDS[kind][1])))]
+def all_defs(kind, broken=None):
+    """Every definition that can be read. The ids of the others go into the set `broken`: one damaged file (a full disk, a
+    crash while writing) doesn't cost the rest anything."""
+    defs = []
+    for p in sorted(glob.glob(os.path.join(kdir(kind), "*" + KINDS[kind][1]))):
+        try:
+            defs.append(read_def(p))
+        except FileNotFoundError:                # removed since the listing
+            pass
+        except (OSError, ValueError) as e:       # ValueError: not text
+            print("%s can't be read: %s" % (p, e), file=sys.stderr)
+            if broken is not None:
+                broken.add(os.path.basename(p).rsplit(".", 1)[0])
+    return defs
 
 
 def new_id(label):
@@ -209,15 +221,19 @@ def gen_job(d):
 def sync(quiet=False, firing=False):
     """What the definitions ask for, first loaded and started, only then what they no longer ask for removed. firing: called
     by an alarm's own service. A reload after its file is gone would leave the running service without its settings, and
-    systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself."""
+    systemd then ends it if it has run longer than 90 s. It isn't needed: a stopped unit is forgotten by itself.
+    A damaged definition keeps the timer it had: only a file that is gone takes its timer with it."""
     os.makedirs(UNITDIR, exist_ok=True)
-    want = {}
+    want, kept = {}, set()
     for kind, gen in (("alarm", gen_alarm), ("job", gen_job)):
-        for d in all_defs(kind):
+        broken = set()
+        for d in all_defs(kind, broken):
             try:
                 want[d["id"], kind] = gen(d)
-            except (KeyError, ValueError) as e:  # a broken file doesn't cost the others their timers
-                print("%s %s is left out, its file is broken: %r" % (kind, d["id"], e), file=sys.stderr)
+            except (KeyError, ValueError) as e:
+                broken.add(d["id"])
+                print("%s %s keeps the timer it had, its file is broken: %r" % (kind, d["id"], e), file=sys.stderr)
+        kept |= {(ident, kind) for ident in broken}
     have = set()
     for p in glob.glob(os.path.join(UNITDIR, "mobile-os-*-*.timer")):
         m = re.fullmatch(r"mobile-os-(alarm|job)-(.+)\.timer", os.path.basename(p))
@@ -238,7 +254,7 @@ def sync(quiet=False, firing=False):
         r = sctl("enable", "--now", tn)
         if r.returncode:
             print("warning: enabling %s failed: %s" % (tn, r.stderr.strip()), file=sys.stderr)
-    gone = sorted(have - set(want))
+    gone = sorted(have - set(want) - kept)
     if gone:                                     # together, and before any file goes: this reloads as well
         sctl("disable", "--now", *(unit_names(kind, ident)[0] for ident, kind in gone))
     for ident, kind in gone:
@@ -403,15 +419,19 @@ def fire_alarm(ident):
     path = fpath("alarm", ident)
     if not os.path.exists(path):
         die("no such alarm: %s" % ident)
-    d = read_def(path)
+    try:
+        d = read_def(path)
+    except (OSError, ValueError) as e:           # damaged since its timer was set: it rings all the same
+        print("%s can't be read, it rings as a plain alarm: %s" % (path, e), file=sys.stderr)
+        d = {}
     label = d.get("label", ident)
     once = d.get("repeat", "once") == "once"
     late = 0
     if once:
         try:
             late = (dt.datetime.now() - dt.datetime.strptime(d["calendar"], "%Y-%m-%d %H:%M:%S")).total_seconds()
-        except ValueError:
-            pass
+        except (KeyError, ValueError):           # damaged: it may be a daily one, so it stays; a snooze never is
+            once = ident.endswith("-snz")
     log_state("alarm", ident, "%s fired late=%ds" % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), late))
     if late > LATE_SECONDS:
         notify("Missed alarm: " + label, "was due %s" % d["calendar"], "normal", "alarm-symbolic", "Alarm")
@@ -423,6 +443,8 @@ def fire_alarm(ident):
                 os.remove(path)
         except (FileNotFoundError, SystemExit):
             pass
+        except (OSError, ValueError):
+            os.remove(path)                      # a damaged snooze, done now
     sync(quiet=True, firing=True)                                        # a repeating alarm's snooze too
 
 
