@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Sends one file to one of the owner's own computers (Tailscale's Taildrop). Root, because Tailscale takes files only from
+root or from an operator, and an operator could change all of Tailscale's settings.
+
+omamobile-share-send.socket starts one of these for each request: a line of JSON, {"to": MACHINE, "name": FILE NAME}, and with
+it the file, already opened by the caller. So nothing here opens a path: what the caller can't read can't be sent. The answer
+is "ok" or the reason in words. It sends only while the caller's screen is unlocked, and only to a machine that has the same
+owner as this phone. It changes nothing in Tailscale, receives nothing and lists nothing."""
+import fcntl
+import json
+import os
+import pwd
+import socket
+import stat
+import struct
+import subprocess
+import sys
+
+SHARING = "https://tailscale.com/cap/file-sharing"
+
+
+class No(Exception):
+    """Told to the caller as it is."""
+
+
+def request(s):
+    s.settimeout(5)
+    data, fds, _, _ = socket.recv_fds(s, 4096, 1)
+    if len(fds) != 1:
+        raise No("There is no file.")
+    fd = fds[0]
+    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+    # read through this descriptor only, never opened anew: O_PATH and write-only ones prove no right to read
+    if flags & os.O_PATH or flags & os.O_ACCMODE == os.O_WRONLY or not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise No("Only files can be sent.")
+    try:
+        ask = json.loads(data)
+        to, name = ask["to"], ask["name"]
+        good = isinstance(to, str) and isinstance(name, str) and name.isprintable() and "/" not in name and name not in ("", ".", "..") and len(name.encode()) <= 255
+    except (ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise No("The request isn't valid.")
+    return fd, to, name
+
+
+def unlocked(uid):
+    """Asks the caller's own shell, as the caller. No clear answer: locked."""
+    me = pwd.getpwuid(uid)
+    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": me.pw_dir, "XDG_RUNTIME_DIR": "/run/user/%d" % uid, "OMARCHY_PATH": "/usr/share/omarchy"}
+    try:
+        r = subprocess.run(["/usr/bin/omarchy-shell", "lock", "isLocked"], user=uid, group=me.pw_gid, extra_groups=[], env=env, cwd="/",
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "false"
+
+
+def address(to):
+    """The Tailscale address of the owner's own machine with that full name, if it is on and takes files."""
+    try:
+        status = json.loads(subprocess.run(["/usr/bin/tailscale", "status", "--json"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10).stdout)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise No("Tailscale doesn't answer.")
+    me = status.get("Self") or {}
+    if SHARING in (me.get("CapMap") or {}) and me.get("UserID"):
+        for p in (status.get("Peer") or {}).values():
+            if to and p.get("DNSName") == to.rstrip(".") + "." and p.get("UserID") == me["UserID"] and not p.get("Tags") and p.get("Online") \
+               and p.get("TaildropTarget", 0) in (0, 1) and p.get("TailscaleIPs"):
+                return p["TailscaleIPs"][0]
+    raise No("It can't be reached now.")
+
+
+def read_as(uid, fd):
+    """The file is read as the caller: for some, in /proc and /sys, the kernel checks who reads, not who opened."""
+    return subprocess.Popen(["/usr/bin/cat"], stdin=fd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, cwd="/",
+                            user=uid, group=pwd.getpwuid(uid).pw_gid, extra_groups=[])
+
+
+def main(s):
+    uid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+    try:
+        fd, to, name = request(s)
+        if not unlocked(uid):
+            raise No("The phone is locked.")
+        where = address(to)
+        os.lseek(fd, 0, os.SEEK_SET)
+        reader = read_as(uid, fd)
+        r = subprocess.run(["/usr/bin/tailscale", "file", "cp", "--update-interval=0", "--name=" + name, "-", where + ":"],
+                           stdin=reader.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+        reader.stdout.close()
+        if reader.wait() and not r.returncode:
+            raise No("The file could not be read to its end.")
+        if r.returncode:
+            raise No((r.stderr.strip().splitlines() or ["The transfer failed."])[-1][:200])
+        answer = "ok"
+    except No as e:
+        answer = str(e)
+    except (OSError, KeyError):
+        answer = "Something went wrong."
+    try:
+        s.sendall(answer.encode())
+    except OSError:
+        pass    # nobody waits any more
+
+
+if __name__ == "__main__":
+    main(socket.socket(fileno=0))

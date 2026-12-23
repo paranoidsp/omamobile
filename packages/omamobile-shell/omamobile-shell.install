@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: MIT
 post_install() {
+  start_share_send
   echo "Run 'omamobile-setup-user' as each phone user (Omamobile's first run does this)."
+}
+
+# Sending to an own computer works without a restart.
+start_share_send() {
+  [ -d /run/systemd/system ] || return 0
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl start omamobile-share-send.socket >/dev/null 2>&1 || true
 }
 
 # Hyprland reads hypr/phone.lua (the phone's key binds and layer rules) when
@@ -24,6 +32,7 @@ reload_hyprland() {
 }
 
 post_upgrade() {
+  start_share_send
   reload_hyprland
   echo "New phone shell plugins and settings reach each user at their next login (omamobile-setup-user.service), or now with 'omamobile-setup-user'."
 }
