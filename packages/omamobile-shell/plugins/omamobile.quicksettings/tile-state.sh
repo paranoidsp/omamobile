@@ -119,9 +119,15 @@ else
   echo "stayawake=off"
 fi
 
-# dnd_alarms: what alarms do while Do not disturb is on (Settings > Sound > Alarms), only asked while its tile has it on
-if [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/dnd-prev-profile" ] && have omamobile-alarm-ring; then
-  echo "dnd_alarms=$(t omamobile-alarm-ring --how dnd)"
+# dnd_alarms: what alarms do while Do not disturb is on, whoever switched it on (haptics.py alarm_in has the rule: the
+# alert slider's silent follows the row for silent). Read from Settings' file: a Python start per look is too much here.
+if have omamobile-alarm-ring; then
+  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile" row=alarms-dnd
+  if [ ! -e "$st/dnd-prev-profile" ] && have gsettings; then
+    case $(t gsettings get org.sigxcpu.feedbackd profile) in *silent*) row=alarms-silent ;; esac
+  fi
+  how=$(sed -n "s/.*\"$row\": *\"\([a-z]*\)\".*/\1/p" "$st/alarms.json" 2>/dev/null)
+  echo "dnd_alarms=${how:-off}"
 fi
 
 # sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"

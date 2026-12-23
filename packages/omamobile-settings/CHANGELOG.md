@@ -6,7 +6,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 - New: Settings > Apps. Every app from the store with its size, who published it, whether Flathub verified them ("Not verified" in plain words) and what it may use. Open and remove from there.
 - The app store shows only apps with a verified publisher. A switch on the Apps page turns that off.
-- Do not disturb has its own row under Alarms: while it is on alarms stay off, unless you choose otherwise.
+- Do not disturb has its own row under Alarms: while it is on alarms stay off, unless you choose otherwise. The alert slider's silent follows the row for silent.
 - A row says "Stay off" where it said "Off".
 
 ## 0.2.0-28 (2026-12-23)

@@ -66,10 +66,18 @@ done; done
 "$b" set alarms-vibrate vibrate
 [[ $("$ring" --how ring) == loud && $("$ring" --how vibrate) == vibrate && $("$ring" --how silent) == off ]] || no "--how MODE"
 echo on >"$t/dnd"
+mkdir -p "$t/state/omamobile"; echo full >"$t/state/omamobile/dnd-prev-profile"        # the shade's tile did it
 for m in ring vibrate silent; do
   "$b" set profile $m; for v in loud vibrate off; do "$b" set alarms-dnd $v; rings; [[ $(does) == $v ]] || no "Do not disturb with $v on $m: $(does)"; done
 done
-ok "while Do not disturb is on its own row counts, in every sound mode"
+rm "$t/state/omamobile/dnd-prev-profile"
+"$b" set alarms-dnd off; "$b" set profile silent
+for v in loud vibrate off; do "$b" set alarms-silent $v; rings; [[ $(does) == $v ]] || no "the slider's silent with $v: $(does)"; done
+"$b" set alarms-dnd loud; rings; [[ $(does) == off ]] || no "the slider's silent, off, but loud for Do not disturb: $(does)"
+"$b" set alarms-dnd off
+for m in ring vibrate; do "$b" set profile $m; rings; [[ $(does) == off ]] || no "switched on in Settings, on $m: $(does)"; done
+"$b" set profile silent
+ok "while Do not disturb is on its own row counts; the alert slider's silent follows the row for silent"
 echo >"$t/dnd"; "$b" set alarms-dnd loud; [[ $("$ring" --how) == loud ]] || no "unknown, on silent: the louder"
 "$b" set alarms-dnd off; [[ $("$ring" --how) == off && $("$ring" --how dnd) == off ]] || no "unknown, both off"
 "$b" set profile ring; [[ $("$ring" --how) == loud ]] || no "unknown, on ring"
