@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.31 (unreleased)
+
+- New tab in the system monitor: History. How long the screen was on, what the battery and the data went to, over a day, a week or a month, and by app. A tap on a bar shows that hour or day, a tap on an app opens its own page. Below: sleep, temperatures, signal and storage. It needs omamobile-battery-stats 0.5; screen time by app is counted from then on.
+
 ## 0.2.185-1.30 (unreleased)
 
 - Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
