@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.16 (unreleased)
+
+- A volume key snoozes a ringing alarm, also on the locked phone.
+- An app from the app store opens from Settings > Apps right after its install, before the next login.
+- Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms". Do not disturb says it too, also on its tile.
+
 ## 0.2.185-1.15 (unreleased)
 
 - The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video the first swipe shows the arrow, and a second one within 3 seconds leaves the video.
