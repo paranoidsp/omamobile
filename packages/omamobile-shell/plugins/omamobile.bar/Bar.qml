@@ -112,8 +112,15 @@ Item {
     if (wifiNetwork) return "wifi"
     return wifiDevice && !Networking.wifiEnabled ? "off" : "disconnected"
   }
-  readonly property string networkIcon: StatusModel.networkIcon(networkKind,
-    wifiNetwork ? Math.round((wifiNetwork.signalStrength || 0) * 100) : -1)
+  readonly property int wifiSignal: wifiNetwork ? Math.round((wifiNetwork.signalStrength || 0) * 100) : -1
+  property int wifiLevel: -1
+  onWifiSignalChanged: wifiLevel = wifiSignal < 0 ? -1 : StatusModel.wifiLevel(wifiSignal, wifiLevel)
+  readonly property string networkIcon: StatusModel.networkIcon(networkKind, wifiSignal, wifiInternet.trouble, wifiLevel)
+  WifiInternet {
+    id: wifiInternet
+    connected: root.networkKind === "wifi"
+    networkName: root.wifiNetwork ? String(root.wifiNetwork.name || "") : ""
+  }
 
   // The mobile network, from ModemManager's API through
   // bin/omamobile-cell-watch (omamobile-mmd serves it on the Pixel 7 Pro).

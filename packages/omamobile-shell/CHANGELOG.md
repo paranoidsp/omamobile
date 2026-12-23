@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.12 (unreleased)
+
+- A Wi-Fi that is connected but has no internet shows a warning mark on its bars in the status bar, also while mobile data carries on. The Wi-Fi list says "Connected, no internet", or "Connected, asks to sign in" for a hotel or train network.
+- The Wi-Fi bars don't flicker any more when the signal is right between two steps.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).

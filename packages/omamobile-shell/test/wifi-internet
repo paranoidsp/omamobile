@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The bar's WifiInternet.qml in a real quickshell, offscreen, on a file like
+# the one the OnePlus service writes: a sign after 3 s, gone at once, none for
+# a blip, a new network starts over. Skips without quickshell.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+command -v quickshell >/dev/null || { echo "skip - wifi-internet: no quickshell"; exit 0; }
+t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$t"' EXIT
+cp -r "$here/../plugins/omamobile.bar" "$t/bar"; cp "$here/wifi-internet.qml" "$t/"
+mkdir -p "$t/run" "$t/home"; echo Home >"$t/link"; echo ok >"$t/word"
+HOME=$t/home XDG_RUNTIME_DIR=$t/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none \
+  LINK=$t/link OMAMOBILE_WIFI_INTERNET=$t/word timeout 60 quickshell -p "$t/wifi-internet.qml" >"$t/log" 2>&1 &
+signs() { sed -n 's/.*SIGN //p' "$t/log" | xargs -r echo; }
+expect() { [[ $(sed -n 's/.*SIGN "\(.*\)"$/\1./p' "$t/log" | tr -d '\n') == "$1" ]] || { echo "not ok - wifi-internet: $2: signs so far: $(signs)" >&2; tail -20 "$t/log" >&2; exit 1; }; }
+for _ in {1..100}; do grep -q UP "$t/log" && break; sleep .1; done; grep -q UP "$t/log" || { cat "$t/log" >&2; echo "not ok - wifi-internet: it did not start" >&2; exit 1; }
+sleep .5; echo none >"$t/word"; sleep 1.5; expect "" "not before 3 s"
+echo ok >"$t/word"; sleep 3.5; expect "" "a blip shows nothing"
+echo none >"$t/word"; sleep 4; expect "none." "no internet"
+echo portal >"$t/word"; sleep 1; expect "none.portal." "sign in"
+echo ok >"$t/word"; sleep 1; expect "none.portal.." "gone at once"
+echo none >"$t/word"; sleep 4; echo Cafe >"$t/link"; sleep 1; expect "none.portal..none.." "a new network starts over"
+sleep 3; expect "none.portal..none..none." "and gets its own sign"
+echo gone >"$t/link"; sleep 1; expect "none.portal..none..none.." "no Wi-Fi, no sign"
+! grep -E "TypeError|ReferenceError|is not a type|Error:" "$t/log" || exit 1
+echo "ok - the sign for Wi-Fi without internet, in a real quickshell"
