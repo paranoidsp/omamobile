@@ -34,7 +34,7 @@ open(S + "perm-org.plain.Player", "w").write(
     "[Session Bus Policy]\norg.freedesktop.Notifications=talk\norg.freedesktop.secrets=talk\norg.example.Odd=talk\norg.none=none\n\n"
     "[System Bus Policy]\norg.freedesktop.GeoClue2=talk\n\n[Environment]\nA=b=c;%d\n")
 open(S + "perm-org.gone.Tool", "w").write("")
-open(S + "perm-org.other.Thing", "w").write("[Context]\nfilesystems=host;\n\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n")
+open(S + "perm-org.other.Thing", "w").write("[Context]\nfilesystems=host;xdg-run/hypr;xdg-run/app/org.other.Thing;xdg-run/discord-ipc-0;\n\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n")
 open(S + "verified", "w").write("true")
 fake = {
     "flatpak": '''#!/bin/bash
@@ -107,14 +107,14 @@ ok(m["size"] == 25_400_000 and m["data"] >= 9000 and m["from"] == "Flathub", "si
 ok([p["text"] for p in m["permissions"]] == ["Use the internet"], "ordinary permissions", m["permissions"])
 p = app(r, "org.plain.Player")
 ok(p["publisher"] == "Somebody" and p["verified"] is False, "in the list without the mark: not verified", p)
-want = {"Play sound and use the microphone, without asking", "Use the cameras and every other device, without asking", "Read Music",
+want = {"Use the microphone and the cameras, and play sound, without asking", "Play sound and use the microphone, without asking", "Use the cameras and every other device, without asking", "Read Music",
         "Read and change Downloads", "Read and change /opt/x", "Watch the keys and windows of other old-style (X11) apps", "Use the password store",
         "Ask for your location", "Talk to 1 other service: org.example.Odd", "Use the internet"}
 ok({x["text"] for x in p["permissions"]} == want, "every permission in words; what is denied or 'none' isn't one", {x["text"] for x in p["permissions"]} ^ want)
 ok(app(r, "org.gone.Tool")["verified"] is False and app(r, "org.gone.Tool")["publisher"] == "", "gone from Flathub: not verified, no publisher")
 t = app(r, "org.other.Thing")
 ok(t["verified"] is False and t["publisher"] == "" and not t["flathub"], "from another source: never Flathub's mark, even with the same id there", t)
-ok([x["level"] for x in t["permissions"]] == [2, 2], "whole disk and leaving the box: the widest level", t["permissions"])
+ok([x["level"] for x in t["permissions"]] == [2, 2, 2, 1] and "discord-ipc-0" in t["permissions"][3]["text"], "whole disk, leaving the box, the compositor's socket: the widest level; its own socket isn't listed", t["permissions"])
 s = app(r, "org.sys.App")
 ok(s["removable"] is False and s["permissions"] is None and s["flathub"] is False, "installed for everyone: not removable; a remote of the same name elsewhere doesn't count", s)
 ok(r["shared"] == 1_150_000_000 and r["store"] == {"installed": True, "verified_only": True}, "shared parts and the store's state", r)

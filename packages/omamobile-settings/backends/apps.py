@@ -69,9 +69,8 @@ def folder_size(path):
 
 
 # ---- who made it ---------------------------------------------------------------------------------------------------
-def component(xml):
+def component(c):
     """What the page needs of one <component> of Flathub's catalogue."""
-    c = ET.fromstring(xml)
     lang = "{http://www.w3.org/XML/1998/namespace}lang"
 
     def plain(path):
@@ -114,15 +113,15 @@ def catalogue(path, ids):
     apps = {}
     for i in ids:
         for name in (i, i + ".desktop"):
-            at = xml.find(b"<id>" + name.encode() + b"</id>")
-            if at < 0:
-                continue
-            start, end = xml.rfind(b"<component", 0, at), xml.find(b"</component>", at)
-            try:
-                apps[i] = component(xml[start:end + len(b"</component>")])
-            except ET.ParseError:
-                continue
-            break
+            at = -1
+            while i not in apps and (at := xml.find(b"<id>" + name.encode() + b"</id>", at + 1)) >= 0:
+                start, end = xml.rfind(b"<component", 0, at), xml.find(b"</component>", at)
+                try:
+                    c = ET.fromstring(xml[start:end + len(b"</component>")])
+                except ET.ParseError:
+                    continue
+                if c.findtext("id") == name:        # its own name, not one inside another app's <provides>
+                    apps[i] = component(c)
     try:
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         with open(CACHE + ".new", "w") as f:
@@ -176,8 +175,13 @@ def permissions(text, app):
             out.append((1, "Read the system's own files"))
         elif path.split("/")[0] in FOLDERS:
             named.setdefault(verb, []).append(FOLDERS[path.split("/")[0]] + ("/" + path.split("/", 1)[1] if "/" in path else ""))
+        elif path == "xdg-run" or re.match(r"xdg-run/(bus|hypr|systemd|podman|docker\.sock)(/|$)", path):
+            out.append((2, "Control the desktop or start programs outside its box, so it can do anything you can"))
+        elif re.match(r"xdg-run/pipewire-", path):
+            out.append((1, "Use the microphone and the cameras, and play sound, without asking"))
         elif path.startswith("xdg-run/"):
-            continue        # sockets of the session, not files of the person
+            if not re.match(rf"xdg-run/(app/{re.escape(app)}(/|$)|gvfsd?(/|$)|speech-dispatcher(/|$))", path):
+                out.append((1, f"Talk to other programs of the session ({path[8:]})"))
         elif not re.match(rf"(~|{re.escape(HOME)})/\.var/app/{re.escape(app)}(/|$)", path):
             others.add((verb, path))
     out += [(1, f"{v} {', '.join(sorted(n))}") for v, n in named.items()]

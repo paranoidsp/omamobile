@@ -11,7 +11,7 @@
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
   alarms-vibrate, alarms-silent, alarms-dnd   loud | vibrate | off   what alarms do in those two modes, and while Do not
-                disturb is on, whatever the mode; get answers in JSON with a
+                disturb is on (not the alert slider's silent, which switches it on too); get answers in JSON with a
                 note for "off". In ring mode they always ring. omamobile-alarm-ring asks `haptics.py alarm`, which
                 prints the one that counts now
 
@@ -56,6 +56,7 @@ THEME_FILE = os.path.join(CONF, "feedbackd", "themes", THEME + ".json")
 COMPAT_FILE = os.environ.get("HAPTICS_DT_COMPAT", "/proc/device-tree/compatible")
 SYSTEM_THEMES = os.environ.get("HAPTICS_SYSTEM_THEMES", "/usr/share/feedbackd/themes")
 STATE_FILE = os.path.join(STATE, "omamobile", "haptics.json")
+DND_TILE = os.path.join(STATE, "omamobile", "dnd-prev-profile")        # omamobile-shell's tile-action.sh
 ALARMS_FILE = os.path.join(STATE, "omamobile", "alarms.json")
 
 
@@ -106,12 +107,17 @@ def alarm_in(mode=None):
     if mode:
         return a.get("alarms-" + mode, "loud")
     quiet = dnd()
-    if quiet:
-        return a["alarms-dnd"]
     try:
-        now = a.get("alarms-" + get("profile"), "loud")
+        mode = get("profile")
     except (Fail, OSError, subprocess.TimeoutExpired):
-        return "loud"
+        return a["alarms-dnd"] if quiet else "loud"
+    now = a.get("alarms-" + mode, "loud")
+    # The alert slider's lowest position is silent, and switches Do not disturb on with it: the row for silent counts.
+    # The shade's tile silences the phone too, but remembers the mode it found, and the slider clears that.
+    if quiet and (mode != "silent" or os.path.exists(DND_TILE)):
+        return a["alarms-dnd"]
+    if quiet:
+        return now
     return now if quiet is False else min(now, a["alarms-dnd"], key=ALARM_CHOICES.index)
 
 

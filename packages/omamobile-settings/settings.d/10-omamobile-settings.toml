@@ -286,7 +286,7 @@ apply = "live"
 ["sound.alarms.dnd"]
 title = "When Do not disturb is on, alarms:"
 short = "alarms, do not disturb"
-summary = "This counts in every sound mode. The sound has the Alarms volume."
+summary = "This counts in every sound mode; the alert slider's silent has the row above. The sound has the Alarms volume."
 page = "Sound & Haptics"
 section = "Alarms"
 order = 4
