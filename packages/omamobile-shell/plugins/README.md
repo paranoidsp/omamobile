@@ -170,7 +170,7 @@ existed finds them under "Add tiles" too.
 | Stay awake | `omarchy-toggle-idle stay-awake/allow-idle`, Omarchy's idle indicator. It also keeps the phone out of sleep: `omamobile-sleepd` refuses while it is on, even with the screen off (a download, a long task) |
 | Microphone | Mute of PipeWire's default source; "No microphone" without one |
 | Screenshot | Puts the sheet away, then `omarchy-capture-screenshot fullscreen` (file, clipboard and a notification) |
-| Screen record | `omarchy-capture-screenrecording --fullscreen`, a second tap `--stop-recording`; "No recorder" without gpu-screen-recorder |
+| Screen record | A page (whole screen or an area; no sound, apps, microphone or both), then `omamobile-screenrecord start`; a second tap stops, and so does the red chip in the bar (over a fullscreen window a red dot, top right, only says that it records). It stops by itself and keeps the file when the screen goes off, at the lock, after 30 min, at 2 GB or below 1 GB free. The lock stops it and shows no pressed key until the recorder has ended (omamobile-omarchy 0059) (`~/.config/omamobile/screenrecord.conf`); "No recorder" without wf-recorder |
 | Location | `omamobile-gnss on` and `off` (omamobile-gnss), through polkit; "In use" while the receiver runs, "No GNSS" without the command or the vendor files |
 | NFC | the controller's rfkill switch (`rfkill block nfc`, `rfkill unblock nfc`); "No NFC" until a controller probes (RADIOS-CAMERA-PLAN section 3) |
 | Rotation lock | `omamobile-autorotate` (omamobile-sensors): locked by `~/.local/state/omamobile/rotation-lock`; unlocking also enables the service. "No sensor" while the sensor proxy has no accelerometer |
