@@ -40,6 +40,9 @@ Item {
   readonly property color faint: Util.alpha(ink, 0.62)
   readonly property var now: Model.nowView(timeline, live)
   readonly property var stretch: timeline ? Model.summary(timeline, chosen ? selFrom : timeline.from, chosen ? selTo : timeline.to, view.lookup) : null
+  // Data use and wake-ups per app, worked out only while one of the two is shown.
+  readonly property var use: timeline && (list === "data" || list === "wakes")
+    ? Model.perApp(timeline, chosen ? selFrom : timeline.from, chosen ? selTo : timeline.to, view.lookup) : null
   readonly property var versus: Model.compare(timeline, stretch)
   readonly property bool hasData: timeline !== null && timeline.buckets.length > 0
   readonly property alias contentHeight: page.height
@@ -495,11 +498,11 @@ Item {
       visible: view.hasData
       spacing: Style.spacing.md
       Repeater {
-        model: [["parts", "Parts"], ["apps", "Apps"], ["wakes", "Wake-ups"]]
+        model: [["parts", "Parts"], ["apps", "Apps"], ["data", "Data"], ["wakes", "Wake-ups"]]
         delegate: Choice {
           required property var modelData
           objectName: "list-" + modelData[0]
-          width: (page.width - Style.spacing.md * 2) / 3
+          width: (page.width - Style.spacing.md * 3) / 4
           label: modelData[1]
           primary: view.list === modelData[0]
           onTapped: { view.list = modelData[0]; view.openRow = "" }
@@ -507,15 +510,34 @@ Item {
       }
     }
 
+    // Data: what left the phone in all. Then, for both, what there is to know about the measuring.
+    Label {
+      objectName: "useTotal"
+      width: parent.width
+      visible: view.hasData && text !== ""
+      wrapMode: Text.Wrap
+      font.bold: true
+      text: !view.use ? "" : view.list === "wakes" ? (view.use.wake.rows.length ? "Woke the processor with the screen off" : "")
+        : view.use.data.rows.length ? "Wi-Fi " + Model.bytes(view.use.data.wifi * 1000) + "  \u00b7  Mobile " + Model.bytes(view.use.data.cell * 1000) : ""
+    }
+    Label {
+      objectName: "useNote"
+      width: parent.width
+      visible: view.hasData && text !== ""
+      wrapMode: Text.Wrap
+      color: view.faint
+      text: !view.use ? "" : view.list === "data" ? view.use.data.note : view.use.wake.note
+    }
+
     Column {
       width: parent.width
-      visible: view.hasData
+      visible: view.hasData && rowsColumn.rows.length > 0
       spacing: 0
       id: rowsColumn
 
       readonly property var rows: !view.stretch ? [] : view.list === "parts" ? view.stretch.parts
         : view.list === "apps" ? view.stretch.apps.filter(function(a) { return a.share >= 0.05 || a.cpuS >= 60 }).slice(0, 14)
-        : view.stretch.wakes.slice(0, 8)
+        : !view.use ? [] : (view.list === "data" ? view.use.data : view.use.wake).rows.slice(0, 14)
 
       // Rows are kept and refilled, not rebuilt: a drag on the graph changes them many times a second.
       Repeater {
@@ -552,7 +574,7 @@ Item {
               anchors.rightMargin: Style.spacing.md
               anchors.baseline: nameText.baseline
               font.bold: true
-              text: view.list === "wakes" ? (row.item.count === 1 ? "once" : (row.item.count || 0) + " times") : Model.pct(row.item.share)
+              text: view.list === "wakes" ? Model.times(row.item.size || 0) : view.list === "data" ? Model.bytes(row.item.size * 1000) : Model.pct(row.item.share)
             }
             Label {
               id: chevron
@@ -573,12 +595,12 @@ Item {
               Rectangle {
                 height: parent.height
                 width: {
-                  var top = rowsColumn.rows.reduce(function(m, r) { return Math.max(m, view.list === "wakes" ? r.count : r.share) }, 0)
-                  var v = view.list === "wakes" ? row.item.count : row.item.share
+                  var top = rowsColumn.rows.reduce(function(m, r) { return Math.max(m, r.size || r.share || 0) }, 0)
+                  var v = row.item.size || row.item.share || 0
                   return top > 0 && v > 0 ? Math.max(2, parent.width * v / top) : 0
                 }
                 color: view.list === "parts" ? (row.item.tone === "none" ? Util.alpha(view.ink, 0.3) : view.toneColor(row.item.tone))
-                  : row.item.id === "system" ? view.cOther : view.cCpu
+                  : view.list === "data" ? view.cRadio : row.item.id === "system" ? view.cOther : view.cCpu
               }
             }
             MouseArea { id: rowTouch; anchors.fill: parent; onClicked: view.openRow = row.open ? "" : row.key }
@@ -598,8 +620,21 @@ Item {
                 visible: text !== ""
                 wrapMode: Text.Wrap
                 color: view.faint
-                text: view.list === "parts" ? Model.partDetail(row.item, view.stretch) + " That is " + Model.ofBattery(row.item) + "."
-                  : view.list === "wakes" ? "Kept it awake for " + Model.span(row.item.secs) + " in all. Kernel name: " + (row.item.ids || []).join(", ") : ""
+                text: view.list === "parts" ? Model.partDetail(row.item, view.stretch) + " That is " + Model.ofBattery(row.item) + "." : ""
+              }
+              // The hours (or days, or months) of one app.
+              Hours {
+                objectName: "hours"
+                width: row.width
+                visible: view.list === "data" || view.list === "wakes"
+                what: visible && view.timeline && row.item.user !== undefined
+                  ? Model.series(view.timeline, view.stretch.from, view.stretch.to, view.list === "data" ? "n" : "c", row.item.user) : null
+                tint: view.list === "data" ? view.cRadio : view.cCpu
+                tint2: view.cGpu
+              }
+              Repeater {
+                model: view.list === "data" || view.list === "wakes" ? Model.useFacts(row.item, view.list) : []
+                delegate: Fact { required property var modelData; width: row.width; name: modelData[0]; value: modelData[1] }
               }
               Repeater {
                 model: view.list === "apps" ? Model.appFacts(row.item, view.stretch) : []
@@ -620,6 +655,19 @@ Item {
       }
     }
 
+    // ---------- What woke the whole phone
+    Column {
+      objectName: "wokePhone"
+      width: parent.width
+      visible: view.hasData && view.list === "wakes" && view.stretch !== null && view.stretch.wakes.length > 0
+      spacing: Style.spacing.md
+      Label { width: parent.width; text: "Woke the phone from sleep"; font.bold: true }
+      Repeater {
+        model: parent.visible ? view.stretch.wakes.slice(0, 8) : []
+        delegate: Fact { required property var modelData; width: page.width; name: modelData.name; value: Model.times(modelData.count) }
+      }
+    }
+
     // ---------- The charge limit
     Choice {
       objectName: "limitButton"
@@ -637,11 +685,12 @@ Item {
       color: view.faint
       font.pixelSize: Readable.px(Style.font.caption)
       text: !view.stretch ? ""
-        : view.stretch.used < 0.5 ? "The battery lost almost nothing in this stretch, so there is nothing to divide up."
+        : view.list === "data" ? (view.use && view.use.data.rows.length ? "Only amounts are counted, never what or with whom. What goes through a VPN is listed at the app and once more at the VPN; the total has it once." : "")
+        : view.stretch.used < 0.5 && view.list !== "wakes" ? "The battery lost almost nothing in this stretch, so there is nothing to divide up."
         : view.list === "parts" ? "How much the battery lost is measured. Who used it is estimated from how long each part ran."
           + (view.stretch.scaled ? " Here the estimate came out above the measurement and was scaled down to fit." : "")
-        : view.list === "apps" ? "Apps are charged for processor and graphics time only, " + Model.pct(view.stretch.appUse * 100 / view.stretch.used)
-          + " of the use here. Screen, network and the unexplained part can't be split by app."
+        : view.list === "apps" ? "Apps are charged for processor and graphics time" + (view.timeline.per_app ? " and their share of the data traffic, " : " only, ") + Model.pct(view.stretch.appUse * 100 / view.stretch.used)
+          + " of the use here. " + (view.timeline.per_app ? "Screen" : "Screen, network") + " and the unexplained part can't be split by app."
         : view.stretch.wakes.length ? "The phone went to sleep " + view.stretch.sleeps + " times"
           + (view.stretch.sleepFails > 0 ? " and couldn't " + view.stretch.sleepFails + " times" : "")
           + ". With the screen off it was awake for " + Model.span(view.stretch.awakeOffS) + "."
@@ -675,6 +724,55 @@ Item {
     height: Style.space(24)
     Label { anchors.left: parent.left; anchors.leftMargin: Style.spacing.xl; anchors.right: factValue.left; anchors.rightMargin: Style.spacing.lg; text: fact.name; opacity: 0.75; elide: Text.ElideRight }
     Label { id: factValue; anchors.right: parent.right; text: fact.value }
+  }
+
+  // Bars for one app: tint is Wi-Fi (or wake-ups), tint2 on top of it mobile data. A step without a line under it wasn't measured.
+  component Hours: Column {
+    id: hours
+    property var what: null
+    property color tint
+    property color tint2
+    readonly property int steps: what ? what.steps.length : 0
+    spacing: Style.spacing.xs
+    Label {
+      width: parent.width
+      wrapMode: Text.Wrap
+      color: Util.alpha(Commons.Color.popups.text, 0.62)
+      text: hours.what ? hours.what.most + "." + (hours.what.gaps ? " No line under a bar: not measured then." : "") : ""
+    }
+    Item {
+      id: chart
+      width: parent.width
+      height: Style.space(56)
+      Repeater {
+        model: hours.steps
+        delegate: Item {
+          id: bar
+          required property int index
+          readonly property var step: hours.what && hours.what.steps[index] || ({ a: 0, b: 0, seen: false })
+          readonly property real unit: hours.what && hours.what.max > 0 ? (height - 3) / hours.what.max : 0
+          x: index * chart.width / hours.steps
+          width: Math.max(1, chart.width / hours.steps - (hours.steps > 40 ? 1 : 2))
+          height: chart.height
+          Rectangle { id: base; anchors.bottom: parent.bottom; width: parent.width; height: 1; visible: bar.step.seen; color: Util.alpha(Commons.Color.popups.text, 0.3) }
+          Rectangle { id: low; anchors.bottom: base.top; anchors.bottomMargin: 1; width: parent.width; height: bar.step.a > 0 ? Math.max(1, bar.step.a * bar.unit) : 0; color: hours.tint }
+          Rectangle { anchors.bottom: low.top; width: parent.width; height: bar.step.b > 0 ? Math.max(1, bar.step.b * bar.unit) : 0; color: hours.tint2 }
+        }
+      }
+    }
+    Item {
+      width: parent.width
+      height: first.implicitHeight
+      Label { id: first; font.pixelSize: Readable.px(Style.font.caption); opacity: 0.8; text: hours.steps ? Model.stepText(hours.what, 0) : "" }
+      Label { anchors.right: parent.right; font.pixelSize: first.font.pixelSize; opacity: 0.8; text: hours.steps ? Model.stepText(hours.what, hours.steps - 1) : "" }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: hours.what !== null && hours.what.mobile
+        spacing: Style.spacing.xl
+        Key { text: "Wi-Fi"; tint: hours.tint }
+        Key { text: "Mobile"; tint: hours.tint2 }
+      }
+    }
   }
 
   component Handle: Item {
