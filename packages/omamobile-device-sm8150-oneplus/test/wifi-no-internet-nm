@@ -54,7 +54,7 @@ C
 dbus-daemon --config-file="$t/bus.conf" --nofork --nopidfile &
 for _ in {1..50}; do [[ -S /run/dbus/system_bus_socket ]] && break; sleep .1; done
 NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm.log" 2>&1 &
-for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -qx running && break; sleep .1; done
+for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
 nmcli device set wifi0 managed yes
 for n in home other; do
   nmcli connection add type ethernet ifname wifi0 con-name $n autoconnect no ipv4.method manual ipv4.addresses 192.168.50.2/24 \
@@ -99,7 +99,7 @@ sed -i '/^interval=/d;/^timeout=/d' /etc/NetworkManager/NetworkManager.conf; mkd
 cp vendor/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf "$t/lib/"
 kill %3; wait %3 2>/dev/null || true
 NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm2.log" 2>&1 & 
-for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -qx running && break; sleep .1; done
+for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
 nmcli device set wifi0 managed yes; nmcli device set cell0 managed yes
 nmcli connection modify home ipv4.route-metric 600
 nmcli connection add type ethernet ifname cell0 con-name cell autoconnect no ipv4.method manual ipv4.addresses 100.70.0.2/24 ipv4.gateway 100.70.0.1 ipv4.route-metric 700 ipv6.method disabled >/dev/null
