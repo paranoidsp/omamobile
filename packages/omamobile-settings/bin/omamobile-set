@@ -869,6 +869,8 @@ def commit_world(ctx, w_old, w_new, subject, actor, reason, extra=None):
     msg = f"{subject}\n\n" + "\n".join(trailers) + "\n"
     files = w_new.texts()
     sha = ctx.repo.commit(files, msg, actor)
+    for i in {i for _sc, i, _o, _n in changes}:
+        drop_question(i)
     if sha:
         run_hooks(eff, actor)
     return sha, eff
@@ -896,6 +898,20 @@ def need(ctx, sid):
 
 def pending_path(sid):
     return os.path.join(STATE, "pending", sid + ".json")
+
+
+def drop_question(sid):
+    """A newer change answers an open "Keep this?": without its file the timer that would take the value back does nothing."""
+    try:
+        os.unlink(pending_path(sid))
+    except FileNotFoundError:
+        pass
+
+
+def asks_from_afar(ctx, sid, a, actor):
+    """confirm = "remote" and this caller isn't at the screen: undo asks as a set does, a rollback leaves it alone."""
+    s = ctx.schema.get(sid) or {}
+    return s.get("confirm") == "remote" and asks_to_keep(s, a, actor)
 
 
 def asks_to_keep(s, a, actor):
@@ -934,9 +950,12 @@ def cmd_set(ctx, a, reset=False):
                 if asks_to_keep(s, a, actor):
                     return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
                 apply_one(s, v)
+                drop_question(sid)
                 once_note(ctx.schema, {sid: v})
                 print(json.dumps({"id": sid, "value": v, "changed": True}))
                 return 0
+            if not asks_to_keep(s, a, actor):
+                drop_question(sid)
             print(json.dumps({"id": sid, "value": w.effective(sid), "changed": False}))
             return 0
         if asks_to_keep(s, a, actor) and not reset:
@@ -1113,12 +1132,14 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
     if not full:
         raise Fail(f"no commit {sha}", 2)
     parent = r.rev(full + "^")
+    actor = actor or ctx.args.get("actor") or guess_actor()
+    reason = reason or ctx.args.get("reason")
     with ctx.lock():
         w = ctx.world()
         n = clone_world(w)
         then_old = World(r, parent, ctx.profile, ctx.schema) if parent else World(r, None, ctx.profile, ctx.schema)
         then_new = World(r, full, ctx.profile, ctx.schema)
-        touched, kept = 0, set()
+        touched, kept, asks = 0, set(), {}
         for sc in SCOPES:
             for i in set(then_old.layers[sc]) | set(then_new.layers[sc]):
                 if only and i != only:
@@ -1134,13 +1155,25 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
                     n.layers[sc].pop(i, None)
                 else:
                     n.layers[sc][i] = o
+                if asks_from_afar(ctx, i, ctx.args, actor):
+                    asks[i] = sc
         if kept and not touched:
             raise Fail(f"{', '.join(sorted(kept))} can't be undone: change it on its own page", 2)
         if not touched:
             raise Fail(f"{full[:10]} changed no setting" + (f" {only}" if only else ""), 2)
+        # no value to go back to, or the same one: nothing reaches the phone, so nothing to ask
+        asks = {i: sc for i, sc in asks.items() if n.effective(i) not in (None, w.effective(i))}
+        if asks and touched == 1:
+            i, sc = asks.popitem()
+            return start_pending(ctx, ctx.schema[i], w, n, sc, actor, reason)
+        for i in asks:
+            for sc in SCOPES:
+                n.layers[sc].pop(i, None)
+                if i in w.layers[sc]:
+                    n.layers[sc][i] = w.layers[sc][i]
+            print(f"omamobile-set: {i} stays as it is; undo it by its name", file=sys.stderr)
         sha2, eff = commit_world(ctx, w, n, subject or f"settings: revert {full[:10]}",
-                                 actor or ctx.args.get("actor") or guess_actor(), reason or ctx.args.get("reason"),
-                                 [f"Reverts: {full}"])
+                                 actor, reason, [f"Reverts: {full}"])
         print(json.dumps({"commit": sha2, "reverts": full,
                           "changed": {i: nv for i, _o, nv in eff}}))
         return 0
@@ -1187,10 +1220,13 @@ def cmd_rollback(ctx, a):
     scopes = SCOPES if a.get("scope") in (None, "all") else (a["scope"],)
     # The fallback of a session start is no one's wish: like every other start it leaves alone what it never puts back
     # (enforce = false: airplane mode, the radios, the USB mode). A rollback someone asks for restores those too.
-    guard = a.get("actor") == "guard"
+    # From elsewhere (ssh, an agent) it leaves what a set would ask about there (confirm = "remote").
+    actor = a.get("actor") or guess_actor()
+    guard = actor == "guard"
 
     def stays(i):
-        return is_user_data(ctx.schema, i) or guard and (ctx.schema.get(i) or {}).get("enforce") is False
+        return (is_user_data(ctx.schema, i) or asks_from_afar(ctx, i, a, actor)
+                or guard and (ctx.schema.get(i) or {}).get("enforce") is False)
 
     with ctx.lock():
         w = ctx.world()
@@ -1199,7 +1235,7 @@ def cmd_rollback(ctx, a):
         for sc in scopes:
             n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not stays(i)}
             n.layers[sc].update({i: x for i, x in w.layers[sc].items() if stays(i)})
-        sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", a.get("actor") or guess_actor(),
+        sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", actor,
                                 a.get("reason"), [f"Rollback-To: {rev}"])
         print(json.dumps({"commit": sha, "to": rev, "changed": {i: nv for i, _o, nv in eff}}))
         return 0
