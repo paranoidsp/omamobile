@@ -278,7 +278,7 @@ done
 stub omamobile-alarm-ring 'case $2 in dnd) echo off ;; *) echo "${HOW:-loud}" ;; esac'
 PATH=$fake:$basic sh bin/omamobile-sound-osd quiet; HOW=off PATH=$fake:$basic sh bin/omamobile-sound-osd silent; PATH=$fake:$basic sh bin/omamobile-sound-osd full
 [[ $(tail -3 "$log" | sed 's/.*-m //' | paste -sd'|') == "Vibrate, alarms ring|Silent, no alarms|Ring" ]] || fail "the card says what alarms do (got: $(tail -3 "$log"))"
-PATH=$fake:$basic sh bin/omamobile-sound-osd dnd; tail -1 "$log" | grep -q "Do not disturb, no alarms" || fail "Do not disturb's card (got: $(tail -1 "$log"))"
+PATH=$fake:$basic sh bin/omamobile-sound-osd dnd; tail -1 "$log" | grep -c "Do not disturb, no alarms" >/dev/null || fail "Do not disturb's card (got: $(tail -1 "$log"))"
 rm -f "$fake/omamobile-alarm-ring" "$fake/omarchy-osd"
 PATH=$fake:$basic sh bin/omamobile-sound-osd ring || fail "omamobile-sound-osd survives a missing shell"
 if PATH=$fake:$basic sh bin/omamobile-sound-osd bogus 2>/dev/null; then fail "omamobile-sound-osd rejects an unknown mode"; fi
