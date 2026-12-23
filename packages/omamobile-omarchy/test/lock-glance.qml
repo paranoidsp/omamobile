@@ -228,6 +228,7 @@ Item {
       writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: label, at: "07:00",
                                                              until: Date.now() / 1000 + (seconds || 300) }))
       settle()
+      wait(750)     // a touch in the moment they appear doesn't count
     }
     function answers() {
       return Quickshell.executed.filter(function(a) { return a[0] === "mobile-os" }).map(function(a) { return a.join(" ") })
