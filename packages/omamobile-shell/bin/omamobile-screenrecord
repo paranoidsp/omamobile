@@ -86,10 +86,13 @@ conf() { # conf KEY DEFAULT: the env var, else the config file, else DEFAULT
   echo "${v:-$2}"
 }
 int_conf() { local v; v=$(conf "$1" "$2"); [[ $v =~ ^[0-9]{1,6}$ ]] && echo "$((10#$v))" || echo "$2"; }
-# notify_saved TITLE BODY FILE: with an Open action where the notifier has one.
+# notify_saved TITLE BODY FILE: with Open where the notifier has buttons, and
+# Share (a sheet; the tap itself sends nothing) where omamobile-share is.
 notify_saved() {
+  local share=()
+  if command -v omamobile-share >/dev/null 2>&1; then share=(--action "Share" omamobile-share); fi
   if command -v omarchy-notification-send >/dev/null 2>&1; then
-    omarchy-notification-send -t 10000 "$1" "$2" --action "Open" xdg-open --with "$3" >/dev/null 2>&1 || true
+    omarchy-notification-send -t 10000 "$1" "$2" --action "Open" xdg-open "${share[@]}" --with "$3" >/dev/null 2>&1 || true
   else notify "$1" "$2"; fi
 }
 
