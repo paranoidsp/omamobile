@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""omamobile-dns and Tailscale: "always" must not depend on a command that failed, nor ask Tailscale's address over the
+open network. Everything the program runs is faked here; nothing is changed outside a temporary folder."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import signal
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+
+
+class Tailscale(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        with mock.patch.dict(os.environ, OMAMOBILE_DNS_PREFIX=self.d.name):
+            loader = importlib.machinery.SourceFileLoader("dns", HERE + "/../bin/omamobile-dns")
+            self.dns = importlib.util.module_from_spec(importlib.util.spec_from_loader("dns", loader))
+            loader.exec_module(self.dns)
+        os.makedirs(self.d.name + "/run")
+        self.accepts, self.up, self.set_works, self.prefs_work = True, True, True, True
+        for name, fake in {"run": self.run_, "answers": lambda *a: True, "connectivity": lambda: "full", "connected": lambda: True,
+                           "only_ipv6": lambda: False, "https_open": lambda *a: True, "notice": lambda *a: None}.items():
+            p = mock.patch.object(self.dns, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.d.cleanup)
+
+    def run_(self, *argv, timeout=15):
+        if argv[:3] == ("tailscale", "debug", "prefs"):
+            return (0, json.dumps({"CorpDNS": self.accepts, "WantRunning": self.up})) if self.prefs_work else (1, "")
+        if argv[:2] == ("tailscale", "status"):
+            return 0, json.dumps({"BackendState": "Running" if self.up else "Stopped", "MagicDNSSuffix": "tail1.ts.net"})
+        if argv == ("resolvectl", "domain", "tailscale0"):
+            return 0, "Link 4 (tailscale0): tail1.ts.net" + (" ~." if self.accepts and self.up else "")
+        if argv[:2] == ("tailscale", "set"):
+            if not self.set_works:
+                return 1, ""
+            self.accepts = argv[2].endswith("true")
+        return 0, ""
+
+    def always(self):
+        self.dns.put("provider", "quad9")
+        self.dns.put("encryption", "always")
+
+    def test_normally(self):
+        self.always()
+        self.assertFalse(self.accepts)
+        self.assertEqual(self.dns.load()["encryption"], "always")
+
+    def test_always_is_not_kept_while_tailscale_still_answers_everything(self):
+        for what in ("set_works", "prefs_work"):
+            with self.subTest(what):
+                self.setUp()
+                setattr(self, what, False)
+                try:
+                    self.always()
+                except self.dns.Refused:
+                    pass
+                self.assertFalse(self.accepts and self.dns.load()["encryption"] == "always",
+                                 "Settings says always, but every name goes to Tailscale's server")
+
+    def test_without_tailscale(self):
+        self.up = self.prefs_work = False
+        self.always()
+        self.assertEqual(self.dns.load()["encryption"], "always")
+
+    def test_it_comes_back(self):
+        self.always()
+        self.up = False
+        self.dns.check()
+        self.up = True
+        self.dns.check()
+        with open(self.dns.DELEGATE) as f:
+            self.assertIn("100.100.100.100%tailscale0", f.read())
+
+    def test_a_network_that_answers_byte_by_byte(self):
+        with mock.patch.object(self.dns, "ask_networks", lambda: time.sleep(30)), \
+                mock.patch.object(self.dns.signal, "alarm", lambda s: signal.setitimer(signal.ITIMER_REAL, s / 100)):
+            self.assertEqual(self.dns.network_says(), "online")
+
+    def test_removed_while_never_used(self):
+        with mock.patch.object(self.dns, "omarchy", lambda: self.fail("the desktop's own choice isn't ours to reset")):
+            self.dns.main(["remove"])
+
+    def test_tailscale_switched_off_later(self):
+        # without tailscale0, 100.100.100.100 is an address like any other: the question leaves over Wi-Fi, unencrypted
+        self.always()
+        self.assertTrue(os.path.exists(self.dns.DELEGATE))
+        self.up = False
+        self.dns.check()
+        self.assertFalse(os.path.exists(self.dns.DELEGATE), "names of the owner's devices are asked over the open network")
+
+
+unittest.main()
