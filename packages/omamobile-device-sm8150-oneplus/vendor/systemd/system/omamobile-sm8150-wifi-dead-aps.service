@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Skip Wi-Fi access points that never let the phone in
+After=NetworkManager.service
+PartOf=NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dead-aps
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=NetworkManager.service
