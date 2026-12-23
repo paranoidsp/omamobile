@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.1.66-1.25 (unreleased)
 
-- When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering.
+- When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering. Calls, messages, alarms and the keyboard are left alone.
 
 ## 0.1.66-1.24 (unreleased)
 
