@@ -98,6 +98,18 @@ neutral data through DeviceInfoController's preview constructor. The D-Bus
 registration and repeat-launch paths stay unchanged. Tests do not read real
 hardware/model paths or run the host's package query.
 
+## Apps
+
+`app/AppsPage.qml` runs `backends/apps.py` (through `apps.sh`): every Flatpak app with its size, publisher, whether Flathub
+verified them, and what it may use; open and remove; then the apps of the phone's own packages, for the list only.
+
+- Publisher and mark come from Flathub's signed catalogue on the phone (`appstream.xml.gz`), never from the app's files, and
+  only for an app that came from `dl.flathub.org`. No catalogue yet: the page says it isn't known. What an app may use is
+  `flatpak info --show-permissions` in words; level 2 (red) means as good as no box at all.
+- The store is Bazaar, unchanged. `90_omamobile-store.gschema.override` makes "verified results only" its default and the
+  page has the switch. Not fixable without a build of our own: a search result's Install button skips the app's page.
+- Tests: `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
+
 ## About phone and `omamobile-version`
 
 `omamobile-version` (in the core package, no root, no network) answers "what am I running?": a headline such as

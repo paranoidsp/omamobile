@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- New: Settings > Apps. Every app from the store with its size, who published it, whether Flathub verified them ("Not verified" in plain words) and what it may use. Open and remove from there.
+- The app store shows only apps with a verified publisher. A switch on the Apps page turns that off.
+
 ## 0.2.0-27 (unreleased)
 
 - Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.

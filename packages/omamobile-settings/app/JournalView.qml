@@ -12,6 +12,7 @@ Item {
     id: root
     property string query: ""
     signal aboutRequested()
+    signal appsRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
     Timer {
@@ -369,6 +370,21 @@ Item {
                     }
                 }
 
+                SettingsItemDelegate {      // a page of its own, not settings with a history
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, appsRow.implicitHeight + 24)
+                    onClicked: root.appsRequested()
+                    contentItem: RowLayout {
+                        id: appsRow
+                        spacing: 14
+                        Icon { name: "apps" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("Apps"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                            SettingsLabel { text: qsTr("App store, who made an app, what it may use, remove"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
                 Caption { text: qsTr("Your changes") }
                 SettingsItemDelegate {
                     Layout.fillWidth: true; implicitHeight: Math.max(72, rec.implicitHeight + 24)
@@ -1060,6 +1076,7 @@ Item {
             if (r.startsWith("category:")) root.openCategory(arg)
             else if (r.startsWith("detail:")) root.openSetting(arg)
             else if (r === "recent") root.openRecent()
+            else if (r === "apps") root.appsRequested()
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done
