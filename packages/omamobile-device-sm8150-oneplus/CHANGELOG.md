@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.3 (unreleased)
+
+- When Wi-Fi drops out for a moment, or moves to another access point, apps use mobile data at once and don't hang until Wi-Fi is back.
+- A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five), and mobile data takes over until it works again. The check uses a few MB of mobile data a day.
+- When you turn Wi-Fi off or change networks, apps reconnect right away and don't wait on the old connection. What an app is doing over mobile data goes on when Wi-Fi comes back.
+
 ## 0.2.2 (unreleased)
 
 - The parts of the flash that hold the modem's calibration (IMEI), the bootloaders and Android are read-only while the phone runs, so a wrong command can't erase them. Active after the next restart.
