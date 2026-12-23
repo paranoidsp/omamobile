@@ -505,6 +505,7 @@ if command -v node >/dev/null; then
   done
   node test/gesture-model.js >/dev/null || { node test/gesture-model.js | grep -v '^ok'; fail "home and drawer gesture rules"; }
   node test/wifi-model.js || fail "Wi-Fi model"
+  bash test/wifi-internet || fail "the sign for Wi-Fi without internet (test/wifi-internet)"
   node test/bluetooth-model.js || fail "Bluetooth model"
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
