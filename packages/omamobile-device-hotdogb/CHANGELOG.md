@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.3 (unreleased)
+
+- The phone log no longer counts mobile data that was turned off by hand as a failure.
+
 ## 0.2.2 (unreleased)
 
 - After airplane mode the phone checks that VoLTE calls work again, and repairs it if not.
