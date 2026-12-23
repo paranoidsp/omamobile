@@ -73,7 +73,8 @@ var HOME_ARGV = ["omamobile-home"]
 // Sheets on the strips' own layer (Overlay) that fill the screen: they are
 // mapped later and lie over the strips, so a swipe from the edge never got to
 // Back. While one is open a second pair of strips lies over it.
-var SHEETS = ["omamobile-quicksettings", "omamobile-switcher", "omamobile-access", "omamobile-keyboard-languages", "omarchy-menu"]
+var SHEETS = ["omamobile-quicksettings", "omamobile-switcher", "omamobile-access", "omamobile-keyboard-languages",
+              "omarchy-menu", "omarchy-clipboard", "omarchy-emojis", "omarchy-image-selector", "omarchy-network-qr", "omarchy-reminders"]
 // The open ones after a Hyprland event ("openlayer", "closelayer").
 function sheetsAfter(open, name, data) {
   var ns = String(data || "").trim()
