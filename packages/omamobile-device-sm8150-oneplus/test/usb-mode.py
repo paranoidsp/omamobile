@@ -64,10 +64,10 @@ class Port(unittest.TestCase):
                         OMAMOBILE_USB_MARK=self.d + '/mark', OMAMOBILE_UDC_WAIT='1')
         self.computer = True       # a computer is on the cable
         self.refuses = None        # a function name that keeps the computer from seeing the phone
-        self.drops = 0             # times the port was unbound
         self.stop = threading.Event()
         self.ssh(True)
         self.start_phone()
+        self.fresh = self.written()
         self.kernel = threading.Thread(target=self.kernel_loop, daemon=True)
         self.kernel.start()
         self.addCleanup(self.kernel.join)
@@ -107,6 +107,11 @@ class Port(unittest.TestCase):
     def bound(self):
         return self.get('cfs/g1/UDC')
 
+    def written(self):
+        """Which write to the port was the last one. Off and on again changes it, however quickly, so nobody has to be looking"""
+        s = os.stat(self.d + '/cfs/g1/UDC')
+        return s.st_ino, s.st_mtime_ns
+
     def linked(self, fn):
         return os.path.islink(f'{self.d}/cfs/g1/configs/c.1/{fn}')
 
@@ -114,12 +119,8 @@ class Port(unittest.TestCase):
         return self.get(f'udc/{UDC}/state')
 
     def kernel_loop(self):
-        was = None
         while not self.stop.is_set():
             now = bool(self.bound)
-            if was and not now:
-                self.drops += 1
-            was = now
             seen = now and self.computer and not (self.refuses and self.linked(self.refuses))
             self.put(f'udc/{UDC}/state.new', 'configured\n' if seen else 'not attached\n')
             os.replace(f'{self.d}/udc/{UDC}/state.new', f'{self.d}/udc/{UDC}/state')
@@ -193,11 +194,11 @@ class Port(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.run_tool('set', 'console').returncode, 0)
             self.assertEqual(self.run_tool('set', 'network').returncode, 0)
-        self.eventually(lambda: self.drops >= 1)
-        drops = self.drops
+        written = self.written()
+        self.assertNotEqual(written, self.fresh)
         self.assertEqual(self.run_tool('set', 'network').returncode, 0)
         time.sleep(0.1)
-        self.assertEqual(self.drops, drops, 'the same mode again leaves the port alone')
+        self.assertEqual(self.written(), written, 'the same mode again leaves the port alone')
 
     def test_console_without_a_computer(self):
         self.computer = False
@@ -240,7 +241,7 @@ class Port(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn(word, r.stdout)
         time.sleep(0.05)
-        self.assertEqual(self.drops, 0, 'the port was never off')
+        self.assertEqual(self.written(), self.fresh, 'the port was never off')
         self.network_is_back()
 
     def test_charging_refused_with_nothing_else(self):
@@ -369,7 +370,7 @@ class Port(unittest.TestCase):
         for want in ('console', 'charging'):
             self.assertEqual(self.run_tool('set', want).returncode, 2)
             self.network_is_back()
-        self.assertEqual(self.drops, 0)
+        self.assertEqual(self.written(), self.fresh)
 
     def test_the_unit_puts_the_port_back_however_it_ends(self):
         with open(HERE + '/vendor/systemd/system/' + WATCH) as f:
