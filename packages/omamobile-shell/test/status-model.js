@@ -116,3 +116,22 @@ const wiredConn = { type: WIRED, connected: true, name: "eth0" }
 assert.strictEqual(M.findDevice([wiredConn, awareUnmanaged, p2pManaged, wlan0], WIFI), wlan0)
 assert.strictEqual(M.findDevice([awareUnmanaged], WIFI), awareUnmanaged)
 console.log("ok - status model: managed primary Wi-Fi selection")
+
+// Wi-Fi without internet: the service's word first, NetworkManager's overall answer without one
+const NC = { None: 1, Portal: 2, Limited: 3 }
+for (const [word, nm, want] of [["none", 4, "none"], ["portal", 4, "portal"], ["ok", 3, ""], ["", 4, ""], ["", 0, ""], ["", -1, ""], ["", 3, "none"], ["", 1, "none"], ["", 2, "portal"], ["junk", 4, ""]])
+  assert.strictEqual(M.wifiTrouble(word, nm, NC), want, JSON.stringify([word, nm]))
+for (const [s, plain, mark] of [[0, 0xF092F, 0xF092B], [30, 0xF091F, 0xF0920], [50, 0xF0922, 0xF0923], [70, 0xF0925, 0xF0926], [90, 0xF0928, 0xF0929]]) {
+  assert.strictEqual(M.networkIcon("wifi", s, ""), cp(plain))
+  assert.strictEqual(M.networkIcon("wifi", s, "none"), cp(mark))
+}
+assert.strictEqual(M.networkIcon("off", -1, "none"), "󰤭")
+// steady bars: 5 points past a step, from any level to any other
+for (let before = 0; before <= 4; before++)
+  for (let s = 0; s <= 100; s++) {
+    const l = M.wifiLevel(s, before), free = M.wifiLevel(s)
+    assert.ok(l === free || (Math.abs(l - free) === 1 && Math.abs(s - 20 * Math.max(l, free)) <= 5), [before, s, l].join())
+    assert.strictEqual(M.wifiLevel(s, l), l, "stays put")
+  }
+assert.deepStrictEqual([[45, 1], [46, 1], [35, 2], [34, 2], [100, 0], [0, 4]].map(a => M.wifiLevel(...a)), [1, 2, 2, 1, 4, 0])
+console.log("ok - status model: Wi-Fi without internet, steady bars")
