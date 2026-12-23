@@ -10,6 +10,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A swipe up from the bottom edge closes the Wi-Fi, Bluetooth, mobile network, system monitor, battery and update pages. Before, it did nothing, or opened recent apps over them.
 - A swipe up on the notifications in the shade closes the shade.
 - The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.
+- Battery page, new list "Data": how much each app sent and received, over Wi-Fi and mobile, the biggest first. Tap an app for its hours (days over a month, months over a year).
+- Battery page, "Wake-ups": which apps woke the processor while the screen was off, with their hours, above what woke the phone from sleep.
+- Both need battery stats 0.4. What wasn't measured says so; it doesn't show as zero.
 
 ## 0.2.185-1.11 (unreleased)
 

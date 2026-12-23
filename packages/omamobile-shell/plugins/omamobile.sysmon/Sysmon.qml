@@ -41,6 +41,8 @@ Item {
   // The battery history, one per range. Kept after closing, so the next open shows it at once.
   property var timelines: ({})
   property string batteryRange: "day"
+  // Whether to ask for data use and wake-ups per app; older battery stats don't have them.
+  property bool batteryPerApp: true
   readonly property alias batteryView: batteryLoader.item
   property string sortBy: "cpu"
   // The process the confirm row is for (0: none).
@@ -74,6 +76,7 @@ Item {
     killMessage = ""
     tab = wanted === "battery" ? "battery" : "system"
     batteryLoader.fresh()
+    batteryPerApp = true
     opened = true
     if (tab === "battery") refreshBattery()
   }
@@ -105,7 +108,7 @@ Item {
   function refreshBattery() {
     if (batteryProc.running) return
     batteryProc.range = batteryRange
-    batteryProc.command = BatteryModel.rangeArgv(batteryRange)
+    batteryProc.command = BatteryModel.rangeArgv(batteryRange, batteryPerApp)
     batteryProc.running = true
   }
 
@@ -146,7 +149,13 @@ Item {
     property string range: "day"
     stdout: StdioCollector { id: batteryOut; waitForEnd: true }
     onExited: {
-      root.setTimeline(batteryProc.range, BatteryModel.parse(batteryOut.text))
+      var answer = BatteryModel.parse(batteryOut.text)
+      if (!answer && root.batteryPerApp && batteryProc.command.indexOf("--use") >= 0) {
+        root.batteryPerApp = false
+        Qt.callLater(root.refreshBattery)
+        return
+      }
+      root.setTimeline(batteryProc.range, answer)
       // the other range was asked for meanwhile
       if (root.opened && root.tab === "battery" && root.batteryRange !== batteryProc.range) root.refreshBattery()
     }
