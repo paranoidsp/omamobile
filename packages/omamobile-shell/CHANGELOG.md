@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
-- New: Share. On the notice of a screenshot, and in "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale), or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
+- New: Share. On the notice of a screenshot, on each entry of the clipboard page, and in "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale), or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
 - Location and camera details are removed from photos and videos you share, except for your own devices. The original stays as it is.
 
 ## 0.2.185-1.17 (unreleased)
