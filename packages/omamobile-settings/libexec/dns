@@ -10,9 +10,11 @@ ts=/etc/systemd/dns-delegate.d/omamobile-tailscale.dns-delegate
 fail() { logger -t omamobile-settings-root -- "$1"; echo "dns: $1" >&2; exit 1; }
 
 automatic() {
-  omarchy-dns DHCP || return 1
+  local rc=0
+  omarchy-dns DHCP || rc=1
   if [[ -e $ts ]]; then tailscale set --accept-dns=true && rm -f "$ts"; fi
   systemctl restart systemd-resolved.service; nmcli general reload dns-full
+  return $rc
 }
 
 choice=${1:-}
@@ -23,12 +25,15 @@ case $choice in
 esac || { automatic; fail "the DNS server could not be set; it is automatic again"; }
 if [[ $(tailscale debug prefs 2>/dev/null | jq -r .CorpDNS) == true ]]; then
   own=$(tailscale status --json 2>/dev/null | jq -r '.MagicDNSSuffix // empty')
-  if [[ $own =~ ^[a-z0-9.-]+$ ]] && tailscale set --accept-dns=false; then
+  if [[ $own =~ ^[a-z0-9.-]+$ ]]; then
+    # the file first: it is what tells automatic to turn Tailscale's names back on, also if this ends halfway
     mkdir -p "${ts%/*}"
-    printf '# Written by the Settings app (connectivity.dns): the names of your own devices.\n[Delegate]\nDNS=100.100.100.100\nDomains=%s\n' "$own" >"$ts"
+    # shellcheck disable=SC2015 # whichever step fails, the file goes
+    printf '# Written by the Settings app (connectivity.dns): the names of your own devices.\n[Delegate]\nDNS=100.100.100.100\nDomains=%s\n' "$own" >"$ts" && sync "$ts" "${ts%/*}" &&
+      tailscale set --accept-dns=false || rm -f "$ts"
   fi
 fi
 systemctl restart systemd-resolved.service; nmcli general reload dns-full
-for _ in 1 2 3; do timeout 4 resolvectl query --cache=no --legend=no ping.omacom.io >/dev/null 2>&1 && exit 0; sleep 0.5; done
+for _ in 1 2; do timeout 3 resolvectl query --cache=no --legend=no ping.omacom.io >/dev/null 2>&1 && exit 0; sleep 0.5; done
 automatic
 fail "that server doesn't answer here, so it is automatic again"
