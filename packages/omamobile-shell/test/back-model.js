@@ -82,6 +82,17 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
   assert.ok(M.isTerminal("foot") && M.isTerminal("org.omarchy.terminal") && !M.isTerminal("") && !M.isTerminal("Foot"))
 })
 
+test("the open sheets that lie over the strips", () => {
+  let s = M.sheetsAfter([], "openlayer", "omamobile-quicksettings")
+  assert.deepStrictEqual(s, ["omamobile-quicksettings"])
+  assert.strictEqual(M.sheetsAfter(s, "openlayer", "omarchy-notifications"), s)   // not a sheet: nothing changes
+  assert.strictEqual(M.sheetsAfter(s, "activewindow", "omamobile-quicksettings"), s)
+  s = M.sheetsAfter(s, "openlayer", "omamobile-access")
+  s = M.sheetsAfter(s, "openlayer", "omamobile-access")
+  assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-quicksettings"])
+  assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-switcher"), [])
+})
+
 test("home is the shell's one command, with nothing of Hyprland in it", () => {
   assert.deepStrictEqual(M.HOME_ARGV, ["omamobile-home"])
 })

@@ -21,9 +21,13 @@ import "BackLink.js" as BackLink
 // input mask leaves only the outer few pixels to the gesture, and everything
 // else passes through to what is below. Normal exclusion keeps the strips
 // between the status bar and the on-screen keyboard (or the dock), so they
-// never take the keyboard's edge keys. They hide for a real fullscreen
-// window (video, the screensaver), as the home pill does, and they are not
-// drawn over the lock screen (hypr/phone.lua gives them no above_lock rule).
+// never take the keyboard's edge keys. They are not drawn over the lock
+// screen (hypr/phone.lua gives them no above_lock rule).
+//
+// Over a real fullscreen window (video) the first swipe only shows the arrow,
+// which stays for 3 s; a second swipe in that time goes back. So a stray touch
+// doesn't end a video, and there is a way out without its own button. They
+// hide for the screensaver.
 Item {
   id: root
 
@@ -67,7 +71,7 @@ Item {
 
   // `shell call omamobile.back state ''`
   function state() {
-    return JSON.stringify({ fullscreen: fullscreenOnScreen, strips: !fullscreenOnScreen, edge: edge, threshold: BackModel.THRESHOLD,
+    return JSON.stringify({ fullscreen: fullscreenOnScreen, strips: !saverOnScreen, sheets: sheets, edge: edge, threshold: BackModel.THRESHOLD,
                             asks: BackLink.names() })
   }
 
@@ -92,9 +96,39 @@ Item {
     return false
   }
 
+  readonly property bool saverOnScreen: {
+    var revision = hyprRevision
+    var workspace = Hyprland.focusedWorkspace
+    var windows = workspace && workspace.toplevels ? workspace.toplevels.values : []
+    for (var i = 0; i < windows.length; i++)
+      if ((windows[i].lastIpcObject || {}).class === "org.omarchy.screensaver") return true
+    return false
+  }
+
+  // The full-screen sheets that are open over the strips (BackModel.SHEETS).
+  property var sheets: []
+
+  // A swipe that was far enough. Returns what it did.
+  function swiped(rightEdge) {
+    if (fullscreenOnScreen && sheets.length === 0 && !again.running) {
+      again.rightEdge = rightEdge
+      again.restart()
+      return "again"
+    }
+    again.stop()
+    return back()
+  }
+
+  Timer {
+    id: again
+    property bool rightEdge: false
+    interval: BackModel.AGAIN
+  }
+
   Connections {
     target: Hyprland
     function onRawEvent(event) {
+      root.sheets = BackModel.sheetsAfter(root.sheets, event.name, event.data)
       switch (event.name) {
       case "fullscreen": case "openwindow": case "closewindow": case "movewindowv2":
       case "activewindowv2": case "workspacev2": case "focusedmonv2": case "changefloatingmode":
@@ -133,17 +167,39 @@ Item {
     }
   }
 
+  // The same over an open sheet.
+  Variants {
+    model: Quickshell.screens
+    EdgeWindow {
+      required property var modelData
+      screen: modelData
+      rightEdge: false
+      overSheet: true
+    }
+  }
+
+  Variants {
+    model: Quickshell.screens
+    EdgeWindow {
+      required property var modelData
+      screen: modelData
+      rightEdge: true
+      overSheet: true
+    }
+  }
+
   component EdgeWindow: PanelWindow {
     id: win
 
     property bool rightEdge: false
+    property bool overSheet: false
 
-    visible: !root.fullscreenOnScreen
+    visible: overSheet ? root.sheets.length > 0 : !root.saverOnScreen
     anchors { top: true; bottom: true; left: !win.rightEdge; right: win.rightEdge }
     implicitWidth: root.reach
     exclusionMode: ExclusionMode.Normal
     color: "transparent"
-    WlrLayershell.namespace: "omamobile-back"
+    WlrLayershell.namespace: win.overSheet ? "omamobile-back-over" : "omamobile-back"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     // Only the strip at the very edge takes touches.
@@ -184,7 +240,7 @@ Item {
           onActiveChanged: {
             if (active) { atY = centroid.position.y; wasArmed = false; feedbackSent = false; return }
             console.log("omamobile-back: swipe", win.rightEdge ? "right" : "left", wasArmed ? "back" : "")
-            if (wasArmed) root.back()
+            if (wasArmed) root.swiped(win.rightEdge)
           }
         }
       }
@@ -193,8 +249,10 @@ Item {
       // would go back.
       Rectangle {
         id: arrow
-        readonly property real shown: swipe.progress
-        visible: swipe.active && shown > 0
+        // Waiting for the second swipe over a video: it stays, half in.
+        readonly property bool waiting: !win.overSheet && again.running && again.rightEdge === win.rightEdge
+        readonly property real shown: swipe.active ? swipe.progress : waiting ? 0.6 : 0
+        visible: shown > 0
         width: root.arrowSize
         height: root.arrowSize
         radius: width / 2

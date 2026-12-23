@@ -70,6 +70,23 @@ var ESCAPE_ARGV = ["sh", "-c",
 // asks. `shell call omamobile.back home ''` runs it too.
 var HOME_ARGV = ["omamobile-home"]
 
+// Sheets on the strips' own layer (Overlay) that fill the screen: they are
+// mapped later and lie over the strips, so a swipe from the edge never got to
+// Back. While one is open a second pair of strips lies over it.
+var SHEETS = ["omamobile-quicksettings", "omamobile-switcher", "omamobile-access", "omamobile-keyboard-languages", "omarchy-menu"]
+// The open ones after a Hyprland event ("openlayer", "closelayer").
+function sheetsAfter(open, name, data) {
+  var ns = String(data || "").trim()
+  if ((name !== "openlayer" && name !== "closelayer") || SHEETS.indexOf(ns) < 0) return open
+  var next = open.filter(function(o) { return o !== ns })
+  if (name === "openlayer") next.push(ns)
+  return next
+}
+
+// A video on the whole screen: the first swipe only says that Back is there,
+// a second one within this time (ms) goes back.
+var AGAIN = 3000
+
 // How far the finger has to come in from the edge (logical px), and how far
 // a swipe may wander along the edge for each pixel it comes in: a mostly
 // vertical drag that starts on the strip is not a back.
@@ -98,6 +115,7 @@ function inwardFor(rightEdge, translationX) {
 if (typeof module !== "undefined") {
   module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal, BROWSERS: BROWSERS, isBrowser: isBrowser,
     ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+    SHEETS: SHEETS, sheetsAfter: sheetsAfter, AGAIN: AGAIN,
     progress: progress, fires: fires, inwardFor: inwardFor
   }
 }

@@ -235,6 +235,26 @@ Item {
     else close()
   }
 
+  // One level: a typed search first, then the drawer.
+  function back() {
+    if (!opened) return false
+    if (query) query = ""
+    else dismiss(0)
+    return true
+  }
+
+  // Back closes it directly (BackLink.js). Escape needs the keyboard focus,
+  // and this window is mapped for good, so Hyprland gives it none when a
+  // swipe opens it: Back went by and the list stayed.
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "app list"
+      item.handler = function() { return root.back() }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   function expand() {
     if (shell && typeof shell.summon === "function") shell.summon(pluginId, "{}")
     else open("{}")
