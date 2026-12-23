@@ -13,6 +13,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Battery page, new list "Data": how much each app sent and received, over Wi-Fi and mobile, the biggest first. Tap an app for its hours (days over a month, months over a year).
 - Battery page, "Wake-ups": which apps woke the processor while the screen was off, with their hours, above what woke the phone from sleep.
 - Both need battery stats 0.4. What wasn't measured says so; it doesn't show as zero.
+- New tile in quick settings: Tailscale. Tap it to connect or disconnect; the arrow or a long press shows this phone's name, which of your devices are online, and the exit node (none unless you choose one). It never signs you in or out. While it is off, your other devices can't reach the phone, and it says so. Add it with the pencil in quick settings.
 
 ## 0.2.185-1.11 (unreleased)
 

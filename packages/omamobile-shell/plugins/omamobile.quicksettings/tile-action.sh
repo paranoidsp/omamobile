@@ -31,6 +31,7 @@ owner_action() {
     echo "tile-action.sh: $1 $2 failed" >&2
 }
 case $want in on | off) ;;
+  none | 100.*) [ "$tile" = tailscale-exit ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
@@ -112,6 +113,15 @@ case $tile in
     else
       exec nmcli connection down Hotspot
     fi
+    ;;
+  tailscale | tailscale-exit)
+    # The two root actions of settings-root.d/60-tailscale.conf.
+    action=tailscale; [ "$tile" = tailscale ] || action=tailscale_exit
+    "${OMAMOBILE_ROOT_SH:-/usr/lib/omamobile-settings/backends/root.sh}" "$action" "$want" >/dev/null 2>&1 || exit 1
+    if [ "$tile$want" = tailscaleoff ]; then
+      notify-send -a Tailscale -i network-vpn "Tailscale is off" "Your home computer can't reach this phone until you turn it on again." 2>/dev/null || true
+    fi
+    exit 0
     ;;
   battery-saver)
     # Through Omarchy's setter, which remembers the choice for AC or battery.
