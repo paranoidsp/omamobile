@@ -1,0 +1,160 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Wi-Fi <-> mobile data handover without a phone: the real NetworkManager, its
+# dispatcher and this package's conf.d, sysctl.d and dispatcher script, in a
+# private user + network namespace. "wifi0" (metric 600) and "cell0" (700) are
+# veth pairs to a second namespace with a web server that says which address it
+# saw; like a home router and a carrier, each side drops packets with a source
+# address that isn't its own. Skips (exit 0, says so) where NetworkManager or
+# user namespaces are missing, and inside a sandbox that has no /sys of its own.
+#   test/links             the shipped files
+#   OLD=1 test/links       without them: shows the faults the files are for (exits 1)
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+if [[ -z ${_IN_NS:-} ]]; then
+  for c in NetworkManager nmcli dbus-daemon unshare ip ss curl python3 /usr/lib/nm-dispatcher; do
+    command -v "$c" >/dev/null || { echo "skip - links: no $c"; exit 0; }
+  done
+  unshare -Urnm --pid --fork --mount-proc true 2>/dev/null || { echo "skip - links: no user namespaces"; exit 0; }
+  # inside another sandbox the kernel refuses a fresh /sys, which NetworkManager needs
+  unshare -Urnm --pid --fork --mount-proc mount -t sysfs -o ro s /sys 2>/dev/null || { echo "skip - links: no private /sys here, run it outside a sandbox"; exit 0; }
+  _IN_NS=1 exec unshare -Urnm --pid --fork --mount-proc --kill-child bash "$PWD/test/links"
+fi
+fails=0
+check() { if [[ $2 == "$3" ]]; then echo "ok - $1"; else echo "not ok - $1 (got '$2', want '$3')"; fails=$((fails + 1)); fi; }
+say() { echo "# $*"; }
+pkg=$PWD
+t=$(mktemp -d); trap 'rm -rf "$t" 2>/dev/null || true' EXIT
+mount -t tmpfs t "$t"; mkdir -p "$t"/{conf,etc,lib,run,sys,empty,disp}
+mount -t sysfs -o ro s /sys  # read-only: NetworkManager then does not wait for udev
+mount -t tmpfs t /run; mkdir -p /run/{netns,dbus,NetworkManager}
+mount -t tmpfs t /var/lib/NetworkManager 2>/dev/null || true
+mount -t tmpfs t /etc/NetworkManager; mkdir -p /etc/NetworkManager/{conf.d,dispatcher.d,system-connections}
+mount -t tmpfs t /usr/lib/NetworkManager/dispatcher.d
+if [[ -z ${OLD:-} ]]; then
+  install -m755 dispatcher.d/60-omamobile-sm8150-links /usr/lib/NetworkManager/dispatcher.d/
+  cp vendor/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf "$t/lib/"
+  # sysctl.d's own "*" handling belongs to systemd-sysctl, which writes to the real /proc/sys here: this namespace's
+  /usr/lib/systemd/systemd-sysctl "$pkg/vendor/sysctl.d/60-omamobile-sm8150-net.conf"
+fi
+# shorter than shipped, so the test takes a minute; the shipped values are checked in test/all
+cat >/etc/NetworkManager/NetworkManager.conf <<C
+[main]
+plugins=keyfile
+dhcp=internal
+dns=none
+rc-manager=unmanaged
+no-auto-default=*
+[logging]
+level=${NMLOG:-INFO}
+[connectivity]
+uri=http://203.0.113.1/nm-check.txt
+response=
+$( [[ -n ${OLD:-} ]] || printf 'interval=%s\ntimeout=3\n' "${CHECK:-6}")
+[device-wifi0]
+match-device=interface-name:wifi0
+ignore-carrier=yes
+C
+ip link set lo up
+ip netns add net
+for l in wifi0:192.168.50 cell0:100.70.0; do
+  d=${l%:*} n=${l#*:}
+  ip link add "$d" type veth peer name "r$d" netns net
+  ip -n net addr add "$n.1/24" dev "r$d"; ip -n net link set "r$d" up
+  ip netns exec net sysctl -qw "net.ipv4.conf.r$d.rp_filter=1"
+done
+ip -n net link set lo up; ip -n net addr add 203.0.113.1/32 dev lo
+cat >"$t/server.py" <<'P'
+import http.server, socketserver, time
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_GET(self):
+        if self.path == '/slow':          # one line every 0.5 s for 60 s: a stream
+            self.send_response(200); self.send_header('Connection', 'close'); self.end_headers()
+            try:
+                for i in range(120):
+                    self.wfile.write(b'%d\n' % i); self.wfile.flush(); time.sleep(.5)
+            except OSError: pass
+            self.close_connection = True; return
+        b = self.client_address[0].encode()
+        self.send_response(204 if 'nm-check' in self.path else 200)
+        self.send_header('X-NetworkManager-Status', 'online')
+        if 'nm-check' not in self.path: self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        if 'nm-check' not in self.path: self.wfile.write(b)
+    def log_message(self, *a): pass
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
+S(('203.0.113.1', 80), H).serve_forever()
+P
+ip netns exec net python3 -I "$t/server.py" & 
+cat >"$t/bus.conf" <<'C'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>system</type><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow user="*"/><allow own="*"/><allow send_type="method_call"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>
+C
+dbus-daemon --config-file="$t/bus.conf" --nofork --nopidfile &
+for _ in {1..50}; do [[ -S /run/dbus/system_bus_socket ]] && break; sleep .1; done
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+/usr/lib/nm-dispatcher --persist >"$t/disp.log" 2>&1 &
+sleep .3
+NetworkManager --debug --system-config-dir="$t/lib" --state-file=/run/NetworkManager/state \
+  --intern-config=/run/NetworkManager/intern.conf >"$t/nm.log" 2>&1 &
+for _ in {1..50}; do nmcli -t general >/dev/null 2>&1 && break; sleep .2; done
+add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autoconnect no ipv6.method disabled \
+  ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
+nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
+add wifi0 192.168.50 600; add cell0 100.70.0 700
+nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null
+W=192.168.50.2 C=100.70.0.2
+via() { curl -s -m "${1:-3}" http://203.0.113.1/who || echo none; }
+# seconds until new connections go over $1 (within $2 s)
+until_via() { local s=$EPOCHREALTIME i; for ((i = 0; i < $2 * 4; i++)); do [[ $(via 1) == "$1" ]] && { awk -v a="$s" -v b="$EPOCHREALTIME" 'BEGIN{printf "%d", b-a}'; return; }; sleep .25; done; echo never; }
+stream() { curl -s -N -m 60 http://203.0.113.1/slow >"$1" 2>/dev/null & }
+lines() { wc -l <"$1"; }
+grows() { local a; a=$(lines "$1"); sleep "${2:-2}"; (($(lines "$1") > a)) && echo yes || echo no; }
+within() { [[ $1 != never ]] && (($1 <= $2)) && echo yes || echo "$1 s"; }
+
+until_via $W 20 >/dev/null
+check "Wi-Fi with internet carries new connections" "$(via)" $W
+
+say "1. Wi-Fi moves to another access point: no carrier for 5 s, NetworkManager keeps the link up"
+stream "$t/s1"; s1=$!; sleep 1
+ip -n net link set rwifi0 down; sleep .3
+check "new connections use mobile data at once" "$(via 1)" $C
+stream "$t/s2"; s2=$!; sleep 4.5
+check "NetworkManager still has Wi-Fi up" "$(nmcli -t -f DEVICE,STATE dev | grep ^wifi0)" "wifi0:connected"
+ip -n net link set rwifi0 up; sleep 3
+check "new connections are back on Wi-Fi" "$(via)" $W
+check "a stream begun on Wi-Fi before the move goes on" "$(grows "$t/s1" 3)" yes
+check "a stream begun on mobile data during the move goes on" "$(grows "$t/s2" 3)" yes
+kill $s1 $s2 2>/dev/null || true
+
+say "2. Wi-Fi stays connected but its internet is dead"
+until_via $W 10 >/dev/null
+ip -n net route add blackhole $W/32 table 9; ip -n net rule add to $W lookup 9 pref 1 2>/dev/null; ip -n net rule del pref 0; ip -n net rule add pref 2 lookup local
+check "new connections move to mobile data within the check interval + timeout" "$(within "$(until_via $C 20)" 12)" yes
+stream "$t/s3"; s3=$!; sleep 1
+ip -n net rule del pref 1
+check "back on Wi-Fi once it answers" "$(within "$(until_via $W 25)" 10)" yes
+check "a stream begun on mobile data goes on" "$(grows "$t/s3" 3)" yes
+kill $s3 2>/dev/null || true
+
+say "3. Wi-Fi is turned off (or its network left): connections on it end at once"
+stream "$t/s4"; s4=$!; sleep 1
+s=$EPOCHREALTIME; nmcli -w 10 con down wifi0 >/dev/null
+for _ in {1..40}; do kill -0 $s4 2>/dev/null || break; sleep .25; done
+check "an open connection fails within 3 s, not after its own timeout" "$(kill -0 $s4 2>/dev/null && echo open || awk -v a="$s" -v b="$EPOCHREALTIME" 'BEGIN{print (b-a<=3)?"yes":b-a}')" yes
+kill $s4 2>/dev/null || true
+check "new connections use mobile data" "$(via)" $C
+nmcli -w 15 con up wifi0 >/dev/null
+check "Wi-Fi on again: back within 10 s" "$(within "$(until_via $W 20)" 10)" yes
+
+say "4. Nothing is left behind"
+nmcli con down wifi0 >/dev/null; nmcli con down cell0 >/dev/null; sleep 1
+check "no rules" "$(ip rule show pref 5300 | wc -l)" 0
+check "no routes in our tables" "$(ip route show table all | grep -cE 'table 71[0-9][0-9]' || true)" 0
+check "the VoLTE link's kind of device takes no default route from the kernel" "$(ip link add ims0 type veth peer name ims1; sysctl -n net.ipv6.conf.ims0.accept_ra_defrtr)" 0
+[[ -z ${KEEP:-} ]] || { cat "$t/nm.log" "$t/disp.log" >"$KEEP"; }
+echo "# $fails failed"
+kill $(jobs -p) 2>/dev/null || true
+exit $((fails > 0))

@@ -1,0 +1,79 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# NetworkManager dispatcher script: connections stay on the link they began on,
+# and end at once when that link goes away.
+#   up, address change: replies and further packets from this link's address leave
+#     through this link (one ip rule per address, table 7100 + interface index).
+#     Without it, a connection begun on mobile data hung as soon as Wi-Fi was the
+#     default route again, because its packets left through Wi-Fi.
+#   down: TCP and UDP sockets still bound to the link's address are closed, so an
+#     app reconnects now and not after its own timeout (needs INET_DIAG_DESTROY).
+#   Wi-Fi address renewed (each move to another access point): ask NetworkManager
+#     to check the internet again.
+# Rule priority 5300 is after Tailscale's (5210-5270), so tailnet traffic is not touched.
+set -u
+dev=${1:-} action=${2:-}
+state=${OMAMOBILE_LINKS_STATE:-/run/omamobile-links}
+prio=5300
+[[ -n $dev && $dev != */* && $dev != none ]] || exit 0
+
+# the state file: line 1 the table, then one address or IPv6 prefix a line
+forget() { # interface [keep]: keep leaves its sockets open
+  local file=$state/$1 table addr
+  [[ -r $file ]] || return 0
+  { read -r table
+    for f in -4 -6; do
+      while ip "$f" rule del priority $prio lookup "$table" 2>/dev/null; do :; done
+      ip "$f" route flush table "$table" 2>/dev/null
+    done
+    [[ ${2:-} == keep ]] || while read -r addr; do
+      ss -K -t -u -H src "$addr" >/dev/null 2>&1
+    done
+  } <"$file"
+  rm -f "$file"
+}
+
+remember() {
+  local index table f gw addr route addrs=()
+  index=$(cat "/sys/class/net/$dev/ifindex" 2>/dev/null) || return 0
+  table=$((7100 + index))
+  for f in 4 6; do
+    if [[ $f == 4 ]]; then gw=${IP4_GATEWAY:-}; else gw=${IP6_GATEWAY:-}; fi
+    # no gateway: no internet through this link (hotspot, USB, tailscale0)
+    [[ -n $gw && $gw != 0.0.0.0 && $gw != :: ]] || continue
+    while read -r route; do
+      # shellcheck disable=SC2086
+      ip "-$f" route replace ${route%% proto*} dev "$dev" table "$table" 2>/dev/null
+    done < <(ip "-$f" route show table main dev "$dev" scope link | grep -v '^default')
+    ip "-$f" route replace default via "$gw" dev "$dev" onlink table "$table" || continue
+    while read -r addr; do
+      # IPv6 privacy addresses change: match the whole prefix
+      [[ $f == 6 ]] || addr=${addr%/*}
+      ip "-$f" rule add from "$addr" priority $prio lookup "$table" 2>/dev/null
+      addrs+=("$addr")
+    done < <(ip "-$f" -o addr show dev "$dev" scope global | awk '{print $4}' | sort -u)
+  done
+  ((${#addrs[@]})) || return 0
+  mkdir -p "$state"
+  printf '%s\n' "$table" "${addrs[@]}" >"$state/$dev"
+}
+
+case $action in
+  up | reapply | dhcp4-change | dhcp6-change)
+    [[ ${CONNECTION_EXTERNAL:-0} == 1 ]] && exit 0
+    forget "$dev" keep
+    remember
+    if [[ $action == dhcp4-change && -e /sys/class/net/$dev/wireless ]]; then
+      busctl --system --expect-reply=no call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+        org.freedesktop.NetworkManager CheckConnectivity >/dev/null 2>&1
+    fi
+    ;;
+  down)
+    forget "$dev"
+    # mobile data's interface is deleted with the connection, and its name may not reach us
+    for file in "$state"/*; do
+      [[ -e $file && ! -e /sys/class/net/${file##*/} ]] && forget "${file##*/}"
+    done
+    ;;
+esac
+exit 0
