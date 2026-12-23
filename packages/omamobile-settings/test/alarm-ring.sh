@@ -137,7 +137,19 @@ cat >"$t/cmd/notify-send" <<F
 #!/bin/sh
 sleep 1; cat "$t/answer"
 F
-def a once "$(date '+%F %T')"; fire a snooze; [[ -e $t/mo/alarms/a-snz.alarm && ! -e $t/mo/alarms/a.alarm ]] || no snooze
+# systemd ends a service that has run over 90 s when it reloads after the service's file is gone: the snooze's timer has to
+# run before that, and no reload may follow
+units=$t/home/.config/systemd/user
+cat >"$t/cmd/systemctl" <<F
+#!/bin/sh
+echo "\$2 \$3 \$4 \$([ -e "$units/mobile-os-alarm-a.service" ] && echo there || echo gone)" >>"$t/sctl"
+F
+def a once "$(date '+%F %T')"; "$here/bin/mobile-os" sync >/dev/null; : >"$t/sctl"
+fire a snooze; [[ -e $t/mo/alarms/a-snz.alarm && ! -e $t/mo/alarms/a.alarm && ! -e $units/mobile-os-alarm-a.service ]] || no snooze
+[[ $(grep -c "^enable --now mobile-os-alarm-a-snz.timer there" "$t/sctl") == 1 && $(grep -c "gone$" "$t/sctl") == 0 ]] ||
+  { cat "$t/sctl" >&2; no "the snooze's timer starts before the alarm's own files go, and nothing reloads after that"; }
+grep -c "^TimeoutStartSec=infinity" "$units/mobile-os-alarm-a-snz.service" >/dev/null || no "no time limit for a ringing alarm"
+ok "a snooze is set before anything of the old alarm is removed"
 sed -i "s/^calendar=.*/calendar=$(date '+%F %T')/" "$t/mo/alarms/a-snz.alarm"; fire a-snz snooze
 [[ -e $t/mo/alarms/a-snz.alarm ]] || no "snoozed a second time, it is lost"
 def d daily "*-*-* 07:00:00"; fire d snooze
