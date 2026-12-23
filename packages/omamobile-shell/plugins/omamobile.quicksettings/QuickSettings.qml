@@ -960,7 +960,7 @@ Item {
     property bool enabled: false
     readonly property bool available: true
     readonly property string icon: enabled ? "󰂛" : "󰂚"
-    readonly property string status: enabled ? "On" : "Off"
+    readonly property string status: TilesModel.dndStatus(enabled, root.probed.dnd_alarms)
 
     function toggle() {
       enabled = !enabled

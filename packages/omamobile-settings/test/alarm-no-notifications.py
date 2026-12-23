@@ -23,6 +23,7 @@ def sleep(s):
 m.time = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep, time=lambda: now[0])
 child = types.SimpleNamespace(terminate=lambda: None, wait=lambda *a: 0)
 m.subprocess = types.SimpleNamespace(Popen=lambda *a, **k: child, PIPE=-1, DEVNULL=-3, TimeoutExpired=subprocess.TimeoutExpired)
+m.notify = lambda *a: None
 m.inhibit_cmd = lambda *a, **k: []
 # the notification service is missing; or it is there and puts every notification away at once
 for rc, what in ((1, "without a notification service"), (0, "when the shell shows nothing")):
@@ -46,10 +47,12 @@ def communicate(timeout=None):
 
 
 now[0], killed = 0.0, []
-child.communicate, child.kill = communicate, lambda: killed.append(1)
+child.communicate, child.kill, child.send_signal = communicate, lambda: sys.exit("not ok - killed: its card stays, with dead buttons"), killed.append
+missed = []
+m.notify = lambda summary, *a: missed.append(summary)
 try:
     m.ring({}, "d", "Up")
 except Endless:
     sys.exit("not ok - nobody answers, and it never ends")
-assert killed and 295 <= now[0] <= 330, now
-print("ok - when nobody answers the alarm rings its 5 minutes and ends")
+assert killed == [2] and missed == ["Missed alarm: Up"] and 295 <= now[0] <= 330, now
+print("ok - when nobody answers the alarm rings its 5 minutes, takes its notification down and leaves \"Missed alarm\"")

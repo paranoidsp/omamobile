@@ -25,6 +25,13 @@
         "page": "accessibility"
       },
       {
+        "id": "apps",
+        "title": "Apps",
+        "detail": "App store, who made an app, what it may use, remove",
+        "icon": "apps",
+        "page": "apps"
+      },
+      {
         "id": "about",
         "title": "About phone",
         "detail": "Version, updates and storage",
@@ -70,6 +77,10 @@
   },
   "accessibility": {
     "title": "Accessibility",
+    "rows": []
+  },
+  "apps": {
+    "title": "Apps",
     "rows": []
   }
 }

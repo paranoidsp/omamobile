@@ -236,7 +236,7 @@ enforce = false
 title = "Sound mode"
 short = ""
 glance = true
-summary = "Ring: sound and vibration. Vibrate: calls and messages only vibrate. Silent: no sound, no vibration. What alarms do is set below. The alert slider moves this too."
+summary = "Ring: sound and vibration. Vibrate: calls and messages only vibrate. Silent: no sound, no vibration. What alarms do is set below. The alert slider moves this too. After a restart the slider decides."
 page = "Sound & Haptics"
 section = "Mode"
 order = 1
@@ -250,7 +250,7 @@ apply = "live"
 ["sound.alarms.vibrate"]
 title = "When the phone is on vibrate, alarms:"
 short = "alarms on vibrate"
-summary = "In ring mode alarms always ring. The sound has the Alarms volume."
+summary = "In ring mode they always ring, except with Do not disturb. The sound has the Alarms volume."
 page = "Sound & Haptics"
 section = "Alarms"
 order = 2
@@ -268,7 +268,7 @@ apply = "live"
 ["sound.alarms.silent"]
 title = "When the phone is on silent, alarms:"
 short = "alarms on silent"
-summary = "In ring mode alarms always ring. The sound has the Alarms volume."
+summary = "In ring mode they always ring, except with Do not disturb. The sound has the Alarms volume."
 page = "Sound & Haptics"
 section = "Alarms"
 order = 3
@@ -280,5 +280,23 @@ set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarms-silent"
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarms-silent"]
 get_path = "value"
 note_path = "note"             # "Alarms won't wake you in this mode.", in place of the summary
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["sound.alarms.dnd"]
+title = "When Do not disturb is on, alarms:"
+short = "alarms, do not disturb"
+summary = "This counts in every sound mode; the alert slider's silent has the row above. The sound has the Alarms volume."
+page = "Sound & Haptics"
+section = "Alarms"
+order = 4
+type = "enum"
+choices = ["loud", "vibrate", "off"]
+labels = { loud = "Ring out loud", vibrate = "Only vibrate", off = "Stay off" }
+default = "off"
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarms-dnd", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarms-dnd"]
+get_path = "value"
+note_path = "note"             # "Alarms won't wake you then.", in place of the summary
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
 apply = "live"
