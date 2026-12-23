@@ -482,12 +482,14 @@ Item {
           target: null
           property real swipeY: 0
           property int step: 0
+          property bool ticked: false
           onActiveTranslationChanged: {
             swipeY = activeTranslation.y
             step = LauncherModel.slideStep(activeTranslation.x, activeTranslation.y)
+            if (step > 0 && !ticked && lastApps.peek(step)) { ticked = true; root.tick() }
           }
           onActiveChanged: {
-            if (active) { swipeY = 0; step = 0 }
+            if (active) { swipeY = 0; step = 0; ticked = false }
             // Sideways: the last app, as along the pill over an app.
             else if (step > 0) lastApps.go(step)
             // Through the CLI, like Omarchy's background does: a plugin may
@@ -646,12 +648,17 @@ Item {
   }
   readonly property var voice: voiceLink.item ? voiceLink.item.voice : null
 
+  // A short vibration, for a gesture that has come far enough to count.
+  function tick() {
+    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+  }
+
   // A hold on the pill (over an app) or the search pill (the home screen):
   // the voice bar, listening, with a haptic tick as the hold takes, as
   // Android's assistant gesture does (feedbackd's button-pressed, so the
   // feedback profile decides).
   function voiceHold() {
-    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+    root.tick()
     return voiceCall("start")
   }
 
@@ -1307,6 +1314,8 @@ Item {
       property bool recents: false
       // The slide so far: which way letting go would switch, 0 for not.
       property int step: 0
+      // One tick for each gesture, also when the finger goes back and forth.
+      property bool ticked: false
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
         var x = activeTranslation.x
@@ -1314,6 +1323,7 @@ Item {
           hold.stop()
           var there = !!lastApps.peek(x > 0 ? 1 : -1)
           step = there ? LauncherModel.slideStep(x, swipeY) : 0
+          if (step !== 0 && !ticked) { ticked = true; root.tick() }
           swipeArea.pillX = (x > 0 ? 1 : -1) * (there ? 72 : 12) * (1 - Math.exp(-Math.abs(x) / 90))
           return
         }
@@ -1325,13 +1335,14 @@ Item {
         if (swipeY < -120) {
           recents = true
           hold.stop()
+          root.tick()
           root.showRecents()
         } else if (swipeY < -24) {
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; return }
+        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; return }
         hold.stop()
         swipeArea.pillX = 0
         if (step !== 0) {
@@ -1363,6 +1374,7 @@ Item {
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
+        root.tick()
         root.showRecents()
       }
     }
