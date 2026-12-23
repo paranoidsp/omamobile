@@ -77,8 +77,9 @@ Item {
             font.family: Style.font.family
             font.pixelSize: Style.font.heading
             font.bold: true
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
+            // A link has no spaces, and all of it should be seen.
+            wrapMode: sheet.request && sheet.request.code ? Text.WrapAnywhere : Text.Wrap
+            maximumLineCount: sheet.request && sheet.request.code ? 7 : 2
             elide: Text.ElideRight
           }
         }
