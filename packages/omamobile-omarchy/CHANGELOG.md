@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.28 (unreleased)
+
+- The "Process crashed" notice goes away by itself, comes once a day per program, and asks before it starts an agent.
+
 ## 0.1.66-1.27 (unreleased)
 
 - Lock screen: a tap in the password box, or beside it, always brings the keyboard up.
