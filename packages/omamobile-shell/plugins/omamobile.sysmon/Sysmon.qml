@@ -173,6 +173,16 @@ Item {
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
+  // A swipe up from the bottom edge closes the page.
+  Loader {
+    id: pageEdge
+    source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
+    onLoaded: {
+      item.close = function() { root.dismiss() }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   PanelWindow {
     id: sheetWindow
 
@@ -218,7 +228,7 @@ Item {
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
-        anchors.bottomMargin: card.contentBottomInset
+        anchors.bottomMargin: Math.max(card.contentBottomInset, (pageEdge.item ? pageEdge.item.band : 0) - Style.gapsOut)
         anchors.leftMargin: card.contentLeftInset
 
         Item {
