@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/sysmon"
 cp "$plugin/BatteryView.qml" "$plugin/BatteryModel.js" "$plugin/Readable.js" "$work/sysmon/"
 cp "$here/battery-touch.qml" "$work/tst_battery_touch.qml"
-{ echo ".pragma library"; printf 'var DAY = '; cat "$here/fixtures/battery-day.json"; } > "$work/fixture.js"
+{ echo ".pragma library"; printf 'var DAY = '; cat "$here/fixtures/battery-day.json"; printf 'var APPS = '; cat "$here/fixtures/battery-apps.json"; } > "$work/fixture.js"
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 TZ=Europe/Berlin
 unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS

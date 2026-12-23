@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.12 (unreleased)
+
+- Battery page, new list "Data": how much each app sent and received, over Wi-Fi and mobile, the biggest first. Tap an app for its hours (days over a month, months over a year).
+- Battery page, "Wake-ups": which apps woke the processor while the screen was off, with their hours, above what woke the phone from sleep.
+- Both need battery stats 0.4. What wasn't measured says so; it doesn't show as zero.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
