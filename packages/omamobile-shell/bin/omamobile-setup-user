@@ -119,6 +119,28 @@ if "omarchy.remote-session" not in off:
 PY
 fi
 
+# Omarchy's own dock is off: the phone's launcher has one. Omarchy 4.5 showed
+# it on floating workspaces only; 4.6 shows it on every empty one unless told
+# otherwise. Once; a setting the user made stays.
+if omarchy-done ensure omamobile-no-omarchy-dock; then
+  python3 - "$config/shell.json" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        config = json.load(f)
+except FileNotFoundError:
+    sys.exit(0)
+dock = config.setdefault("dock", {})
+if "visibility" not in dock:
+    dock["visibility"] = "off"
+    with open(path + ".new", "w") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+PY
+fi
+
 # Developer tools that packages pull in but a phone's app drawer shouldn't
 # list (v4l-utils comes with ffmpeg): hidden for this user with the usual
 # NoDisplay override in ~/.local/share/applications, which Omarchy's app
@@ -196,7 +218,20 @@ scale=3
 tablet=0
 tr -d '\0' < "${OMAMOBILE_DT:-/proc/device-tree}/compatible" 2>/dev/null | grep -c 'google,zumapro-tegu' >/dev/null && scale='8 \/ 3'
 tr -d '\0' < "${OMAMOBILE_DT:-/proc/device-tree}/compatible" 2>/dev/null | grep -c 'samsung,gta7litewifi' >/dev/null && { scale=1.25; tablet=1; }
+# Omarchy 4.6's monitors.lua has neither line, only examples (it sets "auto"
+# and 2 itself): both are added at its end, as 4.5's file had them.
+monitors_lua=~/.config/hypr/monitors.lua
 if omarchy-done ensure omamobile-monitor-scale; then
+  if [[ -f $monitors_lua ]] && ! grep '^local omarchy_monitor_scale = ' "$monitors_lua" >/dev/null; then
+    cat >>"$monitors_lua" <<'LUA'
+
+-- Omamobile: the scale for this phone's screen, and GDK_SCALE to match
+local omarchy_gdk_scale = 2
+local omarchy_monitor_scale = "auto"
+hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale })
+LUA
+  fi
   sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $scale/" ~/.config/hypr/monitors.lua
 fi
 # ...and GDK_SCALE to match (TOUCH-PLAN 2.8): at Omarchy's 2, X11 GTK apps
@@ -850,7 +885,7 @@ PY
 fi
 
 # Like Android, waking the phone from its screensaver shows the PIN lock
-# (patch 0006 honours the lock-after-screensaver toggle). Set once.
+# (patch 0006, from Omarchy 4.6 0007, honours the lock-after-screensaver toggle). Set once.
 if omarchy-done ensure omamobile-lock-after-screensaver; then
   mkdir -p ~/.local/state/omarchy/toggles
   touch ~/.local/state/omarchy/toggles/lock-after-screensaver

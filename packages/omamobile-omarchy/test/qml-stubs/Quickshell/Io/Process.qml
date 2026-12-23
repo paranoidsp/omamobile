@@ -13,11 +13,13 @@ QtObject {
   property var stdout: null
   property var stderr: null
   property var environment: ({})
+  signal started()
   signal exited(int exitCode, int exitStatus)
 
   onRunningChanged: {
     if (!running) return
     var argv = command
+    started()
     Quickshell.started = Quickshell.started.concat([argv])
     var out = typeof Quickshell.responder === "function" ? Quickshell.responder(argv) : null
     if (out === null || out === undefined) return

@@ -277,6 +277,16 @@ pass "the phone rules go to the file Hyprland loads, once"
 # GDK_SCALE follows the phone's monitor scale (TOUCH-PLAN 2.8)
 grep -cx 'local omarchy_monitor_scale = 3' "$H/.config/hypr/monitors.lua" >/dev/null || fail "the monitor scale is 3"
 grep -cx 'local omarchy_gdk_scale = 3' "$H/.config/hypr/monitors.lua" >/dev/null || fail "GDK_SCALE is 3 with it"
+# Omarchy 4.6's monitors.lua has no scale lines, only examples
+h46=$t/omarchy46; mkdir -p "$h46/.config/hypr" "$h46/.config/omarchy"
+cp "$H"/.config/hypr/{looknfeel,autostart}.lua "$h46/.config/hypr/"
+printf -- '-- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.6 })\n-- hl.env("GDK_SCALE", "1")\n' >"$h46/.config/hypr/monitors.lua"
+RUN_HOME=$h46 run; RUN_HOME=$h46 run
+for l in 'local omarchy_monitor_scale = 3' 'local omarchy_gdk_scale = 3' 'hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))' \
+         'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale })'; do
+  [[ $(grep -cxF -- "$l" "$h46/.config/hypr/monitors.lua") == 1 ]] || fail "on Omarchy 4.6 monitors.lua gets '$l' once"
+done
+[[ $(jq -r .dock.visibility "$H/.config/omarchy/shell.json") == off ]] || fail "Omarchy's own dock is off"
 # Foot for touch (TOUCH-PLAN 2.9), after two logins
 foot=$H/.config/foot/foot.ini
 grep -cx 'pad=6x6' "$foot" >/dev/null && ! grep -c '^pad=14x14' "$foot" >/dev/null || fail "foot's padding is 6x6"

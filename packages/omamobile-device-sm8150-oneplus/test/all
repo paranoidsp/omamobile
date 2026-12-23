@@ -36,7 +36,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/udev/rules.d/90-omamobile-sm8150-ipa.rules usr/lib/udev/rules.d/60-omamobile-sm8150-bt-no-wake.rules \
          usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
          usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
-         usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf \
+         usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf \
          usr/lib/systemd/sleep.conf.d/10-omamobile-sm8150.conf usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer usr/lib/systemd/system/omamobile-sm8150-heartbeat.service \
          usr/share/wireplumber/wireplumber.conf.d/51-omamobile-sm8150-oneplus-audio.conf \
          etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf usr/bin/omamobile-sm8150-cellular \
@@ -236,9 +236,12 @@ DISPLAY_SCALE=2.25 OMAMOBILE_PASSWD=$tmp/passwd OMAMOBILE_SM8150_SCALE_DONE=$tmp
   libexec/display-scale >/dev/null || fail "display-scale runs"
 grep -c '^local omarchy_monitor_scale = 2.25$' "$h/.config/hypr/monitors.lua" >/dev/null || fail "display-scale writes the scale"
 [[ -e $h/.local/state/omarchy/done/omamobile-monitor-scale && -e $tmp/done ]] || fail "display-scale claims the marker"
+echo '-- only examples' >"$h/.config/hypr/monitors.lua"   # Omarchy 4.6
+for i in 1 2; do DISPLAY_SCALE=2.25 OMAMOBILE_PASSWD=$tmp/passwd OMAMOBILE_SM8150_SCALE_DONE=$tmp/done PATH=$tmp/bin:$PATH libexec/display-scale >/dev/null; done
+[[ $(grep -c 'omarchy_monitor_scale = 2.25$\|^hl.monitor(.*scale = omarchy_monitor_scale })$' "$h/.config/hypr/monitors.lua") == 2 ]] || fail "display-scale adds the scale to Omarchy 4.6's file, once"
 pass "display scale is seeded once"
-grep -c '^SyncIntervalSec=10s$' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null || fail "journald syncs every 10 s"
-grep -c '^MaxLevelStore' vendor/systemd/journald.conf.d/10-omamobile-sm8150.conf >/dev/null && fail "journald keeps debug logs (no MaxLevelStore)"
+grep -c '^SyncIntervalSec=10s$' vendor/systemd/journald.conf.d/30-omamobile-sm8150.conf >/dev/null || fail "journald syncs every 10 s"
+grep -c '^MaxLevelStore' vendor/systemd/journald.conf.d/30-omamobile-sm8150.conf >/dev/null && fail "journald keeps debug logs (no MaxLevelStore)"
 grep -c 'rfkill_blocked && blocked_exit' libexec/bt-addr >/dev/null || fail "bt-addr respects the rfkill soft block"
 [[ $(grep -c 'btmgmt --index 0 power off' libexec/bt-addr) == 1 ]] || fail "bt-addr powers the controller off only once, before changing a wrong address"
 grep -c '^\[where-am-i\]' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null || fail "geoclue allows where-am-i"
@@ -323,7 +326,7 @@ pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, n
 grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit sets PID 1 to info"
 grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
 grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
-grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/10-omamobile-sm8150.conf || fail "journal capped at 2G"
+grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "journal capped at 2G"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"
 command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }

@@ -959,7 +959,9 @@ while (( $# )); do echo "$1 $2:$(logo_options "$1" "$2")"; shift 2; done"""
         for _ in range(100):
             time.sleep(0.1)
             lines = open(log).read().splitlines() if os.path.exists(log) else []
-            drawn = next((l[4:] for l in lines if l.startswith("tty:")), None)
+            # Omarchy 4.6 captures the render (--pipe false) and prints it.
+            drawn = next((l.split(":", 1)[1].removesuffix("--pipe false").strip() for l in lines
+                          if l.startswith("tty:") or l.endswith("--pipe false")), None)
             if drawn is not None:
                 break
         # A key closes About, as it does on a phone.

@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## For Omarchy 4.6.2 (not released)
+
+- A new phone gets the right screen scale on Omarchy 4.6 too, whose settings file no longer has a line for it.
+- Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
+
 ## 0.2.185-1.26 (unreleased)
 
 - LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.

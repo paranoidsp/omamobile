@@ -21,7 +21,12 @@ h=$(getent passwd "$u" | cut -d: -f6 || true)
 [[ -n $h ]] || { echo "display-scale: no home for $u"; exit 0; }
 f=$h/.config/hypr/monitors.lua
 [[ -f $f ]] || { echo "display-scale: no $f yet; will retry next boot"; exit 0; }
-sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $SCALE/" "$f"
+if grep '^local omarchy_monitor_scale = ' "$f" >/dev/null; then
+  sed -i "s/^local omarchy_monitor_scale = .*/local omarchy_monitor_scale = $SCALE/" "$f"
+else
+  # Omarchy 4.6's monitors.lua has no scale of its own, only examples
+  printf '\n-- Omamobile: the scale for this panel\nlocal omarchy_monitor_scale = %s\nhl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale })\n' "$SCALE" >>"$f"
+fi
 mkdir -p "$h/.local/state/omarchy/done"
 touch "$h/.local/state/omarchy/done/omamobile-monitor-scale"
 chown -R "$u:" "$h/.local/state/omarchy" "$f"

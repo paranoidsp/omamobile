@@ -37,6 +37,20 @@ mobile_hold_reason() {
     1789764927.sh) echo 'starts owedvideo (unreviewed mobile video pipeline)' ;;
     1791367434.sh) echo 'replaces input method with Fcitx defaults' ;;
     1791125650.sh) echo 'changes fprintd resume/stop lifecycle (preserve mobile PAM/claim policy)' ;;
+    # Omarchy 4.6.2. Not held: 1795788500, 1797245132 and 1797278469 (memory
+    # setup up to 16 GB). They write a whole-RAM swap, which 96-omamobile.conf
+    # halves again, but also swappiness 100 and smaller memory floors: held,
+    # 4.6's swappiness of 1 would leave a phone's swap all but unused.
+    1795784791.sh) echo 'cuts the system log to 100 MB (a phone keeps 1 GB)' ;;
+    1795834060.sh) echo 'replaces the login screen, SDDM, with greetd' ;;
+    1794330979.sh | 1794775358.sh | 1794397144.sh) echo 'replaces the file manager, Nautilus, with Files (and its icons)' ;;
+    1795023056.sh | 1795191169.sh | 1795080474.sh) echo 'installs a desktop app or games' ;;
+    1793563475.sh | 1795441383.sh | 1795318856.sh) echo 'installs local AI or coding agents' ;;
+    1795354646.sh) echo 'installs Podman, for local AI models' ;;
+    1796068911.sh) echo "sets when Omarchy's dock shows (the phone has its own, and this one off)" ;;
+    1795709363.sh) echo 'adds a desk microphone panel to the bar (the phone has its own status bar)' ;;
+    1795967957.sh) echo 'hides the close button of apps (a phone has no title bars to replace it)' ;;
+    1795602376.sh) echo 'offers Google Chrome in place of Chromium' ;;
   esac
 }
 # Only an explicit 0 disables generic holds; malformed values stay safe.

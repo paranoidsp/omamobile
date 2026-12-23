@@ -8,10 +8,17 @@ import subprocess
 import tempfile
 
 PACKAGE = Path(__file__).resolve().parent.parent
-NAMED = ['1789764927', '1791367434', '1791125650', '1791403310', '1790042972']
+NAMED = ['1789764927', '1791367434', '1791125650', '1791403310', '1790042972',
+         # 4.6.2
+         '1796068911', '1795709363', '1795784791', '1795834060',
+         '1794330979', '1794775358', '1795023056', '1795191169', '1795080474',
+         '1793563475', '1795441383', '1795318856', '1795354646', '1795602376',
+         '1794397144', '1795967957']
 # Reviewed and released: Omarchy's own file, so a change of its text that
 # would match a hold pattern shows here
 RELEASED = ['1792648436']
+# 4.6.2's memory setup: only its swap size is undone, by 96-omamobile.conf
+FREE = ['1795788500', '1797245132', '1797278469']
 SEMANTIC = ['9999999999', '9999999997']
 
 with tempfile.TemporaryDirectory(prefix='omamobile-migration-holds-') as tmp:
@@ -24,6 +31,8 @@ with tempfile.TemporaryDirectory(prefix='omamobile-migration-holds-') as tmp:
     migrations.mkdir(parents=True)
     for name in NAMED:
         (migrations / f'{name}.sh').write_text('echo "Named migration"\ntrue\n')
+    for name in FREE:
+        (migrations / f'{name}.sh').write_text('echo "Memory setup"\ntrue\n')
     for name in RELEASED:
         shutil.copy(PACKAGE / f'test/upstream45/migrations/{name}.sh', migrations / f'{name}.sh')
     (migrations / '9999999999.sh').write_text('omarchy-apply-lock\n')
@@ -76,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='omamobile-migration-holds-') as tmp:
         assert marker.exists()
         assert (password.read_bytes(), fingerprint.read_bytes()) == before
         assert not (state / '9999999998.sh').exists()
-        for name in RELEASED:
+        for name in RELEASED + FREE:
             assert not (state / f'{name}.sh').exists(), name
             assert f'{name}.sh\t' not in text, name
         assert (state / '9999999996.sh').exists() == (flag != '0')

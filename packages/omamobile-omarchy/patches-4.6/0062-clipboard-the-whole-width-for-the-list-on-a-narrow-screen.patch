@@ -1,0 +1,45 @@
+# The clipboard page gives half its width to a preview of the chosen entry. On
+# an upright phone that leaves about nine letters of each entry, and a touch
+# never chooses without pasting. There the list takes the whole width.
+#
+# Omarchy 4.6.2: 4.6's preview also has Copy and Open; they go with it, as a
+# tap on the entry pastes it and Share opens the sheet.
+
+diff --git i/shell/plugins/clipboard/Clipboard.qml w/shell/plugins/clipboard/Clipboard.qml
+index f213d6515..faebf9121 100644
+--- i/shell/plugins/clipboard/Clipboard.qml
++++ w/shell/plugins/clipboard/Clipboard.qml
+@@ -49,6 +49,8 @@ Item {
+   property int cardHeight: Math.min(Style.space(600), panel.height - Style.gapsOut * 2)
+   property int rowHeight: Math.max(Style.space(50), Style.font.body + Style.font.caption + Style.spacing.rowPaddingX * 2)
+   property int historyLimit: 500
++  // omamobile (0062): no room for the preview beside the list.
++  readonly property bool narrow: panel.width < Style.space(600)
+ 
+   function open(payloadJson) {
+     root.opened = true
+@@ -662,14 +664,14 @@ Item {
+             spacing: 0
+ 
+             Item {
+-              width: parent.width / 2
++              width: root.narrow ? parent.width : parent.width / 2
+               height: parent.height
+               clip: true
+ 
+               ListView {
+                 id: resultList
+                 anchors.fill: parent
+-                anchors.rightMargin: root.contentMargin
++                anchors.rightMargin: root.narrow ? 0 : root.contentMargin
+                 model: displayModel
+                 clip: true
+                 spacing: Style.space(4)
+@@ -782,6 +784,7 @@ Item {
+ 
+             Item {
+               id: previewPane
++              visible: !root.narrow
+               width: parent.width / 2
+               height: parent.height
+               clip: true

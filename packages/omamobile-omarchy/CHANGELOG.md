@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## For Omarchy 4.6.2 (not released)
+
+- The phone can move to Omarchy 4.6.2: every change of ours is ported to it, and the version that is installed decides which set is used.
+- Swap stays at half the memory. Omarchy 4.6 sets it to all of it on machines up to 16 GB.
+- The system log keeps up to 1 GB. Omarchy 4.6 keeps 100 MB, a few days on a phone.
+- The phone keeps its login (SDDM), and what it needs for that now comes with this package. Omarchy 4.6 logs in with greetd.
+- Omarchy's changes for a computer are held during an update: its new file manager, extra apps, AI tools and a microphone panel in the bar.
+
 ## 0.1.66-1.25 (unreleased)
 
 - The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.

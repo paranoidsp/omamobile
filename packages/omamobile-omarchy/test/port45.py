@@ -79,7 +79,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     env['OMARCHY_SHELL_DIR'] = os.path.join(root, 'usr/share/omarchy/shell')
     node = shutil.which('node')
     node_tests = [
-        ('upstream45/notifications/logic.cjs', [], 'actual notification functions'),
+        ('upstream' + version[:3].replace('.', '') + '/notifications/logic.cjs', [], 'actual notification functions'),
         ('notification-store45.cjs', [env['OMARCHY_SHELL_DIR']], 'keyed store and lock-glance compatibility'),
     ]
     for script, arguments, label in node_tests:

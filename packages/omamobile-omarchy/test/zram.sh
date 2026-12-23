@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# zram/91-omamobile.conf against Omarchy 4.5's drop-in: the staged file, and,
+# zram/96-omamobile.conf against Omarchy 4.5's drop-in: the staged file, and,
 # when zram-generator is installed (or ZRAM_GENERATOR names it), the size it
 # gives /dev/zram0 in a made-up root (ZRAM_GENERATOR_ROOT) with an 8 000 000 kB
 # MemTotal. Nothing on this machine's zram is read or changed.
@@ -11,11 +11,11 @@ pass() { printf 'ok - %s\n' "$1"; }
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 
 ./install "$t/stage" >/dev/null
-f=$t/stage/usr/lib/systemd/zram-generator.conf.d/91-omamobile.conf
+f=$t/stage/usr/lib/systemd/zram-generator.conf.d/96-omamobile.conf
 [[ -f $f ]] || fail "zram drop-in staged"
 [[ $(grep -vE '^[[:space:]]*(#|$)' "$f") == $'[zram0]\nzram-size = ram / 2' ]] \
   || fail "zram drop-in sets only zram0's size, to half the RAM"
-[[ 91-omamobile.conf > 90-omarchy.conf && 91-omamobile.conf < 99-local.conf ]] \
+[[ 96-omamobile.conf > 95-omarchy-low-memory.conf && 96-omamobile.conf < 99-local.conf ]] \
   || fail "zram drop-in sorts after Omarchy's and before a local one"
 pass "the zram drop-in is staged and sets half the RAM"
 # Omarchy 4.5 lists zram-generator in its aarch64 package list, which only a
@@ -45,6 +45,9 @@ size() {
 cp "$f" "$d/"
 [[ $(size) == 3906 ]] || fail "with the drop-in, zram0 is half the RAM"
 grep -qx 'Priority=100' "$t/out/dev-zram0.swap" || fail "Omarchy's swap priority still applies"
+# Omarchy 4.6's low-memory setup writes the whole RAM into /etc.
+printf '[zram0]\nzram-size = ram\ncompression-algorithm = zstd\n' > "$r/etc/systemd/zram-generator.conf.d/95-omarchy-low-memory.conf"
+[[ $(size) == 3906 ]] || fail "Omarchy 4.6's low-memory drop-in doesn't undo it"
 # An /etc main file left from archinstall or an older Omarchy is outranked.
 printf '[zram0]\nzram-size = ram\n' > "$r/etc/systemd/zram-generator.conf"
 [[ $(size) == 3906 ]] || fail "a leftover /etc/systemd/zram-generator.conf doesn't undo it"

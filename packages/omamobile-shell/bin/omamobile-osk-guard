@@ -31,7 +31,7 @@ key=(org.gnome.desktop.a11y.applications screen-keyboard-enabled)
 grace=${OMAMOBILE_OSK_GUARD_GRACE:-10}
 
 osk_off() { [[ $(gsettings get "${key[@]}" 2>/dev/null) == false ]]; }
-screensaver_up() { pgrep -f '[o]rg.omarchy.screensaver' >/dev/null; }
+screensaver_up() { pgrep -f '[o]rg.omarchy.screensaver|[/]usr/lib/omarchy-screensaver/omarchy-screensaver' >/dev/null; }
 
 check() {
   osk_off || return 0

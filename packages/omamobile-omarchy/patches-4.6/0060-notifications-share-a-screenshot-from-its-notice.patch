@@ -1,0 +1,37 @@
+# Share on a saved screenshot's notice, beside Open and Edit: omasnap builds
+# the notice itself and has no setting for its buttons. Share runs
+# omamobile-share (omamobile-shell), which opens a sheet with the ways to
+# share the picture; nothing is sent by the tap on the notice.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
+
+diff --git i/shell/plugins/notifications/Store.js w/shell/plugins/notifications/Store.js
+index c9c02b646..1a8d4ccac 100644
+--- i/shell/plugins/notifications/Store.js
++++ w/shell/plugins/notifications/Store.js
+@@ -7,6 +7,16 @@
+ 
+ var QSIMAGE = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/
+ 
++// omamobile (0060): a saved screenshot's notice also has Share. Its buttons
++// carry the picture's path last; Share opens a sheet and sends nothing.
++function withShare(app, actions) {
++  if (app !== "omasnap" || !actions || actions.length >= Security.MAX_EXEC_ACTIONS) return actions
++  var argv = actions[actions.length - 1].argv
++  var path = argv[argv.length - 1]
++  if (argv.length < 2 || !/^\/.+\.png$/i.test(path)) return actions
++  return actions.concat([{ label: "Share", argv: ["omamobile-share", path] }])
++}
++
+ // Everything a card draws and a history entry needs, read defensively from an
+ // arbitrary sender.
+ function snapshot(n, key, urgencyEnum) {
+@@ -35,7 +45,7 @@ function snapshot(n, key, urgencyEnum) {
+   var found = Detect.scan(id.summary, id.body)
+   // The hint may arrive as a list, which normalise() would read as no string.
+   var argv = Security.parseExecArgv(hints["omarchy-exec-argv"])
+-  var actions = Security.parseExecActions(hints["omarchy-actions"])
++  var actions = withShare(raw.app, Security.parseExecActions(hints["omarchy-actions"]))
+   return normalise({
+     key: key,
+     originalId: n.id || 0,

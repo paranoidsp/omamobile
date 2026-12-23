@@ -70,8 +70,8 @@ install -Dm644 wifi-watchdog/omamobile-gta7litewifi-wifi-watchdog.timer \
 install -d "$destination/usr/lib/systemd/system/timers.target.wants"
 ln -sfn ../omamobile-gta7litewifi-wifi-watchdog.timer \
   "$destination/usr/lib/systemd/system/timers.target.wants/omamobile-gta7litewifi-wifi-watchdog.timer"
-install -Dm644 vendor/zram-generator.conf.d/92-omamobile-gta7litewifi.conf \
-  "$destination/usr/lib/systemd/zram-generator.conf.d/92-omamobile-gta7litewifi.conf"
+install -Dm644 vendor/zram-generator.conf.d/97-omamobile-gta7litewifi.conf \
+  "$destination/usr/lib/systemd/zram-generator.conf.d/97-omamobile-gta7litewifi.conf"
 install -Dm644 vendor/sysctl.d/60-omamobile-gta7litewifi.conf \
   "$destination/usr/lib/sysctl.d/60-omamobile-gta7litewifi.conf"
 install -Dm644 ucm2/conf.d/mt6765-mt6357/samsung-gta7litewifi.conf \
@@ -111,8 +111,8 @@ for app in org.omamobile.Phone.desktop org.omamobile.Messages.desktop; do
   printf '[Desktop Entry]\nType=Application\nName=Hidden\nNoDisplay=true\n' \
     >"$destination/usr/local/share/applications/$app"
 done
-install -Dm644 vendor/systemd/journald.conf.d/10-omamobile-gta7litewifi.conf \
-  "$destination/usr/lib/systemd/journald.conf.d/10-omamobile-gta7litewifi.conf"
+install -Dm644 vendor/systemd/journald.conf.d/30-omamobile-gta7litewifi.conf \
+  "$destination/usr/lib/systemd/journald.conf.d/30-omamobile-gta7litewifi.conf"
 install -Dm644 device.conf "$destination/usr/share/omamobile/device.conf"
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-gta7litewifi/LICENSE"
