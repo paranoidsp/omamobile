@@ -1,0 +1,201 @@
+# No PIN in a screen recording (omamobile-screenrecord, in omamobile-shell).
+# As the lock begins it stops a running recording itself, and until the
+# recorder has really ended (wf-recorder can wait for the next change on a
+# still screen) the lock shows no touch: no pressed key on the number pad (on
+# 0003), no line and no taken dot of the pattern (on 0053), and no on-screen
+# keyboard for a password (on 0055), at most 20 s. The recorder's file
+# "filming" says that it runs. Without omamobile-shell nothing changes.
+
+diff --git i/shell/plugins/lock/Keypad.qml w/shell/plugins/lock/Keypad.qml
+--- i/shell/plugins/lock/Keypad.qml
++++ w/shell/plugins/lock/Keypad.qml
+@@ -17,6 +17,9 @@ Item {
+   // The tallest the pad may be: on a short screen the keys shrink to fit
+   // rather than run under the field above them.
+   property real maxHeight: Infinity
++  // omamobile (0059): off while the screen is recorded, so that the video
++  // doesn't show which key is pressed.
++  property bool showPress: true
+ 
+   // Four rows of keys and three gaps of 0.3 keys: 4.9 keys tall.
+   readonly property int key: Math.round(Math.min(Style.space(84), (parent ? parent.width : 420) * 0.22, maxHeight / 4.9))
+@@ -45,7 +48,7 @@ Item {
+         width: root.key
+         height: root.key
+         radius: Style.cornerRadius
+-        color: tap.pressed ? Commons.Color.lock.selection : Commons.Color.lock.background
++        color: tap.pressed && root.showPress ? Commons.Color.lock.selection : Commons.Color.lock.background
+         borderSpec: root.keySpec
+ 
+         Text {
+diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
+--- i/shell/plugins/lock/LockView.qml
++++ w/shell/plugins/lock/LockView.qml
+@@ -24,6 +24,24 @@ Item {
+   property bool syncingPasswordText: false
+   // Touch-only devices: a number pad under the field (the lock-keypad toggle).
+   property bool keypad: false
++  // omamobile (0059): the screen is being recorded (omamobile-screenrecord),
++  // until that recorder has ended. No key, line or dot shows a touch then, and
++  // the text field doesn't bring up the on-screen keyboard, which draws its
++  // own pressed keys. After 20 s the keyboard comes anyway, so that nobody
++  // stays locked out; the recorder cuts such a late end off the video.
++  property bool filmed: false
++  property bool filmedLong: false
++  readonly property bool holdKeyboard: keypad && filmed && !filmedLong
++  onFilmedChanged: if (!filmed) filmedLong = false
++  onHoldKeyboardChanged: {
++    if (holdKeyboard) foldTimer.restart()
++    Qt.callLater(forcePasswordFocus)
++  }
++  Timer {
++    interval: 20000
++    running: root.filmed
++    onTriggered: root.filmedLong = true
++  }
+   // A phone with a fingerprint sensor under the display has it in the lower
+   // third of the screen, where the pad would otherwise sit: a finger on the
+   // sensor pressed a key. With fingerprints set up, the pad keeps the lower
+@@ -159,7 +177,7 @@ Item {
+ 
+   function forcePasswordFocus() {
+     if (glance.showing) { glance.forceActiveFocus(); return }
+-    if (padShown || patternShown) {
++    if (padShown || patternShown || holdKeyboard) {
+       keypadKeys.forceActiveFocus()
+       return
+     }
+@@ -199,8 +217,8 @@ Item {
+     id: foldTimer
+     interval: 400
+     // only on a lock taking input (not the style preview's copy)
+-    running: (root.padShown || root.patternShown) && root.inputEnabled
+-    onTriggered: if ((root.padShown || root.patternShown) && root.inputEnabled) root.foldKeyboard()
++    running: (root.padShown || root.patternShown || root.holdKeyboard) && root.inputEnabled
++    onTriggered: if ((root.padShown || root.patternShown || root.holdKeyboard) && root.inputEnabled) root.foldKeyboard()
+   }
+ 
+   // The other way round for a password: whenever the text field comes up on
+@@ -210,7 +228,7 @@ Item {
+   // and goes, so after the first unlock attempt or screen-off the keyboard
+   // stayed folded and the password could not be typed by touch
+   // (lock-no-keyboard, 2026-12-21).
+-  readonly property bool fieldWantsKeyboard: keypad && inputEnabled && !padShown && !patternShown
++  readonly property bool fieldWantsKeyboard: keypad && inputEnabled && !padShown && !patternShown && !holdKeyboard
+                                              && !glance.showing && !authenticatingPassword
+   function showKeyboard() {
+     Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
+@@ -281,7 +299,7 @@ Item {
+   function restorePasswordFocus() {
+     if (!inputEnabled || !passwordInput.enabled) return
+     // With the number pad the keys hold focus, not the field.
+-    if (padShown ? !keypadKeys.activeFocus : !passwordInput.activeFocus) forcePasswordFocus()
++    if (padShown || holdKeyboard ? !keypadKeys.activeFocus : !passwordInput.activeFocus) forcePasswordFocus()
+   }
+ 
+   onPasswordTextChanged: syncPasswordText()
+@@ -372,6 +390,7 @@ Item {
+     Keypad {
+       id: numberPad
+       objectName: "lockKeypad"
++      showPress: !root.filmed
+       visible: root.padShown && root.pinVisible
+       opacity: root.pinOpacity
+       enabled: root.inputEnabled && !root.authenticatingPassword
+@@ -399,6 +418,7 @@ Item {
+     PatternPad {
+       id: patternPad
+       objectName: "lockPattern"
++      showStroke: !root.filmed
+       visible: root.patternShown && root.pinVisible
+       opacity: root.pinOpacity * (enabled ? 1 : 0.45)
+       enabled: root.inputEnabled && !root.authenticatingPattern && root.patternState !== "wait"
+@@ -450,7 +470,7 @@ Item {
+         anchors.leftMargin: inputField.borderLeft + 18 + root.fieldSideReserve
+         verticalAlignment: TextInput.AlignVCenter
+         horizontalAlignment: TextInput.AlignHCenter
+-        activeFocusOnPress: !root.padShown && !root.patternShown
++        activeFocusOnPress: !root.padShown && !root.patternShown && !root.holdKeyboard
+         clip: true
+         enabled: root.inputEnabled && !root.authenticatingPassword && !root.patternShown
+         readOnly: root.authenticatingPassword || root.patternShown
+diff --git i/shell/plugins/lock/PatternPad.qml w/shell/plugins/lock/PatternPad.qml
+--- i/shell/plugins/lock/PatternPad.qml
++++ w/shell/plugins/lock/PatternPad.qml
+@@ -21,6 +21,8 @@ Item {
+   property real maxHeight: Infinity
+   // Draw the lines between taken dots (a setting may hide them).
+   property bool showTrail: true
++  // omamobile (0059): off while the screen is recorded: no line and no taken dot.
++  property bool showStroke: true
+   // Red until the next stroke: the last one did not unlock.
+   property bool error: false
+   // A haptic tick per dot, as the phone's other touch controls do.
+@@ -93,7 +95,7 @@ Item {
+     Canvas {
+       id: trail
+       anchors.fill: parent
+-      visible: root.showTrail
++      visible: root.showTrail && root.showStroke
+       onPaint: {
+         var ctx = getContext("2d")
+         ctx.reset()
+@@ -123,7 +125,7 @@ Item {
+         id: dotItem
+         required property int index
+         readonly property int number: index + 1
+-        readonly property bool taken: root.sequence.indexOf(number) >= 0
++        readonly property bool taken: root.showStroke && root.sequence.indexOf(number) >= 0
+         objectName: "patternDot" + number
+         x: (index % 3) * root.cell
+         y: Math.floor(index / 3) * root.cell
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -250,6 +250,7 @@ Item {
+ 
+     resetAuthenticationState()
+     lockRequested = true
++    filmingFile.reload()
+     armBlankTimer()
+     logEvent("lock-requested")
+     queueSessionLock()
+@@ -602,6 +603,7 @@ Item {
+       LockView {
+         id: lockView
+         keypad: root.keypad
++        filmed: root.filmed
+         wakeSerial: root.wakeSerial
+         blankSerial: root.blankSerial
+         displayDark: root.displayDark
+@@ -1079,6 +1081,30 @@ Item {
+     onFileChanged: reload()
+   }
+ 
++  // omamobile (0059): no PIN in a video. omamobile-screenrecord keeps this
++  // file from before its recorder starts until that has ended. It writes the
++  // file and then asks isLocked; the lock says locked and then reads the file,
++  // so a recording that starts at that moment is seen by one of the two.
++  property bool filming: false
++  readonly property bool filmed: locked && filming
++  onFilmedChanged: if (filmed) Quickshell.execDetached(["omamobile-screenrecord", "locked", String(Date.now())])
++  FileView {
++    id: filmingFile
++    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omamobile-screenrecord/filming"
++    watchChanges: true
++    printErrors: false
++    onLoaded: root.filming = true
++    onLoadFailed: root.filming = false
++    onFileChanged: reload()
++  }
++  // In case the watch misses the end.
++  Timer {
++    interval: 500
++    repeat: true
++    running: root.filmed
++    onTriggered: filmingFile.reload()
++  }
++
+   FileView {
+     path: "/etc/pam.d/omarchy-lock-pattern"
+     watchChanges: true
