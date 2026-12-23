@@ -41,7 +41,14 @@
 #     sleep with the cable in creates $XDG_RUNTIME_DIR/omamobile-sleep-on-cable;
 #   - a PipeWire sink is RUNNING (media playing), or was until less than
 #     OMAMOBILE_SLEEP_AUDIO_QUIET seconds (15) ago: the gap between two
-#     tracks, or a stream that buffers, isn't the end of the music.
+#     tracks, or a stream that buffers, isn't the end of the music;
+#   - an alarm, or another user timer that wakes the phone, is due within
+#     OMAMOBILE_SLEEP_ALARM_SOON seconds (120). A later one wakes it by itself;
+#   - a download or upload runs: Wi-Fi and mobile data together carried more
+#     than OMAMOBILE_SLEEP_NET_RATE bytes a second (100000) on average since the
+#     last check, or since the screen went off or the phone woke. Browsers and
+#     app stores say nothing to logind about their downloads, so the traffic is
+#     what tells. Messages and mail in the background stay far below that.
 set -u
 
 int() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo "$2"; }
@@ -83,6 +90,8 @@ radio_glob=${OMAMOBILE_SLEEP_RADIO_WAKE:-class/remoteproc/remoteproc*/*glink-edg
 inhibit_dir=${OMAMOBILE_SLEEP_INHIBIT_DIR:-/run/systemd/inhibit}
 ssh_linger=$(int "${OMAMOBILE_SLEEP_SSH_LINGER:-30}" 30)
 audio_quiet=$(int "${OMAMOBILE_SLEEP_AUDIO_QUIET:-15}" 15)
+alarm_soon=$(int "${OMAMOBILE_SLEEP_ALARM_SOON:-120}" 120)
+net_limit=$(int "${OMAMOBILE_SLEEP_NET_RATE:-100000}" 100000)
 # A request that didn't lead to a sleep (logind refused, or the suspend failed)
 # is repeated no sooner than this.
 retry=30
@@ -198,6 +207,48 @@ playing() {
   pactl list short sinks 2>/dev/null | awk -F'\t' '$NF == "RUNNING" { print $2; exit }'
 }
 
+# The user timer that wakes the phone and is due soon: mobile-os's alarms, a
+# snooze, a job with its own wake. One that can't be read doesn't count: the
+# RTC still wakes the phone for it.
+alarm_due() {
+  local t unit
+  t=$(clock)
+  while read -r unit; do
+    [[ $(systemctl --user show -p WakeSystem --value -- "$unit" 2>/dev/null) == yes ]] && { echo "$unit"; return 0; }
+  done < <(systemctl --user list-timers --output=json 2>/dev/null |
+    jq -r --argjson t "$t" --argjson soon "$alarm_soon" \
+      '.[] | select((.next // 0) / 1000000 | . >= $t and . <= $t + $soon) | .unit' 2>/dev/null)
+  return 1
+}
+
+# Bytes in and out over the phone's own radios, into $net_bytes, without
+# starting a process. Not the USB link (that is SSH or the cable), and not
+# Tailscale's or another virtual interface, whose bytes pass a radio as well.
+read_net() {
+  local d v f
+  net_bytes=0
+  for d in "$sys"/class/net/*; do
+    [[ -e $d/device && ${d##*/} != usb* ]] || continue
+    for f in rx_bytes tx_bytes; do
+      { read -r v <"$d/statistics/$f"; } 2>/dev/null && [[ $v =~ ^[0-9]+$ ]] && ((net_bytes += v))
+    done
+  done
+  return 0
+}
+# The average since the last call at $1 (seconds) into $net_rate. Less than 5 s
+# say nothing: the last answer stays, and before the first one the phone doesn't
+# sleep ($net_known), also not for the power key. An interface that went away or started
+# again at 0 makes the sum smaller: no traffic then.
+net_at= net_last=0 net_rate=0 net_known=
+net_start() { read_net; net_at=$1 net_last=$net_bytes net_rate=0 net_known=; }
+net_check() {
+  [[ -n $net_at ]] || { net_start "$1"; return; }
+  (($1 - net_at >= 5)) || return 0
+  read_net
+  net_rate=$(((net_bytes - net_last) / ($1 - net_at)))
+  net_at=$1 net_last=$net_bytes net_known=1
+}
+
 # Why sleep isn't allowed now; prints nothing and fails when it is.
 refusal() {
   local who
@@ -212,6 +263,8 @@ refusal() {
   who=$(updating) && { echo "an update is running ($who)"; return 0; }
   who=$(playing)
   [[ -n $who ]] && { echo "audio is playing ($who)"; return 0; }
+  who=$(alarm_due) && { echo "an alarm is due soon ($who)"; return 0; }
+  ((net_rate > net_limit)) && { echo "a download or upload is running"; return 0; }
   return 1
 }
 
@@ -404,6 +457,7 @@ watch() {
       # sleep after the grace. A power-key wake lights the screen and
       # resets everything below.
       off_since=$t deadline=$((t + grace)) cause="dark resume, ${grace} s grace" requested=-1 said=
+      net_start "$t"
       # A radio wake (a call ringing, an SMS) holds longer: see radio_hold.
       read_radio
       if ((radio > last_radio)); then
@@ -437,6 +491,7 @@ watch() {
     fi
     if [[ -z $off_since ]]; then
       off_since=$t deadline=$((t + after_off)) cause="screen off and locked for ${after_off} s"
+      net_start "$t"
     fi
     if [[ -n $now_at ]]; then
       if ((now_at + now_delay < deadline)); then deadline=$((now_at + now_delay)) cause="power key"; fi
@@ -445,6 +500,7 @@ watch() {
     if ssh_seen; then last_ssh=$t; fi
     if ((t >= deadline)); then
       read_inhibitors
+      net_check "$t"
       if reason=$(refusal); then
         [[ $reason == "$said" ]] || log "not sleeping: $reason"
         said=$reason refused_at=$t refused_inh=$inhibitors
@@ -455,6 +511,8 @@ watch() {
         : # an SSH session closed just now: another may follow
       elif [[ -n $audio ]] && { [[ -n $quiet_since ]] || quiet_since=$t; } && ((t - quiet_since < audio_quiet)); then
         : # the sound stopped just now: maybe only between two tracks
+      elif [[ -z $net_known ]]; then
+        : # no 5 s of traffic measured yet: there may be a download
       elif ((requested < 0 || t - requested >= retry)); then
         said= audio=
         requested=$t
@@ -475,8 +533,10 @@ case "${1:-}" in
     if systemctl --user --quiet is-active "$unit" 2>/dev/null; then
       systemctl --user kill --signal=USR1 --kill-whom=main "$unit"
     else
-      # No watcher (not started yet): one attempt, after the same short wait.
-      sleep "$now_delay"
+      # No watcher (not started yet): one attempt, once the traffic is measured.
+      net_start "$(clock)"
+      sleep 5
+      net_check "$(clock)"
       if reason=$(refusal); then
         log "not sleeping: $reason"
       else
@@ -485,7 +545,8 @@ case "${1:-}" in
     fi
     ;;
   check)
-    if reason=$(refusal); then
+    # The traffic takes 5 s to measure: only when nothing else stops sleep.
+    if reason=$(refusal) || { net_start "$(clock)"; sleep 5; net_check "$(clock)"; reason=$(refusal); }; then
       echo "not sleeping: $reason"
       exit 1
     fi
