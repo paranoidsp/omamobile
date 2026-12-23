@@ -119,6 +119,11 @@ else
   echo "stayawake=off"
 fi
 
+# dnd_alarms: what alarms do while Do not disturb is on (Settings > Sound > Alarms), only asked while its tile has it on
+if [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/dnd-prev-profile" ] && have omamobile-alarm-ring; then
+  echo "dnd_alarms=$(t omamobile-alarm-ring --how dnd)"
+fi
+
 # sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"
 # unless ringing); none without feedbackd's schema
 if have gsettings && sp=$(t gsettings get org.sigxcpu.feedbackd profile); then

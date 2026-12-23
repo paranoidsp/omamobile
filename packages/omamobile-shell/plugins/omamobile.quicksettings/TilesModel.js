@@ -198,6 +198,12 @@ function parseProbe(text) {
   return out
 }
 
+// Do not disturb: what alarms do then, on the tile, so nobody is surprised.
+function dndStatus(enabled, alarms) {
+  if (!enabled) return "Off"
+  return alarms === "off" ? "On, no alarms" : alarms === "loud" ? "On, alarms ring" : alarms === "vibrate" ? "On, alarms vibrate" : "On"
+}
+
 // Status lines for the probed tiles, from parseProbe's object.
 // The Sound mode tile's status from tile-state.sh's sound_mode key.
 function soundStatus(mode) {
@@ -314,6 +320,7 @@ if (typeof module !== "undefined") {
     parseProbe: parseProbe,
     powerStatus: powerStatus,
     soundStatus: soundStatus,
+    dndStatus: dndStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,

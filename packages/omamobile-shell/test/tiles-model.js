@@ -175,6 +175,8 @@ test("Sound mode: a tile, its status words, and parseProbe reads the mode", () =
   assert.ok(M.known("sound"))
   assert.deepStrictEqual([M.soundStatus("ring"), M.soundStatus("vibrate"), M.soundStatus("silent"), M.soundStatus("")],
                          ["Ring", "Vibrate", "Silent", "No sound profile"])
+  assert.deepStrictEqual([[true, "off"], [true, "loud"], [true, "vibrate"], [true, undefined], [false, "off"]].map(a => M.dndStatus(...a)),
+    ["On, no alarms", "On, alarms ring", "On, alarms vibrate", "On", "Off"])
   assert.strictEqual(M.parseProbe("sound=on\nsound_mode=silent\n").sound_mode, "silent")
 })
 
