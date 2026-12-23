@@ -4,13 +4,14 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import pwd
 import shutil
 import stat
 import struct
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,23 +40,44 @@ n, T = os.path.basename(sys.argv[0]), %r
 if n == "omarchy-shell" and sys.argv[1:] == ["lock", "isLocked"]:
     print(open(T + "/locked").read()); sys.exit()
 if n == "tailscale":
-    print(open(T + ("/prefs" if sys.argv[1:] == ["debug", "prefs"] else "/status")).read()); sys.exit()
+    print(open(T + "/status").read()); sys.exit()
 if n == "wl-paste":
     if "--list-types" in sys.argv: print(open(T + "/types").read())
     else: sys.stdout.buffer.write(open(T + "/clip", "rb").read())
     sys.exit()
 if n == "omarchy-shell" and os.path.exists(T + "/deaf"): print("bad request"); sys.exit()
-if n == "omarchy-tailscale-send" and sys.argv[2].endswith("shared.txt"): open(T + "/sent", "w").write(open(sys.argv[2]).read())
-if n in ("omarchy-tailscale-send", "xdg-open", "wl-copy", "localsend") and os.path.exists(T + "/run/omamobile-share/job.json"): open(T + "/job-during-tap", "w")
+if n in ("xdg-open", "wl-copy", "localsend") and os.path.exists(T + "/run/omamobile-share/job.json"): open(T + "/job-during-tap", "w")
 if n == "wl-copy": open(T + "/copied", "wb").write(sys.stdin.buffer.read())
 open(T + "/calls", "a").write(json.dumps([n] + sys.argv[1:]) + "\\n")
-sys.exit(1 if n == "omarchy-tailscale-send" and os.path.exists(T + "/refuse") else 0)
 """ % t
-for n in ("omarchy-shell", "omarchy-notification-send", "omarchy-tailscale-send", "tailscale", "wl-copy", "wl-paste", "xdg-open", "systemd-run", "localsend"):
+for n in ("omarchy-shell", "omarchy-notification-send", "tailscale", "wl-copy", "wl-paste", "xdg-open", "systemd-run", "localsend"):
     with open(b + "/" + n, "w") as f:
         f.write(STUB)
     os.chmod(b + "/" + n, 0o755)
-env = dict(os.environ, PATH=b + ":" + os.environ["PATH"], HOME=t, XDG_RUNTIME_DIR=t + "/run", XDG_CACHE_HOME=t + "/cache", XDG_STATE_HOME=t + "/state")
+env = dict(os.environ, PATH=b + ":" + os.environ["PATH"], HOME=t, XDG_RUNTIME_DIR=t + "/run", XDG_CACHE_HOME=t + "/cache", XDG_STATE_HOME=t + "/state",
+           OMAMOBILE_SHARE_SENDER=t + "/sender")
+SEND = "send-helper"
+
+
+def sender():
+    """The root helper's stand-in: writes down who gets what, and the opened file's text."""
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(t + "/sender")
+    s.listen()
+    while True:
+        c = s.accept()[0]
+        data, fds, _, _ = socket.recv_fds(c, 4096, 1)
+        if os.path.exists(t + "/run/omamobile-share/job.json"):
+            open(t + "/job-during-tap", "w").close()
+        with os.fdopen(fds[0], "rb") as f, open(t + "/sent", "wb") as out:
+            out.write(f.read())
+        with open(t + "/calls", "a") as f:
+            f.write(json.dumps([SEND, *json.loads(data).values()]) + "\n")
+        c.sendall(b"no way" if os.path.exists(t + "/refuse") else b"ok")
+        c.close()
+
+
+threading.Thread(target=sender, daemon=True).start()
 
 
 def put(name, value):
@@ -103,8 +125,6 @@ STATUS = {"Self": {"UserID": 7, "CapMap": CAP}, "Peer": {
     "e": peer("server", Tags=["tag:x"]), "f": peer("phone", TaildropTarget=6)}}
 put("locked", "false")
 put("status", json.dumps(STATUS))
-ME = json.dumps({"OperatorUser": pwd.getpwuid(os.getuid()).pw_name})
-put("prefs", ME)
 
 # ---------------------------------------------------------------- the place
 photo = t + "/my photo #1.jpg"
@@ -158,17 +178,16 @@ ok(rc == 0 and len(calls) == 1, "opening the sheet sends nothing and calls nothi
 ok([c["name"] for c in s["computers"]] == ["desk", "laptop"], "own computers that are on, and no one else's")
 ok(s["title"] == "my photo #1.jpg" and s["copy"] == "picture" and s["place"] and s["nearby"] and not s["message"], "a photo: its name, copy, nearby, the place line")
 ok(stat.S_IMODE(os.stat(t + "/run/omamobile-share/job.json").st_mode) == 0o600, "only the owner can read the job")
-if os.getuid():
-    for prefs in ("{}", json.dumps({"OperatorUser": "someone"}), ""):
-        put("prefs", prefs)
-        ok(shown(run(photo)[1])["computers"] == [], "no computers unless Tailscale lets this user send (prefs %r)" % prefs)
-    put("prefs", ME)
+env["OMAMOBILE_SHARE_SENDER"] = t + "/none"
+ok(shown(run(photo)[1])["computers"] == [], "no computers when nothing here can send")
+env["OMAMOBILE_SHARE_SENDER"] = t + "/sender"
 ID = shown(run(photo)[1])["id"]
 rc, calls = run("do", ID, "send", "--to", "desk.example.ts.net")
-ok(rc == 0 and calls == [["omarchy-tailscale-send", "desk.example.ts.net", photo]], "send: the original, to that machine only")
+ok(rc == 0 and calls[0] == [SEND, "desk.example.ts.net", os.path.basename(photo)] and [c[0] for c in calls[1:]] == ["omarchy-notification-send"] and open(t + "/sent", "rb").read() == open(photo, "rb").read(),
+   "send: the original, to that machine only, and it is said")
 ok(shown(run(photo)[1])["computers"][0]["name"] == "desk", "the last used first")
 rc, calls = tap(photo, "send", "--to", "friend.example.ts.net")
-ok(rc == 1 and not any(c[0] == "omarchy-tailscale-send" for c in calls), "never to someone else's machine")
+ok(rc == 1 and not any(c[0] == SEND for c in calls), "never to someone else's machine")
 put("status", json.dumps(dict(STATUS, Peer={"a": peer("desk", Online=False)})))
 rc, calls = tap(photo, "send", "--to", "desk.example.ts.net")
 ok(rc == 1 and calls[0][-2:] == ["Not shared", "desk can't be reached now."], "a machine that went away is said by name")
@@ -201,7 +220,7 @@ ok(tap(("--text", link), "message")[1][:1] == [["xdg-open", "sms:?body=https%3A%
 tap(("--text", link), "copy")
 ok(open(t + "/copied").read() == link, "copied as it is")
 calls = tap(("--text", link), "send", "--to", "desk.example.ts.net")[1]
-ok(calls[0] == SWEEP and calls[1][0] == "omarchy-tailscale-send" and open(t + "/sent").read() == link, "to a computer as a text file, its end set before it is written")
+ok(calls[0] == SWEEP and calls[1][0] == SEND and open(t + "/sent").read() == link, "to a computer as a text file, its end set before it is written")
 
 # A text can be a password: where it is left behind
 word = "made-up-Pa55word"

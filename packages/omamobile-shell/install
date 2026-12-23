@@ -89,6 +89,12 @@ ln -sfn ../omamobile-weather.timer "$destination/usr/lib/systemd/user/graphical-
 # The file chooser: xdg-desktop-portal-gnome on plain Wayland (its drop-in).
 install -Dm644 systemd/user/xdg-desktop-portal-gnome-omamobile.conf \
   "$destination/usr/lib/systemd/user/xdg-desktop-portal-gnome.service.d/omamobile.conf"
+# Share, to an own computer: Tailscale takes files from root only (libexec/omamobile-share-send).
+install -Dm755 libexec/omamobile-share-send "$destination/usr/lib/omamobile/omamobile-share-send"
+install -Dm644 systemd/omamobile-share-send.socket "$destination/usr/lib/systemd/system/omamobile-share-send.socket"
+install -Dm644 systemd/omamobile-share-send@.service "$destination/usr/lib/systemd/system/omamobile-share-send@.service"
+install -d "$destination/usr/lib/systemd/system/sockets.target.wants"
+ln -sfn ../omamobile-share-send.socket "$destination/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket"
 install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polkit-1/rules.d/49-omamobile-admin-self.rules"
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"
