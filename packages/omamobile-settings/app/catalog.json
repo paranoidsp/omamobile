@@ -85,6 +85,10 @@
     "title": "Display",
     "rows": []
   },
+  "keyboard": {
+    "title": "Keyboard",
+    "rows": []
+  },
   "battery": {
     "title": "Battery",
     "rows": []

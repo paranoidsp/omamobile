@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
     store.setProgram(qEnvironmentVariable("OMAMOBILE_SETTINGS_TEST_CLI", QStringLiteral("/nonexistent/omamobile-set")));
 #endif
     // the page the app opens on (Main.qml maps the same names: journalCategories)
-    if (!alarms) store.begin(page == "display" ? "category:Display" : page == "battery" ? "category:Power & Battery" : "home");
+    if (!alarms) store.begin(page == "display" ? "category:Display" : page == "battery" ? "category:Power & Battery" : page == "keyboard" ? "category:System" : "home");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
     if (!alarms) engine.rootContext()->setContextProperty("store", &store);   // without it Main.qml draws the page and nothing else
