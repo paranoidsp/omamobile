@@ -59,6 +59,20 @@ def active(kind, up=False):
     return ""
 
 
+def wifi_works():
+    """Wi-Fi alone has internet. Asked anew only if it seems so: the login may just have run out"""
+    def says():
+        for block in sh("nmcli", "-t", "-f", "GENERAL.TYPE,GENERAL.IP4-CONNECTIVITY,GENERAL.IP6-CONNECTIVITY", "device", "show")[1].split("\n\n"):
+            f = dict(line.split(":", 1) for line in block.splitlines() if ":" in line)
+            if f.get("GENERAL.TYPE") == "wifi" and any(f.get("GENERAL.IP%d-CONNECTIVITY" % v, "").startswith(str(FULL)) for v in (4, 6)):
+                return True
+        return False
+    if not says():
+        return False
+    sh("nmcli", "networking", "connectivity", "check")
+    return says()
+
+
 def names_by_tailscale():
     rc, out = sh("tailscale", "debug", "prefs", timeout=5)
     try:
@@ -183,6 +197,10 @@ def login():
         restore()
         notify("Login page", "Wi-Fi isn't connected.")
         return 1
+    if wifi_works():  # an old notice, tapped in the list
+        restore()
+        notify("Wi-Fi has internet", "It needs no login now.")
+        return 0
     data, names = active("gsm"), names_by_tailscale()
     how = "timeout"
     try:
@@ -243,6 +261,11 @@ def watch():
     notes = lambda: dbus.Interface(session.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
                                                       introspect=False), "org.freedesktop.Notifications")
 
+    # Its own unit: it outlives this service. As a hint Omarchy keeps it with the notice, so that a tap in the list works too;
+    # the action is for others. Omarchy runs only one of the two.
+    page = ["systemd-run", "--user", "--quiet", "--collect", "--", os.path.realpath(__file__), "open"]
+    hints = dbus.Dictionary({"urgency": dbus.Byte(1), "omarchy-exec-argv": json.dumps(page)}, signature="sv")
+
     tries = {"n": 0, "next": 0, "run": None}
 
     def leftovers():
@@ -293,7 +316,7 @@ def watch():
                 told["id"] = int(notes().Notify(
                     "Wi-Fi", dbus.UInt32(told["id"]), "network-wireless", "This Wi-Fi needs a login",
                     "Tap to open its login page. That turns mobile data off until you're logged in.",
-                    dbus.Array(["default", "Log in"], signature="s"), dbus.Dictionary({"urgency": dbus.Byte(1)}, signature="sv"),
+                    dbus.Array(["default", "Log in"], signature="s"), hints,
                     dbus.Int32(0), timeout=5))
                 told["for"] = now
             elif now is False or (now is None and told["for"]):
@@ -318,8 +341,7 @@ def watch():
     def tapped(ident, _action):
         if told["id"] and int(ident) == told["id"]:
             told["id"] = 0
-            subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect", "--", os.path.realpath(__file__), "open"],
-                             stdin=subprocess.DEVNULL)
+            subprocess.Popen(page, stdin=subprocess.DEVNULL)
 
     system.add_signal_receiver(changed, signal_name="PropertiesChanged", dbus_interface=PROPS, bus_name=NM, arg0=DEVICE)
     system.add_signal_receiver(ready, signal_name="StateChanged", dbus_interface=DEVICE, bus_name=NM)

@@ -23,6 +23,7 @@ if name == "nmcli":
         open(d + "/checks", "w").write(str(n + 1))
         if has("leaves") and n >= 1: put("wifi", False)
         print("full" if has("data") or (has("works") and n >= 1) else "portal")
+    elif "device show" in a: print("GENERAL.TYPE:wifi\nGENERAL.IP4-CONNECTIVITY:%s\nGENERAL.IP6-CONNECTIVITY:1 (none)\n\nGENERAL.TYPE:gsm\nGENERAL.IP4-CONNECTIVITY:4 (full)" % ("4 (full)" if has("fine") else "2 (portal)"))
     elif "connection down" in a: put("data", False)
     elif "connection up" in a: put("data", True)
     elif "connection show uuid" in a: sys.exit(10 if has("gone") else 0)
@@ -88,6 +89,8 @@ check("DNS automatic: nothing said about a server", any("DNS server" in x for x 
 r = case(["wifi", "data", "server", "works"])
 check("a DNS server chosen: the page opens, it says what to do if not, names stay as they were", (r["rc"], r["page"], any("DNS server" in x for x in r["said"]), r["names"], r["data"]),
       (0, "data False names False saved True", True, False, True))
+r = case(["wifi", "data", "names", "fine"])
+check("an old notice tapped although Wi-Fi works: nothing is touched", (r["rc"], r["page"], "connection down" in r["calls"], "tailscale set" in r["calls"], r["left"]), (0, None, False, False, False))
 r = case(["data", "names"])
 check("no Wi-Fi: nothing is touched", (r["rc"], r["data"], r["names"], r["page"]), (1, True, True, None))
 r = case([], "restore", {"data": "d-1", "tailscale": True})
