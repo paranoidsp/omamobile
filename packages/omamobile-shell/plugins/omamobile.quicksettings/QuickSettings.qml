@@ -16,6 +16,7 @@ import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
 import "WifiModel.js" as WifiModel
+import "../omamobile.bar" as Bar
 
 // Pull-down quick settings for the phone. The sheet drops from the top edge
 // over the status bar, collapsed as on Android: a clock header, the first
@@ -794,6 +795,12 @@ Item {
 
   // ---------------------------------------------------------------- Wi-Fi
 
+  Bar.WifiInternet {
+    id: wifiInternet
+    connected: !!wifi.network
+    networkName: wifi.network ? String(wifi.network.name || "") : ""
+  }
+
   QtObject {
     id: wifi
 
@@ -808,7 +815,7 @@ Item {
     }
     readonly property bool available: backendAvailable && !!device && Networking.wifiHardwareEnabled !== false
     readonly property bool enabled: available && Networking.wifiEnabled
-    readonly property string icon: enabled ? "󰤨" : "󰤭"
+    readonly property string icon: !enabled ? "󰤭" : WifiModel.wifiIcon(100, network ? wifiInternet.trouble : "")
     readonly property bool details: true
     function openDetails() { root.openWifiPanel() }
     readonly property string status: {
@@ -864,6 +871,7 @@ Item {
   WifiPanel {
     id: wifiPicker
     device: wifi.device
+    trouble: wifiInternet.trouble
     onBackRequested: root.backToSheet(wifiPicker)
   }
 

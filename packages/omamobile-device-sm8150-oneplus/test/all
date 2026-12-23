@@ -66,6 +66,16 @@ python3 test/data-reconnect.py >/dev/null 2>"$tmp/dr" || { cat "$tmp/dr" >&2; fa
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-data-reconnect.timer") == ../omamobile-sm8150-data-reconnect.timer ]] || fail "the data-reconnect timer is enabled"
 ! command -v udevadm >/dev/null || udevadm verify --resolve-names=never "$r/usr/lib/udev/rules.d/84-omamobile-sm8150-data-reconnect.rules" >/dev/null || fail "data-reconnect udev rule"
 pass "mobile data the network ended comes back, for as long as it is switched on"
+python3 -B test/wifi-dead-aps.py >/dev/null 2>"$tmp/da" || { cat "$tmp/da" >&2; fail "skip access points that never let the phone in (test/wifi-dead-aps.py)"; }
+pass "access points that never let the phone in are skipped"
+nc=$r/usr/lib/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf
+grep -cx 'timeout=10' "$nc" >/dev/null && ! grep -q '^interval' "$nc" || fail "the internet check waits 10 s at most, and doesn't ask over mobile data every minute ($nc)"
+python3 -B test/wifi-no-internet.py >/dev/null 2>"$tmp/wn" || { cat "$tmp/wn" >&2; fail "leave a Wi-Fi without internet (test/wifi-no-internet.py)"; }
+grep -qE "^wifi_leave +\(on\|off\) .*wifi-no-internet switch \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the switch"
+[[ -f $r/usr/lib/tmpfiles.d/omamobile-sm8150-wifi.conf ]] || fail "the file the status bar reads is there from the start"
+grep -cx "StartLimitIntervalSec=0" "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-no-internet.service" >/dev/null || fail "quick taps on the switch leave the service running"
+test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real NetworkManager (test/wifi-no-internet-nm)"
+pass "a Wi-Fi without internet is left for a saved one that has it"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
