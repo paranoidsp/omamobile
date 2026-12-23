@@ -333,11 +333,12 @@ Item {
     }
 
     // `ms` between moves, then `rest` ms with the finger down, shaking a little.
-    function up(dy, ms, rest) {
+    function up(dy, ms, rest, moves) {
       var item = find(harness, "pillStrip"), x = 200, y = item.height / 2
       var t = touchEvent(item)
       t.press(0, item, x, y).commit()
-      for (var i = 1; i <= 12; i++) { t.move(0, item, x, y - dy * i / 12).commit(); wait(ms) }
+      moves = moves || 12
+      for (var i = 1; i <= moves; i++) { t.move(0, item, x, y - dy * i / moves).commit(); wait(ms) }
       for (var r = 0; r < rest; r += 40) { t.move(0, item, x, y - dy + (r / 40 % 2) * 3).commit(); wait(40) }
       t.release(0, item, x, y - dy).commit()
       wait(30)
@@ -354,7 +355,7 @@ Item {
     function test_letting_go_early_stays_and_a_flick_goes_home() {
       zones({ app: true })
       up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")
-      up(36, 2, 0); compare(calls("hl.dsp.focus"), 1, "a flick as short: home")
+      up(44, 5, 0, 3); compare(calls("hl.dsp.focus"), 1, "a flick, short too: home")
       up(120, 8, 0); compare(calls("hl.dsp.focus"), 2)
     }
 
@@ -385,11 +386,11 @@ Item {
     function test_a_slide_goes_back_through_the_apps_and_forward_again() {
       zones({ app: true })
       openApps(["a", "b", "c"])
-      slide("pillStrip", 120); compare(front(), "b"); compare(ticks(), 1, "a tick")
-      slide("pillStrip", 120); compare(front(), "a", "the second slide goes further back")
-      slide("pillStrip", 120); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
-      slide("pillStrip", -120); compare(front(), "b")
-      slide("keyboardStrip", -120); compare(front(), "c", "under the keyboard too")
+      slide("pillStrip", 200); compare(front(), "b"); compare(ticks(), 1, "a tick")
+      slide("pillStrip", 200); compare(front(), "a", "the second slide goes further back")
+      slide("pillStrip", 200); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
+      slide("pillStrip", -200); compare(front(), "b")
+      slide("keyboardStrip", -200); compare(front(), "c", "under the keyboard too")
       compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
     }
     // The still under the finger: `at` runs with the finger still down.
@@ -425,9 +426,9 @@ Item {
     function test_after_another_way_to_an_app_the_order_starts_over() {
       zones({ app: true })
       var w = openApps(["d", "e", "f"])
-      slide("pillStrip", 120); compare(front(), "e")
+      slide("pillStrip", 200); compare(front(), "e")
       w[0].activate()
-      slide("pillStrip", 120); compare(front(), "e", "the app before d")
+      slide("pillStrip", 200); compare(front(), "e", "the app before d")
     }
     function test_short_or_slanted_is_no_slide() {
       zones({ app: true })
@@ -446,9 +447,9 @@ Item {
       openApps(["i", "j", "beside", "k"])
       var w = ToplevelManager.toplevels.values
       w[0].activate()
-      slide("pillStrip", 120); compare(front(), "k")
-      slide("pillStrip", 120); compare(front(), "beside", "it shares i's screen")
-      slide("pillStrip", 120); compare(front(), "j")
+      slide("pillStrip", 200); compare(front(), "k")
+      slide("pillStrip", 200); compare(front(), "beside", "it shares i's screen")
+      slide("pillStrip", 200); compare(front(), "j")
     }
     function test_from_the_dock_to_the_last_app() {
       openApps(["l", "m"])

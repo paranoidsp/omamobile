@@ -1293,6 +1293,8 @@ Item {
     // How far a slide has the pill out of its place, less with each px, and
     // hardly at all where there is no app to go to.
     property real pillX: 0
+    // When the finger landed.
+    property real landedAt: 0
     Behavior on pillX { enabled: !swipe.active; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
     function onOwnKey(x, y) {
@@ -1317,6 +1319,7 @@ Item {
     // and cancels it, and a finger that moves after it fired is still a
     // swipe (home or recent apps).
     TapHandler {
+      onPressedChanged: if (pressed) swipeArea.landedAt = Date.now()
       id: doubleTap
       property bool lastOwn: false
       longPressThreshold: 0.45
@@ -1377,7 +1380,15 @@ Item {
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; canStep = false; samples = []; slides = []; swipeArea.follow(); return }
+        if (active) {
+          swipeY = 0; recents = false; step = 0; ticked = false; canStep = false
+          // From where the finger landed: a quick flick is over within two
+          // moves of the drag, too few to tell its speed.
+          samples = [{ t: swipeArea.landedAt, pos: 0 }]
+          slides = samples
+          swipeArea.follow()
+          return
+        }
         hold.stop()
         if (canStep && !recents) {
           var x = slides[slides.length - 1].pos
