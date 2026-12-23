@@ -416,6 +416,12 @@ umount /var/lib/waydroid/rootfs/vendor
 umount -l /var/lib/waydroid/rootfs/vendor
 umount /var/lib/waydroid/rootfs" ]] || fail "after the container service: $got"
 : > "$t/st/mounts"; [[ $(stopped STOPPED) == "lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH" ]] || fail "after a clean stop there is nothing to do"
+# LXC doesn't answer: Android is killed before its mounts are taken away
+printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; exec sleep 30\n' > "$t/st/lxc-info"
+echo '/dev/loop0 /var/lib/waydroid/rootfs ext4 ro 0 0' > "$t/st/mounts"; got=$(stopped "")
+[[ $got == "lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH
+lxc-stop -P /var/lib/waydroid/lxc -n waydroid -k
+umount /var/lib/waydroid/rootfs" ]] || fail "LXC doesn't answer: $got"
 
 # The two icons: open says that it starts, close says if it didn't stop; a fake waydroid
 mkdir -p "$t/fake" "$t/work"
