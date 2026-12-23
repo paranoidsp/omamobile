@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.27 (unreleased)
+
+- Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
+- Swipe down anywhere on the home screen for the notifications and quick settings. A widget that scrolls keeps its own swipe.
+- A short vibration says when a gesture takes hold: changing apps, recent apps, and the notifications from the home screen. The back gesture already had it.
+- A swipe up from the pill goes home however long it is. Recent apps open when the finger rests before letting go. Before, a swipe longer than about an eighth of the screen opened recent apps.
+
 ## 0.2.185-1.26 (unreleased)
 
 - LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.

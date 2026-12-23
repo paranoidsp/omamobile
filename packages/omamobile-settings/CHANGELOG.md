@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-43 (unreleased)
+
+- A note on What's new can't be read by other programs while it is saved.
+
 ## 0.2.0-42 (unreleased)
 
 - `omamobile-settings --page keyboard` opens the keyboard's settings and nothing else. The menu of a held comma key uses it.
