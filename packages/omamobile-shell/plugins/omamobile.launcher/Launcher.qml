@@ -839,12 +839,26 @@ Item {
     // position is drawn on the next frame, never after an idle wake-up.
     FrameAnimation {
       id: drawerTicker
-      running: root.warm || root.fingerOnDrawer || settle.running
+      running: root.warm || root.fingerOnDrawer || settle.running || appFollow.shown
       property real since: 0
       onRunningChanged: {
         if (running) { since = root.clock(); return }
         if (root.fpsLog) console.log("omamobile-launcher: drawer", currentFrame, "frames in", Math.round(root.clock() - since), "ms")
       }
+    }
+
+    // The app under a swipe on the pill. In this window because it is mapped
+    // already and spans exactly the app's place, between the bar and the pill.
+    AppFollow {
+      id: appFollow
+      anchors.fill: parent
+      wallpaper: "file://" + (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/current/background"
+      backdrop: Commons.Color.bar.background
+      screenHeight: drawer.screen ? drawer.screen.height : height
+      // The keyboard, up, makes this window shorter, not the bar.
+      property real lastAbove: 0
+      above: root.oskOpen ? lastAbove : Math.max(0, screenHeight - height - root.stripHeight)
+      onAboveChanged: if (!root.oskOpen) lastAbove = above
     }
 
     Rectangle {
@@ -1316,14 +1330,17 @@ Item {
       property int step: 0
       // One tick for each gesture, also when the finger goes back and forth.
       property bool ticked: false
+      property var samples: []
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
+        samples = LauncherModel.addSample(samples, Date.now(), swipeY)
         var x = activeTranslation.x
         if (!recents && !root.opened && root.appOnScreen && Math.abs(x) > 1.5 * Math.abs(swipeY)) {
           hold.stop()
           var there = !!lastApps.peek(x > 0 ? 1 : -1)
           step = there ? LauncherModel.slideStep(x, swipeY) : 0
           if (step !== 0 && !ticked) { ticked = true; root.tick() }
+          appFollow.move(x, 0)
           swipeArea.pillX = (x > 0 ? 1 : -1) * (there ? 72 : 12) * (1 - Math.exp(-Math.abs(x) / 90))
           return
         }
@@ -1332,6 +1349,7 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        appFollow.move(0, -swipeY)
         // However far the finger goes, it is home; recent apps are for one
         // that rests. A resting finger still moves a little: the wait starts
         // over only once it has left the spot by 8 px.
@@ -1342,8 +1360,10 @@ Item {
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; return }
+        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; samples = []; swipeArea.follow(); return }
         hold.stop()
+        var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
+        if (!recents) appFollow.end(step, home)
         swipeArea.pillX = 0
         if (step !== 0) {
           console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
@@ -1361,7 +1381,7 @@ Item {
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && swipeY < -24) root.goHome()
+        } else if (!recents && home) root.goHome()
       }
     }
 
@@ -1376,8 +1396,18 @@ Item {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
         root.tick()
+        appFollow.end(0, true)
         root.showRecents()
       }
+    }
+
+    // The app's still, and those beside it, for a swipe that starts now. Not
+    // where a repaint takes long, nor with two apps on the screen: a still is
+    // of one window.
+    function follow() {
+      var shared = root.softwareRender || root.opened || !root.appOnScreen || Hyprland.focusedWorkspace.toplevels.values.length !== 1
+      if (shared) appFollow.stop()
+      else appFollow.begin(ToplevelManager.activeToplevel, lastApps.peek(1), lastApps.peek(-1))
     }
   }
 
