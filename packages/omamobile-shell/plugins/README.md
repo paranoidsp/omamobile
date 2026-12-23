@@ -1142,6 +1142,14 @@ its name changes owner (then again 1, 3 and 10 s later, since a restarted
 service may export its modem, or fix a first wrong state, without a signal),
 and every 20 s; a failed read is logged and never stops it.
 
+**Bluetooth in a call:** the in-call card has a third toggle while a Bluetooth
+headset is connected that can take the call. The device package says so: its
+CallAudio service (`org.mobian_project.CallAudio`) has the interface
+`org.omamobile.CallHeadset1` with `Available`, `Route` and `Use(b)`. The
+watcher reads it during calls only and takes the route from it, since a call
+can move to and from a headset without the agent. A phone without that
+interface shows no toggle.
+
 **Emergency call:** the lock screen's "Emergency call" button (Omarchy patch
 0014, under the number pad on touch-only devices) calls `omarchy-shell shell
 call omamobile.call emergency ''`, and the plugin shows, over the lock, the
