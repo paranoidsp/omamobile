@@ -1,0 +1,74 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Back.qml as a whole under touch, offscreen in qmltestrunner: its windows are
+# plain Items, Hyprland and the screens are stand-ins. The strips over an app,
+# over a sheet of their own layer, over a video and with the screensaver.
+# Exits 77 without qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "back-strips: no qmltestrunner" >&2; exit 77; }
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cp "$here"/../plugins/omamobile.back/Back{Model,Link}.js "$work/"
+sed -E -e '/^import Quickshell\.(Hyprland|Wayland)$/d' -e '/^[[:space:]]*(WlrLayershell\.(layer|keyboardFocus)|exclusionMode|mask|screen):/d' \
+  -e '/^    color: "transparent"$/d' -e 's/WlrLayershell\.namespace:/property string ns:/' -e 's/^([[:space:]]*)component EdgeWindow: PanelWindow \{/\1component EdgeWindow: Item {\n\1  parent: root.stage; height: 800; x: rightEdge ? 400 - width : 0; z: overSheet ? 2 : 0; objectName: ns + (rightEdge ? "-right" : "-left")/' \
+  -e 's/^([[:space:]]*)anchors \{ top: true; bottom: true; left: !win.rightEdge.*$//' -e 's/implicitWidth: root.reach/width: root.reach/' \
+  -e 's/^([[:space:]]*)model: Quickshell\.screens/\1model: ["one"]/' -e 's/^    Variants \{/    Repeater {/; s/^  Variants \{/  Repeater {/' \
+  -e 's/\bHyprland\b/root.hyprland/g' -e 's/^  id: root$/  id: root\n  property var hyprland: null\n  property Item stage: null/' \
+  "$here/../plugins/omamobile.back/Back.qml" > "$work/Back.qml"
+cat > "$work/tst_back_strips.qml" <<'QML'
+import QtQuick
+import QtTest
+import Quickshell
+import "BackModel.js" as BackModel
+Item {
+  id: top
+  width: 400; height: 800
+  QtObject {
+    id: hypr
+    property var focusedWorkspace: null
+    signal rawEvent(var event)
+    function refreshToplevels() {}
+  }
+  Item { id: stage; anchors.fill: parent }
+  Back { id: back; hyprland: hypr; stage: stage }
+  TestCase {
+    name: "BackStrips"
+    when: windowShown
+    function windows(list) { hypr.focusedWorkspace = { toplevels: { values: list.map(function(o) { return { lastIpcObject: o } }) } }; back.hyprRevision++ }
+    function hyprSays(what, ns) { hypr.rawEvent({ name: what, data: ns }) }
+    function init() { while (back.sheets.length) hyprSays("closelayer", back.sheets[0]); covered(false); windows([]); Quickshell.executed = [] }
+    function strip(name) { var s = null; for (var i = 0; i < stage.children.length; i++) if (stage.children[i].objectName === name) s = stage.children[i]; verify(s, name); return s }
+    // A sheet over the usual strips: the compositor gives them no touch.
+    function covered(on) { strip("omamobile-back-left").enabled = strip("omamobile-back-right").enabled = !on }
+    // How many Backs went out (a haptic tick is a command too).
+    function backs() { return Quickshell.executed.filter(function(a) { return JSON.stringify(a) === JSON.stringify(BackModel.ESCAPE_ARGV) }).length }
+    function swipe(right) {
+      var t = touchEvent(top), x = right ? 396 : 4, d = right ? -1 : 1
+      t.press(0, top, x, 400).commit()
+      for (var i = 1; i <= 8; i++) { wait(5); t.move(0, top, x + d * i * 12, 400).commit() }
+      t.release(0, top, x + d * 96, 400).commit()
+    }
+    function test_overAnApp() { swipe(false); compare(backs(), 1); swipe(true); compare(backs(), 2); verify(!strip("omamobile-back-over-left").visible) }
+    function test_overASheetOnTop() {
+      covered(true)
+      swipe(false); compare(backs(), 0, "nothing over the sheet yet")
+      hyprSays("openlayer", "omamobile-quicksettings")
+      swipe(false); compare(backs(), 1); swipe(true); compare(backs(), 2)
+      hyprSays("closelayer", "omamobile-quicksettings"); verify(!strip("omamobile-back-over-left").visible)
+    }
+    function test_overAVideo() {
+      windows([{ fullscreen: 2, class: "chromium" }])
+      var arrow = strip("omamobile-back-left").children[0].children[1]
+      swipe(false); compare(backs(), 0); verify(arrow.visible, "the arrow stays as a sign")
+      verify(!strip("omamobile-back-right").children[0].children[1].visible, "on its own side only")
+      swipe(false); compare(backs(), 1); verify(!arrow.visible)
+      swipe(true); compare(backs(), 1); tryVerify(function() { return !strip("omamobile-back-right").children[0].children[1].visible }, 5000)
+      swipe(true); compare(backs(), 1, "after 3 s it starts over")
+    }
+    function test_screensaver() { windows([{ fullscreen: 2, class: "org.omarchy.screensaver" }]); verify(!strip("omamobile-back-left").visible); windows([{ fullscreen: 1, class: "foot" }]); verify(strip("omamobile-back-left").visible) }
+  }
+}
+QML
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+exec "$runner" -import "$here/qml-stubs" -input "$work/tst_back_strips.qml"
