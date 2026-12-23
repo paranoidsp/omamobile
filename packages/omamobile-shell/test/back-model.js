@@ -11,9 +11,10 @@ const test = (name, fn) => tests.push([name, fn])
 test("Escape goes through a virtual keyboard, with Hyprland's dispatcher (down then up, one process) as the fallback", () => {
   assert.strictEqual(M.ESCAPE_DOWN, 'hl.dsp.send_key_state({ mods = "", key = "code:9", state = "down" })')
   assert.strictEqual(M.ESCAPE_UP, 'hl.dsp.send_key_state({ mods = "", key = "code:9", state = "up" })')
-  const [sh, c, script, name, down, up, terminals] = M.ESCAPE_ARGV
+  const [sh, c, script, name, down, up, terminals, browsers] = M.ESCAPE_ARGV
   assert.deepStrictEqual([sh, c, name, down, up], ["sh", "-c", "sh", M.ESCAPE_DOWN, M.ESCAPE_UP])
   assert.strictEqual(terminals, M.TERMINALS.join(" "))
+  assert.strictEqual(browsers, M.BROWSERS.source)
   // The dispatches are positional arguments, never spliced into the script.
   assert.ok(!script.includes("send_key_state"))
   // wtype first, and nothing after it when it is there (exec): Hyprland says
@@ -50,6 +51,21 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
     // nothing focused (a shell sheet has the keyboard), or no answer: Escape, never home
     assert.deepStrictEqual(run("{}", true), ["wtype -k Escape"])
     assert.deepStrictEqual(run("Invalid", true), ["wtype -k Escape"])
+    // a browser or a web app: the page before; but Escape out of a video on the whole window
+    const alt = ["wtype -M alt -k Left -m alt"]
+    for (const b of ["chromium", "google-chrome", "chrome-messages.google.com__web-Default", "chrome-cinhimbnkkaeohfgghhklpknlkffjgod-Default",
+                     "brave-app.hey.com__-Default", "chrome-x.example__a_b-Profile_1", "firefox"]) {
+      assert.deepStrictEqual(run(JSON.stringify({ class: b, fullscreen: 0, fullscreenClient: 0 }), true), alt, b)
+      assert.ok(M.isBrowser(b), b)
+    }
+    assert.deepStrictEqual(run('{"class":"chromium","fullscreen":1,"fullscreenClient":1}', true), alt)   // maximized
+    assert.deepStrictEqual(run('{"class":"chromium"}', true), alt)
+    assert.deepStrictEqual(run('{"class":"chromium","fullscreen":2,"fullscreenClient":2}', true), ["wtype -k Escape"])
+    assert.deepStrictEqual(run('{"class":"chromium","fullscreen":0,"fullscreenClient":2}', true), ["wtype -k Escape"])
+    for (const n of ["chrome-web.whatsapp.com__-Default", "chrome-password-dialog", "chromium-prompt", "google-chrome-helper", "my chromium", "firefoxy", "Claude", "chrome--Default"]) {
+      assert.deepStrictEqual(run(JSON.stringify({ class: n }), true), ["wtype -k Escape"], n)
+      assert.ok(!M.isBrowser(n), n)
+    }
     // without wtype: the dispatches, down then up; a terminal still goes home
     assert.deepStrictEqual(run('{"class":"org.omamobile.Settings"}', false),
                            ["hyprctl dispatch " + M.ESCAPE_DOWN, "hyprctl dispatch " + M.ESCAPE_UP])

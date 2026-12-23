@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video it leaves the video.
+
 ## 0.2.185-1.11 (unreleased)
 
 - Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
