@@ -294,16 +294,6 @@ Item {
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
-  // A swipe up from the bottom edge closes the page.
-  Loader {
-    id: pageEdge
-    source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
-    onLoaded: {
-      item.close = function() { root.dismiss() }
-      item.active = Qt.binding(function() { return root.opened && root.page !== "auth" })
-    }
-  }
-
   PanelWindow {
     id: sheetWindow
 
@@ -327,6 +317,19 @@ Item {
       anchors.fill: parent
       onClicked: if (root.page !== "auth") root.dismiss()
     }
+
+    // A swipe up from the bottom edge closes the page.
+    Loader {
+      id: pageEdge
+      z: 100
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")
+    }
+    Connections {
+      target: pageEdge.item
+      function onSwiped() { root.dismiss() }
+    }
+    Binding { target: pageEdge.item; property: "active"; value: root.opened && root.page !== "auth" }
 
     BorderSurface {
       id: card
