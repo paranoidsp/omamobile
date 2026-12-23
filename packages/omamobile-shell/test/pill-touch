@@ -56,15 +56,14 @@ def window_content(namespace):
 
 strip_height = re.search(r"readonly property int stripHeight: (\w+)", src).group(1)
 
-# What each bottom window reserves, from its own visible, exclusionMode and
-# implicitHeight lines: visible and Auto, its height; otherwise nothing.
+# What each bottom window reserves: its exclusiveZone line, else nothing. The
+# dock ignores the zones, and both stay mapped while they are away.
 def zone(namespace):
     i = src.index('WlrLayershell.namespace: "%s"' % namespace)
     window = block(src.rindex("PanelWindow {", 0, i))
-    visible = re.search(r"^\s*visible: (.*)$", window, re.M).group(1)
-    height = re.search(r"^\s*implicitHeight: (.*)$", window, re.M).group(1)
-    auto = "exclusionMode: ExclusionMode.Auto" in window
-    return "(%s) ? %s : 0" % (visible, height if auto else "0")
+    zone = re.search(r"^\s*exclusiveZone: (.*)$", window, re.M)
+    assert zone or "exclusionMode: ExclusionMode.Ignore" in window, namespace
+    return zone.group(1) if zone else "0"
 def definition(name):
     return re.search(r"readonly property bool %s: (.*)$" % name, src, re.M).group(1)
 # Every bottom-anchored window in the launcher, by namespace: the tests
@@ -173,7 +172,7 @@ Item {
        definition("stripShown"), definition("keyboardStripShown"), definition("dockShown"),
        zone("omamobile-dock"), zone("omamobile-home-strip"),
        function("goHome"), function("showRecents"), function("keyboardCall"), function("tick") + "\n\n" + function("voiceHold") + "\n\n" + function("voiceCall"),
-       content.replace("root.oskOpen", "false"), window_content("omamobile-dock"), content.replace("root.oskOpen", "true"),
+       content.replace("root.oskOpen", "false"), (window_content("omamobile-dock").replace("visible: root.dockShown", "visible: true")), content.replace("root.oskOpen", "true"),
        component("SearchPill"), component("HomePill"), component("HomeSwipe"))
 open(sys.argv[2], "w").write(out)
 PY
