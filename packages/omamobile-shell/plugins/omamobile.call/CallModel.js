@@ -11,6 +11,9 @@
 var PHONE_NAME = "org.omamobile.Phone1"
 var PHONE_PATH = "/org/omamobile/Phone1"
 var PHONE_IFACE = "org.omamobile.Phone1"
+var AUDIO_NAME = "org.mobian_project.CallAudio"
+var AUDIO_PATH = "/org/mobian_project/CallAudio"
+var HEADSET_IFACE = "org.omamobile.CallHeadset1"
 var MESSAGES_NAME = "org.omamobile.Messages1"
 var MESSAGES_PATH = "/org/omamobile/Messages1"
 var MESSAGES_IFACE = "org.omamobile.Messages1"
@@ -19,7 +22,7 @@ var RINGING = ["ringing-in", "waiting"]
 var LIVE = ["dialing", "ringing-out", "active", "held"]
 
 function emptyState() {
-  return { agent: false, calls: [], muted: false, route: "earpiece", audioRouting: false, replies: [] }
+  return { agent: false, calls: [], muted: false, route: "earpiece", audioRouting: false, headset: false, replies: [] }
 }
 
 // One line from omamobile-call-watch: the agent's whole state. A line that
@@ -32,6 +35,7 @@ function parseLine(line) {
   s.agent = v.agent === true
   s.muted = v.muted === true
   s.audioRouting = v.audioRouting === true
+  s.headset = v.headset === true
   if (typeof v.route === "string" && v.route.length) s.route = v.route
   if (Array.isArray(v.replies))
     s.replies = v.replies.filter(function(r) { return typeof r === "string" && r.length > 0 }).slice(0, 6)
@@ -170,8 +174,16 @@ function declineArgv(id) { return phoneArgv("Decline", "s", [String(id)]) }
 function hangupArgv(id) { return phoneArgv("Hangup", "s", [String(id || "")]) }
 function muteArgv(on) { return phoneArgv("SetMute", "b", [on ? "true" : "false"]) }
 
-// Earpiece and speaker toggle; Bluetooth is left to the Phone app.
+// Earpiece and speaker.
 function routeArgv(route) { return phoneArgv("SetRoute", "s", [route === "speaker" ? "speaker" : "earpiece"]) }
+
+// The Bluetooth button: to the headset, or from it to the earpiece. The
+// device's CallAudio service moves the sound; the agent only keeps the name
+// of the route, which the Phone app's Speaker button follows.
+function headsetArgvs(on) {
+  return [["busctl", "--user", "call", AUDIO_NAME, AUDIO_PATH, HEADSET_IFACE, "Use", "b", on ? "true" : "false"],
+          phoneArgv("SetRoute", "s", [on ? "bluetooth" : "earpiece"])]
+}
 
 // A canned reply goes to the caller's number, and the call is declined.
 function replyArgv(number, text) {
@@ -200,6 +212,6 @@ if (typeof module !== "undefined") {
     ringing: ringing, current: current, mode: mode, title: title, subtitle: subtitle,
     formatNumber: formatNumber, initials: initials, stateLabel: stateLabel, duration: duration,
     answerArgv: answerArgv, declineArgv: declineArgv, hangupArgv: hangupArgv, muteArgv: muteArgv,
-    routeArgv: routeArgv, replyArgv: replyArgv, openPhoneArgv: openPhoneArgv, swipeResult: swipeResult
+    routeArgv: routeArgv, headsetArgvs: headsetArgvs, replyArgv: replyArgv, openPhoneArgv: openPhoneArgv, swipeResult: swipeResult
   }
 }
