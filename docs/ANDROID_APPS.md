@@ -88,7 +88,7 @@ Switching later needs a fresh Android data directory. Move the old one aside
 (`~/.local/share/waydroid/data`) rather than deleting it.
 
 `LCD_DENSITY=480` matches the shell's 3x scale; `MULTI_WINDOWS=true` gives
-each Android app its own window.
+each Android app its own window; with `false`, the default, Android fills the screen.
 
 ### 3.2 Download and prepare the images
 
