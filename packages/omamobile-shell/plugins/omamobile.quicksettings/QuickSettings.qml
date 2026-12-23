@@ -1306,6 +1306,7 @@ Item {
       rotationWrite.command = enabled
         ? ["sh", "-c", "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
         : ["sh", "-c", "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""]
+      enabled = !enabled
       rotationWrite.running = true
     }
   }
@@ -1529,6 +1530,7 @@ Item {
       if (!available || torchWrite.running) return
       torchWrite.command = ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
         "torch", enabled ? "0" : "100%"].concat(devices)
+      enabled = !enabled
       torchWrite.running = true
     }
   }
