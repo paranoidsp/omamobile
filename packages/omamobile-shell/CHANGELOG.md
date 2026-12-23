@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next
+## 0.2.185-1.15 (unreleased)
 
 - The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video the first swipe shows the arrow, and a second one within 3 seconds leaves the video.
 - The back gesture closes quick settings, recent apps and the app list. Before, a swipe from the edge did nothing there, or went to the home screen.
