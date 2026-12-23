@@ -6,6 +6,11 @@ omatel-agent (and GNOME Calls) send in-call speaker and mute to callaudiod. The 
 op7t-call-audio (a system service driving q6voice directly), so this small service speaks callaudiod's
 interface and forwards each request to it as one line on its control FIFO. Methods return False when the
 call daemon isn't there, so the UI can tell.
+
+A second interface, org.omamobile.CallHeadset1, is for the call screen's Bluetooth button (callaudiod has none):
+Available says that a Bluetooth headset is connected and this call can use it, Route is where the call's sound really is
+(earpiece, speaker, bluetooth; empty without a call), Use(true) sends the call to the headset, Use(false) to the
+earpiece. BlueZ is only asked during calls that can use a headset at all.
 """
 import json, os, sys
 
@@ -18,13 +23,42 @@ XML = '''<node><interface name="org.mobian_project.CallAudio">
   <property name="AudioMode" type="u" access="read"/>
   <property name="SpeakerState" type="u" access="read"/>
   <property name="MicState" type="u" access="read"/>
+</interface><interface name="org.omamobile.CallHeadset1">
+  <method name="Use"><arg name="headset" type="b" direction="in"/><arg name="success" type="b" direction="out"/></method>
+  <property name="Available" type="b" access="read"/>
+  <property name="Route" type="s" access="read"/>
 </interface></node>'''
+HEADSET = 'org.omamobile.CallHeadset1'
 
 # callaudiod's enums: mode 0 default / 1 call; speaker and mic 0 off / 1 on / 2 unknown
 state = {'AudioMode': 0, 'SpeakerState': 0, 'MicState': 1}
 DEFAULTS = dict(state)
 AUDIO_STATE = os.environ.get('OP7T_CALL_AUDIO_STATE', '/run/op7t-call/audio.json')
+BT_STATE = os.environ.get('OP7T_CALL_BT_STATE', '/run/op7t-call/bluetooth.json')
+TAKES_CALLS = ('0000111e', '00001108')      # hands-free, headset: how a device's Bluetooth UUIDs begin
 _was_in_call = [False]
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def headset_connected(objects):
+    """Whether BlueZ's objects have a connected device that takes calls"""
+    devices = [o.get('org.bluez.Device1', {}) for o in objects.values()]
+    return any(d.get('Connected') and any(u.lower().startswith(TAKES_CALLS) for u in d.get('UUIDs', [])) for d in devices)
+
+
+def headset_state(connected, bt=None, audio=None):
+    """CallHeadset1's properties. The daemon sets "want" only in a call, with the switch on and a kernel that can."""
+    b, a = read_json(bt or BT_STATE), read_json(audio or AUDIO_STATE)
+    route = str(a.get('route', '')) if a.get('in_call') else 'bluetooth' if b.get('on') else ''
+    return {'Available': bool(b.get('want') and connected), 'Route': route}
 
 
 def reset_if_call_ended(path=None):
@@ -72,6 +106,11 @@ def handle(method, arg, path=None):
     elif method == 'MuteMic':
         ok = send('mute %d' % (1 if arg else 0), path)
         prop = ('MicState', 0 if arg else 1)
+    elif method == 'Use':
+        ok = send('headset %d' % (1 if arg else 0), path)
+        prop = ('SpeakerState', 0)
+        if ok and not state['SpeakerState']:
+            return True, {}
     else:
         return False, {}
     if ok:
@@ -94,11 +133,53 @@ def main():
     def on_get(conn, sender, path, iface, prop):
         return GLib.Variant('u', state[prop])
 
-    bus = [None]
+    bus, bluez, seen = [None], {'bus': None, 'subs': [], 'connected': False}, {}
+
+    def ask_bluez(*_):
+        try:
+            r = bluez['bus'].call_sync('org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', None, None,
+                                       Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+            bluez['connected'] = headset_connected(r.unpack()[0])
+        except GLib.Error:
+            bluez['connected'] = False
+
+    def follow_bluez(on):
+        """Listen to BlueZ only while a call could use a headset."""
+        if on and not bluez['subs']:
+            try:
+                bluez['bus'] = bluez['bus'] or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            except GLib.Error:
+                return
+            for iface, name, arg0 in (('org.freedesktop.DBus.Properties', 'PropertiesChanged', 'org.bluez.Device1'),
+                                      ('org.freedesktop.DBus.ObjectManager', 'InterfacesRemoved', None)):
+                bluez['subs'].append(bluez['bus'].signal_subscribe('org.bluez', iface, name, None, arg0,
+                                                                   Gio.DBusSignalFlags.NONE, lambda *_: (ask_bluez(), tell())))
+            ask_bluez()
+        elif not on and bluez['subs']:
+            for s in bluez['subs']:
+                bluez['bus'].signal_unsubscribe(s)
+            bluez.update(subs=[], connected=False)
+
+    def headset_props():
+        return {k: GLib.Variant('b' if k == 'Available' else 's', v)
+                for k, v in headset_state(bluez['connected']).items()}
+
+    def tell(*_):
+        follow_bluez(bool(read_json(BT_STATE).get('want')))
+        now = headset_props()
+        changed = {k: v for k, v in now.items() if k not in seen or seen[k] != v.unpack()}
+        seen.update({k: v.unpack() for k, v in now.items()})
+        if changed and bus[0]:
+            bus[0].emit_signal(None, PATH, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                               GLib.Variant('(sa{sv}as)', (HEADSET, changed, [])))
+
+    def on_headset_get(conn, sender, path, iface, prop):
+        return headset_props()[prop]
 
     def on_bus(conn, name):
         bus[0] = conn
         conn.register_object(PATH, node.interfaces[0], on_call, on_get, None)
+        conn.register_object(PATH, node.interfaces[1], on_call, on_headset_get, None)
 
     def poll():
         changed = reset_if_call_ended()
@@ -107,6 +188,10 @@ def main():
                                GLib.Variant('(sa{sv}as)', (NAME, {k: GLib.Variant('u', v) for k, v in changed.items()}, [])))
         return True
 
+    monitors = [Gio.File.new_for_path(p).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None) for p in (AUDIO_STATE, BT_STATE)]
+    for m in monitors:
+        m.connect('changed', tell)
+    tell()
     loop = GLib.MainLoop()
     GLib.timeout_add_seconds(2, poll)
     Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE, on_bus, None,
