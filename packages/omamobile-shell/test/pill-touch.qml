@@ -410,11 +410,11 @@ Item {
       var w = openApps(["n", "o"])
       Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
       drag(0, -150, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
-      compare(calls("hl.dsp.focus"), 1); tryCompare(find(harness, "appFollow"), "visible", false)
+      compare(calls("hl.dsp.focus"), 0, "not before it is gone"); tryCompare(find(harness, "appFollow"), "visible", false); compare(calls("hl.dsp.focus"), 1)
       drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x); wait(200) })
       compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
       drag(120, 0, function(f, s) { verify(s.x > 60, s.x); compare(f.before.appId, "n") })
-      compare(front(), "n"); tryCompare(find(harness, "appFollow"), "visible", false)
+      compare(front(), "o", "not before it is there"); tryCompare(find(harness, "appFollow"), "visible", false); compare(front(), "n")
       compare(find(harness, "followStill").captureSource, null, "no still kept")
       // Two apps on the screen: nothing to draw, and the swipe still works.
       Quickshell.executed = []

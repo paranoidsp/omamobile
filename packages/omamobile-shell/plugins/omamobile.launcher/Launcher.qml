@@ -1396,11 +1396,11 @@ Item {
           if (step !== 0 && !ticked) root.tick()
         }
         var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
-        if (!recents) appFollow.end(step, home)
         swipeArea.pillX = 0
         if (step !== 0) {
           console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
-          lastApps.go(step)
+          var way = step
+          appFollow.end(way, false, function() { lastApps.go(way) })
           return
         }
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
@@ -1414,7 +1414,7 @@ Item {
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && home) root.goHome()
+        } else if (!recents) appFollow.end(0, home, home ? root.goHome : null)
       }
     }
 
@@ -1429,7 +1429,7 @@ Item {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
         root.tick()
-        appFollow.end(0, true)
+        appFollow.leave()
         root.showRecents()
       }
     }
@@ -1438,6 +1438,7 @@ Item {
     // where a repaint takes long, nor with two apps on the screen: a still is
     // of one window.
     function follow() {
+      if (appFollow.finish()) return
       var shared = root.softwareRender || root.opened || !root.appOnScreen || Hyprland.focusedWorkspace.toplevels.values.length !== 1
       if (shared) appFollow.stop()
       else appFollow.begin(ToplevelManager.activeToplevel, lastApps.peek(1), lastApps.peek(-1))

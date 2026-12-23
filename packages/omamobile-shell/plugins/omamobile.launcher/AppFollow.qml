@@ -47,22 +47,45 @@ Item {
     moved = true
   }
 
-  // step: as LauncherModel.slideStep; home: gone upwards; else back in place.
-  function end(step, home) {
-    if (!current) return
-    if (!visible) { stop(); return }
+  // The finger let go. step: as LauncherModel.slideStep; home: gone upwards;
+  // else back in place. `then` does the switch, and only once the movement is
+  // over: a switch holds the shell up for 0.1 to 0.3 s (windows appear, others
+  // change size), which showed as a jerk when it came first. The picture stays
+  // until what it shows is there for real.
+  property var then: null
+  function end(step, home, then) {
+    if (!visible) { stop(); if (then) then(); return }
+    follow.then = then || null
     toX.to = step === 0 ? 0 : step * (width + gap)
     toLift.to = home ? height * 0.6 : 0
     fade.to = home ? 0 : 1
+    hold.duration = then ? 200 : 0
+    uncover.duration = home ? 120 : 0
     leaving.start()
+  }
+  // Recent apps come over it.
+  function leave() {
+    if (!visible) { stop(); return }
+    end(0, true, null)
+    hold.duration = 0
+  }
+
+  // A new touch while the last one is still being carried out: do it now.
+  // Whether there was one.
+  function finish() {
+    var todo = then
+    stop()
+    if (todo) todo()
+    return !!todo
   }
 
   function stop() {
     leaving.stop()
+    then = null
     moved = false
     current = before = after = null
     dx = lift = 0
-    stage.opacity = 1
+    stage.opacity = still.opacity = 1
   }
 
   SequentialAnimation {
@@ -70,10 +93,11 @@ Item {
     ParallelAnimation {
       NumberAnimation { id: toX; target: follow; property: "dx"; duration: 180; easing.type: Easing.OutCubic }
       NumberAnimation { id: toLift; target: follow; property: "lift"; duration: 180; easing.type: Easing.OutCubic }
-      NumberAnimation { id: fade; target: stage; property: "opacity"; duration: 180 }
+      NumberAnimation { id: fade; target: still; property: "opacity"; duration: 180 }
     }
-    // The real window has faded in below by now (hypr/phone.lua: 200 ms).
-    PauseAnimation { duration: 60 }
+    ScriptAction { script: { var todo = follow.then; follow.then = null; if (todo) todo() } }
+    PauseAnimation { id: hold }
+    NumberAnimation { id: uncover; target: stage; property: "opacity"; to: 0 }
     ScriptAction { script: follow.stop() }
   }
 
