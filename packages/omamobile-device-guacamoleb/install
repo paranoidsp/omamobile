@@ -31,6 +31,4 @@ install -Dm644 device.env "$destination/usr/share/omamobile/sm8150-oneplus/devic
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-guacamoleb/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/device-guacamoleb/version"
-# Suspend (s2idle) is verified on the OP7: omamobile-setup-user turns auto-sleep on once at first login.
-# The 7T's package does not ship this yet (2026-12-20: "Not yet").
-install -Dm644 /dev/null "$destination/usr/share/omamobile/auto-sleep-default"
+# No auto-sleep-default: sleep stays off until it is switched on in Settings (Sleep when the screen is off).
