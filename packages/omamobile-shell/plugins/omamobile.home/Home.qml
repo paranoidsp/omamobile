@@ -105,6 +105,14 @@ Item {
   function widgetCache(id) { return cache[id] || null }
   function setWidgetCache(id, value) { cache[id] = value }
 
+  // The agent limits widget's numbers, only while the layout has one.
+  readonly property var agentUsage: agentUsageLoader.item
+  Loader {
+    id: agentUsageLoader
+    active: root.layout.pages.some(function(p) { return p.items.some(function(i) { return i.type === "agentLimits" }) })
+    source: Qt.resolvedUrl("AgentUsage.qml")
+  }
+
   // ---------------------------------------------------------------- storage
 
   readonly property string configDir: Quickshell.env("HOME") + "/.config/omamobile"
