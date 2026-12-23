@@ -38,6 +38,14 @@ Never run on a phone yet. It needs a kernel with the Bluetooth chip's SLIMbus; o
 The order of the steps follows what [oneplus6t-pmos-fixes](https://github.com/mojavemesa-lgtm/oneplus6t-pmos-fixes) and
 [surya-pmos](https://github.com/woodyst/surya-pmos) report from their phones.
 
+## Echo canceller (experimental, off)
+
+Never run on a phone yet. The audio DSP can take the caller's voice out of the microphone signal, but without the phone's own
+calibration it mutes the microphone. It needs a kernel whose `q6voice` has the parameter `tx_cal`, and a calibration file made from
+the phone's own vendor files in `/usr/lib/firmware`. Name the file in `/sys/module/q6voice/parameters/tx_cal`; then, during a call,
+`echo 1` in `/run/op7t-call/control` turns the canceller on and `echo 0` off, each with about half a second of silence. The next
+call starts without it. Without a named calibration `echo 1` is refused.
+
 ## Before first boot (the installer)
 
 - `/usr/lib/firmware/mobile-os/op7t/wlanmdsp-HL.3.0.c8-00232.mbn`: Qualcomm firmware, never packaged. It is the owner's own OnePlus 7's `modem_b:/image/wlanmdsp.mbn`; without it the modem (and Wi-Fi) stays off, by design.

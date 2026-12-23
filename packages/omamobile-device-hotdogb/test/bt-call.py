@@ -85,6 +85,41 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.state(), {'want': False, 'on': False, 'failed': False})
         self.assertFalse(self.state('audio')['in_call'])
 
+    def test_echo_canceller_for_one_call(self):
+        topo, cal = 'VoiceMMode1 TX Topology', Path(self.d, 'tx_cal')
+        p = mock.patch.object(M, 'ECHO_CAL', str(cal)); p.start(); self.addCleanup(p.stop)
+        self.assertFalse(M.control_line(self.a, 'echo 1'))      # no call
+        self.a.route(); self.a.open()
+        for text in (None, '\n', '(null)\n'):                    # an old kernel, or no file set: it would mute the microphone
+            if text is not None:
+                cal.write_text(text)
+            self.events.clear()
+            self.assertFalse(M.control_line(self.a, 'echo 1'))
+            self.assertEqual(self.events, [])
+        cal.write_text('voice-tx.bin\n')
+        self.assertTrue(M.control_line(self.a, 'echo 1'))
+        self.assertEqual(self.mixer[topo], str(0x10F71))
+        self.assertLess(self.events.index((topo, str(0x10F71))), self.events.index(('open', 2, 48000)))
+        self.assertTrue(self.state('audio')['in_call'])         # the session is never told that the call ended
+        self.a.set_bluetooth(True)
+        self.assertEqual(self.mixer[topo], str(0x10F70))        # not with a headset
+        self.assertFalse(M.control_line(self.a, 'echo 1'))
+        self.a.choose_headset(False)
+        self.assertEqual(self.mixer[topo], str(0x10F71))
+        self.assertTrue(M.control_line(self.a, 'echo 0'))
+        self.assertEqual(self.mixer[topo], str(0x10F70))
+        M.control_line(self.a, 'echo 1')
+        self.a.close(); self.a.unroute(); self.a.route()
+        self.assertFalse(self.a.echo)                           # the next call starts without it
+        self.assertEqual(self.mixer[topo], str(0x10F70))
+
+    def test_a_new_voice_session_keeps_the_route(self):
+        self.a.route(); self.a.open(); self.a.set_bluetooth(True)
+        self.events.clear()
+        self.assertTrue(M.control_line(self.a, 'reopen 1'))
+        self.assertEqual(self.events, [('close',), ('open', 1, 8000)])
+        self.assertEqual(self.state('audio'), {'in_call': True, 'route': 'bluetooth'})
+
     def test_the_link_comes_first(self):
         self.a.route(); self.a.open()
         self.link = False
