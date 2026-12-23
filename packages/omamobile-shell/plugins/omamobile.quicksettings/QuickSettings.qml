@@ -11,6 +11,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "TilesModel.js" as TilesModel
+import "TailscaleModel.js" as TailscaleModel
 import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
@@ -62,7 +63,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth") {
+    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale") {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -70,6 +71,7 @@ Item {
     }
     wifiPicker.close()
     bluetoothPanelItem.close()
+    tailscalePage.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -115,8 +117,9 @@ Item {
       case 8: fingerprint.refresh(); break
       case 9: keyboard.refresh(); break
       case 10: if (!clockFormatRead.running) clockFormatRead.running = true; break
+      case 11: if (tailscale.shown) tailscale.refresh(); break
     }
-    if (openRefreshIndex >= 11) openRefreshIndex = -1
+    if (openRefreshIndex >= 12) openRefreshIndex = -1
     else resumeOpenRefresh()
   }
 
@@ -266,7 +269,7 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "tailscale": tailscale, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
@@ -491,6 +494,88 @@ Item {
     readonly property bool longPress: true
     function toggle() { if (available) root.runTileAction("hotspot", !enabled) }
     function openDetails() { root.openWifiPanel() }
+  }
+
+  // Tailscale, through omamobile-tailscale: read every 3 s while the sheet
+  // (with this tile in it) or the page is open, never otherwise. Switching
+  // and the exit node go through the settings' root helper; a tap never
+  // signs in or out.
+  QtObject {
+    id: tailscale
+    property var info: TailscaleModel.parse("")
+    property string pending: ""
+    property string pendingExit: ""
+    property string failure: ""
+    readonly property bool shown: TilesModel.indexOf(root.layout, "tailscale") >= 0
+    readonly property bool watched: (root.opened && shown) || tailscalePage.opened
+    readonly property bool available: TailscaleModel.usable(info)
+    readonly property bool enabled: pending !== "" ? pending === "on" : TailscaleModel.switchedOn(info)
+    readonly property bool busy: pending !== "" || info.state === "connecting"
+    readonly property string icon: "󰖂"
+    readonly property string status: TailscaleModel.status(info, pending)
+    readonly property bool details: true
+    function openDetails() { root.openPage("tailscale"); root.dismiss() }
+    function refresh() { if (!tailscaleRead.running) tailscaleRead.running = true }
+    function toggle() {
+      if (!available || tailscaleAct.running) return
+      if (info.state === "login" || info.state === "approval") { openDetails(); return }
+      pending = enabled ? "off" : "on"
+      act(["sh", root.scriptPath("tile-action.sh"), "tailscale", pending])
+    }
+    function chooseExit(choice) {
+      if (tailscaleAct.running) return
+      pendingExit = choice
+      act(["sh", root.scriptPath("tile-action.sh"), "tailscale-exit", choice])
+    }
+    function act(command) {
+      failure = ""
+      tailscaleAct.command = command
+      tailscaleAct.running = true
+    }
+  }
+
+  Process {
+    id: tailscaleRead
+    // A read that began before an action ended may be old: read once more.
+    property bool again: false
+    command: ["omamobile-tailscale", "state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (tailscaleAct.running || tailscaleRead.again) return
+        tailscale.info = TailscaleModel.parse(text)
+        tailscale.pending = ""
+        tailscale.pendingExit = ""
+      }
+    }
+    onExited: if (again && !tailscaleAct.running) { again = false; Qt.callLater(tailscale.refresh) }
+  }
+
+  Process {
+    id: tailscaleAct
+    onExited: function(exitCode) {
+      tailscale.failure = exitCode === 0 ? "" : "That didn't work. What you see here is how it is now."
+      if (tailscaleRead.running) tailscaleRead.again = true
+      else tailscale.refresh()
+    }
+  }
+
+  Timer {
+    interval: 3000
+    repeat: true
+    running: tailscale.watched
+    onTriggered: tailscale.refresh()
+  }
+
+  TailscalePanel {
+    id: tailscalePage
+    info: tailscale.info
+    pending: tailscale.pending
+    pendingExit: tailscale.pendingExit
+    failure: tailscale.failure
+    onBackRequested: root.backToSheet(tailscalePage)
+    onSwitchRequested: tailscale.toggle()
+    onExitRequested: function(choice) { tailscale.chooseExit(choice) }
   }
 
   // Battery saver: power-profiles-daemon's power-saver profile.
@@ -749,9 +834,11 @@ Item {
     if (page !== "wifi") wifiPicker.close()
     if (page !== "bluetooth") bluetoothPanelItem.close()
     if (page !== "record") recordPanelItem.close()
+    if (page !== "tailscale") tailscalePage.close()
     if (page === "wifi") wifiPicker.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
+    else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
   }
 
   RecordPanel {

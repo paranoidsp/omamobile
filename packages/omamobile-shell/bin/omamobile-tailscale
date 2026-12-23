@@ -1,0 +1,119 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Tailscale for the quick-settings tile and its page.
+
+    omamobile-tailscale state          what it is doing, as one line of JSON (anyone)
+    omamobile-tailscale switch on|off  connect or disconnect (root)
+    omamobile-tailscale exit none|IP   send all internet traffic through that device of yours (root)
+
+The two root commands are what the settings' root helper offers for this (settings-root.d/60-tailscale.conf), and
+all it offers: no sign-in, no sign-out, no other setting. That is less than Tailscale's own "operator" setting gives.
+Tailscale's sign-in link is never shown, passed on or opened: signing in is the owner's, in a terminal.
+"""
+import ipaddress
+import json
+import os
+import subprocess
+import sys
+
+TS = os.environ.get("OMAMOBILE_TAILSCALE", "/usr/bin/tailscale")
+
+
+def tailscale(*argv, timeout=5):
+    """(return code, output); 124 when it took too long"""
+    try:
+        r = subprocess.run([TS, *argv], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+        return r.returncode, r.stdout
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    except OSError:
+        return 127, ""
+
+
+def status():
+    try:
+        d = json.loads(tailscale("status", "--json")[1])
+        return d if isinstance(d, dict) else None
+    except ValueError:
+        return None
+
+
+def ip4(node):
+    return next((a for a in node.get("TailscaleIPs") or [] if ":" not in a), "")
+
+
+def name(node):
+    return str(node.get("DNSName") or "").split(".")[0] or str(node.get("HostName") or "") or ip4(node)
+
+
+def summary(d):
+    """state: missing | service (not running) | off | connecting | login | approval | on"""
+    if d is None:
+        return {"state": "service" if os.access(TS, os.X_OK) else "missing"}
+    me = d.get("Self") or {}
+    backend = d.get("BackendState")
+    peers = [p for p in (d.get("Peer") or {}).values() if not p.get("ShareeNode")]
+    out = {"state": {"Running": "on", "Stopped": "off", "NeedsLogin": "login", "NeedsMachineAuth": "approval"}.get(backend, "connecting")}
+    if backend == "Running" and not me.get("Online"):
+        out["state"] = "connecting"
+    if out["state"] == "login":
+        return out
+    out["name"], out["ip"] = name(me), ip4(me)
+    # Mullvad's servers are exits only, hundreds of them: not devices of yours
+    out["devices"] = sorted(({"name": name(p), "online": bool(p.get("Online")), "expired": bool(p.get("Expired"))}
+                             for p in peers if ".mullvad." not in str(p.get("DNSName"))),
+                            key=lambda x: (not x["online"], x["expired"], x["name"].lower()))
+    out["exits"] = sorted(({"name": name(p), "ip": ip4(p), "online": bool(p.get("Online")), "used": bool(p.get("ExitNode"))}
+                           for p in peers if (p.get("ExitNodeOption") or p.get("ExitNode")) and ip4(p)),
+                          key=lambda x: (not x["used"], not x["online"], x["name"].lower()))
+    used = (d.get("ExitNodeStatus") or {}).get("ID")
+    out["exit"] = next((x["name"] for x in out["exits"] if x["used"]), "unknown" if used else "")
+    return out
+
+
+def fail(why):
+    print("omamobile-tailscale: " + why, file=sys.stderr)
+    return 1
+
+
+def switch(want):
+    if want == "off":
+        return 0 if tailscale("down", timeout=15)[0] == 0 else fail("it did not disconnect")
+    state = summary(status())["state"]
+    if state == "login":                # "up" would ask for a sign-in
+        return fail("sign in first, in a terminal: sudo tailscale up")
+    if state in ("missing", "service"):
+        return fail("Tailscale is not running")
+    # Without options it only connects, with every setting as it was. It waits for the connection, which without
+    # internet doesn't come: it stays switched on and connects later.
+    return 0 if tailscale("up", timeout=8)[0] in (0, 124) else fail("it did not connect")
+
+
+def exit_node(ip):
+    if ip == "none":
+        return 0 if tailscale("set", "--exit-node=", timeout=10)[0] == 0 else fail("the exit node was not changed")
+    if ip not in [x["ip"] for x in summary(status()).get("exits", [])]:
+        return fail("none of your devices offers that")
+    # local addresses stay direct: the USB link to a computer is one of them
+    return 0 if tailscale("set", "--exit-node=" + ip, "--exit-node-allow-lan-access=true", timeout=10)[0] == 0 else fail("the exit node was not changed")
+
+
+def main(argv):
+    if argv == ["state"]:
+        print(json.dumps(summary(status())))
+        return 0
+    if argv[:1] == ["switch"] and argv[1:] in (["on"], ["off"]):
+        return switch(argv[1])
+    if argv[:1] == ["exit"] and len(argv) == 2:
+        if argv[1] != "none":
+            try:
+                ipaddress.IPv4Address(argv[1])
+            except ValueError:
+                return fail("not an address")
+        return exit_node(argv[1])
+    print("usage: omamobile-tailscale state | switch on|off | exit none|IP", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
