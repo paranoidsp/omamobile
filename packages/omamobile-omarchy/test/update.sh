@@ -617,6 +617,10 @@ j=$(OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" check --json || tr
 ok "guard: the check lists the phone's own newer build, which pacman's plan leaves out" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert \"omamobile-shell 0.2.182-1.24 -> 0.2.182-1.25\" in d[\"updates\"], d" "$j"'
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
 ok "guard: ... and the update installs it between pacman and the commit" 'p=$(grep -n "^pacman -Syu" "$calls" | cut -d: -f1); o=$(grep -n "^guard ours$" "$calls" | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $p && -n $o && -n $c ]] && (( p < o && o < c ))'
+ok "guard: ... with no second round of migrations for it" '! sed "1,/^guard ours$/d" "$calls" | grep -q "^real-migrate"'
+: >"$calls"; : >"$t/guard-state"; echo "omarchy 4.5.0-3 -> 4.6.2-1" >"$t/guard-ours"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
+ok "guard: Omarchy itself from the phone's repository: its migrations run after it, before the commit" 'o=$(grep -n "^guard ours$" "$calls" | cut -d: -f1); m=$(grep -n "^real-migrate" "$calls" | tail -1 | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $o && -n $m && -n $c ]] && (( o < m && m < c ))'
 : >"$calls"; : >"$t/guard-state"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
 ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'

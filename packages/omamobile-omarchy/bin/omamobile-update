@@ -895,6 +895,11 @@ def inner(args):
             print("\x1b[32m\nInstalling the phone's own builds\x1b[0m", flush=True)
             print("\n".join(ours), flush=True)
             code = subprocess.run([SUDO, "-n", GUARD, "ours"], env=env).returncode
+            # Omarchy itself from the device's repository ([omamobile] holds an older one, and comes first):
+            # omarchy-update has run the old version's migrations, the new one's are still to do
+            if code == 0 and any(l.split()[0] in ("omarchy", "omarchy-dev") for l in ours):
+                print("\x1b[32m\nRunning Omarchy's migrations\x1b[0m", flush=True)
+                code = subprocess.run(["omarchy-migrate"], env=env).returncode
         guard_commit(code)
         return code
     finally:
