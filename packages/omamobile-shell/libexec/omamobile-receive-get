@@ -35,6 +35,10 @@ class Gone(Exception):
     """The user's side closed the connection."""
 
 
+class Refused(OSError):
+    """tailscaled answered with an error."""
+
+
 def ask(method, path, user=None):
     """(connection, answer) of tailscaled. With `user`, ends as soon as that side is gone."""
     c = http.client.HTTPConnection("local-tailscaled.sock")
@@ -46,7 +50,7 @@ def ask(method, path, user=None):
             raise Gone
         r = c.getresponse()
         if r.status // 100 != 2:
-            raise OSError("tailscaled: %d" % r.status)
+            raise Refused("tailscaled: %d" % r.status)
         return c, r
     except BaseException:
         c.close()
@@ -55,7 +59,7 @@ def ask(method, path, user=None):
 
 def waiting(s, wait):
     """[(name, size)] of the whole files at Tailscale."""
-    c, r = ask("GET", FILES + ("?waitsec=%d" % wait if wait else ""), s)
+    c, r = ask("GET", FILES + "?waitsec=%d" % wait, s)
     try:
         return [(str(f["Name"]), int(f["Size"])) for f in json.load(r) or []]
     finally:
@@ -124,14 +128,21 @@ def main(s):
                 new = [f for f in files if f not in whose]
                 who = sender(since) if new and since is not None else ("", None)
                 whose = {f: whose.get(f, who) for f in files}
+                saved &= set(files)     # one that is gone after all: the next of that name is a new file
                 since, before, left = time.time(), left, 0
                 for f in files:
-                    if f not in saved:
-                        if not hand_over(s, *f, whose[f]):
-                            left = before + 1
-                            continue
-                        saved.add(f)        # not offered again should the removal fail
-                    ask("DELETE", FILES + urllib.parse.quote(f[0], safe=""))[0].close()
+                    try:
+                        if f not in saved:
+                            if not hand_over(s, *f, whose[f]):
+                                left = before + 1
+                                continue
+                            saved.add(f)        # not offered again should the removal fail
+                        ask("DELETE", FILES + urllib.parse.quote(f[0], safe=""))[0].close()
+                    except (Refused, http.client.HTTPException) as e:       # this one only: the others go on
+                        left = before + 1
+                        if not before:
+                            print("omamobile-receive-get: one file: %s" % e, file=sys.stderr)
+                        continue
                     saved.discard(f)
                     del whose[f]        # the next one of that name can be someone else's
                 failed = 0

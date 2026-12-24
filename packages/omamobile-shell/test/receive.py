@@ -56,7 +56,7 @@ print(json.dumps({"Self": {"UserID": 7}, "Peer": {"1": {"UserID": 7, "DNSName": 
                                                   "3": {"UserID": 7, "DNSName": "tablet.x.ts.net.", "TailscaleIPs": ["100.64.0.7"]},
                                                   "2": {"UserID": 8, "DNSName": "stranger.x.ts.net.", "TailscaleIPs": ["100.64.0.8"]}}}))
 """)
-calls, server = set(), {"down": False, "cut": 0, "slow": 0}
+calls, server = set(), {"down": False, "bad": "", "stuck": False, "cut": 0, "slow": 0}
 
 
 class Inbox(http.server.BaseHTTPRequestHandler):
@@ -84,10 +84,16 @@ class Inbox(http.server.BaseHTTPRequestHandler):
                 return self.answer(500)
             assert url.path.startswith(get.FILES) and "/" not in name
             if not name:
-                end = time.time() + (5 if url.query else 0)
+                end = time.time() + min(5, int(url.query.split("=")[1]))
                 while time.time() < end and not os.listdir(t + "/box"):
                     time.sleep(0.02)
                 return self.answer(200, json.dumps([{"Name": n, "Size": os.path.getsize(t + "/box/" + n)} for n in sorted(os.listdir(t + "/box"))] or None).encode())
+            if name == server["bad"]:
+                return self.answer(500)
+            if self.command == "DELETE" and server["stuck"]:
+                server["stuck"] = False
+                os.unlink(t + "/box/" + name)
+                return self.answer(500)
             if self.command == "DELETE":
                 os.unlink(t + "/box/" + name)
                 return self.answer(204)
@@ -242,6 +248,34 @@ with Pair() as p:
        "a text without a notification isn't taken")
     os.rename(t + "/bin/away", t + "/bin/omarchy-notification-send")
     ok(until(lambda: len(lines("notes")) == n + 1 and "A text from desk" in lines("notes")[-1]) and until(lambda: not os.listdir(t + "/box")), "it is shown once that works again")
+
+    # ---- tailscaled fails at one file, or says that a removal failed
+    server["bad"] = "a-bad.bin"
+    put("a-bad.bin")
+    put("b-good.bin", b"good")
+    ok(until(lambda: content("b-good.bin") == b"good") and content("a-bad.bin") is None, "a file that Tailscale can't give doesn't hold up the next")
+    server["bad"] = ""
+    ok(until(lambda: content("a-bad.bin") == b"hello") and until(lambda: not os.listdir(t + "/box")), "it comes when that works again")
+    server["stuck"] = True
+    put("twin.bin", b"one")
+    ok(until(lambda: content("twin.bin") == b"one") and until(lambda: not server["stuck"]), "a removal with an error that happened after all")
+    time.sleep(0.4)
+    put("twin.bin", b"two")
+    ok(until(lambda: content("twin (1).bin") == b"two"), "a later file of that name and size is saved, not thrown away")
+
+    # ---- the folder can't be written
+    until(lambda: not os.listdir(t + "/box"))
+    real, n = rec.save, len(lines("notes"))
+
+    def broken(*_):
+        raise PermissionError(13, "Permission denied")
+    rec.save = broken
+    put("noway.bin")
+    ok(until(lambda: len(lines("notes")) > n) and "A file from desk could not be saved" in lines("notes")[-1], "another fault is said too")
+    time.sleep(0.5)
+    ok(len(lines("notes")) == n + 1 and os.listdir(t + "/box") == ["noway.bin"], "once, and the file waits")
+    rec.save = real
+    ok(until(lambda: content("noway.bin") == b"hello") and until(lambda: len(lines("notes")) > n + 1), "it is saved when that works again")
 
     # ---- no room
     real = os.statvfs

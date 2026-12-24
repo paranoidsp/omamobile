@@ -161,7 +161,7 @@ def kind(path):
 class Receiver:
     def __init__(self):
         self.last = {"at": 0, "from": None, "count": 0, "size": 0, "id": ""}
-        self.told = set()       # the files that were said to have no room
+        self.told = set()       # the files that were said to wait
 
     def take(self, source, word):
         """One file from the helper: "ok" when it is safe here, else it stays with Tailscale and comes again."""
@@ -179,10 +179,14 @@ class Receiver:
             source = io.BytesIO(data)
         try:
             path = save(source, name, size, downloads())
-        except NoRoom:
-            if (name, size) not in self.told and notify("No room for a file" + (whose if whose != " has come" else ""),
-                                                        "%s. It waits until there is more room on the phone." % amount(size)):
-                self.told.add((name, size))
+        except (NoRoom, OSError) as e:
+            by = whose if whose != " has come" else ""
+            what = ("No room for a file" + by, "%s. It waits until there is more room on the phone." % amount(size)) if isinstance(e, NoRoom) else \
+                   ("A file%s could not be saved" % by, "%s. It is tried again." % amount(size))
+            if (name, size) not in self.told:
+                print("omamobile-receive: not saved: %s" % (getattr(e, "strerror", None) or str(e) or "no room"), file=sys.stderr)
+                if notify(*what):
+                    self.told.add((name, size))
             return "later"
         self.told.discard((name, size))
         last, now = self.last, time.time()
