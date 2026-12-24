@@ -18,7 +18,7 @@ cat > "$t/bin/vercmp" <<'STUB'
 #!/bin/bash
 a=${1%-*} b=${2%-*}
 [[ $a == "$b" ]] && { echo 0; exit; }
-[[ $(printf '%s\n%s\n' "$a" "$b" | sort -V | head -1) == "$a" ]] && echo -1 || echo 1
+[[ $(printf '%s\n%s\n' "$a" "$b" | sort -V | sed -n 1p) == "$a" ]] && echo -1 || echo 1
 STUB
 # Two logins: root's (never touched) and the owner's
 printf '#!/bin/bash\n[[ $1 == list-users ]] && printf "   0 root no -\\n1000 owner no active\\n"\n' > "$t/bin/loginctl"
@@ -26,7 +26,7 @@ chmod +x "$t/bin/systemctl" "$t/bin/vercmp" "$t/bin/loginctl"
 fail() { echo "not ok - $1"; exit 1; }
 # run SOCKET_ENABLED [OLD_VERSION]: an upgrade to 0.2.11-1
 run() { : > "$t/calls"; SOCKET_ENABLED=$1 OLD=${2:-0.2.8-1} CALLS=$t/calls PATH=$t/bin:$PATH bash -c '. ./omamobile-gnss.install; post_upgrade 0.2.11-1 "$OLD"' >/dev/null; }
-line() { grep -nxF -- "$1" "$t/calls" | head -1 | cut -d: -f1; }
+line() { grep -nxF -- "$1" "$t/calls" | sed -n 1p | cut -d: -f1; }
 
 [[ $("$t/bin/vercmp" 0.2.10-1 0.2.11) == -1 && $("$t/bin/vercmp" 0.2.11-1 0.2.11) == 0 && $("$t/bin/vercmp" 0.2.12-1 0.2.11) == 1 ]] ||
   fail "the stand-in vercmp answers -1, 0 and 1"
