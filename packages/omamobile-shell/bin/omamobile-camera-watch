@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Say which programs run a camera without PipeWire, for the status bar's sign.
+
+Prints {"camera": ["omacam"]} at the start and whenever it changes.
+
+It sleeps until a camera's /dev/video* is opened or closed (inotify). PipeWire's
+session manager keeps the nodes open all the time, so an open node says
+nothing: a program counts while it holds one and a sensor is powered. The
+kernel sends no event for a sensor's power, so that is read once a second, but
+only while a program other than PipeWire holds a camera, or a sensor runs.
+Cameras without a readable sensor (USB) count while they are held.
+
+Not seen: the name of another user's program (it shows as "" while the sensor
+runs), and one that already ran a camera before this started, if it is
+another user's and never opens or closes a node again.
+"""
+
+import ctypes
+import glob
+import json
+import os
+import re
+import select
+import sys
+
+OPEN, CLOSE, CREATE, ATTRIB = 0x20, 0x18, 0x100, 0x4
+NOT_CAMERA = re.compile(r"venus|iris|codec|decod|encod|jpe?g|m2m|mfc", re.I)
+SENSOR = re.compile(r"^(?:imx|ov|og|s5k|gc|hi|ar)\w*\s+(\d+-[0-9a-f]{4})$", re.I)
+PIPEWIRE = {"pipewire", "wireplumber", "pipewire-media-session"}
+SYS, PROC, DEV = (os.environ.get("OMAMOBILE_CAMERA_" + k, d) for k, d in (("SYS", "/sys"), ("PROC", "/proc"), ("DEV", "/dev")))
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def camera_nodes():
+    """The /dev/video* that are cameras, not the video codec's."""
+    found = []
+    for d in glob.glob(SYS + "/class/video4linux/video*"):
+        driver = os.path.basename(os.path.realpath(d + "/device/driver"))
+        if not NOT_CAMERA.search(read(d + "/name") + " " + driver):
+            found.append(DEV + "/" + os.path.basename(d))
+    return sorted(found)
+
+
+def sensors():
+    """Runtime power state of every camera sensor that reports one."""
+    states = []
+    for d in glob.glob(SYS + "/class/video4linux/v4l-subdev*"):
+        m = SENSOR.match(read(d + "/name"))
+        state = m and read("%s/bus/i2c/devices/%s/power/runtime_status" % (SYS, m[1]))
+        if state in ("active", "suspended", "suspending", "resuming"):
+            states.append(state)
+    return states
+
+
+def holders(nodes):
+    """Programs of this user, PipeWire's apart, that hold one of the nodes."""
+    nodes, found = set(nodes), set()
+    for d in glob.glob(PROC + "/[0-9]*"):
+        try:
+            if any(os.readlink(d + "/fd/" + fd) in nodes for fd in os.listdir(d + "/fd")):
+                found.add(os.path.basename(os.readlink(d + "/exe")).removesuffix(" (deleted)"))
+        except OSError:
+            continue
+    return found - PIPEWIRE
+
+
+def in_use(held, states):
+    """The names to show; "" for a sensor that runs with nobody to name (another user's program, or PipeWire)."""
+    if not states:
+        return sorted(held)
+    return (sorted(held) or [""]) if any(s in ("active", "resuming") for s in states) else []
+
+
+class Watch:
+    """inotify on the camera nodes, and on /dev for nodes that come later."""
+
+    def __init__(self):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_init1")
+        self.dev = self.add(DEV, CREATE | ATTRIB)
+
+    def add(self, path, mask):
+        return self.libc.inotify_add_watch(self.fd, os.fsencode(path), mask)
+
+    def nodes(self):
+        found = camera_nodes()
+        for n in found:
+            self.add(n, OPEN | CLOSE)  # again for one that is watched: no change
+        return found
+
+    def drain(self):
+        """(a camera was opened or closed, /dev got a video node)"""
+        used = new = False
+        while True:
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                return used, new
+            while data:
+                wd = int.from_bytes(data[:4], sys.byteorder, signed=True)
+                size = int.from_bytes(data[12:16], sys.byteorder)
+                if wd != self.dev:
+                    used = True
+                elif data[16:16 + size].startswith((b"video", b"v4l-subdev")):
+                    new = True
+                data = data[16 + size:]
+
+
+def main():
+    watch = Watch()
+    nodes, held, said, look = watch.nodes(), set(), None, 3
+    held = holders(nodes) if nodes else set()
+    ready = select.poll()
+    ready.register(watch.fd, select.POLLIN)
+    ready.register(sys.stdout.fileno(), select.POLLERR)
+    while True:
+        states = sensors() if nodes else []
+        names = in_use(held, states)
+        # Nobody but PipeWire holds a camera: its links tell the bar.
+        if not held and look <= 0:
+            names = []
+        if names != said:
+            print(json.dumps({"camera": names}), flush=True)
+            said = names
+        # A stream starts a moment after the open, so look on for a while.
+        poll_on = bool(nodes) and (look > 0 or names or (held and states))
+        events = ready.poll(1000 if poll_on else None)
+        if any(e & (select.POLLERR | select.POLLHUP) for fd, e in events if fd != watch.fd):
+            return 0
+        look = max(0, look - 1) if not names else 3
+        used, new = watch.drain()
+        if new:
+            nodes = watch.nodes()
+        if used or new:
+            held, look = holders(nodes), 10
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(0)

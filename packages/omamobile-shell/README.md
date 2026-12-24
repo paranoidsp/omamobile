@@ -4,7 +4,8 @@ Omamobile's phone profile for Omarchy's own shell. It isn't a fork: these are or
 
 | Path | What it is |
 | --- | --- |
-| `plugins/omamobile.bar` | Phone status bar (a full `bar` plugin) |
+| `plugins/omamobile.bar` | Phone status bar (a full `bar` plugin). A green sign after the clock while a program uses the microphone or a camera, over fullscreen apps and the lock too; a tap says which one (`InUse.qml`). Not seen: programs that record straight from ALSA, past PipeWire |
+| `bin/omamobile-camera-watch` | For that sign: the programs that open a camera themselves, as the Camera app does. Sleeps until a camera node is opened; reads the sensor's power once a second only while one is held |
 | `plugins/omamobile.quicksettings` | Pull-down quick settings |
 | `plugins/omamobile.launcher` | Home bar: app search, app grid and a prompt to the user's Omarchy default agent; over an app, the home pill in a 44 px strip that reserves its height, so apps end above it (as on Android it is just the pill: double-tap for the keyboard, hold for the voice bar) |
 | `plugins/omamobile.switcher` | Recent apps, the last used first, as still pictures: swipe up on the dock, or swipe up and hold on the home pill over an app; hold a card to show the app with another one, or give it its own screen again |
