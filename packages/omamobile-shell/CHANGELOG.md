@@ -2,7 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.185-1.53 (unreleased)
+## 0.2.185-1.54 (unreleased)
+
+- Status bar: under the battery's percentage stands its power. −1.9W: the phone takes that out of the battery. +7.4W: that much really goes into it.
+- Status bar: the network's speed, down over up, while more than 5 kB a second pass. Not during a call, a recording or a timer, which need the room.
+- Quick settings: both below the clock, on the cable also what the charger gives. Settings > Display > Status bar switches the two in the bar off.
+
+## 0.2.185-1.53
 
 - Notifications in the pull-down are grouped by app: the newest on top, a tap shows the others, "Clear these" takes them all. The list keeps a day.
 - A message can be answered from the list after its notice has gone (Reply). If the app that sent it has ended, nothing is sent, the panel says so and keeps your text.

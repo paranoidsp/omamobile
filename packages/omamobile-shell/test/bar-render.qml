@@ -58,6 +58,7 @@ ShellRoot {
           style: StatusModel.batteryStyle(shell.cfg)
           percent: shell.shot ? shell.shot.percent : 50
           charging: shell.shot ? shell.shot.charging === true : false
+          watts: shell.shot && shell.shot.watts ? shell.shot.watts : ""
           foreground: Commons.Color.bar.text
           background: Commons.Color.bar.background
           urgent: Commons.Color.bar.active

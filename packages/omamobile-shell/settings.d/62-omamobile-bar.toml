@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# The status bar's two readings (plugins/omamobile.bar/Meter.qml).
+
+["bar.power"]
+title = "Battery power"
+short = "watts"
+glance = true
+summary = "Watts under the battery's percentage. Minus: what the phone takes from the battery. Plus: what goes into it."
+page = "Display"
+section = "Status bar"
+order = 80
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "power"]
+set = ["/usr/bin/omamobile-bar-item", "set", "power", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "power"]
+apply = "live"
+
+["bar.speed"]
+title = "Network speed"
+short = "speed"
+glance = true
+summary = "Down and up, beside the clock, while more than 5 kB a second pass."
+page = "Display"
+section = "Status bar"
+order = 81
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "speed"]
+set = ["/usr/bin/omamobile-bar-item", "set", "speed", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "speed"]
+apply = "live"

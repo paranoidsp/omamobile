@@ -10,6 +10,7 @@ import Quickshell.Services.UPower
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "Readable.js" as Readable
 import "StatusModel.js" as StatusModel
 import "TimerModel.js" as TimerModel
 import "WakeLink.js" as WakeLink
@@ -72,6 +73,15 @@ Item {
   readonly property bool cardsOnTap: setting("cardsOnTap", false) === true
   readonly property bool showDnd: StatusModel.iconShown(barConfig, "dnd")
   readonly property bool showUnread: StatusModel.iconShown(barConfig, "unread")
+  readonly property bool showPower: StatusModel.iconShown(barConfig, "power")
+  readonly property bool showSpeed: StatusModel.iconShown(barConfig, "speed")
+  // The battery's watts and the network's speed. A fullscreen app covers the bar: nothing is read then.
+  Meter {
+    id: meter
+    active: (root.showPower || root.showSpeed) && !root.fullscreenOnScreen
+    power: root.showPower
+    speed: root.showSpeed
+  }
   readonly property string quickSettingsId: String(setting("quickSettings", "omamobile.quicksettings"))
 
   // A camera hole in a corner of the panel (OnePlus 8T: top left) sits where
@@ -789,6 +799,19 @@ Item {
           }
         }
 
+        // The network's speed, down over up, last in the row so that its coming and going moves nothing. A call's,
+        // recording's or timer's chip needs the room before the camera: no speed then.
+        Column {
+          id: speedText
+          objectName: "speed"
+          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
+          anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          Text { textFormat: Text.PlainText; text: meter.down; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Readable.px(Style.font.caption) }
+          Text { textFormat: Text.PlainText; text: meter.up; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Readable.px(Style.font.caption) }
+        }
+
         Row {
           id: status
           anchors.right: parent.right
@@ -944,6 +967,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               style: root.batteryStyle
               percent: root.batteryPercent
+              watts: meter.wattText
               charging: root.charging
               full: root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
               foreground: root.foreground

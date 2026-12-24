@@ -952,6 +952,9 @@ Item {
 
   // ---------------------------------------------------------------- Wi-Fi
 
+  // The header's second line: battery power, what the charger gives, the network's speed. Read only while the sheet is open.
+  Bar.Meter { id: meter; active: root.opened }
+
   Bar.WifiInternet {
     id: wifiInternet
     connected: !!wifi.network
@@ -2041,6 +2044,35 @@ Item {
               glyph: "󰒓"
               foreground: root.foreground
               onTapped: root.openSettings()
+            }
+          }
+
+          // ---------- Battery power on the left, network speed on the right. The line keeps its height while the numbers come.
+          Item {
+            objectName: "meterLine"
+            visible: !root.editing && meter.files.battery !== ""
+            width: parent.width
+            implicitHeight: visible ? powerText.implicitHeight : 0
+            Text {
+              id: powerText
+              anchors.left: parent.left
+              anchors.right: speedText.left
+              anchors.rightMargin: Style.spacing.md
+              textFormat: Text.PlainText
+              text: meter.powerLine || " "
+              elide: Text.ElideRight
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+            Text {
+              id: speedText
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: meter.speedLine
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
             }
           }
 

@@ -553,6 +553,7 @@ if command -v node >/dev/null; then
   node test/gesture-model.js >/dev/null || { node test/gesture-model.js | grep -v '^ok'; fail "home and drawer gesture rules"; }
   node test/wifi-model.js || fail "Wi-Fi model"
   bash test/wifi-internet || fail "the sign for Wi-Fi without internet (test/wifi-internet)"
+  bash test/meter || fail "battery power and network speed in the bar (test/meter)"
   node test/bluetooth-model.js || fail "Bluetooth model"
   bash test/typed-password || fail "a finger beside a sheet with something typed (test/typed-password)"
   node test/sensor-model.js || fail "fingerprint sensor model"
@@ -1413,6 +1414,8 @@ if [[ -n ${OMAMOBILE_BAR_RENDER:-} ]]; then
 fi
 if command -v node >/dev/null; then
   node test/status-model.js >/dev/null || { node test/status-model.js; fail "status bar model"; }
+  node test/meter-model.js >/dev/null || { node test/meter-model.js; fail "battery power and network speed (meter model)"; }
+  bash test/bar-item.sh >/dev/null || fail "the status bar items are switched one by one (test/bar-item.sh)"
   node test/battery-state.js || fail "battery state bindings"
   node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
