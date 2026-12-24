@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.67 (unreleased)
 
-- The battery saver also goes on above its level when the phone finds the battery weaker than shown (OnePlus 7 and 7T). Switched off by hand after that, it stays off until the phone was on the cable; the notice still comes.
+- The battery saver also goes on above its level when the phone finds the battery weaker than shown (OnePlus 7 and 7T). Switched off by hand after that, it stays off until the phone was on the cable; the notice still comes. That notice stays until you swipe it away or tap "Turn saver off".
 
 ## 0.2.185-1.66 (unreleased)
 

@@ -50,7 +50,13 @@ X
 echo true >"$F/anr"
 cmd notify-send <<'X'
 #!/bin/sh
-echo "$*" >>"$F/notes"; cat "$F/answer" 2>/dev/null
+echo "$*" >>"$F/notes"
+if [ -e "$F/wait" ]; then echo $$ >>"$F/waiting"; while [ -e "$F/wait" ]; do sleep .05; done; fi
+cat "$F/answer" 2>/dev/null
+X
+cmd omarchy-notification-dismiss <<'X'
+#!/bin/sh
+echo "$1" >>"$F/dismissed"
 X
 cmd omarchy-shell <<'X'
 #!/bin/sh
@@ -148,6 +154,13 @@ note() { for _ in {1..50}; do grep -q "$1" "$F/notes" 2>/dev/null && return; sle
 "$S" level 40 on; "$S" level 39 off; "$S" weak 39; is true || fail "and after charging it goes on again"; "$S" off; "$S" level 60 on
 "$S" setting set auto off; : >"$F/notes"; "$S" weak 25; note "weaker than shown" && is false || fail "auto off: only the warning"
 echo off >"$F/answer"; "$S" setting set auto on; "$S" weak 25; for _ in {1..50}; do is true || break; sleep .1; done; is false || fail "off from the warning"
+# its button works as long as the notice is there, also after a passing notice's limit; a new one ends the wait of the last
+waiters() { local p n=0; for p in $(cat "$F/waiting"); do ! kill -0 "$p" 2>/dev/null || n=$((n + 1)); done; echo $n; }
+"$S" level 60 on; rm -f "${F:?}/waiting"; : >"$F/wait"; : >"$F/dismissed"; OMAMOBILE_SAVER_ANSWER=.2 "$S" weak 25
+for _ in {1..50}; do [[ -s $F/waiting ]] && break; sleep .1; done; sleep .6; is true && [[ $(waiters) == 1 ]] || fail "the warning's button after the limit"
+"$S" off; "$S" level 60 on; "$S" weak 24; for _ in {1..50}; do [[ $(wc -l <"$F/waiting") == 2 && $(waiters) == 1 ]] && break; sleep .1; done
+[[ $(wc -l <"$F/waiting") == 2 && $(waiters) == 1 ]] && grep -q "weaker than shown" "$F/dismissed" || fail "one warning at a time"; is true || fail "on by the second warning"
+rm "$F/wait"; for _ in {1..50}; do is true || break; sleep .1; done; is false && [[ $(waiters) == 0 ]] || fail "a late tap on the warning's button"
 "$S" level 60 on; rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $("$S" setting get level) == 30 ]] || fail "the level"
 "$S" level 30 off; is true || fail "at the chosen level"
 "$S" setting set apps off; tail -1 "$F/service" | grep -c "^stop" >/dev/null || fail "without freezing the service stops"

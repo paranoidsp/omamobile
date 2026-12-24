@@ -42,9 +42,11 @@ FULL = 80                   # on the cable, off again from here
 DARK_FIRST = float(os.environ.get("OMAMOBILE_SAVER_DARK", "60"))
 POLL = float(os.environ.get("OMAMOBILE_SAVER_POLL", "1"))
 AGAIN = 30 * POLL
+ANSWER = float(os.environ.get("OMAMOBILE_SAVER_ANSWER", "600"))      # how long the button of a passing notice works
 BUSY_BPS = 20000            # a download or a stream: apps are left alone
 UNIT = "omamobile-saver.service"
 ANR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-saver-anr")   # there: we switched the dialog off
+CARD = os.path.join(os.path.dirname(ANR), "omamobile-saver-card")   # the program that waits for the weak battery notice's button
 
 # Never frozen, by a part of the unit's or the app's name, or by a program inside it (its comm, 15 characters)
 NEVER_NAME = re.compile(r"autostart|omamobile|omatel|omaphone|omamessages|omarchy|quickshell|phone|call|dialer|messag|sms|clock|alarm|timer"
@@ -280,16 +282,31 @@ def decline():
     save(STATE, state)
 
 
+def one_card():
+    """The weak battery notice stays until it is swiped away, and its button works as long: a new one takes the last one's place."""
+    old = read(CARD)
+    # it leads a session of its own, with notify-send in it
+    if old.isdigit() and "\0tell\0" in read("/proc/%s/cmdline" % old):
+        try:
+            os.killpg(int(old), signal.SIGTERM)
+        except OSError:
+            pass
+    run("omarchy-notification-dismiss", "weaker than shown")
+    with open(CARD, "w") as f:
+        f.write(str(os.getpid()))
+
+
 def tell(percent, how=""):
     if how:
+        one_card()
         # no app name of its own: with Do not disturb on, or an app in full screen, the shell shows a critical notice only from "notify-send"
         ok, out = run("notify-send", "-u", "critical", *(["-A", "off=Turn saver off"] if how == "weak-on" else []),
                       "Battery is weaker than shown, charge soon", "It shows %d %%, but the phone can switch off well before 0 %%.%s"
-                      % (percent, " Battery saver is on." if how == "weak-on" else ""), timeout=600)
+                      % (percent, " Battery saver is on." if how == "weak-on" else ""), timeout=None)
     else:
         ok, out = run("notify-send", "-a", "Battery saver", "-t", "30000", "-A", "off=Turn off", "Battery saver is on",
                       ("%d %% left. " % percent) + ("Calls, texts and alarms come through. Apps wait while the screen is off: "
-                      "chat messages in web apps come when it lights." if settings()["apps"] else ""), timeout=600)
+                      "chat messages in web apps come when it lights." if settings()["apps"] else ""), timeout=ANSWER)
     if ok and out.strip() == "off":
         with lock():
             turn_off()
