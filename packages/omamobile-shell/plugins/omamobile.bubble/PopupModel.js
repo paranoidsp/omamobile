@@ -223,6 +223,8 @@ function afterRun(text, code) {
           : did === "setting" ? "Done."
           : did === "open_app" ? "Opened."
           : did === "alarm" ? "Alarm set."
+          : did === "map" ? "On the map."
+          : did === "timer" ? "Timer set."
           : "Done."
   if (/dry_run/.test(r.out || "")) msg = "Dry run: " + msg
   return { phase: "done", message: msg, url: r.url || "" }

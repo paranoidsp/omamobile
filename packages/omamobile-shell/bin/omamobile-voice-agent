@@ -1,0 +1,681 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-voice-agent: words in, something done, a short answer back. A prototype, off by default.
+
+  omamobile-voice-agent serve        the desk (one per user), in the foreground
+  omamobile-voice-agent say WORDS    hand it a sentence, print what happens; asks y/n where a tap is needed
+  omamobile-voice-agent stop         end the Claude session at once, with anything it is waiting for
+  omamobile-voice-agent state        is it on, is a session running
+  omamobile-voice-agent tools        (started by the session) the phone's tools over MCP on stdio
+
+The desk tries omamobile-bubble-route's local rules first: offline, free, at once. Only a sentence no rule
+knows goes to Claude Code: ONE process that stays up between sentences (stream-json both ways) and ends after
+some idle minutes. It has no shell, no files and no web, only the tools below. The desk carries them out, after
+the route's own checks, and it, not the session, asks for the tap: with the real name, number and text.
+
+Two sockets in $XDG_RUNTIME_DIR/omamobile-voice-agent/ (0700), one JSON object a line:
+  front   the bar or `say`. In: {"say": words} {"answer": id, "yes": bool} {"stop": true} {"state": true}
+              {"ready": true}: the owner is about to speak, so the session may start (it asks Claude nothing yet)
+          Out: {"event": "doing"|"text"|"confirm"|"done"|"error"|"state", ...}
+  tools   the session's tools. In: {"tool": name, "args": {}}. A tap can't be given here.
+
+~/.config/omamobile/voice-agent.json: {"on": true} switches it on; "model", "idleMinutes", "perDay".
+A sentence no rule knows leaves the phone only after a tap on "Ask Claude?". "withoutAsking": true drops that tap:
+then every such sentence goes to Claude at once. "allowCloud": false in bubble.json keeps them all on the phone.
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "omamobile", "voice-agent.json")
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-voice-agent")
+WORK = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile", "voice-agent")
+MODEL = "sonnet"
+IDLE_MINUTES = 10
+UNUSED_LIMIT = 90     # seconds a session started early waits for its first words
+PER_DAY = 60          # sentences to the session; the local rules don't count
+TURN_LIMIT = 60       # seconds for one answer, a wait for a tap not counted
+TAP_LIMIT = 30        # seconds; no tap is a no
+MAX_WORDS = 2000
+NO_TAP = "Not done: the owner didn't agree."
+
+PROMPT = """You are the voice of a Linux phone. Its owner speaks to you through a voice bar; speech was turned
+into text on the phone, so expect small mishearings. Do what is asked with your tools, then answer in one short
+sentence of plain text, as it will be read at a glance: no lists, no markdown. The tools are all you have: no
+shell, files, screen or web. If they can't do something, say so in one sentence. Never claim that something was
+done unless the tool's answer says so. Each message starts with the time now. Calls, texts and the map wait for the owner's tap on the phone; the tool answers
+after that. If a tool says no, don't try again another way. Ask back only when you can't act without it.
+New words may cut your answer off: they are a correction or the next wish, go on from them."""
+
+
+def route():
+    """omamobile-bubble-route as a module: its rules, its checks, its actions."""
+    path = os.environ.get("OMAMOBILE_BUBBLE_ROUTE") or os.path.join(HERE, "omamobile-bubble-route")
+    loader = importlib.machinery.SourceFileLoader("omamobile_bubble_route", path)
+    sys.dont_write_bytecode = True
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def config():
+    try:
+        with open(CONFIG) as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def number(value, default, low, high):
+    try:
+        return min(high, max(low, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def locked():
+    """Locked unless the shell says it isn't: no answer counts as locked."""
+    try:
+        p = subprocess.run(["omarchy-shell", "lock", "isLocked"], capture_output=True, text=True, timeout=5)
+        return p.stdout.strip() != "false"
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
+# ------------------------------------------------------------------ the tools
+S = {"type": "string"}
+
+
+def spec(name, about, **props):
+    need = [k for k in props if not k.endswith("_")]
+    return {"name": name, "description": about,
+            "inputSchema": {"type": "object", "additionalProperties": False, "required": need,
+                            "properties": {k.rstrip("_"): v for k, v in props.items()}}}
+
+
+def tool_specs(r):
+    ids = sorted(r.SETTINGS)
+    return [
+        spec("set_setting", "Change one phone setting. Switches take true or false, levels a number in percent "
+             "(brightness 5 to 100), sound.mode ring, vibrate or silent. The hotspot, and turning Wi-Fi, Bluetooth or "
+             "mobile data off, wait for the owner's tap.",
+             id={"type": "string", "enum": ids}, value=S),
+        spec("get_setting", "Read one phone setting.", id={"type": "string", "enum": ids}),
+        spec("volume", "One step louder or quieter.", way={"type": "string", "enum": ["up", "down"]}),
+        spec("set_alarm", "Set an alarm. when: like '07:30', '18:05' or '+10m'.", when=S, label_=S),
+        spec("timer", "The phone's one timer. what: a time like '90s', '10m' or '2h' starts it anew, 'stop' ends it, 'left' "
+             "says how long it still runs. For a countdown use this, for a time of day set_alarm.", what=S),
+        spec("map", "Find a place in the map app, where its owner can start directions. Waits for the owner's tap. place: a "
+             "name or address.", place=S),
+        spec("open_app", "Open an app by its name.", app=S),
+        spec("call", "Call someone: a contact's name or a number. Waits for the owner's tap.", who=S),
+        spec("send_text", "Send an SMS to a contact's name or a number. Waits for the owner's tap.", who=S, text=S),
+    ]
+
+
+def proposal(name, a):
+    """A tool call in the words of the route's model output; the route's plan() checks it."""
+    p = {"category": "phone"}
+    if name == "set_setting":
+        p.update(tool="setting", setting_id=str(a.get("id", "")), value=str(a.get("value", "")).lower())
+    elif name == "volume":
+        p.update(tool="volume", value=str(a.get("way", "")))
+    elif name == "timer":
+        p.update(tool="timer", value=str(a.get("what", "")))
+    elif name == "map":
+        p.update(tool="map", text=str(a.get("place", "")))
+    elif name == "set_alarm":
+        p.update(tool="alarm", when=str(a.get("when", "")), label=str(a.get("label") or "Alarm"))
+    elif name == "open_app":
+        p.update(tool="open_app", app=str(a.get("app", "")))
+    elif name in ("call", "send_text"):
+        who = str(a.get("who", ""))
+        p.update(tool="call" if name == "call" else "sms", contact=who, text=str(a.get("text", "")))
+    else:
+        return None
+    return p
+
+
+# On a locked phone only these, and only from the local rules: nothing that reaches anyone, opens anything or
+# shows anything, and no radio (a thief would like airplane mode).
+LOCKED_SETTINGS = {"sound.mode", "sound.volume.media", "sound.volume.ring", "display.brightness", "display.nightlight"}
+
+
+def safe_when_locked(p):
+    return p.get("tool") in ("volume", "alarm") or (p.get("tool") == "timer" and p.get("value") != "stop") or (p.get("tool") == "setting" and p.get("setting_id") in LOCKED_SETTINGS)
+
+
+# ------------------------------------------------------------------ the session
+def claude_argv(claude, model, mcp):
+    return [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages",
+            "--model", model, "--effort", "low", "--system-prompt", PROMPT,
+            # Nothing but our tools: no built-in one, no settings, hooks, plugins or servers of the owner's.
+            "--tools", "", "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(mcp),
+            "--allowedTools", "mcp__phone", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+            "--no-session-persistence"]
+
+
+def claude_env():
+    keep = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "OMAMOBILE_BUBBLE_ROUTE")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    # A tool call may wait for a tap.
+    env.update(MCP_TOOL_TIMEOUT=str((TAP_LIMIT + 30) * 1000), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+               CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", DISABLE_AUTOUPDATER="1",
+               # The owner's words go to Claude and nothing goes anywhere else: no usage numbers, no error reports.
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    return env
+
+
+class Session:
+    """One Claude Code process. on_event(kind, text) hears what it says; a turn ends with kind 'end'."""
+
+    def __init__(self, on_event):
+        self.on_event = on_event
+        self.proc = None
+        self.busy = False
+        self.stopping = False
+        self.dropped = False    # the answer under way was cut off: nobody hears its end
+        self.spoken = False     # has this process had any words yet
+        self.starting = threading.Lock()
+        self.used = time.monotonic()
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def ready(self):
+        with self.starting:
+            if not self.running():
+                self.start()
+
+    def start(self):
+        claude = os.environ.get("OMAMOBILE_VOICE_AGENT_CLAUDE") or route().claude_bin()
+        if not claude:
+            raise FileNotFoundError(2, "it isn't installed")
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        me = os.path.realpath(__file__)
+        mcp = {"mcpServers": {"phone": {"type": "stdio", "command": sys.executable, "args": ["-B", me, "tools"],
+                                        "env": {"XDG_RUNTIME_DIR": os.path.dirname(RUN)}}}}
+        self.stopping = self.dropped = self.spoken = False
+        self.used = time.monotonic()
+        self.proc = subprocess.Popen(claude_argv(claude, str(config().get("model") or MODEL), mcp), cwd=WORK,
+                                     env=claude_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
+        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+
+    def say(self, words):
+        self.ready()
+        self.used, self.busy, self.spoken = time.monotonic(), True, True
+        words = "[%s] %s" % (datetime.datetime.now().strftime("%A %Y-%m-%d %H:%M"), words)
+        self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n")
+        self.proc.stdin.flush()
+
+    def interrupt(self):
+        """Cut the answer off but keep the conversation. A session that doesn't react is ended."""
+        self.dropped = True
+        try:
+            self.proc.stdin.write(json.dumps({"type": "control_request", "request_id": str(time.monotonic()),
+                                              "request": {"subtype": "interrupt"}}) + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+        until = time.monotonic() + 2
+        while self.busy and time.monotonic() < until:
+            time.sleep(0.02)
+        if self.busy:
+            self.stop()
+            self.busy = False
+
+    def read(self, proc):
+        said, told = "", 0.0
+        for line in proc.stdout:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") == "stream_event":
+                # The answer as it is written, a few times a second.
+                x = e.get("event") or {}
+                if x.get("type") == "message_start":
+                    said, told = "", 0.0
+                elif (x.get("delta") or {}).get("type") == "text_delta":
+                    said += str(x["delta"].get("text") or "")
+                    if not self.dropped and time.monotonic() - told > 0.2 and " " in said.strip():
+                        told = time.monotonic()
+                        self.on_event("text", said.strip())
+            elif e.get("type") == "result":
+                dropped, self.dropped = self.dropped, False
+                self.used, self.busy = time.monotonic(), False
+                if dropped:
+                    self.on_event("dropped", "")
+                    continue
+                u = e.get("usage") or {}
+                self.on_event("end", str(e.get("result") or ""), error=bool(e.get("is_error")),
+                              ms=e.get("duration_ms"), usd_total=e.get("total_cost_usd"),
+                              tokens=[u.get("input_tokens"), u.get("cache_creation_input_tokens"),
+                                      u.get("cache_read_input_tokens"), u.get("output_tokens")])
+        proc.wait()
+        if self.busy and proc is self.proc:
+            self.busy = False
+            if self.dropped:
+                self.dropped = False
+                return self.on_event("dropped", "")
+            self.on_event("end", "Stopped." if self.stopping else "Claude ended without an answer. Is it signed in?",
+                          error=not self.stopping)
+
+    def stop(self):
+        self.stopping = True
+        p = self.proc
+        if p is None or p.poll() is not None:
+            return False
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+                p.wait(3)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+            except ProcessLookupError:
+                break
+        return True
+
+
+# ------------------------------------------------------------------ the desk
+class Desk:
+    def __init__(self):
+        self.route = route()
+        self.session = Session(self.heard)
+        self.fronts = []
+        self.lock = threading.RLock()
+        self.doing = threading.Lock()   # one action at a time
+        self.tap = None                 # {"id", "event", "yes"} while a tap is waited for
+        self.taps = 0
+        self.turn = 0
+        self.stops = 0                  # an action asked for before a stop isn't done after it
+        self.asking = threading.Lock()
+        self.heard_last = 0             # the newest sentence's number: an older one says nothing more
+        self.waited = 0.0
+        self.day, self.asked = None, 0
+        self.count()
+
+    def count(self, more=0):
+        """Today's sentences to Claude, kept in a file: the desk ends when idle and must not start again from 0."""
+        path, today = os.path.join(WORK, "asked.json"), datetime.date.today().isoformat()
+        if self.day != today:
+            self.day, self.asked = today, 0
+        try:
+            with open(path) as f:
+                c = json.load(f)
+            if c["day"] == today:
+                self.asked = max(self.asked, int(c["asked"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if more:
+            self.asked += more
+            try:
+                os.makedirs(WORK, mode=0o700, exist_ok=True)
+                with open(path + ".new", "w") as f:
+                    json.dump({"day": today, "asked": self.asked}, f)
+                os.replace(path + ".new", path)
+            except OSError:
+                pass
+        return self.asked
+
+    def no_cloud(self):
+        """Why nothing may go to Claude now, or None."""
+        if self.route.config().get("allowCloud") is False:
+            return "Asking Claude is switched off on this phone."
+        if self.count() >= number(config().get("perDay"), PER_DAY, 0, 1000):
+            return "That was the last question to Claude for today."
+        return None
+
+    # events to every front
+    def tell(self, event, **more):
+        line = json.dumps(dict(more, event=event), ensure_ascii=False) + "\n"
+        with self.lock:
+            for f in list(self.fronts):
+                try:
+                    f.write(line)
+                    f.flush()
+                except (OSError, ValueError):
+                    self.fronts.remove(f)
+
+    def heard(self, kind, text, error=False, **more):
+        if kind == "dropped":
+            self.turn += 1
+        elif kind == "text":
+            self.tell("text", text=text)
+        elif kind == "end":
+            self.turn += 1
+            self.tell("error" if error else "done", text=text, by="claude", **more)
+
+    def need_tap(self, summary):
+        """Ask the owner, on the screen. The words are ours, never the session's. No answer is a no."""
+        with self.lock:
+            self.taps += 1
+            tap = self.tap = {"id": self.taps, "event": threading.Event(), "yes": False}
+        self.tell("confirm", id=tap["id"], text=summary, seconds=TAP_LIMIT)
+        began = time.monotonic()
+        tap["event"].wait(TAP_LIMIT)
+        self.waited += time.monotonic() - began
+        with self.lock:
+            self.tap = None
+        return tap["yes"]
+
+    def answer(self, tap_id, yes):
+        with self.lock:
+            if self.tap and self.tap["id"] == tap_id:
+                self.tap["yes"] = yes is True
+                self.tap["event"].set()
+
+    def act(self, p):
+        """Carry out a plan the route has checked. (ok, sentence)."""
+        stops = self.stops
+        with self.doing:
+            if stops != self.stops:
+                return False, "Stopped."
+            if p.get("confirm"):
+                if not self.need_tap(p["summary"]):
+                    return False, NO_TAP
+                if locked():
+                    return False, "Not done: the phone is locked."
+                if stops != self.stops:
+                    return False, "Stopped."
+            self.tell("doing", text=p["summary"])
+            code, res = self.route.carry_out(p, confirmed=bool(p.get("confirm")))
+        if code == 0:
+            return True, "Done: " + p["summary"].rstrip("?")
+        return False, "It didn't work: " + (res.get("err") or res.get("error") or "no reason given")
+
+    # the owner's words
+    def say(self, words):
+        words = str(words or "").strip()[:MAX_WORDS]
+        if not words:
+            return
+        self.heard_last = me = self.heard_last + 1
+        self.answer(self.taps, False)   # new words: the open question is a no
+        if re.fullmatch(r"(stop|cancel|never ?mind)[.! ]*", words, re.I):
+            return self.stop()
+        is_locked = locked()
+        p = self.route.plan_local(words)
+        if p.get("category") == "phone":
+            if not p.get("ok"):
+                also = ", ".join(str(c.get("name") if isinstance(c, dict) else c) for c in p.get("candidates") or [])
+                return self.tell("error", text=str(p.get("error")) + (": " + also if also else ""), by="rules")
+            if is_locked and not safe_when_locked(p):
+                return self.tell("error", text="Unlock the phone for that.", by="rules")
+            ok, text = self.act(p)
+            if not ok and me != self.heard_last:
+                return
+            # "the owner didn't agree" is for the session; the owner knows.
+            return self.tell("done" if ok else "error", text="Not done." if text == NO_TAP else text, by="rules")
+        if is_locked:
+            return self.tell("error", text="Unlock the phone for that.", by="rules")
+        with self.asking:
+            self.ask(words, me)
+
+    def ready(self):
+        """The owner holds the button: have the session up by the time the words are there."""
+        if locked() or self.no_cloud():
+            return
+        try:
+            self.session.ready()
+        except OSError:
+            pass    # said when there are words for it
+
+    def ask(self, words, me):
+        no = self.no_cloud()
+        if no:
+            self.session.stop()
+            return self.tell("error", text=no, by="rules")
+        if self.session.busy:   # a correction, or a next thought: it goes on from here
+            self.stops += 1
+            self.session.interrupt()
+            self.turn += 1
+        if config().get("withoutAsking") is not True:
+            stops = self.stops
+            with self.doing:
+                yes = self.need_tap("Ask Claude: \u201c%s\u201d?" % (words if len(words) < 200 else words[:200] + "\u2026"))
+            if stops != self.stops or me != self.heard_last:
+                return      # "Stopped." was said already, or newer words have the bar
+            if not yes or locked():
+                return self.tell("error", text="Not done." if not yes else "Unlock the phone for that.", by="rules")
+            no = self.no_cloud()    # it may have been switched off meanwhile
+            if no:
+                return self.tell("error", text=no, by="rules")
+        self.count(1)
+        self.tell("doing", text="")
+        self.waited = 0.0
+        turn = self.turn
+        try:
+            self.session.say(words)
+        except OSError as e:
+            self.session.busy = False
+            return self.tell("error", text="Claude Code didn't start: %s" % e.strerror, by="rules")
+        threading.Thread(target=self.limit, args=(turn, time.monotonic()), daemon=True).start()
+
+    def limit(self, turn, began):
+        while self.turn == turn:
+            time.sleep(0.5)
+            if self.tap is None and time.monotonic() - began - self.waited > TURN_LIMIT:
+                if self.turn == turn:
+                    self.session.stop()
+                return
+
+    # the session's tools
+    def tool(self, name, args):
+        if locked():
+            return False, "The phone is locked: nothing can be done until its owner unlocks it."
+        if name == "get_setting":
+            sid = str(args.get("id", ""))
+            if sid not in self.route.SETTINGS:
+                return False, "No such setting."
+            rc, so, se = self.route.run(["omamobile-set", "get", sid], timeout=15)
+            return rc == 0, (so.strip() if rc == 0 else "It can't be read: " + se.strip())[:300]
+        if name == "timer" and args.get("what") == "left":
+            left = self.route.timer_left()
+            return True, self.route.span_words(left) + " left" if left else "No timer is running."
+        prop = proposal(name, args)
+        if prop is None:
+            return False, "No such tool."
+        p = self.route.plan(name, model_out=prop, source="session")
+        if not p.get("ok") or p.get("category") != "phone":
+            return False, "Refused: " + str(p.get("error") or "not possible")
+        ok, text = self.act(p)
+        # The summary has the contact's full name and number: for the screen, not for the session.
+        return ok, "Done." if ok else text
+
+    def stop(self):
+        self.stops += 1
+        self.turn += 1
+        self.answer(self.taps, False)
+        self.session.dropped = self.session.busy    # the bar hears "Stopped." once, from here
+        self.tell("done", text="Stopped.", by="rules")
+        self.session.stop()
+
+    def state(self):
+        return {"event": "state", "session": self.session.running(), "busy": self.session.busy, "asked": self.asked,
+                "locked": locked()}
+
+    def idle(self):
+        """Ends the session when it has been idle or the phone is locked, then the desk itself: a bar starts it."""
+        since = time.monotonic()
+        while True:
+            time.sleep(10)
+            minutes = number(config().get("idleMinutes"), IDLE_MINUTES, 0.1, 120)
+            if self.session.running() or self.fronts:
+                since = time.monotonic()
+            elif time.monotonic() - since > minutes * 60:
+                return
+            if self.session.running() and not self.session.busy and \
+                    (time.monotonic() - self.session.used > (minutes * 60 if self.session.spoken else UNUSED_LIMIT)
+                     or locked() or self.route.config().get("allowCloud") is False):
+                self.session.stop()
+
+
+def listen(name, handler):
+    path = os.path.join(RUN, name)
+    if os.path.exists(path):
+        os.unlink(path)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(path)
+    os.chmod(path, 0o600)
+    s.listen(4)
+
+    def loop():
+        while True:
+            c, _ = s.accept()
+            threading.Thread(target=handler, args=(c,), daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def lines(conn):
+    with conn, conn.makefile("r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(m, dict):
+                yield m
+
+
+def serve():
+    if config().get("on") is not True:
+        print("omamobile-voice-agent: off (%s)" % CONFIG, file=sys.stderr)
+        return 3
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    os.chmod(RUN, 0o700)
+    desk = Desk()
+
+    def front(conn):
+        out = conn.makefile("w", encoding="utf-8")
+        with desk.lock:
+            desk.fronts.append(out)
+        for m in lines(conn):
+            if "say" in m:
+                threading.Thread(target=desk.say, args=(m["say"],), daemon=True).start()
+            elif "answer" in m:
+                desk.answer(m["answer"], m.get("yes"))
+            elif m.get("ready"):
+                threading.Thread(target=desk.ready, daemon=True).start()
+            elif m.get("stop"):
+                desk.stop()
+            elif m.get("state"):
+                out.write(json.dumps(desk.state()) + "\n")
+                out.flush()
+        with desk.lock:
+            if out in desk.fronts:
+                desk.fronts.remove(out)
+
+    def tools(conn):
+        out = conn.makefile("w", encoding="utf-8")
+        for m in lines(conn):
+            args = m.get("args") if isinstance(m.get("args"), dict) else {}
+            ok, text = desk.tool(str(m.get("tool")), args)
+            out.write(json.dumps({"ok": ok, "text": text}, ensure_ascii=False) + "\n")
+            out.flush()
+
+    listen("front", front)
+    listen("tools", tools)
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    try:
+        desk.idle()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        desk.session.stop()
+    return 0
+
+
+# ------------------------------------------------------------------ the session's side: MCP on stdio
+def mcp():
+    r = route()
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(os.path.join(RUN, "tools"))
+    desk = s.makefile("rw", encoding="utf-8")
+    for line in sys.stdin:
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if "id" not in m:
+            continue
+        method, params = m.get("method"), m.get("params") or {}
+        answer = {"jsonrpc": "2.0", "id": m["id"]}
+        if method == "initialize":
+            answer["result"] = {"protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                                "capabilities": {"tools": {}}, "serverInfo": {"name": "phone", "version": "0"}}
+        elif method == "tools/list":
+            answer["result"] = {"tools": tool_specs(r)}
+        elif method == "tools/call":
+            desk.write(json.dumps({"tool": params.get("name"), "args": params.get("arguments") or {}}) + "\n")
+            desk.flush()
+            got = json.loads(desk.readline() or '{"ok": false, "text": "The phone did not answer."}')
+            answer["result"] = {"content": [{"type": "text", "text": got["text"]}], "isError": not got["ok"]}
+        elif method == "ping":
+            answer["result"] = {}
+        else:
+            answer["error"] = {"code": -32601, "message": "not here"}
+        sys.stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+def client(message, wait):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(os.path.join(RUN, "front"))
+    except OSError:
+        print("omamobile-voice-agent: not running", file=sys.stderr)
+        return 3
+    f = s.makefile("rw", encoding="utf-8")
+    f.write(json.dumps(message) + "\n")
+    f.flush()
+    for line in f:
+        e = json.loads(line)
+        if e["event"] == "confirm":
+            print("  %s [y/N] " % e["text"], end="", flush=True)
+            yes = sys.stdin.readline().strip().lower() in ("y", "yes")
+            f.write(json.dumps({"answer": e["id"], "yes": yes}) + "\n")
+            f.flush()
+            continue
+        print(json.dumps(e, ensure_ascii=False) if "--json" in sys.argv else "%s: %s" % (e["event"], e.get("text", e)))
+        if e["event"] in wait:
+            return 1 if e["event"] == "error" else 0
+    return 1
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--json"]
+    cmd = args[0] if args else ""
+    if cmd == "serve":
+        return serve()
+    if cmd == "tools":
+        return mcp()
+    if cmd == "say" and len(args) > 1:
+        return client({"say": " ".join(args[1:])}, ("done", "error"))
+    if cmd == "stop":
+        return client({"stop": True}, ("done", "error"))
+    if cmd == "state":
+        return client({"state": True}, ("state",))
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

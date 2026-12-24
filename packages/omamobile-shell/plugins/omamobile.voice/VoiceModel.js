@@ -70,7 +70,7 @@ function voxState(text) {
 // delivered: the words have gone where the chip said, and the bar shows them
 // for a moment (DELIVERED_MS) in the preview's place before it closes.
 function step(phase, mine, vox) {
-  var stays = phase === "result" || phase === "error" || phase === "delivered"
+  var stays = phase === "result" || phase === "error" || phase === "delivered" || phase === "desk"
   if (!mine) return { phase: stays ? phase : "idle", read: false }
   if (vox === "recording" || vox === "streaming") return { phase: "listening", read: false }
   if (vox === "transcribing") return { phase: "transcribing", read: false }
@@ -120,7 +120,8 @@ function isAgent(appId) {
 // the agent (typed into its prompt, then Enter); any other app, Type here
 // (into the focused field); the home screen, Ask the agent (a new prompt,
 // checked first).
-function contextDestination(appOnScreen, agentInFront) {
+function contextDestination(appOnScreen, agentInFront, deskOn) {
+  if (deskOn && !appOnScreen) return "do"
   if (appOnScreen && agentInFront) return "agent"
   if (appOnScreen) return "type"
   return "ask"
@@ -128,11 +129,12 @@ function contextDestination(appOnScreen, agentInFront) {
 
 // The choices the destination chip offers: the context's own, then the
 // two that work anywhere.
-function destinations(appOnScreen, agentInFront) {
+function destinations(appOnScreen, agentInFront, deskOn) {
   var list
   if (appOnScreen && agentInFront) list = ["agent", "type"]
   else if (appOnScreen) list = ["type"]
   else list = ["ask"]
+  if (deskOn) list = appOnScreen ? list.concat(["do"]) : ["do"].concat(list)
   return list.concat(["copy", "search"])
 }
 
@@ -143,6 +145,7 @@ function agentLabel(agentName) {
 // The chip's words, the list's second column, and the primary button's verb.
 function destinationLabel(dest, agentName) {
   switch (dest) {
+  case "do": return "Do it"
   case "type": return "Type here"
   case "agent": return "Send to " + agentLabel(agentName)
   case "ask": return "Ask " + agentLabel(agentName)
@@ -154,6 +157,7 @@ function destinationLabel(dest, agentName) {
 
 function destinationNote(dest) {
   switch (dest) {
+  case "do": return "on this phone"
   case "type": return "into the focused field"
   case "agent": return "prompt, then Enter"
   case "ask": return "new prompt"
@@ -165,6 +169,7 @@ function destinationNote(dest) {
 
 function doneVerb(dest) {
   switch (dest) {
+  case "do": return "do it"
   case "type": return "type it"
   case "agent": return "send"
   case "ask": return "ask"
@@ -212,6 +217,25 @@ function feedbackArgv(launch, text) {
   return [launch, "cmd", "--", "omamobile-voice-feedback", cleanTranscript(text)]
 }
 
+// What the bar shows while the desk works: { status, text, id }, from where
+// it was and the desk's event. status: working | confirm | done | error.
+// Events that say nothing new to the owner change nothing.
+function deskStep(was, e) {
+  var text = String((e && e.text) || "").trim().slice(0, 400)
+  switch (e && e.event) {
+  // No words yet: what the owner said stays. text: the answer as it is written.
+  case "doing": return { status: "working", text: text || (was && was.text) || "", id: 0 }
+  case "text": return { status: "working", text: text, id: 0 }
+  case "confirm": return { status: "confirm", text: text, id: Number(e.id) || 0 }
+  case "done": return { status: "done", text: text || "Done.", id: 0 }
+  case "error": return { status: "error", text: text || "That didn't work.", id: 0 }
+  default: return was
+  }
+}
+
+// An answer stays this long, then the bar closes; questions and errors stay.
+var DESK_SHOWN_MS = 8000
+
 // How long the bar offers "Send as feedback" for words that went elsewhere.
 var OFFER_MS = 6000
 
@@ -227,6 +251,11 @@ function afterRead(dest, text, confirmAsk) {
   var t = cleanTranscript(text)
   if (!t) return { phase: "error", text: "", error: NOTHING_HEARD, argv: null, send: false }
   var spoken = spokenAction(t)
+  // Do it: the desk (DeskLink.qml), unless it is one of the bar's own rules.
+  if (dest === "do") {
+    if (spoken) return { phase: "delivered", text: t, error: "", argv: null, send: false, run: spoken }
+    return { phase: "desk", text: t, error: "", argv: null, send: false, say: t }
+  }
   if (dest === "ask") {
     if (spoken) return { phase: "delivered", text: t, error: "", argv: null, send: false, run: spoken }
     if (confirmAsk === false) return { phase: "delivered", text: t, error: "", argv: null, send: true }
@@ -549,7 +578,7 @@ if (typeof module !== "undefined") {
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
     doneVerb: doneVerb, destinationHint: destinationHint, deliveryArgv: deliveryArgv, afterRead: afterRead,
-    spokenAction: spokenAction, feedbackArgv: feedbackArgv, OFFER_MS: OFFER_MS,
+    deskStep: deskStep, DESK_SHOWN_MS: DESK_SHOWN_MS, spokenAction: spokenAction, feedbackArgv: feedbackArgv, OFFER_MS: OFFER_MS,
     permissionText: permissionText, clock: clock, elapsedText: elapsedText, statusText: statusText,
     modelShort: modelShort, pushLevel: pushLevel, meterBars: meterBars, parseLevel: parseLevel,
     themeWarning: themeWarning, SETTINGS_VERSION: SETTINGS_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
