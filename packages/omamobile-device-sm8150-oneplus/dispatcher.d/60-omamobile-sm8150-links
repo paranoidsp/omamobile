@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # NetworkManager dispatcher script: connections stay on the link they began on,
 # and end at once when that link goes away.
-#   up, address change: replies and further packets from this link's address leave
+#   up, address change (IPv6 ones: libexec/wifi-rejoin): replies and further packets from this link's address leave
 #     through this link (one ip rule per address, table 7100 + interface index).
 #     Without it, a connection begun on mobile data hung as soon as Wi-Fi was the
 #     default route again, because its packets left through Wi-Fi.
@@ -37,6 +37,8 @@ remember() {
   table=$((7100 + index))
   for f in 4 6; do
     if [[ $f == 4 ]]; then gw=${IP4_GATEWAY:-}; else gw=${IP6_GATEWAY:-}; fi
+    # wifi-rejoin's "address" comes without them: an IPv6 address that arrived after "up"
+    [[ -n $gw ]] || gw=$(ip "-$f" route show table main default dev "$dev" | sed -n 's/.* via \([^ ]*\).*/\1/p;q')
     # no gateway: no internet through this link (hotspot, USB, tailscale0)
     [[ -n $gw && $gw != 0.0.0.0 && $gw != :: ]] || continue
     while read -r route; do
@@ -57,7 +59,7 @@ remember() {
 }
 
 case $action in
-  up | reapply | dhcp4-change | dhcp6-change)
+  up | reapply | dhcp4-change | dhcp6-change | address)
     [[ ${CONNECTION_EXTERNAL:-0} == 1 ]] && exit 0
     forget "$dev" keep
     remember

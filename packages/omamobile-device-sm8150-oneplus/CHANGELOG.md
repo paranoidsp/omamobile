@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.4.5 (unreleased)
 
 - When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on.
-- When Wi-Fi is turned off or left for good, open connections end at once, so apps reconnect right away instead of waiting.
+- When Wi-Fi is turned off or left for good, open connections end at once, over IPv6 too, so apps reconnect right away instead of waiting.
 
 ## 0.4.4 (unreleased)
 

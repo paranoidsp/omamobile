@@ -9,7 +9,7 @@
 # user namespaces are missing, and inside a sandbox that has no /sys of its own.
 #   test/links             the shipped files
 #   OLD=1 test/links       without them: shows the faults the files are for (exits 1)
-#   NOREJOIN=1 test/links  without libexec/wifi-rejoin only: step 2b fails
+#   NOREJOIN=1 test/links  without libexec/wifi-rejoin only: steps 2b and 3b fail
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 if [[ -z ${_IN_NS:-} ]]; then
@@ -64,9 +64,9 @@ for l in wifi0:192.168.50 cell0:100.70.0; do
   ip -n net addr add "$n.1/24" dev "r$d"; ip -n net link set "r$d" up
   ip netns exec net sysctl -qw "net.ipv4.conf.r$d.rp_filter=1"
 done
-ip -n net link set lo up; ip -n net addr add 203.0.113.1/32 dev lo
+ip -n net link set lo up; ip -n net addr add 203.0.113.1/32 dev lo; ip -n net addr add fd99::1/128 dev lo nodad
 cat >"$t/server.py" <<'P'
-import http.server, socketserver, time
+import http.server, socket, socketserver, threading, time
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def do_GET(self):
@@ -85,6 +85,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if 'nm-check' not in self.path: self.wfile.write(b)
     def log_message(self, *a): pass
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
+class S6(S): address_family = socket.AF_INET6
+threading.Thread(target=S6(('fd99::1', 80), H).serve_forever, daemon=True).start()
 S(('203.0.113.1', 80), H).serve_forever()
 P
 ip netns exec net python3 -I "$t/server.py" & 
@@ -104,7 +106,7 @@ for _ in {1..50}; do nmcli -t general >/dev/null 2>&1 && break; sleep .2; done
 add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autoconnect no ipv6.method disabled \
   ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
 nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
-[[ -n ${OLD:-}${NOREJOIN:-} ]] || WIFI_REJOIN_DEVICES=wifi libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
+[[ -n ${OLD:-}${NOREJOIN:-} ]] || WIFI_REJOIN_DEVICES=wifi OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
 add wifi0 192.168.50 600; add cell0 100.70.0 700
 nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null
 W=192.168.50.2 C=100.70.0.2
@@ -178,10 +180,21 @@ check "new connections use mobile data" "$(via)" $C
 nmcli -w 15 con up wifi0 >/dev/null
 check "Wi-Fi on again: back within 10 s" "$(within "$(until_via $W 20)" 10)" yes
 
+say "3b. The same for a connection over IPv6, whose address came after NetworkManager said up"
+nmcli -w 10 con down wifi0 >/dev/null; nmcli con mod wifi0 ipv6.method ignore; nmcli -w 15 con up wifi0 >/dev/null; until_via $W 20 >/dev/null
+ip -n net addr add fd50::1/64 dev rwifi0 nodad
+echo 0 >/proc/sys/net/ipv6/conf/wifi0/disable_ipv6; ip addr add fd50::2/64 dev wifi0 nodad; sleep .3; ip -6 route add default via fd50::1 dev wifi0 metric 600; sleep 2.5
+curl -s -N -m 60 'http://[fd99::1]/slow' >"$t/s7" 2>/dev/null & s7=$!; sleep 1
+check "it runs" "$(grows "$t/s7" 1)" yes
+s=$EPOCHREALTIME; nmcli -w 10 con down wifi0 >/dev/null
+for _ in {1..40}; do kill -0 $s7 2>/dev/null || break; sleep .25; done
+check "it fails within 3 s too" "$(kill -0 $s7 2>/dev/null && echo open || awk -v a="$s" -v b="$EPOCHREALTIME" 'BEGIN{print (b-a<=3)?"yes":b-a}')" yes
+kill $s7 2>/dev/null || true; ip addr del fd50::2/64 dev wifi0 2>/dev/null || true
+
 say "4. Nothing is left behind"
-nmcli con down wifi0 >/dev/null; nmcli con down cell0 >/dev/null; sleep 1
-check "no rules" "$(ip rule show pref 5300 | wc -l)" 0
-check "no routes in our tables" "$(ip route show table all | grep -cE 'table 71[0-9][0-9]' || true)" 0
+nmcli con down wifi0 >/dev/null 2>&1 || true; nmcli con down cell0 >/dev/null; sleep 1
+check "no rules" "$({ ip rule show pref 5300; ip -6 rule show pref 5300; } | wc -l)" 0
+check "no routes in our tables" "$({ ip route show table all; ip -6 route show table all; } | grep -cE 'table 71[0-9][0-9]' || true)" 0
 check "the VoLTE link's kind of device takes no default route from the kernel" "$(ip link add ims0 type veth peer name ims1; sysctl -n net.ipv6.conf.ims0.accept_ra_defrtr)" 0
 [[ -z ${KEEP:-} ]] || { cat "$t/nm.log" "$t/disp.log" "$t/rejoin.log" >"$KEEP"; }
 echo "# $fails failed"

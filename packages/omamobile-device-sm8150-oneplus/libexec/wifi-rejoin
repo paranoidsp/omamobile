@@ -12,16 +12,22 @@ a connection on the link it began on (dispatcher.d/60-omamobile-sm8150-links):
 Back on the link, a connection to NetworkManager's test address is tried over Wi-Fi every half second. The first answer of any
 kind (a refusal or a sign-in page too) takes the rules out. No answer in 15 s, or no link for a minute: out as well, the rest is
 for NetworkManager and wifi-no-internet. Without mobile data nothing happens at all.
+
+It also tells that dispatcher script about an IPv6 address that comes after NetworkManager's "up", often seconds later. NetworkManager
+has no event for it unless DHCPv6 gives a lease, so connections from it did not end when Wi-Fi was turned off.
     wifi-rejoin          the service
     wifi-rejoin clear    take the rules out
 """
-import errno, json, os, select, signal, socket, struct, subprocess, sys, threading, time
+import errno, ipaddress, json, os, select, signal, socket, struct, subprocess, sys, threading, time
 
 LINKS = os.environ.get('OMAMOBILE_LINKS_STATE', '/run/omamobile-links')
 WIFI = os.environ.get('WIFI_REJOIN_DEVICES', 'wl')      # how a Wi-Fi interface's name begins
+SCRIPT = os.environ.get('OMAMOBILE_LINKS_SCRIPT', '/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links')
 PREFS = 5311, 5310, 5309
 EVERY, ANSWER_IN, LINK_IN = .5, 15, 60
 RTMGRP_LINK, RTM_NEWLINK, RTM_DELLINK, IFLA_IFNAME, IFF_LOWER_UP = 1, 16, 17, 3, 0x10000
+RTMGRP_IPV6_IFADDR, RTMGRP_IPV6_ROUTE, RTM_NEWADDR, RTM_NEWROUTE, RTA_OIF, RT_TABLE_MAIN = 0x100, 0x400, 20, 24, 4, 254
+SETTLED = 1                             # seconds from the last IPv6 change to a look
 
 
 def log(text):
@@ -58,22 +64,67 @@ def other_link(wifi):
             return dev, table(dev)
 
 
-def links(data):
-    """(interface, has a link) of each message; None as the second: it is gone"""
+def messages(data):
+    """(kind, body, offset of the attributes in it) of each netlink message we know"""
     while len(data) >= 16:
         size, kind = struct.unpack_from('=IH', data)
         if size < 16:
             return
-        if kind in (RTM_NEWLINK, RTM_DELLINK) and size >= 32:
-            flags, at = struct.unpack_from('=I', data, 24)[0], 32
-            while at + 4 <= size:
-                n, what = struct.unpack_from('=HH', data, at)
-                if n < 4:
-                    break
-                if what == IFLA_IFNAME:
-                    yield data[at + 4:at + n].split(b'\0')[0].decode(errors='replace'), bool(flags & IFF_LOWER_UP) if kind == RTM_NEWLINK else None
-                at += (n + 3) & ~3
+        fixed = {RTM_NEWLINK: 16, RTM_DELLINK: 16, RTM_NEWADDR: 8, RTM_NEWROUTE: 12}.get(kind)
+        if fixed and size >= 16 + fixed:
+            yield kind, data[16:size], fixed
         data = data[(size + 3) & ~3:]
+
+
+def attribute(body, at, wanted):
+    while at + 4 <= len(body):
+        n, what = struct.unpack_from('=HH', body, at)
+        if n < 4:
+            return None
+        if what == wanted:
+            return body[at + 4:at + n]
+        at += (n + 3) & ~3
+
+
+def links(data):
+    """(interface, has a link) of each link message; None as the second: it is gone"""
+    for kind, body, at in messages(data):
+        name = attribute(body, at, IFLA_IFNAME) if kind in (RTM_NEWLINK, RTM_DELLINK) else None
+        if name:
+            up = bool(struct.unpack_from('=I', body, 8)[0] & IFF_LOWER_UP) if kind == RTM_NEWLINK else None
+            yield name.split(b'\0')[0].decode(errors='replace'), up
+
+
+def ipv6_changes(data):
+    """the interfaces with a new IPv6 address, or a new IPv6 default route in the main table"""
+    for kind, body, at in messages(data):
+        if kind == RTM_NEWADDR and body[0] == socket.AF_INET6 and body[3] == 0:     # scope global
+            index = struct.unpack_from('=I', body, 4)[0]
+        elif kind == RTM_NEWROUTE and body[0] == socket.AF_INET6 and body[1] == 0 and body[4] == RT_TABLE_MAIN:
+            index = struct.unpack('=I', attribute(body, at, RTA_OIF) or bytes(4))[0]
+        else:
+            continue
+        try:
+            yield socket.if_indextoname(index)
+        except OSError:
+            pass
+
+
+def tell_ipv6(dev):
+    """has the dispatcher script take in this link's IPv6 addresses, if it doesn't know them all"""
+    if 'via' not in (ip('-6', 'route', 'show', 'default', 'dev', dev) or '').split():
+        return
+    lines = (ip('-6', '-o', 'addr', 'show', 'dev', dev, 'scope', 'global') or '').splitlines()
+    have = {ipaddress.ip_interface(x.split()[3]).network for x in lines}
+    known = set()
+    try:
+        with open(os.path.join(LINKS, dev)) as f:
+            known = {ipaddress.ip_interface(x.strip()).network for x in f.readlines()[1:]}
+    except (OSError, ValueError):
+        pass
+    if have - known:
+        subprocess.run([SCRIPT, dev, 'address'])
+        log('took in the IPv6 address that came later')
 
 
 class Target:
@@ -139,6 +190,7 @@ class Rejoin:
         self.dev = self.other = None    # the rules are in for this Wi-Fi, over that link
         self.end = self.next = 0
         self.target, self.probe = Target(), None
+        self.ipv6 = {}                  # interface: when to look at its IPv6 addresses
 
     def link(self, dev, up):
         before, self.up[dev] = self.up.get(dev), up
@@ -182,6 +234,14 @@ class Rejoin:
         self.dev = self.other = self.probe = None
         log(why)
 
+    def look(self):
+        """IPv6 addresses that are due; returns how long until the next"""
+        now = time.monotonic()
+        for dev in [d for d, at in self.ipv6.items() if at <= now]:
+            del self.ipv6[dev]
+            tell_ipv6(dev)
+        return max(0, min(self.ipv6.values()) - time.monotonic()) if self.ipv6 else None
+
     def tick(self):
         """what is due now; returns how long to wait (None: for the next link event)"""
         if self.dev is None:
@@ -201,7 +261,7 @@ class Rejoin:
 
     def run(self):
         s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
-        s.bind((0, RTMGRP_LINK))
+        s.bind((0, RTMGRP_LINK | RTMGRP_IPV6_IFADDR | RTMGRP_IPV6_ROUTE))
         for dev in os.listdir('/sys/class/net'):
             if dev.startswith(WIFI):
                 try:
@@ -209,8 +269,9 @@ class Rejoin:
                         self.up[dev] = f.read().strip() == '1'
                 except OSError:         # not switched on
                     self.up[dev] = False
+        self.ipv6 = {dev: 0 for dev in os.listdir(LINKS)} if os.path.isdir(LINKS) else {}
         while True:
-            wait = self.tick()
+            wait = min((x for x in (self.tick(), self.look()) if x is not None), default=None)
             for r in select.select([s], self.probe.open if self.probe else [], [], wait):
                 for x in r:
                     if x is s:
@@ -223,6 +284,8 @@ class Rejoin:
                         for dev, up in links(data):
                             if dev.startswith(WIFI):
                                 self.link(dev, up)
+                        for dev in ipv6_changes(data):
+                            self.ipv6[dev] = time.monotonic() + SETTLED
                     elif self.probe and x in self.probe.open and self.probe.answered(x):
                         self.done('Wi-Fi passes data %.1f s after it came back' % (time.monotonic() - self.since))
 
