@@ -71,4 +71,4 @@ ended took=false replies=false waiting=0 history=Updates,Cleo'
 wantsignals='NotificationClosed 2 1 NotificationReplied 1 "On my way" NotificationClosed 1 2 NotificationClosed 3 3 NotificationClosed 4 1'
 if [[ $log == "$want" && $signals == "$wantsignals" ]]; then echo "ok - a message can be answered after its toast has left (0065)"; rm -rf "$t"; exit 0; fi
 echo "not ok - a message can be answered after its toast has left (0065)"; diff <(echo "$want") <(echo "$log") || true
-echo "# signals: $signals"; grep -iE "error|warn" "$t/qs.log" | head -8; exit 1
+echo "# signals: $signals"; grep -iE "error|warn" "$t/qs.log" | sed -n 1,8p; exit 1
