@@ -20,7 +20,7 @@
       {
         "id": "accessibility",
         "title": "Accessibility",
-        "detail": "Text size and animations",
+        "detail": "Font size and animations",
         "icon": "display",
         "page": "accessibility"
       },

@@ -69,10 +69,25 @@ python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["parent-name"] 
 # The device theme's tuned tap (hotdogb: 0.8 for 18 ms, the AW8697 needs ~15 ms to ring up) replaces the generic 8 ms one
 cp ../omamobile-device-hotdogb/feedbackd/oneplus,hotdogb.json "$t/sys/" 2>/dev/null || cp "$here/../omamobile-device-hotdogb/feedbackd/oneplus,hotdogb.json" "$t/sys/"
 "$b" set keypress 40; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[0.8] and fb["key-pressed"]["durations"]==[18], fb["key-pressed"]' "$tf" || no "the default tap is the device theme's"
-"$b" set keypress 30; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["button-pressed"]["magnitudes"]==[0.6] and fb["button-pressed"]["durations"]==[18], fb["button-pressed"]' "$tf" || no "a weaker setting scales the magnitude, keeps the duration"
-"$b" set keypress 100; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[1.0]' "$tf" || no "full caps at 1.0"
+"$b" set keypress 30; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["button-pressed"]["magnitudes"]==[0.6] and fb["button-pressed"]["durations"]==[16], fb["button-pressed"]' "$tf" || no "a weaker setting is weaker and shorter"
+"$b" set keypress 100; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[1.0] and fb["key-pressed"]["durations"]==[32]' "$tf" || no "full caps at 1.0"
 "$b" set keypress 0; python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["key-pressed"]["magnitudes"]==[0.0] and fb["key-pressed"]["durations"]==[1]' "$tf" || no "0 is no tap"
 ok "taps follow the device theme's tuned tap, scaled by the setting"
+# The switch: the strength stays while it is off, and a strength of 0 from before there was a switch is "off"
+state=$(find "$t" -name haptics.json)
+"$b" set keypress 60; "$b" set keys off; [[ $("$b" get keys) == off && $("$b" get keypress) == 60 ]] || no "off keeps the strength"
+grep -q '"keys": false' "$state" || no "the switch is stored"
+"$b" set keypress 50; [[ $("$b" get keys) == off ]] || no "a new strength doesn't switch it on"
+"$b" set keys on; [[ $("$b" get keys) == on && $("$b" get keypress) == 50 ]] || no "on again with the strength"
+echo '{"keypress": 0, "notification": 70}' >"$state"; [[ $("$b" get keys) == off && $("$b" get keypress) == 0 ]] || no "an old 0 is off"
+"$b" refresh >/dev/null; "$b" set notification 60; [[ $("$b" get keys) == off ]] || no "an old 0 stays off"
+python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}; assert fb["button-pressed"]["magnitudes"]==[0.0]' "$tf" || no "off is no tap"
+"$b" set keys maybe 2>/dev/null && no "on or off only"
+"$b" set keys on; [[ $("$b" get keys) == on && $("$b" get keypress) == 40 ]] || no "on again after an old 0: the default strength"
+"$b" set keypress 0; [[ $("$b" get keys) == off && $("$b" get keypress) == 0 ]] || no "0 is off"; "$b" set keys on
+echo '{"keypress": 0, "notification": 70}' >"$state"; rm "$t/g/theme"; [[ $("$b" get keys) == on ]] || no "feedbackd's own theme taps"
+"$b" set keypress 30; [[ $("$b" get keys) == on && $("$b" get keypress) == 30 ]] || no "and goes on doing so with a strength of ours"
+ok "vibrate on key press: off keeps the strength, an old strength of 0 is off"
 rm -f "$t/compat" "$t/sys/oneplus,hotdogb.json"; "$b" refresh >/dev/null
 ok "the parent is the installed device theme, else default"
 # Every sound mode has what it should for a call, a message, a notification and an alarm, through all three themes as

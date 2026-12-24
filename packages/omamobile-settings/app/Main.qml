@@ -33,14 +33,14 @@ ApplicationWindow {
     // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
     // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
     // only the window title.
-    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery", keyboard: "System" })
+    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery", keyboard: "Keyboard" })
     function routeJournal() {
         if (!journal || !journalLoader.item) return
         const page = backend.page
         journalAbout = page === "about"
         journalClassic = page !== "root" && page !== "about" && !journalCategories[page]
         if (journalAbout) deviceInfo.refresh()
-        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page], page === "keyboard" ? "Keyboard" : "")
+        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page])
         else if (page === "root") journalLoader.item.home()
     }
     readonly property string drawnView: journalAbout ? "about"

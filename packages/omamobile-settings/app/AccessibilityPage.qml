@@ -17,7 +17,6 @@ ColumnLayout {
     property string status: qsTr("Reading accessibility settings...")
     property bool busy: true
     property int reqId: -1
-    readonly property var sizes: [{ v: 12, t: qsTr("Default") }, { v: 14, t: qsTr("Large") }, { v: 16, t: qsTr("Larger") }, { v: 18, t: qsTr("Largest") }]
     property bool failed: false   // a set error stays until the next user action; a refresh does not erase it
     function apply(r) {
         busy = false
@@ -49,24 +48,19 @@ ColumnLayout {
     Timer { interval: 5000; repeat: true; running: page.visible && Qt.application.state === Qt.ApplicationActive; onTriggered: page.refresh() }
     SettingsLabel { visible: page.status !== ""; text: page.status; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
 
-    SettingsLabel { visible: page.textAvailable; text: qsTr("Text size"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
-    Flow {
+    SettingsLabel { visible: page.textAvailable; text: qsTr("Font size"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
+    RowLayout {
         visible: page.textAvailable
-        Layout.fillWidth: true; spacing: 8
-        Repeater {
-            model: page.sizes
-            delegate: SettingsButton {
-                required property var modelData
-                text: modelData.t; highlighted: page.textSize === modelData.v; enabled: !page.setting
-                onClicked: if (page.textSize !== modelData.v) page.run(["set", "text", String(modelData.v)])   // it also rewrites GTK and terminal sizes: never for the size already shown
-            }
-        }
+        Layout.fillWidth: true; spacing: 12
+        readonly property int size: page.textSize > 0 ? page.textSize : 12
+        SettingsButton { text: "−"; enabled: !page.setting && parent.size > 9; onClicked: page.run(["set", "text", String(parent.size - 1)]) }
+        SettingsLabel { text: page.textSize > 0 ? String(page.textSize) : "?"; color: backend.foreground; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
+        SettingsButton { text: "+"; enabled: !page.setting && parent.size < 18; onClicked: page.run(["set", "text", String(parent.size + 1)]) }
     }
     SettingsLabel {
         visible: page.textAvailable
-        text: (page.textSize === -1 ? qsTr("The size in shell.toml is set by hand and not one of these. ")
-               : page.textSize > 0 && !page.sizes.some(s => s.v === page.textSize) ? qsTr("Now %1 px, set outside Settings. ").arg(page.textSize) : "")
-              + qsTr("Text in the shell, GTK apps and terminals, through Omarchy's text size. An open foot terminal keeps its size until it is opened again. Settings itself keeps its own size.")
+        text: (page.textSize === -1 ? qsTr("The size in shell.toml is set by hand and is not a whole number. ") : "")
+              + qsTr("Text in the shell, Settings, GTK apps and terminals, through Omarchy's text size. An open terminal keeps its size until it is opened again.")
         color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
     }
 

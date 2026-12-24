@@ -44,11 +44,23 @@ omamobile/linux-omamobile#266. omamobile-device-cheetah declares
 `max77759-charger` too (0.1.63): the Pixel 7 Pro loads the charger at boot,
 so its row appears on the first kernel release with #266.
 
-A third page, Accessibility, sets the text size (12, 14, 16 or 18 px) and turns animations on or off, each through
+A third page, Accessibility, sets the font size (9 to 18 px) and turns animations on or off, each through
 Omarchy's own command: `omarchy-display-text-size` (the shell's font base-size, GTK's text-scaling-factor and the
 terminals' font size) and `omarchy-hyprland-toggle no-animations` (also blur and shadows; Hyprland reloads). The page
 runs `backends/accessibility.sh`, which reads the size back from `~/.config/omarchy/shell.toml` and the animations from
 the running Hyprland, and puts the flag back when Hyprland didn't take it (with no running Hyprland it keeps the flag for the next start and says so). A control whose command is missing isn't shown.
+
+The font size (`accessibility.text_size`, Display > Text) takes 9 to 20, as Omarchy's command does; the plus button stops at
+18, because at 20 the names on the Wi-Fi and Bluetooth tiles no longer fit on a phone. The terminal follows it, or has its own size
+(`accessibility.terminal_size`, `same` or 7 to 20 pt in half points). A size in `~/.config/foot/foot.ini` that isn't what
+the font size gives counts as the terminal's own, also when it was written there by hand: changing the font size then puts the file back
+as it was. foot reads its file only when it starts, so open windows keep their size.
+What takes the font size: the shell (home, bar, quick settings, lock), Settings, GTK apps and, at once, Chromium and its web
+apps with their pages. Not when a `--force-device-scale-factor` is in their flags file, which `omamobile-browser-setup`
+writes on phones.
+
+In a settings fragment `keywords` holds more words the search finds a setting by, `step_max` where the plus button stops
+before `max`, and `preview = "text"` or `"terminal"` adds a line at the chosen size.
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
@@ -200,7 +212,7 @@ package that owns the behaviour ships the entry, in its own `settings.d/NN-name.
 ["system.debug_log"]                       # the id: dotted, lower case, for good (it is in people's history)
 title = "Debug logging"                    # plain words, no file or service names
 summary = "Keep detailed system logs."     # one line: what changes for the person
-page = "System"                            # Display, Sound & Haptics, Power & Battery, Connectivity, Calls,
+page = "System"                            # Display, Keyboard, Sound & Haptics, Power & Battery, Connectivity, Calls,
 section = "Housekeeping"                   # Lock & Security, Desktop mode or System
 type = "bool"                              # bool, int, float, enum (with choices) or string
 default = true
@@ -220,6 +232,7 @@ apply = "live"                             # live, session (next login) or reboo
   last good tag included; `undo` and `rollback` do. It could lock someone out: `risk = "lockout"`.
 - Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
   changes it; a restart, reset, undo or rollback never does.
+- It does nothing while another switch is off: `needs = "that.id"`. The row is greyed out and keeps its value.
 - `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
 - `test/settings-backends.py` checks every package's entries: the commands exist and the root action is declared.
 
