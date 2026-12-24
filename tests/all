@@ -34,84 +34,143 @@
 # resolution against synthetic indexes, and the tools' --help from their
 # header comments (tools/lib/usage.sh), and the descriptor's INSTALL_SLOT
 # and INSTALL_ACTIVE_SLOTS read alike by every reader.
+#
+#   tests/all            every suite, stops at the first that fails
+#   tests/all NAME...    only these, all of them, with the failed ones named at the end (CI's parallel jobs)
+#   tests/all --list     the names
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-for f in tools/install-guided tools/install-phone tools/phone-provision tools/nv-backup tools/build-rootfs tools/build-packages tools/make-bundle \
-         tools/local-key-init tools/fetch-published tools/fetch-toolchain tools/repo-publish tools/repo-build tools/release tools/build-host-sync tools/release-upload tools/server/releases-nginx.sh \
-         tools/lib/alarm.sh tools/lib/alarm-deps.sh tools/lib/alarm-setup tools/lib/signing.sh tools/lib/bundle-tar.sh tools/lib/usage.sh rootfs/build-inside rootfs/resolve.sh rootfs/first-boot.sh tests/*; do
-  [[ -f $f ]] || continue   # tests/owl is the OWL conformance suite's folder
-  [[ $f == *.py ]] && continue
-  bash -n "$f" || { echo "not ok - $f parses" >&2; exit 1; }
-done
-python3 -I -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" tools/bundle-manifest || { echo "not ok - tools/bundle-manifest parses" >&2; exit 1; }
-sh -n initramfs/init
-sh -n device/flame/initramfs/init
-sh -n device/flame/initramfs/build
-bash -n tools/build-flame-probe
-bash -n tools/dipper/build tools/dipper/initramfs-inside.sh
-echo "ok - scripts parse"
-python3 tests/boot-arch-label.py
-python3 tests/persistent-root-boot.py
-python3 tests/initramfs-root-policy.py
-python3 tests/bt-uart-gpio.py
-for t in tests/pr-check tests/kernel-pr-check tests/phone-smoke tests/alarm-wake-test tests/install-phone tests/build-rootfs tests/rootfs-placeholders tests/rootfs-resolve tests/phone-provision tests/nv-backup tests/initramfs-grow tests/images-layout tests/boot-update-parity tests/stage-boot-files tests/build-packages-host-tools tests/initramfs-reproducible tests/device-overlays tests/simplefb-trigger tests/initramfs-steps tests/storage-guard tests/usb-product tests/grep-q-pipes tests/our-package-versions tests/boot-method tests/capture tests/modules-push tests/kexec tests/make-bundle-keys tests/make-bundle tests/release-signing tests/pinned-packages tests/flame-probe tests/dipper-probe packages/omamobile-firstboot/test/all packages/omamobile-device-felix/test/all packages/omamobile-device-lynx/test/all packages/omamobile-device-panther/test/all tests/local-builds tests/phone-install-package tests/publish-kernel tests/fetch-toolchain tests/release-upload tests/extract-camera-data tests/release tests/build-host-sync tests/lineage-ref tests/repo-publish tests/repo-publish-stage tests/extract-vendor-firmware tests/alpine-fetch-callers tests/alpine-fetch tests/tools-help tests/install-phone-initramfs tests/install-slot-descriptor; do
-  echo "# $t"
-  "$t"
-done
-echo "# tests/owl/conformance-test.js"
-if command -v node >/dev/null; then
-  node tests/owl/conformance-test.js
-else
-  echo "ok - # skip: no node"
-fi
-shopt -s nullglob
-latest=""
-for f in out/omamobile-rootfs-*-aarch64.img.zst; do latest=$f; done
-if [[ -n $latest ]]; then
-  echo "# tests/rootfs-smoke $latest"
-  tests/rootfs-smoke "$latest"
-else
-  echo "ok - # skip: no root image in out/ for tests/rootfs-smoke (tools/build-rootfs)"
-fi
 
-python3 tests/bluejay-root-ready.py
-echo "# tests/phone-ssh"
-tests/phone-ssh
-echo "# tests/ncm-transfer"
-tests/ncm-transfer
-echo "# tests/module-load-once"
-tests/module-load-once
-# One suite per line from here on, so two pull requests that each add one
-# don't meet in the same line
-echo "# tests/power-ab/samples.py"
-python3 tests/power-ab/samples.py
-echo "# tests/review-lessons"
-tests/review-lessons
-echo "# tests/head-pipes"   # no pipefail script pipes into head
-tests/head-pipes
-echo "# tests/factory-index"   # the build index of Google's factory images, against a made-up zip
-tests/factory-index
-echo "# tests/phone-demo-notes"
-tests/phone-demo-notes
-echo "# tests/phone-demo-display"   # the screen-capture display check, against a made-up /sys
-tests/phone-demo-display
-echo "# tests/install-guided"   # the guided install, against stand-ins for the phone and this computer's network
-tests/install-guided
-echo "# tests/chroot-extractors"
-tests/chroot-extractors
-echo "# tests/repo-push"
-tests/repo-push
-echo "# tests/rootfs-smoke-link"   # the smoke test's install-link checks, on small made-up images
-tests/rootfs-smoke-link
-echo "# tests/build-packages-deps"   # a package's dependencies into the build container, behind a library change too
-tests/build-packages-deps
-echo "# tests/build-packages-cache"   # a forced same-version rebuild drops the stale cached package
-tests/build-packages-cache
-echo "# tests/mark-slot-b"
-tests/mark-slot-b
-echo "# tests/fetch-ndk"   # the pinned Android NDK's fetch, against a local archive and stand-ins
-tests/fetch-ndk
-echo "# tests/rootfs-first-boot"
-tests/rootfs-first-boot
-echo "# tests/malibu-stock-kms-probe"
-tests/malibu-stock-kms-probe
+# One suite per line, so two pull requests that each add one don't meet in
+# the same line. "scripts-parse" and the ones with a case in run() below are
+# more than a file to start.
+suites=(
+  scripts-parse
+  tests/boot-arch-label.py
+  tests/persistent-root-boot.py
+  tests/initramfs-root-policy.py
+  tests/bt-uart-gpio.py
+  tests/pr-check
+  tests/kernel-pr-check
+  tests/phone-smoke
+  tests/alarm-wake-test
+  tests/install-phone
+  tests/build-rootfs
+  tests/rootfs-placeholders
+  tests/rootfs-resolve
+  tests/phone-provision
+  tests/nv-backup
+  tests/initramfs-grow
+  tests/images-layout
+  tests/boot-update-parity
+  tests/stage-boot-files
+  tests/build-packages-host-tools
+  tests/initramfs-reproducible
+  tests/device-overlays
+  tests/simplefb-trigger
+  tests/initramfs-steps
+  tests/storage-guard
+  tests/usb-product
+  tests/grep-q-pipes
+  tests/our-package-versions
+  tests/boot-method
+  tests/capture
+  tests/modules-push
+  tests/kexec
+  tests/make-bundle-keys
+  tests/make-bundle
+  tests/release-signing
+  tests/pinned-packages
+  tests/flame-probe
+  tests/dipper-probe
+  packages/omamobile-firstboot/test/all
+  packages/omamobile-device-felix/test/all
+  packages/omamobile-device-lynx/test/all
+  packages/omamobile-device-panther/test/all
+  tests/local-builds
+  tests/phone-install-package
+  tests/publish-kernel
+  tests/fetch-toolchain
+  tests/release-upload
+  tests/extract-camera-data
+  tests/release
+  tests/build-host-sync
+  tests/lineage-ref
+  tests/repo-publish
+  tests/repo-publish-stage
+  tests/extract-vendor-firmware
+  tests/alpine-fetch-callers
+  tests/alpine-fetch
+  tests/tools-help
+  tests/install-phone-initramfs
+  tests/install-slot-descriptor
+  tests/owl/conformance-test.js
+  tests/rootfs-smoke
+  tests/bluejay-root-ready.py
+  tests/phone-ssh
+  tests/ncm-transfer
+  tests/module-load-once
+  tests/power-ab/samples.py
+  tests/review-lessons
+  tests/head-pipes   # no pipefail script pipes into head
+  tests/factory-index   # the build index of Google's factory images, against a made-up zip
+  tests/phone-demo-notes
+  tests/phone-demo-display   # the screen-capture display check, against a made-up /sys
+  tests/install-guided   # the guided install, against stand-ins for the phone and this computer's network
+  tests/chroot-extractors
+  tests/repo-push
+  tests/rootfs-smoke-link   # the smoke test's install-link checks, on small made-up images
+  tests/build-packages-deps   # a package's dependencies into the build container, behind a library change too
+  tests/build-packages-cache   # a forced same-version rebuild drops the stale cached package
+  tests/mark-slot-b
+  tests/fetch-ndk   # the pinned Android NDK's fetch, against a local archive and stand-ins
+  tests/rootfs-first-boot
+  tests/malibu-stock-kms-probe
+)
+
+scripts_parse() {
+  for f in tools/install-guided tools/install-phone tools/phone-provision tools/nv-backup tools/build-rootfs tools/build-packages tools/make-bundle \
+           tools/local-key-init tools/fetch-published tools/fetch-toolchain tools/repo-publish tools/repo-build tools/release tools/build-host-sync tools/release-upload tools/server/releases-nginx.sh \
+           tools/lib/alarm.sh tools/lib/alarm-deps.sh tools/lib/alarm-setup tools/lib/signing.sh tools/lib/bundle-tar.sh tools/lib/usage.sh rootfs/build-inside rootfs/resolve.sh rootfs/first-boot.sh tests/*; do
+    [[ -f $f ]] || continue   # tests/owl is the OWL conformance suite's folder
+    [[ $f == *.py ]] && continue
+    bash -n "$f" || { echo "not ok - $f parses" >&2; exit 1; }
+  done
+  python3 -I -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" tools/bundle-manifest || { echo "not ok - tools/bundle-manifest parses" >&2; exit 1; }
+  sh -n initramfs/init
+  sh -n device/flame/initramfs/init
+  sh -n device/flame/initramfs/build
+  bash -n tools/build-flame-probe
+  bash -n tools/dipper/build tools/dipper/initramfs-inside.sh
+  echo "ok - scripts parse"
+}
+run() {
+  echo "# $1"
+  case $1 in
+    scripts-parse) scripts_parse ;;
+    tests/owl/conformance-test.js)
+      if command -v node >/dev/null; then node "$1"; else echo "ok - # skip: no node"; fi ;;
+    tests/rootfs-smoke)
+      local f latest=""
+      shopt -s nullglob
+      for f in out/omamobile-rootfs-*-aarch64.img.zst; do latest=$f; done
+      shopt -u nullglob
+      if [[ -n $latest ]]; then "$1" "$latest"
+      else echo "ok - # skip: no root image in out/ for tests/rootfs-smoke (tools/build-rootfs)"; fi ;;
+    *.py) python3 "$1" ;;
+    *) "$1" ;;
+  esac
+}
+
+case ${1:-} in
+  --list) printf '%s\n' "${suites[@]}"; exit 0 ;;
+  --one) run "$2"; exit ;;
+  "") for t in "${suites[@]}"; do run "$t"; done; exit 0 ;;
+esac
+failed=()
+for t; do
+  [[ " ${suites[*]} " == *" $t "* ]] || { echo "not ok - tests/all has no suite $t" >&2; failed+=("$t"); continue; }
+  # its own process, so that a failing suite stops there and the next one still runs
+  if tests/all --one "$t"; then echo "ok - suite $t"; else echo "not ok - suite $t"; failed+=("$t"); fi
+done
+if ((${#failed[@]})); then echo "failed: ${failed[*]}" >&2; exit 1; fi

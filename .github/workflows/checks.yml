@@ -10,17 +10,19 @@ name: checks
 on:
   pull_request:
   push:
-    branches: [main]
+    # main; */ci-* and ci/* for a run of everything on a branch (a release
+    # candidate); ci-quick/* for only what the branch touches since main
+    branches: [main, 'ci/**', '*/ci-*', 'ci-quick/**']
 
 permissions:
   contents: read
 
 # Pull requests: the newest push wins. Pushes to main each finish: with
 # several pushes an hour, cancelling by ref meant main almost never got a
-# completed run (tests take ~20 min).
+# completed run. ci-quick/*: the newest push wins too.
 concurrency:
-  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: checks-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/ci-quick/')) && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/ci-quick/') }}
 
 jobs:
   policy:
@@ -41,11 +43,34 @@ jobs:
           tools/pr-check "$BASE"
           tools/public-words "$BASE..HEAD"   # reasons in our own words, nobody quoted
 
-  tests:
-    name: Tests (tests/all, every package)
+  # Which job runs which test: tests/ci-shards, balanced by tests/ci-times.tsv
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      since: ${{ steps.plan.outputs.since }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: plan
+        run: |
+          since=
+          if [[ $GITHUB_REF == refs/heads/ci-quick/* ]]; then since=origin/main; fi
+          plan=$(tests/ci-shards plan 8 ${since:+--since "$since"})
+          jq -r '.include[] | "job \(.shard), \(.seconds) s: \(.tests)"' <<<"$plan"
+          { echo "plan=$plan"; echo "since=$since"; } >> "$GITHUB_OUTPUT"
+
+  shard:
+    name: Tests, part ${{ matrix.shard }}
+    needs: plan
     runs-on: ubuntu-24.04
     container: archlinux:latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false   # one run shows every fault
+      matrix: ${{ fromJSON(needs.plan.outputs.plan) }}
     steps:
       - name: Packages the tests use
         run: |
@@ -70,7 +95,34 @@ jobs:
           useradd -m ci
           chown -R ci: "$GITHUB_WORKSPACE"
           runuser -u ci -- git config --global --add safe.directory '*'
-      - name: tests/all
-        run: runuser -u ci -- tests/all
-      - name: tests/packages
-        run: runuser -u ci -- tests/packages
+      - name: tests
+        env:
+          TESTS: ${{ matrix.tests }}
+        run: runuser -u ci -- tests/ci-shards run /tmp/ran $TESTS
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ran-${{ matrix.shard }}
+          path: /tmp/ran
+          retention-days: 7
+
+  # The one to wait for: green only if every test ran once and passed
+  tests:
+    name: Tests (tests/all, every package)
+    needs: [plan, shard]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ran-*
+          path: ran
+      - name: Every test ran and passed
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+          CI_SINCE: ${{ needs.plan.outputs.since }}
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          tests/ci-shards check ran "$PLAN"
+          [[ $SHARDS == success ]] || { echo "not ok - the parallel jobs: $SHARDS"; exit 1; }
