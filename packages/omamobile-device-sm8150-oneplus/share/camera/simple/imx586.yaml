@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: CC0-1.0 AND BSD-2-Clause
+#
+# the OnePlus 7/7T rear main camera (Sony IMX586, 48 MP Quad Bayer, read as 12 MP binned or 4000x3000), not calibrated yet. The black level comes from the sensor's
+# helper (64 at 10 bits).
+#
+# The white balance's colour temperature curve and the colour matrices are
+# a stand-in, the same as imx386.yaml's: the IMX519 curve and matrices from
+# libcamera's src/ipa/rpi/vc4/data/imx519.json (rpi.awb, rpi.ccm),
+# Copyright 2019-2020 Raspberry Pi Ltd, BSD-2-Clause. The IMX519 is another
+# Sony mobile-class Bayer sensor; any such matrix is closer to the truth
+# than none (without one the software ISP shows the sensor's own,
+# washed-out colours). Replace them with a calibration of this sensor.
+# Shading, Look and Detail are first values set by eye on our own pictures.
+# Tuning layout after the OnePlus 7T
+# Pro port's imx471.yaml/imx586.yaml (github.com/Sr-0w/hotdog-linux-bringup,
+# aports/temp/libcamera, 4708750), which enable BlackLevel, Awb, Adjust
+# and Agc.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+      # (colour temperature, R/G, B/G) for ColourTemperature
+      ctCurve: [ 2890.0, 0.7328, 0.3734,
+                 3550.0, 0.6228, 0.4763,
+                 4500.0, 0.5208, 0.5825,
+                 5700.0, 0.4467, 0.6671,
+                 7900.0, 0.3858, 0.7411 ]
+  # The lens darkens the corners: estimated from our own pictures, not measured
+  # on a flat field; kept under the estimate, so corners stay a little darker.
+  - LensShading:
+      k1: [ 1.0, 1.0, 1.0 ]
+  - Ccm:
+      ccms:
+        - ct: 2890
+          ccm: [ 1.36754, -0.18448, -0.18306,
+                -0.32356,  1.44826, -0.12471,
+                -0.00412, -0.69936,  1.70348 ]
+        - ct: 2920
+          ccm: [ 1.26704,  0.01624, -0.28328,
+                -0.28516,  1.38934, -0.10419,
+                -0.04854, -0.82211,  1.87066 ]
+        - ct: 3550
+          ccm: [ 1.42836, -0.27235, -0.15601,
+                -0.28751,  1.41075, -0.12325,
+                -0.01812, -0.54849,  1.56661 ]
+        - ct: 4500
+          ccm: [ 1.36328, -0.19569, -0.16759,
+                -0.25254,  1.52248, -0.26994,
+                -0.01575, -0.53155,  1.54729 ]
+        - ct: 5700
+          ccm: [ 1.49207, -0.37245, -0.11963,
+                -0.21493,  1.40005, -0.18512,
+                -0.03781, -0.38779,  1.42561 ]
+        - ct: 7900
+          ccm: [ 1.34849, -0.05425, -0.29424,
+                -0.22182,  1.77684, -0.55502,
+                -0.07403, -0.55336,  1.62739 ]
+  # Livelier dull colours, reds and skin nearly alone, shadows lifted a little.
+  # A first try by eye, softer than the Pixel files' (Look in algorithms/look.cpp).
+  - Look:
+      #          0  30  60  90 120 150  180  210  240 270 300  330
+      hueShift: [  0,  0,  0,  0,  0,  0,  -5,  -5,   0,  0,  0,   0 ]
+      vibrance: [ 0.4, 0.2, 0.0, 0.0, 0.0, 0.2, 0.5, 0.5, 0.5, 0.3, 0.2, 0.4 ]
+      vibranceLimit: 1.0
+      toneLift: 0.4
+  # Defaults for applications that do not set the controls.
+  - Adjust:
+      contrast: 1.2
+  # Luma and chroma noise reduction and sharpening, scaled with the gain
+  - Detail:
+      sharpen: 0.6
+      denoise: 0.03
+      chromaDenoise: 0.12
+  - Agc:
+  - Af:
+      coarseSteps: 10
+      fineSteps: 40
+...

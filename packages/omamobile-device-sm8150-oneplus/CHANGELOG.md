@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.4.3 (unreleased)
+
+- Photos have less noise and colour noise, sharper edges and lighter corners, and the camera preview is about twice as smooth. The pictures are now processed on the graphics chip.
+
 ## 0.4.1 (unreleased)
 
 - The phone never goes to sleep without a wake clock of 75 minutes at most. If that can't be set, it stays awake.

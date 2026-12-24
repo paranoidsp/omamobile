@@ -138,6 +138,9 @@ grep -c '^Restart=on-failure$' "$r/usr/lib/systemd/system/iio-sensor-proxy.servi
 grep -c 'mmcli -m any -K' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data parses mmcli key-value output"
 grep -c 'nmcli connection modify --temporary "$DATA_CONN" connection.autoconnect yes' "$r/usr/lib/omamobile/sm8150-oneplus/mobile-data" >/dev/null || fail "mobile-data leaves NetworkManager reconnecting (in memory only)"
 grep -c "'absent'" "$r/usr/lib/omamobile/sm8150-oneplus/cellular-prep" >/dev/null || fail "cellular-prep stops waiting without a SIM"
+camera=$(sed -n 's/^LIBCAMERA_IPA_CONFIG_PATH=//p' "$r/usr/lib/environment.d/50-omamobile-sm8150-gpu.conf")
+grep -qx 'LIBCAMERA_SOFTISP_MODE=gpu' "$r/usr/lib/environment.d/50-omamobile-sm8150-gpu.conf" || fail "the camera uses the GPU"
+for s in imx471 imx586; do grep -q '^algorithms:$' "$r$camera/simple/$s.yaml" || fail "camera tuning for $s"; done
 if grep -rqs '^FD_MESA_DEBUG=' "$r/usr/lib/environment.d" "$r/usr/lib/omamobile"; then fail "FD_MESA_DEBUG is not forced (sysmem broke Chromium's MSRTT: CCU write faults)"; fi
 
 # mesa guard: a Mali-only mesa from the first repository is refused, one with
