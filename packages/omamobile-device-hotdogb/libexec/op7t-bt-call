@@ -5,11 +5,11 @@
 Runs in the user session, because PipeWire holds the headset. The sound itself never passes through here: the DSP and
 the Bluetooth chip exchange it directly. When op7t-call-audio says a call wants the headset (bluetooth.json), this
   1. keeps WirePlumber from putting the headset back to music (it sees no app using the microphone),
-  2. switches the headset to its call profile, always the CVSD codec: the kernel side runs at 8 kHz,
+  2. switches the headset to its call profile, with the codec the daemon allows: CVSD at 8 kHz, or mSBC at 16 kHz,
   3. has PipeWire open the link without touching its sound (the device property bluetoothOffloadActive),
   4. tells the daemon, which moves the call only if it sees the link itself.
-After the call everything is put back. If a step fails, the call stays on the phone and the link is closed at once.
-Between calls it sleeps until bluetooth.json changes.
+A headset that connects during a call gets it too. After the call everything is put back. If a step fails, the call stays on the phone and the link is closed at once.
+Between calls it only looks at bluetooth.json.
 
 op7t-bt-call          follow the call daemon
 op7t-bt-call status   what PipeWire knows about the headset
@@ -21,6 +21,7 @@ STATE = os.environ.get('OP7T_CALL_BT_STATE', os.path.join(RUN, 'bluetooth.json')
 CONTROL = os.environ.get('OP7T_CALL_CONTROL', os.path.join(RUN, 'control'))
 AUTOSWITCH = 'bluetooth.autoswitch-to-headset-profile'
 LINK_TIMEOUT = 8.0
+LOOK_EVERY = 3      # seconds, and only a file is read while no call is up
 
 
 def log(msg):
@@ -58,28 +59,42 @@ def tell(line, path=None):
         os.close(fd)
 
 
-def call_profile(profiles):
-    """The call profile with the CVSD codec. PipeWire names the best codec's profile plainly headset-head-unit and adds
-    the codec to the others, so CVSD goes by either name."""
+def call_profile(profiles, codec='CVSD'):
+    """The call profile with this codec. PipeWire names the best codec's profile plainly headset-head-unit and adds
+    the codec to the others, so each goes by either name."""
     for p in profiles:
         name = p.get('name', '')
-        if name == 'headset-head-unit-cvsd' or (name == 'headset-head-unit' and 'CVSD' in p.get('description', '')):
+        if name == 'headset-head-unit-' + codec.lower() or \
+                (name == 'headset-head-unit' and codec.lower() in p.get('description', '').lower()):
             return p
     return None
 
 
-def find_headset(dump):
-    """The first connected headset that can take calls: {'id', 'profile': its present one, 'call': the one to use}"""
+def find_headset(dump, wide=False):
+    """The first connected headset that can take calls: {'id', 'profile': its present one, 'call': the one to use,
+    'wide': that one runs at 16 kHz}"""
     for o in dump:
         info = o.get('info') or {}
         if info.get('props', {}).get('device.api') != 'bluez5' or not o.get('type', '').endswith(':Device'):
             continue
         params = info.get('params', {})
-        call = call_profile(params.get('EnumProfile') or [])
+        profiles = params.get('EnumProfile') or []
+        msbc = call_profile(profiles, 'mSBC') if wide else None
+        call = msbc or call_profile(profiles)
         now = (params.get('Profile') or [{}])[0]
         if call and 'index' in now:
-            return {'id': o['id'], 'profile': now['index'], 'call': call['index']}
+            return {'id': o['id'], 'profile': now['index'], 'call': call['index'],
+                    'wide': bool(msbc)}
     return None
+
+
+def read_wide(path=None):
+    """May this call use 16 kHz?"""
+    try:
+        with open(path or STATE) as f:
+            return bool(json.load(f).get('wide'))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def read_ask(path=None):
@@ -89,6 +104,15 @@ def read_ask(path=None):
             return int(json.load(f).get('ask', 0))
     except (OSError, ValueError, TypeError, AttributeError):
         return 0
+
+
+def read_phone(path=None):
+    """Did the user send this call to the phone?"""
+    try:
+        with open(path or STATE) as f:
+            return bool(json.load(f).get('phone'))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 class Follower:
@@ -109,19 +133,29 @@ class Follower:
             self.link.begin()
         self.want, self.ask = want, ask
 
+    def look(self, on, phone):
+        """Every few seconds in a call that isn't on a headset: one that connects now, or comes back into range, gets it.
+        One that was there and failed doesn't: that second try is the user's."""
+        if not self.want or on:
+            return
+        self.link.gone()
+        if self.link.missing and not phone and self.link.find():
+            self.link.begin()
+
 
 class Link:
     """One call's link. begin() and end() are safe to repeat."""
 
-    def __init__(self, run=run, tell=tell, state=read_state, sleep=time.sleep, now=time.monotonic):
-        self.run, self.tell, self.state, self.sleep, self.now = run, tell, state, sleep, now
+    def __init__(self, run=run, tell=tell, state=read_state, sleep=time.sleep, now=time.monotonic, wide=read_wide):
+        self.run, self.tell, self.state, self.sleep, self.now, self.wide = run, tell, state, sleep, now, wide
         self.headset = None      # as it was before the call
+        self.missing = False     # this call found no headset, or lost it
         self.autoswitch = None   # WirePlumber's setting before the call
 
     def find(self):
         rc, out = self.run(['pw-dump', '--no-colors'])
         try:
-            return find_headset(json.loads(out)) if rc == 0 else None
+            return find_headset(json.loads(out), self.wide()) if rc == 0 else None
         except ValueError:
             return None
 
@@ -136,6 +170,7 @@ class Link:
         if self.headset:
             return True
         h = self.find()
+        self.missing = not h
         if not h:
             log('no headset for this call')
             return False
@@ -151,15 +186,23 @@ class Link:
             if not want or failed:
                 break
             if on:
-                log('the call is on the headset')
+                log('the call is on the headset (%d kHz)' % (16 if h['wide'] else 8))
                 return True
             # repeated on purpose: PipeWire refuses it until the call profile is set up, and once it is on it is no change
             self.offload(h['id'], True)
-            self.tell('bluetooth 1')
+            self.tell('bluetooth-wide 1' if h['wide'] else 'bluetooth 1')
             self.sleep(0.5)
         log('no link to the headset, the call stays on the phone')
         self.end()
         return False
+
+    def gone(self):
+        """Let go of a headset that disconnected during the call"""
+        if self.headset:
+            now = self.find()
+            if not now or now['id'] != self.headset['id']:
+                self.end()
+                self.missing = True
 
     def end(self):
         h, self.headset = self.headset, None
@@ -194,6 +237,13 @@ def main():
     loop = GLib.MainLoop()
     for sig in (2, 15):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, loop.quit)
+    def look():
+        want, on, failed = read_state()
+        if want and not failed:
+            follower.look(on, read_phone())
+        return True
+
+    GLib.timeout_add_seconds(LOOK_EVERY, look)
     changed()
     loop.run()
     link.end()
