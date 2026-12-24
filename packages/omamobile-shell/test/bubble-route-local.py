@@ -65,6 +65,9 @@ MATCH = [
     ("set a timer for half an hour", "timer", None, "1800s"),
     ("start a timer for an hour", "timer", None, "3600s"),
     ("stop the timer", "timer", None, "stop"),
+    ("Directions to the Railway Station", "map", None, "the Railway Station"),
+    ("navigate to MG Road", "map", None, "MG Road"),
+    ("show me Cubbon Park on the map", "map", None, "Cubbon Park"),
 ]
 for text, tool_, sid, val in MATCH:
     rc, p = local(text)
@@ -91,6 +94,8 @@ NO_MATCH = [
     "open a github issue",
     "open the door",
     "start a timer",
+    "directions",
+    "take me home",
     "set a timer for 0 minutes",
     "set a timer for 30 hours",
     "what's the weather like",

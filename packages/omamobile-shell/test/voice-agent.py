@@ -11,7 +11,7 @@ os.makedirs(B)
 FAKE = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$LOG"
 """
-for name in ("busctl", "omamobile-volume", "omamobile-bubble", "mobile-os", "systemd-run"):
+for name in ("busctl", "omamobile-volume", "omamobile-bubble", "mobile-os", "systemd-run", "gio"):
     open(B + "/" + name, "w").write(FAKE)
 open(B + "/omamobile-set", "w").write(FAKE + '[ "$1" = get ] && echo 40; exit 0\n')
 open(B + "/omarchy-shell", "w").write("#!/bin/sh\ncat \"$LOCK\"\n")
@@ -102,7 +102,7 @@ lock("false")
 p = subprocess.run([sys.executable, "-B", TOOL, "serve"], env=ENV, capture_output=True, text=True, timeout=10)
 check("off unless its config says on", p.returncode == 3 and not os.path.exists(W + "/run/omamobile-voice-agent"), p)
 def conf(**more):
-    json.dump(dict({"on": True, "perDay": 22}, **more), open(CONF + ".new", "w")); os.replace(CONF + ".new", CONF)
+    json.dump(dict({"on": True, "perDay": 23}, **more), open(CONF + ".new", "w")); os.replace(CONF + ".new", CONF)
 
 
 def cloud(allowed):
@@ -165,6 +165,10 @@ try:
     f.send(say='TOOL timer {"what": "left"}'); e, _ = f.until("done", "error"); check("what is left of it", e["text"].startswith("2 min"), e)
     f.send(say='TOOL timer {"what": "stop"}'); e, _ = f.until("done", "error"); check("and it can be stopped", e["text"] == "Done." and "mobile-os alarm rm timer" in log(), (e, log()))
     f.send(say='TOOL timer {"what": "30h"}'); e, _ = f.until("done", "error"); check("a timer over a day is refused", "Refused" in e["text"], e)
+    for words in ("directions to the Park & Ride #2", 'TOOL map {"place": "the Park & Ride #2"}'):
+        clear(); f.send(say=words); c, _ = f.until("confirm", "done", "error"); asked = "Park & Ride" in c["text"] and "gio" not in log()
+        f.send(answer=c.get("id"), yes=True); e, _ = f.until("done", "error")
+        check("a place goes to the map after a tap", c["event"] == "confirm" and asked and "gio open geo:0,0?q=the%20Park%20%26%20Ride%20%232\n" in log(), (c, e, log()))
     for words, want in (('TOOL call {"who": "112"}', "emergency"), ('TOOL set_setting {"id": "display.brightness", "value": "1"}', "can't set"),
                         ('TOOL set_setting {"id": "connectivity.airplane", "value": "true"}', "can't set")):
         clear(); f.send(say=words); e, _ = f.until("done", "error")
@@ -194,7 +198,7 @@ try:
     f.send(say="volume up"); e, _ = f.until("done", "error"); check("locked: the volume works", e["event"] == "done" and "omamobile-volume up" in log(), (e, log()))
     lock(""); f.send(say="turn off wifi"); e, _ = f.until("done", "error"); check("no answer from the lock counts as locked", "Unlock" in e["text"], e)
     lock("false")
-    for _ in range(22):
+    for _ in range(23):
         f.send(say="hello there"); e, _ = f.until("done", "error")
     check("the day's limit holds", "for today" in e["text"], e)
     desk.terminate(); desk.wait(10); clear()

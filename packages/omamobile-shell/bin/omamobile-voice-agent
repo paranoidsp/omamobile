@@ -55,7 +55,7 @@ PROMPT = """You are the voice of a Linux phone. Its owner speaks to you through 
 into text on the phone, so expect small mishearings. Do what is asked with your tools, then answer in one short
 sentence of plain text, as it will be read at a glance: no lists, no markdown. The tools are all you have: no
 shell, files, screen or web. If they can't do something, say so in one sentence. Never claim that something was
-done unless the tool's answer says so. Each message starts with the time now. Calls and texts wait for the owner's tap on the phone; the tool answers
+done unless the tool's answer says so. Each message starts with the time now. Calls, texts and the map wait for the owner's tap on the phone; the tool answers
 after that. If a tool says no, don't try again another way. Ask back only when you can't act without it.
 New words may cut your answer off: they are a correction or the next wish, go on from them."""
 
@@ -118,6 +118,8 @@ def tool_specs(r):
         spec("set_alarm", "Set an alarm. when: like '07:30', '18:05' or '+10m'.", when=S, label_=S),
         spec("timer", "The phone's one timer. what: a time like '90s', '10m' or '2h' starts it anew, 'stop' ends it, 'left' "
              "says how long it still runs. For a countdown use this, for a time of day set_alarm.", what=S),
+        spec("map", "Find a place in the map app, where its owner can start directions. Waits for the owner's tap. place: a "
+             "name or address.", place=S),
         spec("open_app", "Open an app by its name.", app=S),
         spec("call", "Call someone: a contact's name or a number. Waits for the owner's tap.", who=S),
         spec("send_text", "Send an SMS to a contact's name or a number. Waits for the owner's tap.", who=S, text=S),
@@ -133,6 +135,8 @@ def proposal(name, a):
         p.update(tool="volume", value=str(a.get("way", "")))
     elif name == "timer":
         p.update(tool="timer", value=str(a.get("what", "")))
+    elif name == "map":
+        p.update(tool="map", text=str(a.get("place", "")))
     elif name == "set_alarm":
         p.update(tool="alarm", when=str(a.get("when", "")), label=str(a.get("label") or "Alarm"))
     elif name == "open_app":
