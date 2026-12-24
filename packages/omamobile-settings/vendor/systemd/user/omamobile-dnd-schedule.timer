@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Enabled, and given its two times, by Settings (backends/dnd-schedule.py). A
+# minute after the login too: the alert slider sets the sound mode at a start.
+[Unit]
+Description=Do not disturb by schedule
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnClockChange=true
+OnTimezoneChange=true
+AccuracySec=5s
+
+[Install]
+WantedBy=graphical-session.target

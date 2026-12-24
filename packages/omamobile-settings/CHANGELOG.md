@@ -2,9 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next
+## 0.2.0-56 (unreleased)
 
 - Alarms follow only the sound mode: on ring and vibrate they ring out loud, on silent they stay off. Do not disturb never keeps them quiet; its row on the Alarms page is gone.
+- Do not disturb at night: it switches itself on and off at the times you choose, every night or only some. Off until you switch it on, under Sound & Haptics.
+- What's new has the thing to try in v1.3.4.
 
 ## 0.2.0-55 (unreleased)
 
