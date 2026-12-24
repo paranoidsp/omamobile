@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.51 (unreleased)
+
+- Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.
+- Bluetooth panel: AirPods, OnePlus and OPPO earphones show left, right and case (with omamobile-earphones 0.1.0). Not tried with real earphones yet.
+- Sleep now: if the phone can't sleep, the reason shows with Do not disturb on too.
+
 ## 0.2.185-1.50 (unreleased)
 
 - Battery page: below the idle number stands how long a full battery lasts, idle and at your average (with battery recorder 0.6.1).

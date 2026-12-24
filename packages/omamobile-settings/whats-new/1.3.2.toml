@@ -1,0 +1,7 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.3.2"
+
+[[feature]]
+id = "batteries-widget"
+text = "A Batteries widget for the home screen shows the phone and the Bluetooth devices near it."
+how = "Hold an empty place on the home screen, add a widget and choose Batteries. Earphones that report it show left, right and case."
