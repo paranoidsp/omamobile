@@ -31,7 +31,7 @@ if [ -n "$real_home" ] && [ "$(realpath -m -- "$HOME")" = "$(realpath -m -- "$re
 fi
 pass() { printf 'ok - %s\n' "$1"; }
 
-# CI parts: its parallel jobs run each test marked `ci_part NAME` by itself (tests/ci-shards). Without arguments everything
+# CI parts: its parallel jobs run each test marked `ci_part NAME` by itself (tests/ci-shards.py). Without arguments everything
 # runs here, in place. --parts names them and "rest"; --part NAME runs one, --part rest everything but them.
 ci_part() {
   local n=$1; shift

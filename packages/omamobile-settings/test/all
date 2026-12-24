@@ -13,7 +13,7 @@ case ${1:-} in
 esac
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=${OMAMOBILE_SETTINGS_TEST_BUILD_DIR:-"$source_dir/build/tests"}
-# CI parts: its parallel jobs run each test marked `ci_part NAME` by itself (tests/ci-shards). Without arguments everything
+# CI parts: its parallel jobs run each test marked `ci_part NAME` by itself (tests/ci-shards.py). Without arguments everything
 # runs here, in place. --parts names them and "rest"; --part NAME runs one, --part rest everything but them.
 ci_part() {
   local n=$1; shift

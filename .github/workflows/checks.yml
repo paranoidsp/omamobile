@@ -43,7 +43,7 @@ jobs:
           tools/pr-check "$BASE"
           tools/public-words "$BASE..HEAD"   # reasons in our own words, nobody quoted
 
-  # Which job runs which test: tests/ci-shards, balanced by tests/ci-times.tsv
+  # Which job runs which test: tests/ci-shards.py, balanced by tests/ci-times.tsv
   plan:
     name: Plan
     runs-on: ubuntu-24.04
@@ -58,7 +58,7 @@ jobs:
         run: |
           since=
           if [[ $GITHUB_REF == refs/heads/ci-quick/* ]]; then since=origin/main; fi
-          plan=$(tests/ci-shards plan 8 ${since:+--since "$since"})
+          plan=$(tests/ci-shards.py plan 8 ${since:+--since "$since"})
           jq -r '.include[] | "job \(.shard), \(.seconds) s: \(.tests)"' <<<"$plan"
           { echo "plan=$plan"; echo "since=$since"; } >> "$GITHUB_OUTPUT"
 
@@ -98,7 +98,7 @@ jobs:
       - name: tests
         env:
           TESTS: ${{ matrix.tests }}
-        run: runuser -u ci -- tests/ci-shards run /tmp/ran $TESTS
+        run: runuser -u ci -- tests/ci-shards.py run /tmp/ran $TESTS
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -124,5 +124,5 @@ jobs:
           CI_SINCE: ${{ needs.plan.outputs.since }}
           SHARDS: ${{ needs.shard.result }}
         run: |
-          tests/ci-shards check ran "$PLAN"
+          tests/ci-shards.py check ran "$PLAN"
           [[ $SHARDS == success ]] || { echo "not ok - the parallel jobs: $SHARDS"; exit 1; }

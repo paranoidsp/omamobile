@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: MIT
 """CI's parallel jobs (.github/workflows/checks.yml): who runs which test.
 
-  tests/ci-shards list                 every test CI must run: tests/all --list, every packages/*/test/all, and the
+  tests/ci-shards.py list                 every test CI must run: tests/all --list, every packages/*/test/all, and the
                                        parts of the packages whose test/all has --parts
-  tests/ci-shards plan N [--since REF] the jobs as JSON, balanced by the seconds in tests/ci-times.tsv. A test that is
+  tests/ci-shards.py plan N [--since REF] the jobs as JSON, balanced by the seconds in tests/ci-times.tsv. A test that is
                                        not in that file counts as 30 s and still gets a job. --since REF: only what
                                        the commits since REF touch, and what depends on it
-  tests/ci-shards run DIR TEST...      run them (OMAMOBILE_TEST_JOBS at a time), all of them even after a failure;
+  tests/ci-shards.py run DIR TEST...      run them (OMAMOBILE_TEST_JOBS at a time), all of them even after a failure;
                                        writes each one that ran, with its result and seconds, to DIR
-  tests/ci-shards times DIR            the measured seconds as a new tests/ci-times.tsv
-  tests/ci-shards check DIR PLAN       after all jobs: every planned test ran exactly once and passed, and the plan
+  tests/ci-shards.py times DIR            the measured seconds as a new tests/ci-times.tsv
+  tests/ci-shards.py check DIR PLAN       after all jobs: every planned test ran exactly once and passed, and the plan
                                        leaves out no test
 """
 import collections, concurrent.futures, glob, json, os, re, subprocess, sys, time
@@ -18,7 +18,7 @@ import collections, concurrent.futures, glob, json, os, re, subprocess, sys, tim
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DEFAULT = 30
 # in tests/ but not suites: these two, and what a suite starts
-NOT_SUITES = {"tests/all", "tests/packages", "tests/ci-shards", "tests/ci-times.tsv", "tests/extract-camera-sve.py"}
+NOT_SUITES = {"tests/all", "tests/packages", "tests/ci-shards.py", "tests/ci-times.tsv", "tests/extract-camera-sve.py"}
 
 
 def out(*a):
@@ -169,7 +169,7 @@ if __name__ == "__main__":
         run(a[1], a[2:])
     elif len(a) == 2 and a[0] == "times":
         rows = [l.split("\t")[:2] for f in glob.glob(os.path.join(a[1], "**", "ran-*.tsv"), recursive=True) for l in open(f)]
-        print("# test\tseconds, from a green run: tests/ci-shards times DIR (gh run download RUN -D DIR)")
+        print("# test\tseconds, from a green run: tests/ci-shards.py times DIR (gh run download RUN -D DIR)")
         print("\n".join("\t".join(r) for r in sorted(rows)))
     elif len(a) == 3 and a[0] == "check":
         check(a[1], a[2])
