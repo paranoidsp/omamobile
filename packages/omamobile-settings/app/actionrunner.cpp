@@ -32,6 +32,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
         // note reads its text from stdin; send asks GitHub twice
         {"whatsnew", {3, 1 << 20, 20000, {{"send", 90000}}, QRegularExpression("\\A[a-z0-9-]{1,41}\\z")}},
+        // the words come on stdin
+        {"kbdwords", {1, 1 << 20}},
         // the last argument of add and edit is the alarm's name: any text on one line
         {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
     };

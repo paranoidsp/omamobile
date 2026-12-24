@@ -364,6 +364,11 @@ bool SettingsStore::historyDeletable() const {
     return f.open(QIODevice::ReadOnly) && f.readAll().contains("\nbattery_history_delete ");
 }
 
+// Only with a keyboard that reads them (squeekboard-omamobile 1.43.1-24 has this file)
+bool SettingsStore::keyboardWords() const {
+    return QFileInfo::exists(qEnvironmentVariable("OMAMOBILE_KEYBOARD_WORDS", QStringLiteral("/usr/share/omamobile/keyboard-words")));
+}
+
 // Not a setting: there is nothing to undo, so it leaves no entry in Recent changes.
 void SettingsStore::deleteHistory() {
     run({"battery_history_delete", "yes"}, [this](int code, const QByteArray &out, const QByteArray &) {
