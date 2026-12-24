@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.6 (unreleased)
+
+- Charging no longer stays slow for hours after the battery was empty. The battery's temperature sensor is now trusted on its own readings; the phone's other gauge, which never sees the temperature, has no say any more.
+
 ## 0.2.5 (unreleased)
 
 - The volume keys now change the earpiece volume during a call, up to about 6 dB louder than before. On the loudspeaker
