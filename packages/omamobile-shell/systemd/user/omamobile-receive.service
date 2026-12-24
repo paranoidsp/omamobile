@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Files and texts from the owner's other devices (bin/omamobile-receive). Off until switched on in Settings.
+[Unit]
+Description=Omamobile files from your own devices
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=/usr/bin/tailscale
+ConditionPathExists=%h/.local/state/omarchy/toggles/receive-files
+
+[Service]
+ExecStart=/usr/bin/omamobile-receive run
+Restart=always
+RestartSec=30
+RestartSteps=4
+RestartMaxDelaySec=600
+LimitCORE=0
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

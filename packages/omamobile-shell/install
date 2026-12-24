@@ -102,6 +102,13 @@ install -Dm644 systemd/omamobile-share-send.socket "$destination/usr/lib/systemd
 install -Dm644 systemd/omamobile-share-send@.service "$destination/usr/lib/systemd/system/omamobile-share-send@.service"
 install -d "$destination/usr/lib/systemd/system/sockets.target.wants"
 ln -sfn ../omamobile-share-send.socket "$destination/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket"
+# Receiving from own devices, the same way round; the user's side is off until it is switched on in Settings.
+install -Dm755 libexec/omamobile-receive-get "$destination/usr/lib/omamobile/omamobile-receive-get"
+install -Dm644 systemd/omamobile-receive.socket "$destination/usr/lib/systemd/system/omamobile-receive.socket"
+install -Dm644 systemd/omamobile-receive@.service "$destination/usr/lib/systemd/system/omamobile-receive@.service"
+ln -sfn ../omamobile-receive.socket "$destination/usr/lib/systemd/system/sockets.target.wants/omamobile-receive.socket"
+install -Dm644 systemd/user/omamobile-receive.service "$destination/usr/lib/systemd/user/omamobile-receive.service"
+ln -sfn ../omamobile-receive.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-receive.service"
 install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polkit-1/rules.d/49-omamobile-admin-self.rules"
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"

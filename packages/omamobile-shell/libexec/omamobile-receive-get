@@ -1,0 +1,164 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Hands the files that came by Tailscale (Taildrop) to the phone's user. Root, because Tailscale gives them only to root or
+to an operator, and an operator could change all of Tailscale's settings.
+
+omamobile-receive.socket starts it when the user's omamobile-receive connects, which is only while receiving is switched on.
+It takes no orders. For each waiting file it sends a line of JSON, {"name", "size", "from", "own"}, and a pipe with the
+file's content. The answer "ok" says the file is saved: only then it is removed from Tailscale. After any other answer it
+stays there, and is offered again later. Nothing is stored here, so nothing can be left behind or fill the disk.
+
+It asks tailscaled what its own command `tailscale file get` asks: the list of waiting files, one file, and the removal of
+one file. It sends nothing and changes no setting.
+
+Who may send is Tailscale's rule: the owner's own devices, unless the network's policy allows more."""
+import fcntl
+import http.client
+import json
+import os
+import re
+import select
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+
+TAILSCALED = "/run/tailscale/tailscaled.sock"
+FILES = "/localapi/v0/files/"
+RETRY = (10, 30, 60, 300)
+AGAIN = (60, 60, 120, 300)      # s until a file that wasn't taken is offered again
+WAIT = 3600             # s, one question to Tailscale for new files
+
+
+class Gone(Exception):
+    """The user's side closed the connection."""
+
+
+class Refused(OSError):
+    """tailscaled answered with an error."""
+
+
+def ask(method, path, user=None):
+    """(connection, answer) of tailscaled. With `user`, ends as soon as that side is gone."""
+    c = http.client.HTTPConnection("local-tailscaled.sock")
+    c.sock = socket.socket(socket.AF_UNIX)
+    try:
+        c.sock.connect(TAILSCALED)
+        c.request(method, path)
+        if user is not None and user in select.select([c.sock, user], [], [])[0]:
+            raise Gone
+        r = c.getresponse()
+        if r.status // 100 != 2:
+            raise Refused("tailscaled: %d" % r.status)
+        return c, r
+    except BaseException:
+        c.close()
+        raise
+
+
+def waiting(s, wait):
+    """[(name, size)] of the whole files at Tailscale."""
+    c, r = ask("GET", FILES + "?waitsec=%d" % wait, s)
+    try:
+        return [(str(f["Name"]), int(f["Size"])) for f in json.load(r) or []]
+    finally:
+        c.close()
+
+
+def sender(since):
+    """(name, own) of who sent since then: a name only when it was one own device; own is None when it can't be told.
+    Tailscale tells it only in its log, without the file's name."""
+    try:
+        log = subprocess.run(["/usr/bin/journalctl", "-u", "tailscaled", "-o", "cat", "--since", "@%d" % since, "-g", "got put of"],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10).stdout
+        who = set(re.findall(r"^peerapi: got put of \S+ in \S+ from ([0-9a-f.:]+)/", log, re.M))
+        status = json.loads(subprocess.run(["/usr/bin/tailscale", "status", "--json"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10).stdout)
+        me = status["Self"]["UserID"]
+        mine = {ip: str(p.get("DNSName") or "").split(".")[0] for p in (status.get("Peer") or {}).values()
+                if p.get("UserID") == me and not p.get("Tags") for ip in p.get("TailscaleIPs") or []}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return "", None
+    if not who:
+        return "", None
+    names = {mine.get(ip) for ip in who}
+    return names.pop() or "" if len(names) == 1 and None not in names else "", None not in names
+
+
+def hand_over(s, name, size, who):
+    """One file through a pipe. True when it is saved on the other side."""
+    path = FILES + urllib.parse.quote(name, safe="")
+    c, r = ask("GET", path)
+    out, w = os.pipe()
+    try:
+        try:
+            socket.send_fds(s, [json.dumps({"name": name, "size": size, "from": who[0], "own": who[1]}).encode()], [out])
+        finally:
+            os.close(out)
+        try:
+            while block := r.read(1 << 16):
+                while block:
+                    block = block[os.write(w, block):]
+        except BrokenPipeError:
+            pass            # the other side has seen enough; its answer says why
+        except http.client.HTTPException:
+            pass            # cut short: the other side counts
+    finally:
+        os.close(w)
+        c.close()
+    answer = s.recv(100)
+    if not answer:
+        raise Gone
+    return answer == b"ok"
+
+
+def main(s):
+    lock = os.open(__file__, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        return 0            # one is enough
+    since, failed, left, saved, whose = None, 0, 0, set(), {}
+    try:
+        while True:
+            try:
+                # with a file still there tailscaled would answer at once, again and again
+                files = waiting(s, 0 if left or since is None else WAIT)
+                new = [f for f in files if f not in whose]
+                who = sender(since) if new and since is not None else ("", None)
+                whose = {f: whose.get(f, who) for f in files}
+                saved &= set(files)     # one that is gone after all: the next of that name is a new file
+                since, before, left = time.time(), left, 0
+                for f in files:
+                    try:
+                        if f not in saved:
+                            if not hand_over(s, *f, whose[f]):
+                                left = before + 1
+                                continue
+                            saved.add(f)        # not offered again should the removal fail
+                        ask("DELETE", FILES + urllib.parse.quote(f[0], safe=""))[0].close()
+                    except (Refused, http.client.HTTPException) as e:       # this one only: the others go on
+                        left = before + 1
+                        if not before:
+                            print("omamobile-receive-get: one file: %s" % e, file=sys.stderr)
+                        continue
+                    saved.discard(f)
+                    del whose[f]        # the next one of that name can be someone else's
+                failed = 0
+            except (Gone, ConnectionResetError, BrokenPipeError):
+                raise
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:
+                if not failed:
+                    print("omamobile-receive-get: %s" % e, file=sys.stderr)
+                failed += 1
+            if (failed or left) and select.select([s], [], [], RETRY[min(failed, len(RETRY)) - 1] if failed else AGAIN[min(left, len(AGAIN)) - 1])[0]:
+                return 0
+    except (Gone, ConnectionResetError, BrokenPipeError):
+        return 0
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    sys.exit(main(socket.socket(fileno=0)))

@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.65 (unreleased)
+
+- Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. What doesn't fit waits until there is room. Files are loaded on mobile data too.
+
 ## 0.2.185-1.64 (unreleased)
 
 - Back closes an open folder on the home screen, and leaves edit mode and a second page. Before, the home screen took Omarchy's hidden dock and the floating voice button for something open over it and left Back alone.
