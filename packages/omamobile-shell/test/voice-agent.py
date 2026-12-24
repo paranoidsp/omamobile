@@ -55,7 +55,7 @@ os.makedirs(W + "/contacts/a"); os.makedirs(W + "/config/omamobile"); os.makedir
 for i, (name, num) in enumerate((("Testy Example", "+15550100"), ("Sam One", "+15550101"), ("Sam Two", "+15550102"))):
     open(W + "/contacts/a/%d.vcf" % i, "w").write("BEGIN:VCARD\nFN:%s\nTEL;TYPE=CELL:%s\nEND:VCARD\n" % (name, num))
 CONF = W + "/config/omamobile/voice-agent.json"
-ENV = dict(os.environ, PATH=B + ":" + os.environ["PATH"], LOG=LOG, LOCK=W + "/lock", XDG_RUNTIME_DIR=W + "/run",
+ENV = dict(os.environ, HOME=W, PATH=B + ":" + os.environ["PATH"], LOG=LOG, LOCK=W + "/lock", XDG_RUNTIME_DIR=W + "/run",
            XDG_CONFIG_HOME=W + "/config", XDG_STATE_HOME=W + "/state", OMAMOBILE_CONTACTS_DIR=W + "/contacts",
            OMAMOBILE_VOICE_AGENT_CLAUDE=B + "/claude", OMAMOBILE_BUBBLE_CONFIG=W + "/none")
 failed = 0
@@ -102,7 +102,7 @@ lock("false")
 p = subprocess.run([sys.executable, "-B", TOOL, "serve"], env=ENV, capture_output=True, text=True, timeout=10)
 check("off unless its config says on", p.returncode == 3 and not os.path.exists(W + "/run/omamobile-voice-agent"), p)
 def conf(**more):
-    json.dump(dict({"on": True, "perDay": 18}, **more), open(CONF + ".new", "w")); os.replace(CONF + ".new", CONF)
+    json.dump(dict({"on": True, "perDay": 22}, **more), open(CONF + ".new", "w")); os.replace(CONF + ".new", CONF)
 
 
 def cloud(allowed):
@@ -156,6 +156,15 @@ try:
     f.send(answer=c["id"], yes=True); e, _ = f.until("done", "error")
     check("a tap doesn't count once the phone is locked", "Dial" not in log() and "locked" in e["text"], (e, log()))
     lock("false")
+    clear(); f.send(say="set a timer for 10 minutes"); e, _ = f.until("done", "error")
+    check("a timer is the one of quick settings", e["text"] == "Done: Timer 10 min" and "mobile-os alarm add --id timer +600s Timer" in log(), (e, log()))
+    f.send(say='TOOL timer {"what": "left"}'); e, _ = f.until("done", "error"); check("no timer: the session is told so", "No timer" in e["text"], e)
+    clear(); f.send(say="stop the timer"); e, _ = f.until("done", "error"); check("nothing to stop: no command", "no timer is running" in e["text"] and "mobile-os" not in log(), (e, log()))
+    os.makedirs(W + "/.config/mobile-os/alarms")
+    open(W + "/.config/mobile-os/alarms/timer.alarm", "w").write("label = Timer\ncalendar = %s\n" % time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() + 125)))
+    f.send(say='TOOL timer {"what": "left"}'); e, _ = f.until("done", "error"); check("what is left of it", e["text"].startswith("2 min"), e)
+    f.send(say='TOOL timer {"what": "stop"}'); e, _ = f.until("done", "error"); check("and it can be stopped", e["text"] == "Done." and "mobile-os alarm rm timer" in log(), (e, log()))
+    f.send(say='TOOL timer {"what": "30h"}'); e, _ = f.until("done", "error"); check("a timer over a day is refused", "Refused" in e["text"], e)
     for words, want in (('TOOL call {"who": "112"}', "emergency"), ('TOOL set_setting {"id": "display.brightness", "value": "1"}', "can't set"),
                         ('TOOL set_setting {"id": "connectivity.airplane", "value": "true"}', "can't set")):
         clear(); f.send(say=words); e, _ = f.until("done", "error")
@@ -178,13 +187,14 @@ try:
     clear(); f.send(ready=True); time.sleep(0.6); check("locked: the button starts nothing", "claude" not in log(), log())
     clear(); f.send(say="call Testy"); e, _ = f.until("done", "error", "confirm")
     check("locked: no call, not even the question", e["event"] == "error" and "Unlock" in e["text"], e)
+    f.send(say="stop the timer"); e, _ = f.until("done", "error"); check("locked: a timer isn't stopped", "Unlock" in e["text"], e)
     f.send(say="turn off wifi"); e, _ = f.until("done", "error"); check("locked: no radio", "Unlock" in e["text"], e)
     f.send(say="what is my name"); e, _ = f.until("done", "error")
     check("locked: nothing reaches Claude", "Unlock" in e["text"] and "claude" not in log(), (e, log()))
     f.send(say="volume up"); e, _ = f.until("done", "error"); check("locked: the volume works", e["event"] == "done" and "omamobile-volume up" in log(), (e, log()))
     lock(""); f.send(say="turn off wifi"); e, _ = f.until("done", "error"); check("no answer from the lock counts as locked", "Unlock" in e["text"], e)
     lock("false")
-    for _ in range(18):
+    for _ in range(22):
         f.send(say="hello there"); e, _ = f.until("done", "error")
     check("the day's limit holds", "for today" in e["text"], e)
     desk.terminate(); desk.wait(10); clear()

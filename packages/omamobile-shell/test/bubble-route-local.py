@@ -58,6 +58,13 @@ MATCH = [
     ("set an alarm for 7:30 am", "alarm", None, "07:30"),
     ("wake me up at 6 pm", "alarm", None, "18:00"),
     ("set an alarm in 10 minutes", "alarm", None, "+10m"),
+    ("Set a timer for 10 minutes.", "timer", None, "600s"),
+    ("timer for five minutes", "timer", None, "300s"),
+    ("start a 90 second timer", "timer", None, "90s"),
+    ("a ten-minute timer", "timer", None, "600s"),
+    ("set a timer for half an hour", "timer", None, "1800s"),
+    ("start a timer for an hour", "timer", None, "3600s"),
+    ("stop the timer", "timer", None, "stop"),
 ]
 for text, tool_, sid, val in MATCH:
     rc, p = local(text)
@@ -84,6 +91,8 @@ NO_MATCH = [
     "open a github issue",
     "open the door",
     "start a timer",
+    "set a timer for 0 minutes",
+    "set a timer for 30 hours",
     "what's the weather like",
     "debug why wifi drops after suspend",
     "volume",

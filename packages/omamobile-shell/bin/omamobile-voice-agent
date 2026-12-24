@@ -116,6 +116,8 @@ def tool_specs(r):
         spec("get_setting", "Read one phone setting.", id={"type": "string", "enum": ids}),
         spec("volume", "One step louder or quieter.", way={"type": "string", "enum": ["up", "down"]}),
         spec("set_alarm", "Set an alarm. when: like '07:30', '18:05' or '+10m'.", when=S, label_=S),
+        spec("timer", "The phone's one timer. what: a time like '90s', '10m' or '2h' starts it anew, 'stop' ends it, 'left' "
+             "says how long it still runs. For a countdown use this, for a time of day set_alarm.", what=S),
         spec("open_app", "Open an app by its name.", app=S),
         spec("call", "Call someone: a contact's name or a number. Waits for the owner's tap.", who=S),
         spec("send_text", "Send an SMS to a contact's name or a number. Waits for the owner's tap.", who=S, text=S),
@@ -129,6 +131,8 @@ def proposal(name, a):
         p.update(tool="setting", setting_id=str(a.get("id", "")), value=str(a.get("value", "")).lower())
     elif name == "volume":
         p.update(tool="volume", value=str(a.get("way", "")))
+    elif name == "timer":
+        p.update(tool="timer", value=str(a.get("what", "")))
     elif name == "set_alarm":
         p.update(tool="alarm", when=str(a.get("when", "")), label=str(a.get("label") or "Alarm"))
     elif name == "open_app":
@@ -147,7 +151,7 @@ LOCKED_SETTINGS = {"sound.mode", "sound.volume.media", "sound.volume.ring", "dis
 
 
 def safe_when_locked(p):
-    return p.get("tool") in ("volume", "alarm") or (p.get("tool") == "setting" and p.get("setting_id") in LOCKED_SETTINGS)
+    return p.get("tool") in ("volume", "alarm") or (p.get("tool") == "timer" and p.get("value") != "stop") or (p.get("tool") == "setting" and p.get("setting_id") in LOCKED_SETTINGS)
 
 
 # ------------------------------------------------------------------ the session
@@ -478,6 +482,9 @@ class Desk:
                 return False, "No such setting."
             rc, so, se = self.route.run(["omamobile-set", "get", sid], timeout=15)
             return rc == 0, (so.strip() if rc == 0 else "It can't be read: " + se.strip())[:300]
+        if name == "timer" and args.get("what") == "left":
+            left = self.route.timer_left()
+            return True, self.route.span_words(left) + " left" if left else "No timer is running."
         prop = proposal(name, args)
         if prop is None:
             return False, "No such tool."
