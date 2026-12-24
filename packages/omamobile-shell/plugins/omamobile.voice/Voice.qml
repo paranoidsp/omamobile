@@ -88,6 +88,9 @@ Item {
   // final words shown for a moment once they are delivered.
   property string partial: ""
   property string deliveredText: ""
+  // What the delivered words could also be ({ action, text }): offered as a
+  // button for a moment (VoiceModel.spokenAction).
+  property var offer: null
   readonly property var live: VoiceModel.liveLine(phase, partial, deliveredText)
 
   readonly property bool busy: phase === "starting" || phase === "listening" || phase === "transcribing"
@@ -419,6 +422,7 @@ Item {
     transcript = ""
     partial = ""
     deliveredText = ""
+    offer = null
     deliveredTimer.stop()
     editor.text = ""
     pushToTalk = hold
@@ -444,6 +448,7 @@ Item {
     levels = []
     partial = ""
     deliveredText = ""
+    offer = null
     deliveredTimer.stop()
     startTimeout.stop()
     editor.focus = false
@@ -498,6 +503,8 @@ Item {
     errorText = r.error
     if (r.argv) Quickshell.execDetached(r.argv)
     if (r.send) sendAsk(r.text)
+    if (r.run) runSpoken(r.run)
+    offer = r.offer || null
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
     // closes.
@@ -505,6 +512,18 @@ Item {
       deliveredText = r.text
       deliveredTimer.restart()
     }
+  }
+
+  // A spoken action: feedback opens the agent with the feedback skill.
+  function runSpoken(spoken) {
+    if (spoken && spoken.action === "feedback")
+      Util.execArgv(VoiceModel.feedbackArgv(LauncherModel.LAUNCH, spoken.text))
+  }
+
+  function takeOffer() {
+    var spoken = offer
+    reset()
+    runSpoken(spoken)
   }
 
   // Ask: the launcher's prompt (a terminal with the agent and the text as
@@ -618,7 +637,7 @@ Item {
 
   Timer {
     id: deliveredTimer
-    interval: VoiceModel.DELIVERED_MS
+    interval: root.offer ? VoiceModel.OFFER_MS : VoiceModel.DELIVERED_MS
     onTriggered: if (root.phase === "delivered") root.reset()
   }
 
@@ -877,6 +896,16 @@ Item {
           glyph: "󰍭"
           text: root.errorText
           urgent: true
+        }
+
+        // ---------- delivered, and it could be feedback too
+        SheetAction {
+          objectName: "sendAsFeedback"
+          width: parent.width
+          visible: root.phase === "delivered" && !!root.offer
+          label: "Send as feedback"
+          primary: true
+          onTapped: root.takeOffer()
         }
 
         // ---------- the buttons
