@@ -6,7 +6,8 @@
   haptics.py set KEY VALUE      exit 0, or {"error": ...} and exit 2
   haptics.py refresh            rewrite our theme if it differs from what this version writes (run at session start)
 
-  keypress      0-100  key and button taps (key-pressed, button-pressed); 0 = no tap
+  keys          on | off   key and button taps (key-pressed, button-pressed)
+  keypress      0-100  how strong they are; kept while they are off. Setting 0 switches them off, as before there was `keys`
   notification  0-100  the buzz for notifications and messages; 0 = none
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
@@ -29,6 +30,7 @@ import sys
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
+SWITCH = "keys"
 ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
@@ -75,9 +77,12 @@ def strengths():
     try:
         with open(STATE_FILE) as f:
             d = json.load(f)
-        return {k: int(d.get(k, v)) for k, v in DEFAULTS.items()}
-    except (OSError, ValueError):
-        return dict(DEFAULTS)
+        s = {k: int(d.get(k, v)) for k, v in DEFAULTS.items()}
+        # before there was a switch, "off" was a strength of 0
+        s[SWITCH] = d[SWITCH] is True if SWITCH in d else s["keypress"] > 0
+        return s
+    except (OSError, ValueError, AttributeError, TypeError):
+        return dict(DEFAULTS, **{SWITCH: True})
 
 
 def alarms():
@@ -148,14 +153,16 @@ def theme_text(s):
 
 def theme(s):
     feedbacks = []
-    k = s["keypress"] / 100
+    k = s["keypress"] / 100 if s[SWITCH] else 0
     parent = parent_theme()
     tap = device_tap(parent)
     for e in KEY_EVENTS:
         if tap and k:
-            # the device's tuned tap, scaled by the setting (the default 40 reproduces it; 100 caps at full)
-            mag = [round(min(1.0, tap[0] * k / (DEFAULTS["keypress"] / 100)), 2)]
-            dur = [tap[1]]
+            # The device's tuned tap at the default of 40, scaled by the setting. Its length too: the AW8697 starts every
+            # buzz with the same overdrive, which is most of an 18 ms tap, and the magnitude is at its top from 50 on.
+            f = k / (DEFAULTS["keypress"] / 100)
+            mag = [round(min(1.0, tap[0] * f), 2)]
+            dur = [round(tap[1] * (1 + f) / 2)]
         else:
             # a short tap; stronger is also a little longer, since small motors barely move in 7 ms
             mag = [round(k, 2)]
@@ -197,6 +204,8 @@ def pct(value):
 
 
 def get(key):
+    if key == SWITCH:
+        return "off" if gsettings("get", SCHEMA, "theme").strip("'") == THEME and not strengths()[SWITCH] else "on"
     if key in DEFAULTS:
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
             # feedbackd's own theme: taps at 0.2, buzzes at full strength
@@ -214,9 +223,18 @@ def get(key):
 
 
 def set_(key, value):
-    if key in DEFAULTS:
+    if key in DEFAULTS or key == SWITCH:
         s = strengths()
-        s[key] = pct(value)
+        if key == SWITCH:
+            if value not in ("on", "off"):
+                raise Fail("on or off")
+            s[SWITCH] = value == "on"
+            if s[SWITCH]:
+                s["keypress"] = s["keypress"] or DEFAULTS["keypress"]
+        else:
+            s[key] = pct(value)
+            if key == "keypress" and not s[key]:
+                s[SWITCH] = False
         write_atomic(THEME_FILE, theme_text(s))
         write_atomic(STATE_FILE, json.dumps(s) + "\n")
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:

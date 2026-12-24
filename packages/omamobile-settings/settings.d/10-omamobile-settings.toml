@@ -170,22 +170,40 @@ set = ["omarchy", "hyprland", "window", "transparency", "{value}"]
 get = ["omarchy", "hyprland", "window", "transparency"]
 requires = ["omarchy", "hyprland", "window", "transparency"]
 
-# ---- Haptics: journal-only until the feedbackd backend lands (S5); consumers read `omamobile-set get` ----
-["haptics.keypress.strength"]
-title = "Keyboard tap strength"
-short = "taps"
+# ---- Haptics ----
+["haptics.keypress.enabled"]
+title = "Vibrate on key press"
+short = "vibrate"
 glance = true
-page = "Sound & Haptics"
+page = "Keyboard"
 section = "Vibration"
+order = 0
+enforce = "once"   # an update finds "off" in the old strength of 0, which the journal doesn't know: the default must not go over it
+type = "bool"
+default = true
+per_device = true
+apply = "live"
+summary = "A short buzz for every key. Also for Back, holding an icon and the lock pattern."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keys", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keys"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+
+["haptics.keypress.strength"]
+title = "Key press strength"
+page = "Keyboard"
+section = "Vibration"
+order = 1
+needs = "haptics.keypress.enabled"   # greyed out while that one is off
+enforce = "once"
 type = "int"
-min = 0
+min = 0   # an old journal may say 0; it means off
 max = 100
 step = 5
 unit = "%"
 default = 40
 per_device = true
 apply = "live"
-summary = "The tap you feel on keyboard keys and buttons. 0 turns it off."
+summary = "How hard a key press buzzes. The next press has the new strength. 0 turns it off."
 set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keypress", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keypress"]
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]

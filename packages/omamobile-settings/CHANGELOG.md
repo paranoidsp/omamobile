@@ -4,6 +4,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
+- Keyboard is an entry of its own on the first page of Settings, with everything about it: vibration, height, one-handed, language, swiping, corrections, words and version. It was at the bottom of System.
+- New switch: Keyboard > Vibrate on key press. The strength keeps its value while it is off; a strength of 0 from before counts as off.
+- The strength of a key press can be felt over the whole range: a weaker one is also shorter, a stronger one longer. Between 50 and 100 % nothing changed before.
 - Font size is at the top of Display now, with minus and plus in single steps from 9 to 18 and a line that shows the size. Before, it was "Text size" further down, with four sizes. It changes the home screen, the bar, quick settings, the lock screen, Settings and most apps at once. Chromium and web apps keep their own size for now.
 - Terminal font size, below it: the same as the font size, as before, or a size of its own in half steps. A size you wrote in foot.ini yourself is shown there and stays when you change the font size. A terminal that is open keeps its size; the next one you open has the new one.
 - Choosing the default in Settings also works when something else had been set outside Settings. Before, nothing happened.
@@ -11,7 +14,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-59 (unreleased)
 
-- System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-32).
+- Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-34).
 
 ## 0.2.0-58 (unreleased)
 

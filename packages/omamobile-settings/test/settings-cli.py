@@ -576,6 +576,59 @@ cli("set", "look.accent", "7", env=P, check=0)     # recorded only
 once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+# --- the switch "Vibrate on key press" arrives on a phone whose journal says strength 0 (that was "off"): it stays off
+buzz = {k: v for k, v in tomllib.load(open(os.path.join(HERE, "..", "settings.d/10-omamobile-settings.toml"), "rb")).items() if k.startswith("haptics.keypress")}
+bfake = os.path.join(home, "haptics-fake")
+os.makedirs(bfake)
+open(os.path.join(bfake, "gsettings"), "w").write("#!/bin/sh\n[ $1 = set ] || echo \"'omamobile-settings'\"\n")
+os.chmod(os.path.join(bfake, "gsettings"), 0o755)
+hstate = os.path.join(home, ".local/state/omamobile/haptics.json")
+HB = os.path.join(HERE, "..", "backends", "haptics.py")
+H = {"HAPTICS_FAKE": bfake, "HAPTICS_DT_COMPAT": "/nonexistent", "HAPTICS_SYSTEM_THEMES": "/nonexistent"}
+
+
+def buzz_schema(ids, enforce=True):
+    out = ""
+    for i in ids:
+        s = buzz[i]
+        out += f'["{i}"]\ntype = "{s["type"]}"\ndefault = {json.dumps(s["default"])}\n'
+        out += f'enforce = {json.dumps(s["enforce"])}\n' if enforce else ""
+        out += f'min = {s["min"]}\nmax = {s["max"]}\nstep = {s["step"]}\n' if "min" in s else ""
+        for k in ("get", "set"):
+            out += f"{k} = {json.dumps([HB] + s[k][1:])}\n"
+    open(os.path.join(schema, "35-buzz.toml"), "w").write(out)
+
+
+def keys():
+    return subprocess.run([sys.executable, HB, "get", "keys"], capture_output=True, text=True, env=dict(ENV, **H)).stdout.strip()
+
+
+STRENGTH, SWITCH = "haptics.keypress.strength", "haptics.keypress.enabled"
+old10 = open(os.path.join(schema, "10-test.toml")).read()
+open(os.path.join(schema, "10-test.toml"), "w").write(old10[old10.index('["audio.volume"]'):])
+buzz_schema([STRENGTH], enforce=False)             # the version before
+cli("set", STRENGTH, "0", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+open(hstate, "w").write('{"keypress": 0, "notification": 70}\n')   # as that version wrote it
+buzz_schema([SWITCH, STRENGTH])
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "off", "an old strength of 0 stays off over the update", open(hstate).read())
+cli("set", SWITCH, "on", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "on" and json.load(open(hstate))["keypress"] == 40, "switched on it stays on, at the default strength", open(hstate).read())
+cli("set", SWITCH, "off", env=H, check=0)
+cli("set", STRENGTH, "60", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "off" and json.load(open(hstate))["keypress"] == 60, "switched off, the strength is kept", open(hstate).read())
+os.unlink(os.path.join(schema, "35-buzz.toml"))
+open(os.path.join(schema, "10-test.toml"), "w").write(old10)
+# --- the keyboard's settings have a page of their own, also from a fragment that still says System > Keyboard
+open(os.path.join(schema, "36-kbd.toml"), "w").write(''.join(
+    f'["{i}"]\ntype = "bool"\npage = "System"\nsection = "Keyboard"\norder = 30\n' for i in ("keyboard.autocorrect", "keyboard.brand-new")))
+rows = {x["id"]: x for x in json.loads(cli("build", "--out", "-").stdout)["settings"]}
+ok([(rows[i]["page"], rows[i]["section"]) for i in ("keyboard.autocorrect", "keyboard.brand-new")] ==
+   [("Keyboard", "Corrections"), ("Keyboard", "Suggestions and words")], "System > Keyboard is the Keyboard page, in groups")
+os.unlink(os.path.join(schema, "36-kbd.toml"))
 # --- confirm = "remote": asked about over ssh, from an agent or the command line, not from the Settings app (airplane mode)
 def plane(confirm):
     open(os.path.join(schema, "34-plane.toml"), "w").write(

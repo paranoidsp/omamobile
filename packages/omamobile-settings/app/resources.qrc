@@ -15,6 +15,7 @@
     <file>icons/apps.svg</file>
     <file>icons/battery.svg</file>
     <file>icons/display.svg</file>
+    <file>icons/keyboard.svg</file>
     <file>catalog.json</file>
     <file>credits.json</file>
     <file>CreditsPage.qml</file>
