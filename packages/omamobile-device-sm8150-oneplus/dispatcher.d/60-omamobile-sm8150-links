@@ -44,7 +44,7 @@ remember() {
     while read -r route; do
       # shellcheck disable=SC2086
       ip "-$f" route replace ${route%% proto*} dev "$dev" table "$table" 2>/dev/null
-    done < <(ip "-$f" route show table main dev "$dev" scope link | grep -v '^default')
+    done < <(ip "-$f" route show table main dev "$dev" | grep -vE '^default|^fe80:| via ')
     ip "-$f" route replace default via "$gw" dev "$dev" onlink table "$table" || continue
     while read -r addr; do
       # IPv6 privacy addresses change: match the whole prefix
