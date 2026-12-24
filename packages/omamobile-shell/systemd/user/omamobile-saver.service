@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Freezes apps while the screen is off, only while the battery saver is on (omamobile-saver starts and stops it).
+# However it ends, killed or hung included, every app runs again.
+[Unit]
+Description=Battery saver: apps wait while the screen is off
+PartOf=graphical-session.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/omamobile-saver watch
+ExecStopPost=/usr/bin/omamobile-saver thaw
+Restart=on-failure
+RestartSec=5
+WatchdogSec=120
+TimeoutStopSec=30

@@ -124,6 +124,7 @@ case $tile in
     exit 0
     ;;
   battery-saver)
+    command -v omamobile-saver >/dev/null 2>&1 && exec omamobile-saver "$want"
     # Through Omarchy's setter, which remembers the choice for AC or battery.
     if [ "$want" = on ]; then
       exec omarchy-powerprofiles-set autodetect power-saver

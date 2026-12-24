@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.55 (unreleased)
+
+- Battery saver does more than slow the processor: brightness up to 40 %, the dark theme, no animations, no weather updates and indexing.
+- With it on, apps wait while the screen is off and locked, and go on when it lights: messages in web apps arrive then. Never waiting: calls, texts, alarms, the terminal and what runs in it, remote access, maps and music. While sound plays, the microphone, location or a download runs, or on the cable, no app waits.
+- It goes on by itself at 20 % and says so, with "Turn off" in the notice; off again at 80 % on the cable. Off puts everything back as it was, but what you changed meanwhile stays. The pull-down says when it's on. Settings > Power & Battery > Battery saver has the level and the parts.
+
 ## 0.2.185-1.54 (unreleased)
 
 - Status bar: under the battery's percentage stands its power. −1.9W: the phone takes that out of the battery. +7.4W: that much really goes into it.

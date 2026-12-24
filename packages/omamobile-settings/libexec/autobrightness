@@ -78,11 +78,19 @@ def read_on():
     return v == "1"
 
 
-def write_bias(b):
+def read_max():
+    """The battery saver's limit (omamobile-saver writes and removes the line)."""
+    try:
+        return max(FLOOR, min(100, int(read_conf("max") or 100)))
+    except ValueError:
+        return 100
+
+
+def write_bias(b, drop=()):
     lines = []
     try:
         with open(CONF) as f:
-            lines = [l.rstrip("\n") for l in f if not l.startswith("bias=")]
+            lines = [l.rstrip("\n") for l in f if not l.startswith(("bias=",) + tuple(drop))]
     except OSError:
         pass
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
@@ -145,8 +153,10 @@ class Controller:
             if self.pending[1] >= LEARN_TICKS:
                 if FLOOR + 2 < now < 98 and curve(self.lux(), 0) not in (FLOOR, 100):
                     bias = max(-30, min(30, now - curve(self.lux(), 0)))
-                    if bias != read_bias():
-                        write_bias(bias)
+                    # brighter than the saver's limit, by hand: the hand wins, until the saver goes on again
+                    over = now > read_max()
+                    if bias != read_bias() or over:
+                        write_bias(bias, ("max=",) if over else ())
                         print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d" %
                               (now, self.lux(), bias), file=sys.stderr, flush=True)
                 self.ours = now
@@ -154,7 +164,7 @@ class Controller:
                 self.pending = None
         else:
             self.pending = None
-            want = curve(self.lux(), read_bias())
+            want = min(read_max(), curve(self.lux(), read_bias()))
             diff = want - now
             if abs(diff) >= (1 if self.moving else DEADBAND):
                 step = max(-STEP, min(STEP, diff))

@@ -55,6 +55,12 @@ install -Dm644 systemd/user/omamobile-setup-user.service "$destination/usr/lib/s
 install -d "$destination/usr/lib/systemd/user/graphical-session-pre.target.wants"
 ln -sfn ../omamobile-setup-user.service "$destination/usr/lib/systemd/user/graphical-session-pre.target.wants/omamobile-setup-user.service"
 # The on-screen keyboard's safety net, for every user's graphical session.
+# started and stopped by omamobile-saver itself, so no .wants link
+install -Dm644 systemd/user/omamobile-saver.service "$destination/usr/lib/systemd/user/omamobile-saver.service"
+# The search index and the manual pages' index wait while the power-saver profile is on
+for unit in plocate-updatedb man-db; do
+  install -Dm644 systemd/not-in-saver.conf "$destination/usr/lib/systemd/system/$unit.service.d/omamobile-saver.conf"
+done
 install -Dm644 systemd/user/omamobile-osk-guard.service "$destination/usr/lib/systemd/user/omamobile-osk-guard.service"
 install -d "$destination/usr/lib/systemd/user/graphical-session.target.wants"
 ln -sfn ../omamobile-osk-guard.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-osk-guard.service"

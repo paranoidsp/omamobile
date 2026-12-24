@@ -12,6 +12,8 @@
 #                 soft-blocked (none without such a switch)
 #   hotspot       on while NetworkManager's "Hotspot" connection is up
 #   powerprofile  power-profiles-daemon's active profile
+#   saver         on while the battery saver (omamobile-saver) is on; absent
+#                 without it
 #   theme_mode    light or dark, as Omarchy resolves the current theme
 #   theme_name    the current theme's directory name
 #   nightlight    on while hyprsunset runs warmer than identity
@@ -93,6 +95,11 @@ fi
 # powerprofile
 profile=$(have powerprofilesctl && t powerprofilesctl get)
 echo "powerprofile=${profile:-none}"
+
+# saver: the battery saver (omamobile-saver), from its state file
+if have omamobile-saver; then
+  if grep '"on": true' "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/saver.json" >/dev/null 2>&1; then echo "saver=on"; else echo "saver=off"; fi
+fi
 
 # theme
 if have omarchy-theme-color; then

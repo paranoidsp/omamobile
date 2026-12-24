@@ -511,6 +511,15 @@ Item {
   readonly property int batteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
   readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
 
+  // The battery saver hears of each new percentage and of the cable: it goes on and off by itself at the levels set.
+  readonly property string saverNews: hasBattery ? batteryPercent + " " + (UPower.onBattery ? "off" : "on") : ""
+  onSaverNewsChanged: if (saverNews !== "") saverTell.restart()
+  Timer {
+    id: saverTell
+    interval: 3000
+    onTriggered: if (root.saverNews !== "") Quickshell.execDetached(["omamobile-saver", "level"].concat(root.saverNews.split(" ")))
+  }
+
   // ------------------------------------------------- Omarchy's power panel
   // A tap on the battery opens Omarchy's own power panel (plugins/panels/power,
   // the popup omarchy.bar opens on a click on its battery icon), loaded from

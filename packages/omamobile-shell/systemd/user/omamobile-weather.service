@@ -10,5 +10,6 @@ Description=Omamobile weather for the lock screen
 
 [Service]
 Type=oneshot
+ExecCondition=/bin/sh -c '[ "$(powerprofilesctl get 2>/dev/null)" != power-saver ]'
 ExecStart=/usr/bin/omamobile-weather
 TimeoutStartSec=150

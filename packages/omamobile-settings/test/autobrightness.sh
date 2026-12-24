@@ -30,6 +30,12 @@ sleep 0.3; echo 60 >"$d/out"; sleep 0.5
 v=$(cat "$d/out"); b=$(sed -n 's/^bias=//p' "$XDG_CONFIG_HOME/omamobile/autobrightness.conf")
 (( v >= 59 && v <= 63 )) || no "slider value kept (got $v)"; (( b >= -19 && b <= -15 )) || no "bias learned (got $b)"
 ok "a manual brightness change becomes the new bias (Android-style)"
+# the battery saver's limit: held in a bright room, gone when the user goes above it
+c=$XDG_CONFIG_HOME/omamobile/autobrightness.conf
+printf 'on=1\nbias=0\nmax=40\n' >"$c"; sleep 2.5; v=$(cat "$d/out"); (( v >= 38 && v <= 42 )) || no "the saver's limit (got $v)"
+echo 70 >"$d/out"; sleep 0.8; v=$(cat "$d/out"); (( v >= 69 && v <= 73 )) || no "by hand above the limit (got $v)"
+! grep -q '^max=' "$c" && grep -qx on=1 "$c" || no "the limit is gone: $(cat "$c")"
+ok "the battery saver's limit holds until the user goes above it"
 printf 'on=1\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 0 >"$d/lux"; sleep 1; echo 6 >"$d/out"; sleep 0.6
 [[ $(sed -n 's/^bias=//p' "$XDG_CONFIG_HOME/omamobile/autobrightness.conf") == 0 ]] || no "a change down at the floor taught a bias"
 ok "no bias is learned at the floor"
