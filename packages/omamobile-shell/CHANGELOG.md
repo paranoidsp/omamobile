@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.61 (unreleased)
 
-- Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything with an effect waits for a tap, and nothing is done on a locked phone.
+- Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything that reaches others or opens something waits for a tap. On a locked phone it only sets timers, alarms, volume, sound mode, brightness and night light.
 - Timers by voice: set one, stop it, ask what is left. It is the one timer of quick settings, so a new one takes the place of the running one.
 - "Directions to ..." opens the place in Maps, after a tap.
 - Quick settings slides down without stuttering, from the second opening on.
