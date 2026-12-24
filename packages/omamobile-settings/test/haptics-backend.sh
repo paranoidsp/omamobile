@@ -85,6 +85,8 @@ python3 -c 'import json,sys; fb={f["event-name"]:f for f in json.load(open(sys.a
 "$b" set keys maybe 2>/dev/null && no "on or off only"
 "$b" set keys on; [[ $("$b" get keys) == on && $("$b" get keypress) == 40 ]] || no "on again after an old 0: the default strength"
 "$b" set keypress 0; [[ $("$b" get keys) == off && $("$b" get keypress) == 0 ]] || no "0 is off"; "$b" set keys on
+echo '{"keypress": 0, "notification": 70}' >"$state"; rm "$t/g/theme"; [[ $("$b" get keys) == on ]] || no "feedbackd's own theme taps"
+"$b" set keypress 30; [[ $("$b" get keys) == on && $("$b" get keypress) == 30 ]] || no "and goes on doing so with a strength of ours"
 ok "vibrate on key press: off keeps the strength, an old strength of 0 is off"
 rm -f "$t/compat" "$t/sys/oneplus,hotdogb.json"; "$b" refresh >/dev/null
 ok "the parent is the installed device theme, else default"

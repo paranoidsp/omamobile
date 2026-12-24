@@ -225,6 +225,8 @@ def get(key):
 def set_(key, value):
     if key in DEFAULTS or key == SWITCH:
         s = strengths()
+        if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
+            s[SWITCH] = True   # what `get` says while feedbackd's own theme plays, whatever an old file of ours has
         if key == SWITCH:
             if value not in ("on", "off"):
                 raise Fail("on or off")
