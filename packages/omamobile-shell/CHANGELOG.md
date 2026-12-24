@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.54 (unreleased)
 
-- Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. Files are loaded on mobile data too.
+- Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. What doesn't fit waits until there is room. Files are loaded on mobile data too.
 
 ## 0.2.185-1.53 (unreleased)
 

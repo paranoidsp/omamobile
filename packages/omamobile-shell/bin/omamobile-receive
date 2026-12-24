@@ -5,12 +5,16 @@
   omamobile-receive run              waits for them (the user service)
   omamobile-receive open PATH        what a tap on the notification runs
   omamobile-receive copy ID          copies a received text
-  omamobile-receive link ID          opens it, when it is only a web link
+  omamobile-receive link ID          shows a received web link in the share
+                                     sheet, whole; a tap there opens it
   omamobile-receive setting get|set [true|false]
 
-libexec/omamobile-receive-get fetches them and passes each one on opened.
-A file goes to the downloads folder under a free name, never over another
-one, and never as a program. Nothing is opened without a tap.
+libexec/omamobile-receive-get passes each one on through a pipe, and
+Tailscale keeps it until it is saved here. A file goes to the downloads
+folder under a free name, never over another one, and never as a program.
+It has no name in the folder before it is whole, so nothing is left behind
+when this is stopped. Some room on the disk always stays free: what doesn't
+fit waits, and that is said once. Nothing is opened without a tap.
 
 A text sent by omamobile-share or tools like it is a file named shared.txt.
 It is not saved: it stays in memory for a day, or until a restart, and the
@@ -20,6 +24,8 @@ The lock screen shows notifications, so they say who sent something and how
 much, never the name of a file or a word of a text.
 """
 
+import errno
+import io
 import json
 import os
 import re
@@ -33,11 +39,17 @@ SOCKET = os.environ.get("OMAMOBILE_RECEIVE_SOCKET") or "/run/omamobile-receive.s
 TEXT = re.compile(r"shared(?: \(\d+\))?\.txt")
 MAX_TEXT = 40000        # bytes
 KEEP_TEXT = 86400       # s
+RESERVE = 2 * 10**9     # bytes that stay free on the disk, or 5 % of a small one
+STEP = 8 << 20          # the room is looked at again after each of these
 TOGETHER = 60           # files that come within this many seconds share one notification
 # A tap on these would run them, or offer to install them: it shows the folder instead
 PROGRAMS = {".desktop", ".sh", ".run", ".appimage", ".apk", ".jar", ".py", ".exe", ".msi", ".zst", ".flatpakref", ".flatpak"}
 KINDS = {"picture": "jpg jpeg png gif webp avif heic bmp tif tiff dng", "video": "mp4 m4v mov mkv webm", "sound": "mp3 m4a ogg opus flac wav",
          "document": "pdf txt md odt doc docx epub"}
+
+
+class NoRoom(Exception):
+    pass
 
 
 def downloads():
@@ -64,43 +76,57 @@ def text_dir():
 
 def clean_name(name):
     """A name that can be seen in the folder and does nothing in a terminal."""
-    name = "".join(c if c.isprintable() and c != "/" else "_" for c in str(name)).lstrip(".").strip() or "file"
+    name = "".join(c if c.isprintable() and c != "/" else "_" for c in str(name)).lstrip(". ").rstrip() or "file"
     base, ext = os.path.splitext(name)
     while len((base + ext).encode()) > 200:
         base, ext = (base[:-1], ext) if base else ("file", "")
     return base + ext
 
 
-def save(fd, name, size, folder):
-    """Copies the opened file into the folder. The name is taken with link(2), which never replaces anything."""
-    part = os.path.join(folder, ".omamobile-receive-" + secrets.token_hex(8))
-    out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def room(folder, size):
+    """Whether so many more bytes leave the reserve free."""
+    v = os.statvfs(folder)
+    return v.f_bavail * v.f_frsize - size >= min(RESERVE, v.f_blocks * v.f_frsize // 20)
+
+
+def save(source, name, size, folder):
+    """Writes what comes through the pipe into the folder. The file has no name there until it is whole. link(2) then
+    gives it one, and never replaces anything."""
+    if not room(folder, size):
+        raise NoRoom
+    out = os.open(folder, os.O_TMPFILE | os.O_WRONLY, 0o600)
     try:
-        with os.fdopen(out, "wb") as g, os.fdopen(os.dup(fd), "rb") as f:
-            while block := f.read(1 << 20):
-                g.write(block)
-            g.flush()
-            os.fsync(g.fileno())
-            if os.fstat(g.fileno()).st_size != size:
-                raise OSError("cut short")
+        done = 0
+        while block := source.read(STEP):
+            done += len(block)
+            if done > size:
+                raise OSError("longer than it said")
+            if not room(folder, len(block)):
+                raise NoRoom
+            while block:
+                block = block[os.write(out, block):]
+        os.fsync(out)
+        if done != size:
+            raise OSError("cut short")
         base, ext = os.path.splitext(clean_name(name))
         for n in range(1000):
             path = os.path.join(folder, base + (" (%d)" % n if n else "") + ext)
             try:
-                os.link(part, path)
+                os.link("/proc/self/fd/%d" % out, path, follow_symlinks=True)
                 return path
             except FileExistsError:
                 pass
         raise OSError("no free name")
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise NoRoom
+        raise
     finally:
-        os.unlink(part)
+        os.close(out)
 
 
-def text_of(fd, name, size):
-    """The text, if this is one that was sent as a text."""
-    if not TEXT.fullmatch(name) or not 0 < size <= MAX_TEXT:
-        return ""
-    data = os.pread(fd, MAX_TEXT + 1, 0)
+def as_text(data):
+    """The text, or "" when it isn't one."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -110,7 +136,7 @@ def text_of(fd, name, size):
 
 def only_link(text):
     text = text.strip()
-    return text if re.fullmatch(r"https?://[^\s\\]+", text) and text.isprintable() and len(text) <= 2000 else ""
+    return text if re.fullmatch(r"https?://[^\s\\]+", text) and text.isprintable() and len(text) <= 300 else ""
 
 
 def notify(*args):
@@ -135,56 +161,70 @@ def kind(path):
 class Receiver:
     def __init__(self):
         self.last = {"at": 0, "from": None, "count": 0, "size": 0, "id": ""}
+        self.told = set()       # the files that were said to have no room
 
-    def take(self, fd, word):
-        """One file from the helper: "ok" when it is safe here."""
+    def take(self, source, word):
+        """One file from the helper: "ok" when it is safe here, else it stays with Tailscale and comes again."""
         name, size = str(word.get("name") or "file"), int(word.get("size") or 0)
         who = re.sub(r"[^\w-]", "", str(word.get("from") or ""))[:63]
-        whose = "from " + who if who else "from one of your devices"
-        text = text_of(fd, name, size)
-        if text:
-            tid = secrets.token_hex(8)
-            with open(os.open(os.path.join(text_dir(), tid), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="") as f:
-                f.write(text)
-            more = ["--action", "Open link", "omamobile-receive", "link", tid] if only_link(text) else []
-            notify("A text " + whose, "Kept for a day", "--action", "Copy", "omamobile-receive", "copy", tid, *more)
-            return "ok"
-        path = save(fd, name, size, downloads())
+        whose = " from " + who if who else {True: " from one of your devices", False: " from another device"}.get(word.get("own"), " has come")
+        whose_all = whose if whose != " has come" else " have come"
+        if TEXT.fullmatch(name) and 0 < size <= MAX_TEXT:
+            data = source.read(MAX_TEXT + 1)
+            if len(data) != size:
+                raise OSError("cut short")
+            text = as_text(data)
+            if text:
+                return self.text(text, whose)
+            source = io.BytesIO(data)
+        try:
+            path = save(source, name, size, downloads())
+        except NoRoom:
+            if (name, size) not in self.told and notify("No room for a file" + (whose if whose != " has come" else ""),
+                                                        "%s. It waits until there is more room on the phone." % amount(size)):
+                self.told.add((name, size))
+            return "later"
+        self.told.discard((name, size))
         last, now = self.last, time.time()
-        if now - last["at"] < TOGETHER and last["from"] == who and last["id"]:
+        if now - last["at"] < TOGETHER and last["from"] == whose and last["id"]:
             last.update(at=now, count=last["count"] + 1, size=last["size"] + size)
-            last["id"] = notify("-r", last["id"], "%d files %s" % (last["count"], whose), "%s, in Downloads" % amount(last["size"]),
+            last["id"] = notify("%d files%s" % (last["count"], whose_all), "%s, in Downloads" % amount(last["size"]), "-r", last["id"],
                                 "--action", "Open", "omamobile-receive", "open", "--with", os.path.dirname(path))
         else:
             words = ["--action", "Open", "omamobile-receive", "open"]
             if path.endswith(".txt") and size <= MAX_TEXT:
                 words += ["--action", "Copy", "omamobile-receive", "copy-file"]
-            shown = kind(path)
-            nid = notify("A file " + whose, "%s, %s, in Downloads" % (shown.capitalize(), amount(size)), *words, "--with", path)
-            self.last = {"at": now, "from": who, "count": 1, "size": size, "id": nid}
+            nid = notify("A file" + whose, "%s, %s, in Downloads" % (kind(path).capitalize(), amount(size)), *words, "--with", path)
+            self.last = {"at": now, "from": whose, "count": 1, "size": size, "id": nid}
         return "ok"
+
+    def text(self, text, whose):
+        """A text is only findable through its notification: without one it isn't taken."""
+        tid = secrets.token_hex(8)
+        path = os.path.join(text_dir(), tid)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        more = ["--action", "Show link", "omamobile-receive", "link", tid] if only_link(text) else []
+        if notify("A text" + whose, "Kept for a day", "--action", "Copy", "omamobile-receive", "copy", tid, *more):
+            return "ok"
+        os.unlink(path)
+        return "later"
 
 
 def run():
-    receiver, told = Receiver(), False
+    receiver = Receiver()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as s:
         s.connect(SOCKET)
         while True:
             data, fds, _, _ = socket.recv_fds(s, 4096, 1)
             if not data:
                 return 1        # the helper ended: started again by systemd
-            try:
-                answer = receiver.take(fds[0], json.loads(data))
-                told = False
-            except OSError as e:
-                print("omamobile-receive: not saved: %s" % (e.strerror or e), file=sys.stderr)
-                answer = "later"
-                if not told:
-                    notify("A file could not be saved", "Is there room on the phone? It is tried again.")
-                told = True
-            finally:
-                for fd in fds:
-                    os.close(fd)
+            with os.fdopen(fds[0], "rb") as source:
+                try:
+                    answer = receiver.take(source, json.loads(data))
+                except OSError as e:
+                    print("omamobile-receive: not saved: %s" % (e.strerror or e), file=sys.stderr)
+                    answer = "later"
             try:
                 s.send(answer.encode())
             except BrokenPipeError:
@@ -257,7 +297,7 @@ def main(argv):
         text = received_text(argv[1])
         if argv[0] == "copy":
             return copy(text)
-        return subprocess.run(["xdg-open", only_link(text)]).returncode if only_link(text) else 1
+        return subprocess.run(["omamobile-share", "--link", "-"], input=only_link(text), text=True).returncode if only_link(text) else 1
     print(__doc__.strip(), file=sys.stderr)
     return 2
 
