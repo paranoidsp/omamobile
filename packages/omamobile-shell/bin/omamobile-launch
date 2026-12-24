@@ -38,6 +38,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -265,6 +266,29 @@ def exec_words(exec_line):
     return [w for w in words if not re.fullmatch(r"%[a-zA-Z%]", w)]
 
 
+def plain_command(entry):
+    """The command of an entry that needs nothing but its Exec run, as GLib
+    would run it without files; None for every other one (gtk-launch knows
+    terminals, D-Bus activation, folders, escapes and names in Exec)."""
+    line = entry.get("Exec") or ""
+    if any((entry.get(key) or "").lower() == "true" for key in ("Terminal", "DBusActivatable", "Hidden")) \
+            or entry.get("Path") or entry.get("Type", "Application") != "Application" \
+            or re.search(r"[\\'`$]", line):
+        return None
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return None
+    words = [w for w in words if w not in ("%u", "%U", "%f", "%F")]
+    # A name with .desktop or a dash in front would mean something to uwsm-app.
+    if not words or any("%" in w for w in words) or ".desktop" in words[0] or words[0].startswith("-") \
+            or not shutil.which(words[0]):
+        return None
+    if entry.get("TryExec") and not shutil.which(entry["TryExec"]):
+        return None
+    return words
+
+
 def is_terminal(entry):
     categories = [c for c in (entry.get("Categories") or "").split(";") if c]
     return "TerminalEmulator" in categories or (entry.get("Terminal") or "").lower() == "true"
@@ -381,7 +405,10 @@ def cmd_app(args):
     if len(args) != 1 or not app_id_arg(args[0]):
         return usage()
     app_id = app_id_arg(args[0])
-    if not new:
+    if new:
+        path = find_desktop_file(app_id)
+        entry = read_entry(path) if path else {}
+    else:
         window, entry = window_for_app(app_id)
         if window and norm_address(window.get("address")):
             if focus_window(norm_address(window["address"])):
@@ -394,7 +421,10 @@ def cmd_app(args):
     # as org.telegram.desktop resolving. -a names the scope after the app:
     # its helper processes stay in it, and as "gtk-launch" battery stats
     # couldn't say whose they were.
-    return 0 if launch(["uwsm-app", "-a", app_id, "--", "gtk-launch", app_id + ".desktop"]) else 1
+    # A plain entry's command goes to uwsm-app as it is: gtk-launch, a GTK
+    # program of its own, takes 130 ms on the OnePlus 7 before the app starts.
+    command = plain_command(entry) or ["gtk-launch", app_id + ".desktop"]
+    return 0 if launch(["uwsm-app", "-a", app_id, "--"] + command) else 1
 
 
 # Launchers that already give what they start a systemd unit of its own.

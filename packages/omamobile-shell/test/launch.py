@@ -271,7 +271,7 @@ def agent_shortcut_matches_and_focuses_the_most_recent_agent_session():
 @test
 def a_new_app_gets_an_empty_workspace_through_an_exec_rule():
     with Sandbox([client("0xb", "chromium")], active_windows=1) as s:
-        s.desktop("org.gnome.Nautilus", Exec="nautilus")
+        s.desktop("org.gnome.Nautilus", Exec="nautilus", DBusActivatable="true")
         out = s.run("app", "org.gnome.Nautilus")
         assert out.returncode == 0, out.stderr
         acts = s.actions()
@@ -287,6 +287,30 @@ def a_new_app_gets_an_empty_workspace_through_an_exec_rule():
             # The command Hyprland's sh -c would run starts Omarchy's launch path.
             subprocess.run(["sh", "-c", args["cmd"]], env=s.env, check=True)
             assert s.wait_spawned() == [["uwsm-app", "-a", "org.gnome.Nautilus", "--", "gtk-launch", "org.gnome.Nautilus.desktop"]], s.spawned()
+
+
+@test
+def only_a_plain_entry_skips_gtk_launch():
+    """gtk-launch costs 130 ms on the phone; what it alone knows still goes through it."""
+    direct = {
+        "true": ["true"], "true %U": ["true"], 'env A=1 true --title "two words" %u': ["env", "A=1", "true", "--title", "two words"],
+        "true run @@u %U @@": ["true", "run", "@@u", "@@"],
+    }
+    for line, words in direct.items():
+        with Sandbox([]) as s:
+            s.fail("eval")
+            s.desktop("org.example.App", Exec=line, StartupNotify="true")
+            assert s.run("app", "org.example.App").returncode == 0
+            assert s.wait_spawned() == [["uwsm-app", "-a", "org.example.App", "--"] + words], (line, s.spawned())
+    other = [dict(Exec="true", Terminal="true"), dict(Exec="true", DBusActivatable="true"), dict(Exec="true", Path="/tmp"),
+             dict(Exec="true --name %c"), dict(Exec="true %i"), dict(Exec="true 100%%"), dict(Exec='sh -c "echo \\\\$HOME"'), dict(Exec="sh -c 'true'"),
+             dict(Exec='true "open'), dict(Exec="no-such-program-here"), dict(Exec="true", TryExec="no-such-program-here"), dict(Exec=""), dict()]
+    for keys in other:
+        with Sandbox([]) as s:
+            s.fail("eval")
+            s.desktop("org.example.App", **keys)
+            assert s.run("app", "--new", "org.example.App").returncode == 0
+            assert s.wait_spawned() == [["uwsm-app", "-a", "org.example.App", "--", "gtk-launch", "org.example.App.desktop"]], (keys, s.spawned())
 
 
 @test
@@ -314,7 +338,7 @@ def terminals_and_new_always_start_a_window():
         assert s.run("app", "foot").returncode == 0
         assert s.run("app", "--new", "org.gnome.Nautilus").returncode == 0
         evals = [a for a in s.actions() if a[0] == "eval"]
-        assert len(evals) == 2 and "gtk-launch foot.desktop" in evals[0][1], s.actions()
+        assert len(evals) == 2 and "uwsm-app -a foot -- " in evals[0][1], s.actions()
         assert not any("focus({ window" in a[1] for a in s.actions()), s.actions()
 
 
