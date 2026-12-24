@@ -1,0 +1,1759 @@
+From b5320e51d4e438b96fcbb27eed836216bf3df1bf Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Thu, 24 Dec 2026 18:33:34 +0530
+Subject: [PATCH] Flash for photos, a light for videos, and a changelog
+
+Photos: off, automatic or on. The flash LEDs come on in torch mode, the
+exposure settles under them, and the light goes out with the photo's frame.
+The front camera gets a white screen at full brightness, an idea from
+Megapixels. Videos: a light while recording. Not for Night and HDR.
+
+The LEDs have no timer in torch mode, so a guard process in a systemd unit
+of its own holds the light and puts it out when the app is gone, hangs, or
+the LED reports a fault. Brightness goes through logind, as brightnessctl
+does it: no new rights. scripts/light-test.sh tries every way to end.
+
+CHANGELOG.md is also shown in the settings, with the package's version.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                         |  34 ++
+ crates/omacam-core/src/controller.rs |   9 +
+ crates/omacam-core/src/flash.rs      | 133 ++++++
+ crates/omacam-core/src/lib.rs        |   2 +
+ crates/omacam/src/app.rs             | 366 ++++++++++++++++-
+ crates/omacam/src/exif.rs            |   5 +
+ crates/omacam/src/light.rs           | 590 +++++++++++++++++++++++++++
+ crates/omacam/src/main.rs            |   5 +
+ crates/omacam/src/prefs.rs           |  55 ++-
+ crates/omacam/src/script.rs          |   7 +
+ crates/omacam/src/settings.rs        |  35 ++
+ scripts/light-test.sh                |  92 +++++
+ 12 files changed, 1320 insertions(+), 13 deletions(-)
+ create mode 100644 CHANGELOG.md
+ create mode 100644 crates/omacam-core/src/flash.rs
+ create mode 100644 crates/omacam/src/light.rs
+ create mode 100755 scripts/light-test.sh
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+new file mode 100644
+index 0000000..14a270b
+--- /dev/null
++++ b/CHANGELOG.md
+@@ -0,0 +1,34 @@
++# Changes in this build of Camera
++
++What this build adds to [omacam](https://github.com/omamobile/omacam)
++0.3.3, for the OnePlus 7 and 7T. Newest first.
++
++## 0.3.3-1.5 (24 December 2026)
++
++- Flash for photos: off, automatic or on, with the button in the top row.
++  The light comes on first, so that brightness and colors are right.
++- The front camera lights up with a white screen.
++- Light while recording a video.
++- The light goes out by itself when the app is closed, crashes or hangs.
++- This list, in the settings under Advanced.
++
++## 0.3.3-1.4 (24 December 2026)
++
++- Night and HDR merge the sensor's raw pictures: no more patches and
++  streaks, and brighter corners.
++
++## 0.3.3-1.3 (24 December 2026)
++
++- QR codes in the picture: open a link, join a Wi-Fi network or copy the
++  text, always after a tap.
++
++## 0.3.3-1.2 (24 December 2026)
++
++- Settings for the two cameras of the OnePlus 7 and 7T: a faster preview,
++  photos at full size.
++- Newer omacam: videos use the phone's own encoder where there is one, and
++  HDR and Night work on cameras with a single picture size.
++
++## 0.3.3-1.1 (22 December 2026)
++
++- The front camera's first pictures indoors are no longer too dark.
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index ca60be1..a4cb44e 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -333,6 +333,15 @@ impl Controller {
+         }
+     }
+ 
++    /// Whether the streaming camera sees too little light (for the flash's
++    /// Auto).
++    pub fn is_dark(&self) -> bool {
++        self.last_meta.as_ref().is_some_and(|(lens, meta)| {
++            let gain = self.table.lenses().get(*lens).and_then(|l| l.caps.gain);
++            crate::flash::is_dark(meta, gain.map(|(_, hi)| hi as f64))
++        })
++    }
++
+     pub fn view(&self) -> ViewState {
+         let side = self.side();
+         let lens = side.map(|s| self.table.get(s.lens()));
+diff --git a/crates/omacam-core/src/flash.rs b/crates/omacam-core/src/flash.rs
+new file mode 100644
+index 0000000..5a41272
+--- /dev/null
++++ b/crates/omacam-core/src/flash.rs
+@@ -0,0 +1,133 @@
++//! When a photo needs the flash, and when the lit scene has settled.
++//!
++//! The flash is a steady light, not a strobe: it comes on before the
++//! photo, auto exposure and white balance settle under it, and the still
++//! takes over what they chose. This module holds the decisions; the app
++//! owns the light itself.
++
++use std::time::{Duration, Instant};
++
++use crate::backend::FrameMeta;
++use crate::lowlight;
++
++/// The light must have been on this long: frames taken before it are still
++/// on their way, and look settled.
++pub const MIN_LIT: Duration = Duration::from_millis(400);
++/// Take the photo by then, settled or not.
++pub const MAX_LIT: Duration = Duration::from_millis(2500);
++/// This many frames in a row have to agree.
++const STEADY_FRAMES: usize = 6;
++/// How far apart those may be (largest over smallest).
++const STEADY_RATIO: f64 = 1.04;
++
++/// Exposure time times gain: what the scene asks of the camera.
++pub fn demand(meta: &FrameMeta) -> Option<f64> {
++    let t = meta.exposure_us? as f64;
++    let gain = meta.analog_gain? as f64 * meta.digital_gain.unwrap_or(1.0) as f64;
++    (t > 0.0 && gain > 0.0).then_some(t * gain)
++}
++
++/// Whether Auto wants the flash: the camera needs gain 8 at 1/30 s (or
++/// nearly all the gain it has, when that is less).
++pub fn is_dark(meta: &FrameMeta, max_gain: Option<f64>) -> bool {
++    demand(meta).is_some_and(|d| d >= lowlight::Config::default().dim_threshold(max_gain))
++}
++
++/// Watches the preview after the light came on.
++#[derive(Debug, Clone)]
++pub struct Settle {
++    lit: Instant,
++    recent: Vec<f64>,
++}
++
++impl Settle {
++    pub fn new(lit: Instant) -> Settle {
++        Settle {
++            lit,
++            recent: Vec::new(),
++        }
++    }
++
++    /// A preview frame arrived.
++    pub fn frame(&mut self, meta: &FrameMeta, now: Instant) {
++        if now.saturating_duration_since(self.lit) < MIN_LIT {
++            return;
++        }
++        if let Some(d) = demand(meta) {
++            if self.recent.len() == STEADY_FRAMES {
++                self.recent.remove(0);
++            }
++            self.recent.push(d);
++        }
++    }
++
++    /// Time for the photo.
++    pub fn ready(&self, now: Instant) -> bool {
++        if now.saturating_duration_since(self.lit) >= MAX_LIT {
++            return true;
++        }
++        let hi = self.recent.iter().copied().fold(f64::MIN, f64::max);
++        let lo = self.recent.iter().copied().fold(f64::MAX, f64::min);
++        self.recent.len() == STEADY_FRAMES && hi <= lo * STEADY_RATIO
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn meta(exposure_us: i32, gain: f32) -> FrameMeta {
++        FrameMeta {
++            exposure_us: Some(exposure_us),
++            analog_gain: Some(gain),
++            ..FrameMeta::default()
++        }
++    }
++
++    #[test]
++    fn auto_wants_light_only_in_the_dark() {
++        assert!(!is_dark(&meta(10_000, 1.0), Some(16.0)));
++        assert!(!is_dark(&meta(33_333, 4.0), Some(16.0)));
++        assert!(is_dark(&meta(33_333, 8.1), Some(16.0)));
++        // A camera with little gain counts as in the dark near its limit.
++        assert!(is_dark(&meta(33_333, 4.0), Some(4.0)));
++        assert!(!is_dark(&FrameMeta::default(), None));
++    }
++
++    #[test]
++    fn frames_from_before_the_light_do_not_count() {
++        let t = Instant::now();
++        let mut s = Settle::new(t);
++        for i in 0..8 {
++            s.frame(&meta(33_333, 16.0), t + Duration::from_millis(40 * i));
++        }
++        assert!(!s.ready(t + Duration::from_millis(399)));
++    }
++
++    #[test]
++    fn waits_until_the_exposure_stands_still() {
++        let t = Instant::now();
++        let mut s = Settle::new(t);
++        let mut gain = 16.0;
++        let mut at = t + MIN_LIT;
++        for _ in 0..15 {
++            s.frame(&meta(33_333, gain), at);
++            assert!(!s.ready(at), "still falling at gain {gain}");
++            gain *= 0.9;
++            at += Duration::from_millis(40);
++        }
++        for _ in 0..6 {
++            s.frame(&meta(33_333, gain), at);
++            at += Duration::from_millis(40);
++        }
++        assert!(s.ready(at));
++    }
++
++    #[test]
++    fn never_waits_for_ever() {
++        let t = Instant::now();
++        let s = Settle::new(t);
++        assert!(!s.ready(t + MAX_LIT - Duration::from_millis(1)));
++        assert!(s.ready(t + MAX_LIT));
++    }
++}
+diff --git a/crates/omacam-core/src/lib.rs b/crates/omacam-core/src/lib.rs
+index 756bcce..43b13df 100644
+--- a/crates/omacam-core/src/lib.rs
++++ b/crates/omacam-core/src/lib.rs
+@@ -10,6 +10,7 @@
+ //!   the next.
+ //! - [`capture`]: the still-capture sequence.
+ //! - [`lowlight`]: the low-light fallback from the telephoto to the main.
++//! - [`flash`]: when a photo needs the flash, and when the light has settled.
+ //! - [`exposure`]: carrying exposure from one camera to the next.
+ //! - [`stabilize`]: video stabilization from the gyroscope.
+ //! - [`controller`]: ties them together; the UI feeds it input and backend
+@@ -20,6 +21,7 @@ pub mod capture;
+ pub mod controller;
+ pub mod exposure;
+ pub mod exposure_control;
++pub mod flash;
+ pub mod focus;
+ pub mod framing;
+ pub mod lens;
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index e53546e..04d7a59 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -20,13 +20,15 @@ use omacam_core::zoom::ZoomSource;
+ use omacam_core::{capture, Controller};
+ 
+ use crate::exif;
++use crate::light::{Lamp, Light, Lights, Report};
+ use crate::photo;
+-use crate::settings::Settings;
++use crate::settings::{Flash, Settings};
+ use crate::viewfinder::{Decor, Placement, Ring, Viewfinder};
+ use crate::{CaptureMode, Cli};
+ 
+ const CSS: &str = r#"
+ window.omacam, window.omacam viewfinder { background: black; }
++.screen-light { background: white; }
+ .omacam-controls { padding: 10px 24px 18px 24px; background: black; }
+ .zoom-pills { background: rgba(0,0,0,0.45); border-radius: 999px; padding: 4px; }
+ .zoom-pill {
+@@ -114,7 +116,7 @@ scale.ev-slider { color: #ffd54f; }
+   background: rgba(0,0,0,0.45); color: white; font-weight: bold; font-size: 12px;
+   box-shadow: none;
+ }
+-.fps-toggle:checked { color: var(--accent-bg-color); }
++.fps-toggle:checked, .fps-toggle.active { color: var(--accent-bg-color); }
+ 
+ /* Held sideways, the controls turn in place (the layout stays portrait),
+    as phone cameras do. */
+@@ -138,6 +140,27 @@ const UNFOCUSED_RELEASE: Duration = Duration::from_secs(10);
+ /// How long "Waiting for cameras…" spins before offering to close.
+ const NO_CAMERAS_AFTER: Duration = Duration::from_secs(10);
+ 
++/// The guard ends the flash by itself after this long, whatever happens.
++const FLASH_LIMIT: Duration = Duration::from_secs(9);
++/// A flash that hasn't come on by then: take the photo without it.
++const FLASH_START: Duration = Duration::from_secs(2);
++/// How long the window may lose focus before the video light goes out (the
++/// lock screen takes the focus; so does a moment in the shade).
++const UNFOCUSED_LIGHT: Duration = Duration::from_secs(1);
++
++/// A photo with flash: the light comes on, the exposure settles under it,
++/// then the photo is taken, and the light goes out with its frame.
++struct FlashShot {
++    /// None for a white screen whose brightness can't be set.
++    light: Option<Light>,
++    id: u32,
++    since: Instant,
++    /// Since the light is on.
++    settle: Option<omacam_core::flash::Settle>,
++    /// The photo is being taken.
++    fired: bool,
++}
++
+ fn no_cameras_timed_out(waiting_since: Option<Instant>, now: Instant) -> bool {
+     waiting_since.is_some_and(|since| now.saturating_duration_since(since) >= NO_CAMERAS_AFTER)
+ }
+@@ -177,6 +200,8 @@ enum Msg {
+     /// A command on the control socket (`omacam --remote shutter`).
+     Remote(String),
+     VideoSaved(Result<PathBuf, String>),
++    /// The guard of the camera's light has something to say.
++    Light(u32, Report),
+     /// GeoClue couldn't be had (location tags stay empty).
+     NoLocation(String),
+ }
+@@ -262,6 +287,20 @@ struct App {
+     /// Photo: HDR bursts on or off.
+     hdr_toggle: gtk::ToggleButton,
+     setting_hdr: Cell<bool>,
++    /// Photo: the flash, off, auto or on. Video: the light, on or off.
++    flash_button: gtk::Button,
++    light_toggle: gtk::ToggleButton,
++    /// White over everything: the front camera's flash.
++    white: gtk::Box,
++    lights: Lights,
++    /// The rear flash LEDs: none, no buttons.
++    flash_lamps: Vec<Lamp>,
++    flash_shot: RefCell<Option<FlashShot>>,
++    video_light: RefCell<Option<Light>>,
++    light_id: Cell<u32>,
++    unfocused_since: Cell<Option<Instant>>,
++    /// The photo being saved was lit (for its EXIF data).
++    flash_fired: Cell<bool>,
+     /// "Hold still" while a burst is taken, then "Merging" until it's saved.
+     burst_chip: gtk::Box,
+     burst_label: gtk::Label,
+@@ -658,6 +697,22 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     hdr_toggle.set_margin_end(64);
+     hdr_toggle.set_visible(false);
+     overlay.add_overlay(&hdr_toggle);
++    // Beside them: the flash, and the light for videos.
++    let flash_button = gtk::Button::new();
++    let light_toggle = gtk::ToggleButton::with_label("Light");
++    light_toggle.set_tooltip_text(Some("Light while recording"));
++    for b in [
++        flash_button.upcast_ref::<gtk::Widget>(),
++        light_toggle.upcast_ref(),
++    ] {
++        b.add_css_class("fps-toggle");
++        b.set_halign(gtk::Align::End);
++        b.set_valign(gtk::Align::Start);
++        b.set_margin_top(16);
++        b.set_margin_end(140);
++        b.set_visible(false);
++        overlay.add_overlay(b);
++    }
+     let burst_label = gtk::Label::new(None);
+     let burst_spinner = gtk::Spinner::new();
+     burst_spinner.set_spinning(true);
+@@ -718,13 +773,22 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     page.append(&controls);
+ 
+     let toasts = adw::ToastOverlay::new();
+-    toasts.set_child(Some(&page));
++    let white = gtk::Box::new(gtk::Orientation::Vertical, 0);
++    white.add_css_class("screen-light");
++    white.set_visible(false);
++    let whole = gtk::Overlay::new();
++    whole.set_child(Some(&page));
++    whole.add_overlay(&white);
++    toasts.set_child(Some(&whole));
+     window.set_content(Some(&toasts));
+ 
+     let (tx, rx) = async_channel::unbounded::<Msg>();
+     let held = Rc::new(Cell::new(DeviceOrientation::Normal));
+     let has_gyro = crate::sensors::gyro::available();
+     tracing::info!(has_gyro, "gyroscope");
++    let lights = Lights::new();
++    let flash_lamps = lights.flash();
++    tracing::info!(leds = flash_lamps.len(), "flash");
+     let app = Rc::new(App {
+         cli,
+         window: window.clone(),
+@@ -783,6 +847,16 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
+         setting_hdr: Cell::new(false),
++        flash_button: flash_button.clone(),
++        light_toggle: light_toggle.clone(),
++        white,
++        lights,
++        flash_lamps,
++        flash_shot: RefCell::new(None),
++        video_light: RefCell::new(None),
++        light_id: Cell::new(0),
++        unfocused_since: Cell::new(None),
++        flash_fired: Cell::new(false),
+         burst_chip,
+         burst_label,
+         merging: Cell::new(None),
+@@ -855,6 +929,21 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+             a.push_capture_mode();
+         });
+     }
++    {
++        let a = Rc::downgrade(&app);
++        flash_button.connect_clicked(move |_| {
++            if let Some(a) = a.upgrade() {
++                let next = a.settings.borrow().flash.next();
++                a.set_flash(next);
++            }
++        });
++        let a = Rc::downgrade(&app);
++        light_toggle.connect_toggled(move |_| {
++            if let Some(a) = a.upgrade() {
++                a.update_video_light();
++            }
++        });
++    }
+     // Night or HDR from the command line: for this run only.
+     match app.cli.capture {
+         CaptureMode::Night => app.mode_night.set_active(true),
+@@ -870,6 +959,8 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         app.low_light_chip.upcast_ref(),
+         app.fps_toggle.upcast_ref(),
+         app.hdr_toggle.upcast_ref(),
++        app.flash_button.upcast_ref(),
++        app.light_toggle.upcast_ref(),
+         app.burst_chip.upcast_ref(),
+         app.zoom_indicator.upcast_ref(),
+         app.status_box.upcast_ref(),
+@@ -956,6 +1047,13 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+                 _ => app.mode_photo.set_active(true),
+             },
+             Step::Hdr(on) => app.hdr_toggle.set_active(on),
++            Step::Flash(m) => app.set_flash(
++                Flash::ALL
++                    .into_iter()
++                    .find(|f| f.label().eq_ignore_ascii_case(&m))
++                    .unwrap_or_default(),
++            ),
++            Step::Light(on) => app.light_toggle.set_active(on),
+             Step::Tap(u, v) => app.tap_at(u, v),
+             Step::Pro(on) => app.pro_toggle.set_active(on),
+             Step::ProEdit(which) => {
+@@ -1197,6 +1295,8 @@ impl App {
+                 }
+                 Output::Show(frame) => self.show(frame),
+                 Output::Picture(p) => {
++                    // The frame is there: out with the light.
++                    self.flash_fired.set(self.end_flash());
+                     if self.settings.borrow().shutter_sound {
+                         play_shutter_sound();
+                     }
+@@ -1210,7 +1310,12 @@ impl App {
+                     burst.push(*p);
+                 }
+                 Output::BurstDone => self.merge_burst(),
+-                Output::Error(msg) => self.error(&msg),
++                Output::Error(msg) => {
++                    if self.flash_shot.borrow().as_ref().is_some_and(|s| s.fired) {
++                        self.end_flash();
++                    }
++                    self.error(&msg)
++                }
+             }
+         }
+         self.refresh();
+@@ -1340,6 +1445,7 @@ impl App {
+                 *self.last_photo.borrow_mut() = Some(path);
+             }
+             Msg::VideoSaved(Err(e)) => self.error(&format!("Video not saved: {e}")),
++            Msg::Light(id, report) => self.light_report(id, report),
+             Msg::NoLocation(why) => {
+                 tracing::info!(why, "location tags without a location");
+                 // Tried again when the setting is next changed.
+@@ -1370,6 +1476,11 @@ impl App {
+                 frame.stride,
+             ));
+         }
++        if let Some(shot) = self.flash_shot.borrow_mut().as_mut() {
++            if let Some(settle) = shot.settle.as_mut() {
++                settle.frame(&frame.meta, Instant::now());
++            }
++        }
+         self.search_code(&frame);
+         let format = (
+             frame.size.width,
+@@ -1639,6 +1750,7 @@ impl App {
+                 // Location tags: off by default (Q5); the newest GeoClue
+                 // fix when on.
+                 gps: self.location_fix().and_then(gps_of),
++                flash: self.flash_fired.replace(false),
+                 ..exif::Info::default()
+             },
+         };
+@@ -1729,14 +1841,16 @@ impl App {
+         }
+         self.lens_label.set_label(&view.lens_name);
+         self.flip.set_visible(view.can_flip);
+-        self.flip.set_sensitive(!view.capturing);
+-        if view.capturing {
++        // Waiting for the flash is part of taking the photo.
++        let capturing = view.capturing || self.flash_shot.borrow().is_some();
++        self.flip.set_sensitive(!capturing);
++        if capturing {
+             self.shutter.add_css_class("busy");
+         } else {
+             self.shutter.remove_css_class("busy");
+         }
+         self.shutter.set_sensitive(
+-            !view.capturing && self.merging.get().is_none() && (!view.switching || view.recording),
++            !capturing && self.merging.get().is_none() && (!view.switching || view.recording),
+         );
+         let video = view.mode == omacam_core::controller::Mode::Video;
+         if video {
+@@ -1760,8 +1874,7 @@ impl App {
+         } else {
+             self.shutter.remove_css_class("recording");
+         }
+-        self.mode_box
+-            .set_sensitive(!view.recording && !view.capturing);
++        self.mode_box.set_sensitive(!view.recording && !capturing);
+         if self.mode_video.is_active() != video {
+             if video {
+                 self.mode_video.set_active(true);
+@@ -1886,6 +1999,29 @@ impl App {
+             self.hdr_toggle.set_active(hdr);
+             self.setting_hdr.set(false);
+         }
++        self.hdr_toggle.set_sensitive(!capturing);
++        // The flash is for single photos: a burst gathers its light itself.
++        let single = !matches!(self.capture_mode(), capture::Mode::Burst(_));
++        let back = view.facing == omacam_core::lens::Facing::Back;
++        let leds = !self.flash_lamps.is_empty();
++        self.flash_button
++            .set_visible(!video_mode && single && (leds || !back));
++        self.flash_button.set_sensitive(!capturing);
++        let flash = self.settings.borrow().flash;
++        self.flash_button
++            .set_label(&format!("\u{26a1}\u{fe0e} {}", flash.label()));
++        self.flash_button
++            .set_tooltip_text(Some(&format!("Flash: {}", flash.label().to_lowercase())));
++        if flash == Flash::Off {
++            self.flash_button.remove_css_class("active");
++        } else {
++            self.flash_button.add_css_class("active");
++        }
++        self.light_toggle.set_visible(video_mode && leds && back);
++        // Clear of the recording time in the middle.
++        let beside = self.fps_toggle.is_visible();
++        self.light_toggle
++            .set_margin_end(if beside { 140 } else { 64 });
+         // A burst: hold still while it's taken, then the merge. The merge
+         // starts while the preview is still coming back, which counts as
+         // capturing, so it wins.
+@@ -2278,7 +2414,9 @@ impl App {
+             if let Some(id) = a.unfocus_source.borrow_mut().take() {
+                 id.remove();
+             }
++            a.unfocused_since.set((!w.is_active()).then(Instant::now));
+             if w.is_active() {
++                a.update_video_light();
+                 if !w.is_suspended() {
+                     a.set_suspended(false);
+                 }
+@@ -2298,6 +2436,7 @@ impl App {
+ 
+     fn set_suspended(self: &Rc<Self>, suspended: bool) {
+         if suspended {
++            self.end_flash();
+             self.stop_recording();
+         }
+         if self.suspended.replace(suspended) == suspended {
+@@ -2330,6 +2469,7 @@ impl App {
+         if self.qr_code.borrow().as_ref().is_some_and(gone) {
+             self.clear_code();
+         }
++        self.tick_light();
+         if let Some(out) = self.with_controller(|c| c.tick(Instant::now())) {
+             let focus = self.controller.borrow().as_ref().is_some_and(|c| {
+                 c.view().focus.is_some() || self.viewfinder.decor().ring.is_some()
+@@ -2599,6 +2739,7 @@ impl App {
+                     _gyro: gyro,
+                 });
+                 self.with_controller(|c| c.set_recording(true));
++                self.update_video_light();
+                 if self.settings.borrow().shutter_sound {
+                     play_shutter_sound();
+                 }
+@@ -2687,6 +2828,7 @@ impl App {
+         let Some(rec) = self.recording.borrow_mut().take() else {
+             return;
+         };
++        self.video_light.borrow_mut().take();
+         let camera = self.rec_tap.lock().unwrap().take().map(|l| l.camera);
+         self.with_controller(|c| c.set_recording(false));
+         self.rec_label.set_visible(false);
+@@ -2744,6 +2886,211 @@ impl App {
+     }
+ 
+     fn take_photo(self: &Rc<Self>) {
++        if self.flash_shot.borrow().is_some() {
++            return;
++        }
++        if self.wants_flash() {
++            self.start_flash();
++        } else {
++            self.release_shutter();
++        }
++    }
++
++    fn set_flash(self: &Rc<Self>, flash: Flash) {
++        let mut s = self.settings.borrow().clone();
++        s.flash = flash;
++        if let Err(e) = s.save(&self.settings_path) {
++            self.error(&format!("Settings not saved: {e}"));
++        }
++        *self.settings.borrow_mut() = s;
++        self.refresh();
++    }
++
++    fn on_front(&self) -> bool {
++        self.controller
++            .borrow()
++            .as_ref()
++            .is_some_and(|c| c.view().facing == omacam_core::lens::Facing::Front)
++    }
++
++    /// Whether the photo about to be taken gets the flash.
++    fn wants_flash(&self) -> bool {
++        let ready = self.controller.borrow().as_ref().is_some_and(|c| {
++            let v = c.view();
++            !v.capturing && !v.switching
++        });
++        let burst = matches!(self.capture_mode(), capture::Mode::Burst(_));
++        if !ready || burst || (self.flash_lamps.is_empty() && !self.on_front()) {
++            return false;
++        }
++        match self.settings.borrow().flash {
++            Flash::Off => false,
++            Flash::On => true,
++            Flash::Auto => self
++                .controller
++                .borrow()
++                .as_ref()
++                .is_some_and(|c| c.is_dark()),
++        }
++    }
++
++    fn light_up(&self, lamps: &[Lamp], limit: Option<Duration>) -> Option<Light> {
++        let id = self.light_id.get().wrapping_add(1);
++        self.light_id.set(id);
++        let tx = self.tx.clone();
++        let light = Light::start(&self.lights, lamps, limit, id, move |id, report| {
++            let _ = tx.send_blocking(Msg::Light(id, report));
++        });
++        light
++            .map_err(|e| self.error(&format!("No light: {e}")))
++            .ok()
++    }
++
++    fn start_flash(self: &Rc<Self>) {
++        let front = self.on_front();
++        let lamps = if front {
++            self.white.set_visible(true);
++            self.lights.screen()
++        } else {
++            self.flash_lamps.clone()
++        };
++        let light = if lamps.is_empty() {
++            None
++        } else {
++            self.light_up(&lamps, Some(FLASH_LIMIT))
++        };
++        if light.is_none() && !front {
++            return self.release_shutter();
++        }
++        let now = Instant::now();
++        *self.flash_shot.borrow_mut() = Some(FlashShot {
++            settle: light
++                .is_none()
++                .then(|| omacam_core::flash::Settle::new(now)),
++            id: light.as_ref().map_or(0, |l| l.id),
++            light,
++            since: now,
++            fired: false,
++        });
++        self.refresh();
++    }
++
++    /// The flash goes out. True if there was one, lit.
++    fn end_flash(&self) -> bool {
++        self.white.set_visible(false);
++        let shot = self.flash_shot.borrow_mut().take();
++        shot.is_some_and(|s| {
++            tracing::info!(
++                ms = s.since.elapsed().as_millis() as u64,
++                photo = s.fired,
++                "flash off"
++            );
++            s.settle.is_some()
++        })
++    }
++
++    fn light_report(self: &Rc<Self>, id: u32, report: Report) {
++        tracing::info!(id, ?report, "light");
++        let ours = self
++            .flash_shot
++            .borrow()
++            .as_ref()
++            .is_some_and(|s| s.id == id);
++        match report {
++            Report::On if ours => {
++                if let Some(s) = self.flash_shot.borrow_mut().as_mut() {
++                    s.settle = Some(omacam_core::flash::Settle::new(Instant::now()));
++                }
++            }
++            Report::Off(why) if ours => {
++                // It went out by itself: take the photo all the same.
++                let waiting = self.flash_shot.borrow().as_ref().is_some_and(|s| !s.fired);
++                self.end_flash();
++                self.error(&format!("Flash off: {why}"));
++                if waiting {
++                    self.release_shutter();
++                }
++            }
++            Report::Off(why) => {
++                let video = self
++                    .video_light
++                    .borrow()
++                    .as_ref()
++                    .is_some_and(|l| l.id == id);
++                if video {
++                    self.video_light.borrow_mut().take();
++                    self.light_toggle.set_active(false);
++                    self.error(&format!("Light off: {why}"));
++                }
++            }
++            Report::On => {}
++        }
++    }
++
++    /// The light for videos: on while recording with the back camera, the
++    /// button on and the app in front.
++    fn update_video_light(self: &Rc<Self>) {
++        let away = self
++            .unfocused_since
++            .get()
++            .is_some_and(|t| t.elapsed() >= UNFOCUSED_LIGHT);
++        let on = self.recording.borrow().is_some()
++            && self.light_toggle.is_active()
++            && !self.on_front()
++            && !away;
++        if !on {
++            self.video_light.borrow_mut().take();
++        } else if self.video_light.borrow().is_none() {
++            let light = self.light_up(&self.lights.video(), None);
++            *self.video_light.borrow_mut() = light;
++        }
++    }
++
++    fn tick_light(self: &Rc<Self>) {
++        let now = Instant::now();
++        if let Some(l) = self.video_light.borrow_mut().as_mut() {
++            l.alive();
++        }
++        if let Some(t) = self.unfocused_since.get() {
++            if now.duration_since(t) >= UNFOCUSED_LIGHT {
++                self.video_light.borrow_mut().take();
++                if self.flash_shot.borrow().is_some() {
++                    self.end_flash();
++                    self.refresh();
++                }
++            }
++        }
++        let (fire, over) = {
++            let mut shot = self.flash_shot.borrow_mut();
++            let Some(s) = shot.as_mut() else { return };
++            if let Some(l) = s.light.as_mut() {
++                l.alive();
++            }
++            let ready = match &s.settle {
++                Some(settle) => settle.ready(now),
++                None => now.duration_since(s.since) >= FLASH_START,
++            };
++            let fire = ready && !s.fired;
++            let over = s.fired
++                && !self
++                    .controller
++                    .borrow()
++                    .as_ref()
++                    .is_some_and(|c| c.view().capturing);
++            s.fired |= fire;
++            (fire, over)
++        };
++        if fire {
++            tracing::info!("flash settled: taking the photo");
++            self.release_shutter();
++        } else if over {
++            // The photo failed, or never started.
++            self.end_flash();
++            self.refresh();
++        }
++    }
++
++    fn release_shutter(self: &Rc<Self>) {
+         if let Some(out) = self.with_controller(|c| c.shutter(Instant::now())) {
+             self.apply(out);
+         }
+@@ -3000,6 +3347,7 @@ impl App {
+     }
+ 
+     fn shutdown(self: &Rc<Self>) {
++        self.end_flash();
+         self.finish_recording(true);
+         self.suspended.set(true);
+         self.freeze_in_memory();
+diff --git a/crates/omacam/src/exif.rs b/crates/omacam/src/exif.rs
+index 4350158..f11207d 100644
+--- a/crates/omacam/src/exif.rs
++++ b/crates/omacam/src/exif.rs
+@@ -39,6 +39,8 @@ pub struct Info {
+     pub manual_white_balance: bool,
+     /// Exposure compensation, EV.
+     pub exposure_bias: Option<f32>,
++    /// The flash was on.
++    pub flash: bool,
+ }
+ 
+ /// A position for the GPS IFD.
+@@ -276,6 +278,7 @@ pub fn tiff(info: &Info) -> Vec<u8> {
+     }
+     exif.push(short(0xa402, u16::from(info.manual_exposure)));
+     exif.push(short(0xa403, u16::from(info.manual_white_balance)));
++    exif.push(short(0x9209, u16::from(info.flash))); // 1: fired
+     if let Some(ev) = info.exposure_bias {
+         // SRATIONAL: hundredths of an EV.
+         let mut data = ((ev * 100.0).round() as i32).to_le_bytes().to_vec();
+@@ -391,6 +394,7 @@ mod tests {
+             manual_exposure: true,
+             manual_white_balance: false,
+             exposure_bias: Some(-0.7),
++            flash: true,
+         }
+     }
+ 
+@@ -438,6 +442,7 @@ mod tests {
+         assert_eq!(get(Tag::ExposureMode), "manual exposure");
+         assert_eq!(get(Tag::WhiteBalance), "auto white balance");
+         assert_eq!(get(Tag::ExposureBiasValue), "-0.7");
++        assert!(get(Tag::Flash).starts_with("fired"), "{}", get(Tag::Flash));
+         assert!(
+             exif.get_field(Tag::GPSLatitude, ::exif::In::PRIMARY)
+                 .is_none(),
+diff --git a/crates/omacam/src/light.rs b/crates/omacam/src/light.rs
+new file mode 100644
+index 0000000..fc70b2d
+--- /dev/null
++++ b/crates/omacam/src/light.rs
+@@ -0,0 +1,590 @@
++//! The camera's light: the rear flash LEDs in torch mode, or the screen at
++//! full brightness for the front camera.
++//!
++//! The LEDs have no timer of their own in torch mode, so a light left on
++//! by an app that died would burn until someone notices. The app therefore
++//! never switches it itself. It starts a guard (`omacam --light-guard`) in
++//! a systemd user unit of its own, outside the app's control group, with a
++//! pipe between them. The guard puts the light out when
++//!
++//! - the pipe closes (the app is done, or gone in whatever way),
++//! - the app gave no sign of life for [`SILENCE`] (it hangs),
++//! - the time limit is reached (photos),
++//! - the LED driver reports a fault, or
++//! - it is told to stop.
++//!
++//! Before lighting it writes down what the brightness was. If the guard is
++//! killed itself, the unit's `ExecStopPost` (`omacam --light-restore`) puts
++//! that back, and so does the next guard. Lights go back to what they were,
++//! so a torch that was on before stays on.
++//!
++//! Brightness goes through logind's `SetBrightness`, which lets the user
++//! of the active session set LEDs and backlights: the way brightnessctl
++//! and the torch tile work, with no rights beyond those.
++
++use std::fs;
++use std::io::{self, Read, Write};
++use std::os::fd::AsRawFd;
++use std::path::{Path, PathBuf};
++use std::process::{Child, ChildStdin, Command, Stdio};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::{Duration, Instant};
++
++use gtk4::{gio, glib};
++
++/// The guard puts the light out after this long without a sign of life.
++const SILENCE: Duration = Duration::from_secs(4);
++/// How often the app gives one.
++const SIGN_EVERY: Duration = Duration::from_secs(1);
++/// How often the guard reads the LED's faults.
++const FAULT_EVERY: Duration = Duration::from_millis(300);
++/// How long a guard waits for the one before it to finish.
++const TURN: Duration = Duration::from_secs(3);
++/// Torch brightness while recording, in percent: half, since it may last.
++const VIDEO_PERCENT: u32 = 50;
++const SYSFS: &str = "/sys/class";
++
++// ------------------------------------------------------------- what to light
++
++/// One light and the level it is to have.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Lamp {
++    /// "leds" or "backlight".
++    class: String,
++    name: String,
++    level: u32,
++}
++
++impl Lamp {
++    fn parse(text: &str) -> Option<Lamp> {
++        let (path, level) = text.rsplit_once('=')?;
++        let (class, name) = path.split_once('/')?;
++        let known = matches!(class, "leds" | "backlight");
++        let plain = !name.is_empty() && !name.contains('/') && !name.starts_with('.');
++        (known && plain).then_some(Lamp {
++            class: class.into(),
++            name: name.into(),
++            level: level.parse().ok()?,
++        })
++    }
++
++    fn text(&self) -> String {
++        format!("{}/{}={}", self.class, self.name, self.level)
++    }
++}
++
++/// Where the lights are: the real sysfs, or a folder made to look like it.
++#[derive(Debug, Clone)]
++pub struct Lights {
++    sysfs: PathBuf,
++}
++
++impl Lights {
++    /// `OMACAM_SYSFS` names a made-up folder, for tests.
++    pub fn new() -> Lights {
++        Lights {
++            sysfs: std::env::var_os("OMACAM_SYSFS")
++                .map(PathBuf::from)
++                .unwrap_or_else(|| SYSFS.into()),
++        }
++    }
++
++    fn real(&self) -> bool {
++        self.sysfs == Path::new(SYSFS)
++    }
++
++    fn number(&self, class: &str, name: &str, file: &str) -> Option<u32> {
++        let path = self.sysfs.join(class).join(name).join(file);
++        fs::read_to_string(path).ok()?.trim().parse().ok()
++    }
++
++    fn names(&self, class: &str) -> Vec<String> {
++        let mut names: Vec<String> = fs::read_dir(self.sysfs.join(class))
++            .into_iter()
++            .flatten()
++            .flatten()
++            .filter_map(|e| e.file_name().into_string().ok())
++            .collect();
++        names.sort();
++        names
++    }
++
++    /// Lamps at `percent` of the kernel's limit, which for LEDs is the
++    /// device tree's torch current.
++    fn lamps(&self, class: &str, percent: u32, pick: impl Fn(&str) -> bool) -> Vec<Lamp> {
++        self.names(class)
++            .into_iter()
++            .filter(|n| pick(n))
++            .filter_map(|name| {
++                let max = self.number(class, &name, "max_brightness")?;
++                Some(Lamp {
++                    class: class.into(),
++                    level: (max as u64 * percent as u64 / 100) as u32,
++                    name,
++                })
++            })
++            .filter(|l| l.level > 0)
++            .collect()
++    }
++
++    /// Every rear flash LED, for a photo.
++    pub fn flash(&self) -> Vec<Lamp> {
++        self.lamps("leds", 100, |n| {
++            n.contains(":torch") || n.contains(":flash")
++        })
++    }
++
++    /// One LED at half its torch current, for a video.
++    pub fn video(&self) -> Vec<Lamp> {
++        let mut lamps = self.lamps("leds", VIDEO_PERCENT, |n| n.contains(":torch"));
++        if lamps.is_empty() {
++            lamps = self.lamps("leds", VIDEO_PERCENT, |n| n.contains(":flash"));
++        }
++        lamps.truncate(1);
++        lamps
++    }
++
++    /// The screen, for the front camera.
++    pub fn screen(&self) -> Vec<Lamp> {
++        let mut lamps = self.lamps("backlight", 100, |_| true);
++        lamps.truncate(1);
++        lamps
++    }
++
++    /// Runtime files: gone after a restart, as the light is.
++    fn state_dir(&self) -> PathBuf {
++        if self.real() {
++            glib::user_runtime_dir().join("omacam")
++        } else {
++            self.sysfs.join("state")
++        }
++    }
++
++    fn brightness(&self, l: &Lamp) -> Option<u32> {
++        self.number(&l.class, &l.name, "brightness")
++    }
++
++    fn set(&self, l: &Lamp, level: u32) -> Result<(), String> {
++        if !self.real() {
++            let path = self.sysfs.join(&l.class).join(&l.name).join("brightness");
++            return fs::write(path, format!("{level}\n")).map_err(|e| e.to_string());
++        }
++        gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>)
++            .and_then(|bus| {
++                bus.call_sync(
++                    Some("org.freedesktop.login1"),
++                    "/org/freedesktop/login1/session/auto",
++                    "org.freedesktop.login1.Session",
++                    "SetBrightness",
++                    Some(&glib::Variant::from((
++                        l.class.as_str(),
++                        l.name.as_str(),
++                        level,
++                    ))),
++                    None,
++                    gio::DBusCallFlags::NONE,
++                    1000,
++                    None::<&gio::Cancellable>,
++                )
++            })
++            .map(|_| ())
++            .map_err(|e| e.to_string())
++    }
++
++    /// The driver's fault, if it reports one. Its own flash timeout is no
++    /// fault here.
++    fn fault(&self, l: &Lamp) -> Option<String> {
++        let path = self.sysfs.join(&l.class).join(&l.name).join("flash_fault");
++        let text = fs::read_to_string(path).ok()?;
++        let faults: Vec<&str> = text
++            .split_whitespace()
++            .filter(|f| *f != "flash-timeout-exceeded")
++            .collect();
++        (!faults.is_empty()).then(|| faults.join(" "))
++    }
++}
++
++// ---------------------------------------------------------------- the guard
++
++/// What the lights were before: `class/name=before level` lines.
++fn write_state(dir: &Path, lamps: &[(Lamp, u32)]) -> io::Result<()> {
++    let text: String = lamps
++        .iter()
++        .map(|(l, before)| format!("{} {before}\n", l.text()))
++        .collect();
++    let part = dir.join("light.part");
++    fs::write(&part, text)?;
++    fs::rename(part, dir.join("light"))
++}
++
++fn read_state(dir: &Path) -> Vec<(Lamp, u32)> {
++    fs::read_to_string(dir.join("light"))
++        .unwrap_or_default()
++        .lines()
++        .filter_map(|line| {
++            let (lamp, before) = line.rsplit_once(' ')?;
++            Some((Lamp::parse(lamp)?, before.parse().ok()?))
++        })
++        .collect()
++}
++
++/// Put the lights back to what they were, and forget it once that worked.
++/// A light somebody else has changed meanwhile is theirs.
++fn restore(lights: &Lights, dir: &Path) -> bool {
++    let mut done = true;
++    for (lamp, before) in read_state(dir) {
++        let ours =
++            |lights: &Lights| before != lamp.level && lights.brightness(&lamp) == Some(lamp.level);
++        for attempt in 0..5 {
++            if !ours(lights) {
++                break;
++            }
++            if attempt > 0 {
++                std::thread::sleep(Duration::from_millis(100));
++            }
++            if let Err(e) = lights.set(&lamp, before) {
++                eprintln!("omacam light: {}: {e}", lamp.name);
++            }
++        }
++        done &= !ours(lights);
++    }
++    if done {
++        let _ = fs::remove_file(dir.join("light"));
++    }
++    done
++}
++
++/// Only one guard at a time, or the second takes the first one's light for
++/// what was there before. The kernel lets go of the lock with the process.
++fn lock(dir: &Path, wait: Duration) -> io::Result<Option<fs::File>> {
++    fs::create_dir_all(dir)?;
++    let file = fs::OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .write(true)
++        .open(dir.join("light.lock"))?;
++    let until = Instant::now() + wait;
++    loop {
++        // SAFETY: flock on a file descriptor `file` owns.
++        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
++            return Ok(Some(file));
++        }
++        if Instant::now() >= until {
++            return Ok(None);
++        }
++        std::thread::sleep(Duration::from_millis(20));
++    }
++}
++
++static STOP: AtomicBool = AtomicBool::new(false);
++
++extern "C" fn stop(_: libc::c_int) {
++    STOP.store(true, Ordering::Relaxed);
++}
++
++/// Why the light goes out. `Ok`: the app closed the pipe.
++fn hold(lights: &Lights, lamps: &[Lamp], limit: Option<Duration>) -> Result<(), String> {
++    let start = Instant::now();
++    let (mut heard, mut looked) = (start, start);
++    let mut faults = 0;
++    let mut stdin = io::stdin();
++    loop {
++        if STOP.load(Ordering::Relaxed) {
++            return Err("stopped".into());
++        }
++        if limit.is_some_and(|l| start.elapsed() >= l) {
++            return Err("time limit".into());
++        }
++        if heard.elapsed() >= SILENCE {
++            return Err("no sign of life from the camera".into());
++        }
++        if looked.elapsed() >= FAULT_EVERY {
++            looked = Instant::now();
++            // Twice in a row: a single reading may be an old one.
++            match lamps.iter().find_map(|l| lights.fault(l)) {
++                Some(_) if faults == 0 => faults = 1,
++                Some(f) => return Err(format!("the LED reports {f}")),
++                None => faults = 0,
++            }
++        }
++        if readable(100) {
++            let mut buf = [0u8; 64];
++            match stdin.read(&mut buf) {
++                Ok(0) => return Ok(()),
++                Ok(_) => heard = Instant::now(),
++                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
++                Err(e) => return Err(e.to_string()),
++            }
++        }
++    }
++}
++
++/// Whether stdin has something to read (its end included) within `ms`.
++fn readable(ms: i32) -> bool {
++    let mut p = libc::pollfd {
++        fd: 0,
++        events: libc::POLLIN,
++        revents: 0,
++    };
++    // SAFETY: one valid pollfd.
++    unsafe { libc::poll(&mut p, 1, ms) > 0 }
++}
++
++fn say(line: &str) {
++    let mut out = io::stdout();
++    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
++}
++
++fn guard(lights: &Lights, lamps: &[Lamp], limit: Option<Duration>) -> Result<(), String> {
++    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
++        // SAFETY: the handler only stores to an atomic.
++        unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) };
++    }
++    let dir = lights.state_dir();
++    let _lock = lock(&dir, TURN)
++        .map_err(|e| e.to_string())?
++        .ok_or("the light is in use")?;
++    // Left behind by a guard that was killed.
++    if !restore(lights, &dir) {
++        return Err("the light can't be switched off".into());
++    }
++    // What is brighter already stays as it is.
++    let mut on = Vec::new();
++    for l in lamps {
++        let before = lights.brightness(l).ok_or("the light is gone")?;
++        if before < l.level {
++            on.push((l.clone(), before));
++        }
++    }
++    write_state(&dir, &on).map_err(|e| e.to_string())?;
++    // The app may have changed its mind while this started.
++    let mut result = Ok(());
++    for (l, _) in &on {
++        result = result.and(lights.set(l, l.level));
++    }
++    if result.is_ok() {
++        say("on");
++        result = hold(lights, lamps, limit);
++    }
++    if !restore(lights, &dir) {
++        // Not a clean end: ExecStopPost tries again.
++        return Err("the light didn't go off".into());
++    }
++    result
++}
++
++/// `omacam --light-guard SYSFS LIMIT_MS LAMP...` and
++/// `omacam --light-restore SYSFS`: the exit code, or None for any other
++/// command line.
++pub fn run_helper() -> Option<glib::ExitCode> {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let lights = |a: &String| Lights { sysfs: a.into() };
++    match args.first()?.as_str() {
++        "--light-guard" if args.len() >= 4 => {
++            let lamps: Option<Vec<Lamp>> = args[3..].iter().map(|a| Lamp::parse(a)).collect();
++            let limit = args[2].parse().ok().map(Duration::from_millis);
++            let result = match (lamps, limit) {
++                (Some(lamps), Some(limit)) => guard(
++                    &lights(&args[1]),
++                    &lamps,
++                    (!limit.is_zero()).then_some(limit),
++                ),
++                _ => Err("bad arguments".into()),
++            };
++            if let Err(e) = &result {
++                say(&format!("off {e}"));
++            }
++            Some(glib::ExitCode::SUCCESS)
++        }
++        "--light-restore" if args.len() == 2 => {
++            let lights = lights(&args[1]);
++            let dir = lights.state_dir();
++            // Locked: a newer guard is at work and has put things right.
++            if let Ok(Some(_lock)) = lock(&dir, Duration::ZERO) {
++                restore(&lights, &dir);
++            }
++            Some(glib::ExitCode::SUCCESS)
++        }
++        _ => None,
++    }
++}
++
++// ------------------------------------------------------------- the app's side
++
++/// What a guard reports.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Report {
++    On,
++    /// It put the light out by itself, or couldn't light it.
++    Off(String),
++}
++
++/// A light that is on, or coming on. Dropping it puts it out.
++pub struct Light {
++    pipe: ChildStdin,
++    signed: Instant,
++    pub id: u32,
++}
++
++impl Light {
++    /// Light `lamps`, for at most `limit`. `report` is called from another
++    /// thread.
++    pub fn start(
++        lights: &Lights,
++        lamps: &[Lamp],
++        limit: Option<Duration>,
++        id: u32,
++        report: impl Fn(u32, Report) + Send + 'static,
++    ) -> io::Result<Light> {
++        let exe = std::env::current_exe()?;
++        let sysfs = &lights.sysfs;
++        let mut child: Child = Command::new("systemd-run")
++            .args(["--user", "--quiet", "--collect", "--pipe", "--wait"])
++            .args(["--description=Camera light", "-p", "TimeoutStopSec=5"])
++            .arg("-p")
++            .arg(format!(
++                "ExecStopPost=\"{}\" --light-restore \"{}\"",
++                exe.display(),
++                sysfs.display()
++            ))
++            .arg("--")
++            .arg(&exe)
++            .arg("--light-guard")
++            .arg(sysfs)
++            .arg(limit.map_or(0, |l| l.as_millis()).to_string())
++            .args(lamps.iter().map(Lamp::text))
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null())
++            .spawn()?;
++        let pipe = child.stdin.take().expect("piped");
++        never_block(&pipe);
++        let out = child.stdout.take().expect("piped");
++        std::thread::spawn(move || {
++            use std::io::BufRead;
++            let mut told = false;
++            for line in io::BufReader::new(out).lines().map_while(Result::ok) {
++                match line.split_once(' ') {
++                    None if line == "on" => report(id, Report::On),
++                    Some(("off", why)) => {
++                        told = true;
++                        report(id, Report::Off(why.into()));
++                    }
++                    _ => {}
++                }
++            }
++            let failed = !child.wait().is_ok_and(|s| s.success());
++            if failed && !told {
++                report(id, Report::Off("the light's guard ended".into()));
++            }
++        });
++        Ok(Light {
++            pipe,
++            signed: Instant::now(),
++            id,
++        })
++    }
++
++    /// Call often: tells the guard now and then that the app is alive.
++    pub fn alive(&mut self) {
++        if self.signed.elapsed() >= SIGN_EVERY {
++            self.signed = Instant::now();
++            let _ = self.pipe.write(b".");
++        }
++    }
++}
++
++/// A guard that doesn't read must not stop the app.
++fn never_block(pipe: &ChildStdin) {
++    let fd = pipe.as_raw_fd();
++    // SAFETY: fcntl on a file descriptor `pipe` owns.
++    unsafe {
++        let flags = libc::fcntl(fd, libc::F_GETFL);
++        libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn fake(name: &str) -> Lights {
++        let sysfs =
++            std::env::temp_dir().join(format!("omacam-light-{}-{name}", std::process::id()));
++        let _ = fs::remove_dir_all(&sysfs);
++        for (light, max) in [
++            ("leds/white:torch", 255),
++            ("leds/white:flash", 255),
++            ("leds/mmc0::", 1),
++            ("backlight/panel", 1023),
++        ] {
++            let dir = sysfs.join(light);
++            fs::create_dir_all(&dir).unwrap();
++            fs::write(dir.join("max_brightness"), format!("{max}\n")).unwrap();
++            fs::write(dir.join("brightness"), "0\n").unwrap();
++        }
++        let lights = Lights { sysfs };
++        fs::create_dir_all(lights.state_dir()).unwrap();
++        lights
++    }
++
++    #[test]
++    fn picks_the_lamps() {
++        let l = fake("pick");
++        let text = |v: Vec<Lamp>| v.iter().map(Lamp::text).collect::<Vec<_>>();
++        assert_eq!(
++            text(l.flash()),
++            ["leds/white:flash=255", "leds/white:torch=255"]
++        );
++        assert_eq!(text(l.video()), ["leds/white:torch=127"]);
++        assert_eq!(text(l.screen()), ["backlight/panel=1023"]);
++    }
++
++    #[test]
++    fn lamps_are_only_leds_and_backlights() {
++        assert!(Lamp::parse("leds/white:torch=5").is_some());
++        for bad in ["leds/../x=1", "leds/=1", "net/lo=1", "leds/a", "leds/a=b"] {
++            assert_eq!(Lamp::parse(bad), None, "{bad}");
++        }
++    }
++
++    #[test]
++    fn restore_leaves_a_light_that_others_changed() {
++        let l = fake("others");
++        let dir = l.state_dir();
++        let lamp = l.video().remove(0);
++        // Ours: goes back.
++        l.set(&lamp, lamp.level).unwrap();
++        write_state(&dir, &[(lamp.clone(), 0)]).unwrap();
++        assert!(restore(&l, &dir));
++        assert_eq!(l.brightness(&lamp), Some(0));
++        assert!(!dir.join("light").exists());
++        // Changed by the torch tile meanwhile: stays.
++        l.set(&lamp, 255).unwrap();
++        write_state(&dir, &[(lamp.clone(), 0)]).unwrap();
++        assert!(restore(&l, &dir));
++        assert_eq!(l.brightness(&lamp), Some(255));
++    }
++
++    #[test]
++    fn one_guard_at_a_time() {
++        let l = fake("lock");
++        let first = lock(&l.state_dir(), Duration::ZERO).unwrap();
++        assert!(first.is_some());
++        assert!(lock(&l.state_dir(), Duration::ZERO).unwrap().is_none());
++        drop(first);
++        assert!(lock(&l.state_dir(), Duration::ZERO).unwrap().is_some());
++    }
++
++    #[test]
++    fn a_timeout_of_the_strobe_is_no_fault() {
++        let l = fake("fault");
++        let lamp = l.video().remove(0);
++        let file = l.sysfs.join("leds/white:torch/flash_fault");
++        assert_eq!(l.fault(&lamp), None);
++        fs::write(&file, "flash-timeout-exceeded\n").unwrap();
++        assert_eq!(l.fault(&lamp), None);
++        fs::write(&file, "led-over-temperature\n").unwrap();
++        assert_eq!(l.fault(&lamp).as_deref(), Some("led-over-temperature"));
++    }
++}
+diff --git a/crates/omacam/src/main.rs b/crates/omacam/src/main.rs
+index 31e6938..047fc28 100644
+--- a/crates/omacam/src/main.rs
++++ b/crates/omacam/src/main.rs
+@@ -3,6 +3,7 @@
+ mod app;
+ mod exif;
+ mod journal;
++mod light;
+ mod location;
+ mod photo;
+ mod prefs;
+@@ -254,6 +255,10 @@ fn init_logging() {
+ }
+ 
+ fn main() -> gtk::glib::ExitCode {
++    // The camera light's guard: no window, no camera.
++    if let Some(code) = light::run_helper() {
++        return code;
++    }
+     init_logging();
+     let cli = Cli::parse();
+     if let Some(text) = &cli.script {
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index 8c46f90..73f5950 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -88,6 +88,31 @@ fn info(title: &str, value: &str) -> adw::ActionRow {
+         .build()
+ }
+ 
++const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
++
++/// The changelog's entries, newest first: the heading, and its text with
++/// each point on one line.
++fn changes() -> Vec<(String, String)> {
++    CHANGELOG
++        .split("\n## ")
++        .skip(1)
++        .map(|entry| {
++            let (title, body) = entry.split_once('\n').unwrap_or((entry, ""));
++            let text = body.trim().replace("\n  ", " ").replace("\n- ", "\n• ");
++            (title.trim().into(), text.replacen("- ", "• ", 1))
++        })
++        .collect()
++}
++
++/// This build's version, with the package's release number: the newest
++/// entry of the changelog.
++pub fn version() -> String {
++    changes()
++        .first()
++        .and_then(|(title, _)| title.split(' ').next().map(String::from))
++        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
++}
++
+ pub fn dialog(
+     settings: &Settings,
+     on_change: impl Fn(&Settings) + 'static,
+@@ -308,10 +333,15 @@ pub fn dialog(
+     advanced.add(&adv);
+ 
+     let about = adw::PreferencesGroup::builder().title("About").build();
+-    about.add(&info(
+-        "Camera",
+-        &format!("omacam {}", env!("CARGO_PKG_VERSION")),
+-    ));
++    about.add(&info("Camera", &format!("omacam {}", version())));
++    let news = adw::ExpanderRow::builder().title("What's new").build();
++    for (title, text) in changes() {
++        let row = info(&title, &text);
++        row.set_use_markup(false);
++        row.set_subtitle_lines(0);
++        news.add_row(&row);
++    }
++    about.add(&news);
+     about.add(&info("License", "GPL-3.0-or-later"));
+     about.add(&info(
+         "Credits",
+@@ -328,3 +358,20 @@ pub fn dialog(
+     dialog.add(&advanced);
+     dialog
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_changelog_names_this_version() {
++        assert!(version().starts_with(&format!("{}-", env!("CARGO_PKG_VERSION"))));
++        for (title, text) in changes() {
++            assert!(
++                title.contains('(') && text.starts_with("• "),
++                "{title}: {text}"
++            );
++            assert!(!text.contains("\n  "), "{text}");
++        }
++    }
++}
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index f812fd1..79d6a94 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -5,6 +5,7 @@
+ //! pinch that ends at Z), `flip`, `shutter`, `tap U V` (a tap on the
+ //! picture), `settings PAGE` and `close-settings`, `shot PATH` (the window
+ //! as a PNG, rendered by the app itself, so it works with the panel off),
++//! `flash off|auto|on`, `light on|off` (while recording),
+ //! `hold normal|left|right|upside-down` (as if the accelerometer said the
+ //! phone is held so), and `quit`.
+ 
+@@ -28,6 +29,10 @@ pub enum Step {
+     Mode(String),
+     /// The HDR chip.
+     Hdr(bool),
++    /// The flash for photos: off, auto or on.
++    Flash(String),
++    /// The light for videos.
++    Light(bool),
+     /// Show or hide the Pro panel.
+     Pro(bool),
+     /// Open a Pro editor: shutter, iso, wb or focus.
+@@ -76,6 +81,8 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             "close-settings" => Step::CloseSettings,
+             "mode" if matches!(arg, "night" | "photo" | "video") => Step::Mode(arg.into()),
+             "hdr" if arg == "on" || arg == "off" => Step::Hdr(arg == "on"),
++            "flash" if matches!(arg, "off" | "auto" | "on") => Step::Flash(arg.into()),
++            "light" if arg == "on" || arg == "off" => Step::Light(arg == "on"),
+             "pro" if arg == "on" || arg == "off" => Step::Pro(arg == "on"),
+             "pro-edit" if ["shutter", "iso", "wb", "focus"].contains(&arg) => {
+                 Step::ProEdit(arg.into())
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index a2bcae0..f29e71e 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -161,6 +161,38 @@ impl VideoResolution {
+     }
+ }
+ 
++/// The flash for single photos (the button in the top row).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
++#[serde(rename_all = "lowercase")]
++pub enum Flash {
++    #[default]
++    Off,
++    /// When the camera sees too little light.
++    Auto,
++    On,
++}
++
++impl Flash {
++    pub const ALL: [Flash; 3] = [Flash::Off, Flash::Auto, Flash::On];
++
++    /// What the next tap on the button sets.
++    pub fn next(self) -> Flash {
++        match self {
++            Flash::Off => Flash::Auto,
++            Flash::Auto => Flash::On,
++            Flash::On => Flash::Off,
++        }
++    }
++
++    pub fn label(self) -> &'static str {
++        match self {
++            Flash::Off => "Off",
++            Flash::Auto => "Auto",
++            Flash::On => "On",
++        }
++    }
++}
++
+ /// The Pro panel's manual values, kept when `keep_pro` is on.
+ #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+ #[serde(default)]
+@@ -221,6 +253,7 @@ pub struct Settings {
+     pub stabilization: bool,
+     /// Photos are HDR bursts, merged and tone mapped (the HDR chip).
+     pub hdr: bool,
++    pub flash: Flash,
+ }
+ 
+ impl Default for Settings {
+@@ -246,6 +279,7 @@ impl Default for Settings {
+             video_fps: 30,
+             stabilization: true,
+             hdr: false,
++            flash: Flash::Off,
+         }
+     }
+ }
+@@ -385,6 +419,7 @@ mod tests {
+             video_fps: 60,
+             stabilization: false,
+             hdr: true,
++            flash: Flash::Auto,
+         };
+         s.save(&p).unwrap();
+         let text = std::fs::read_to_string(&p).unwrap();
+diff --git a/scripts/light-test.sh b/scripts/light-test.sh
+new file mode 100755
+index 0000000..b7af8a1
+--- /dev/null
++++ b/scripts/light-test.sh
+@@ -0,0 +1,92 @@
++#!/usr/bin/env bash
++# The camera light against a made-up sysfs folder and made-up cameras:
++# does it come on, and does it go out in every way the app can end?
++# Needs a user systemd and a Wayland display (WAYLAND_DISPLAY or GDK_BACKEND
++# as set by the caller). Usage: scripts/light-test.sh [target/release/omacam]
++set -uo pipefail
++app=$(realpath "${1:-target/release/omacam}")
++dir=$(mktemp -d); fails=0
++export OMACAM_SYSFS=$dir/sys XDG_CONFIG_HOME=$dir/config OMACAM_OUT=$dir/out
++trap 'rm -rf "$dir"' EXIT
++torch=$OMACAM_SYSFS/leds/white:torch flash=$OMACAM_SYSFS/leds/white:flash panel=$OMACAM_SYSFS/backlight/panel
++
++reset() {
++  rm -rf "$OMACAM_SYSFS"; mkdir -p "$torch" "$flash" "$panel" "$OMACAM_OUT"
++  echo 255 >"$torch/max_brightness"; echo 255 >"$flash/max_brightness"; echo 1023 >"$panel/max_brightness"
++  echo "${1:-0}" >"$torch/brightness"; echo 0 >"$flash/brightness"; echo 300 >"$panel/brightness"
++}
++levels() { echo "$(<"$torch/brightness") $(<"$flash/brightness") $(<"$panel/brightness")"; }
++# until NAME SECONDS "LEVELS": the lights get there in time
++until_is() {
++  local end=$((SECONDS + $2))
++  while [[ $(levels) != "$3" ]]; do
++    if ((SECONDS >= end)); then echo "FAIL $1: $(levels), not $3"; fails=$((fails + 1)); return 1; fi
++    sleep 0.05
++  done
++  echo "ok   $1: $3"
++}
++start() { # OPTIONS... : the app in the background, in a scope like an app launcher's
++  "$app" --fake --output-dir "$OMACAM_OUT" "$@" >"$dir/log" 2>&1 &
++  pid=$!
++}
++finish() { kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }
++photos() { find "$OMACAM_OUT" -name '*.jpg' | wc -l; }
++guard_pid() { pgrep -f "^$app --light-guard $OMACAM_SYSFS "; }
++# Without a video encoder on this computer, the ways to end are tried with
++# a photo's flash, and the video light itself not at all.
++lit="127 0 300" what=video record="wait 2; mode video; light on; wait 1; shutter; wait 60"
++if [[ -n ${NO_VIDEO:-} ]] || ! { gst-inspect-1.0 --exists x264enc || gst-inspect-1.0 --exists openh264enc || gst-inspect-1.0 --exists vp8enc; }; then
++  echo "skip video: no encoder here, using the flash"
++  lit="255 255 300" what=photo record="wait 2; flash on; shutter; wait 60"
++fi
++
++reset; start --script "wait 2; flash on; shutter; wait 60"
++until_is "photo: on" 8 "255 255 300"; until_is "photo: off after it" 6 "0 0 300"
++sleep 1; [[ $(photos) = 1 ]] && echo "ok   photo saved" || { echo "FAIL $(photos) photos"; fails=$((fails + 1)); }
++finish
++
++reset; start --fake-light 1 --script "wait 2; flash auto; shutter; wait 60"
++sleep 5; until_is "auto in daylight: stays off" 1 "0 0 300"; grep -q 'light id' "$dir/log" && { echo "FAIL auto lit in daylight"; fails=$((fails + 1)); }; finish
++reset; start --fake-light 0.01 --script "wait 2; flash auto; shutter; wait 60"
++until_is "auto in the dark: on" 8 "255 255 300"; until_is "auto: off" 6 "0 0 300"; finish
++
++reset; start --front --script "wait 2; flash on; shutter; wait 60"
++until_is "front: bright screen" 8 "0 0 1023"; until_is "front: screen back" 6 "0 0 300"; finish
++
++reset 255; start --script "wait 2; flash on; shutter; wait 60"
++until_is "torch was on: second LED too" 8 "255 255 300"; until_is "torch was on: stays on" 6 "255 0 300"; finish
++
++if [[ $what = video ]]; then
++  reset; start --script "wait 2; mode video; light on; wait 1; shutter; wait 3; shutter; wait 60"
++  until_is "video: on" 8 "127 0 300"; until_is "video: off when it ends" 8 "0 0 300"; finish
++fi
++
++reset; start --script "$record"; until_is "$what, app killed: on" 8 "$lit"
++finish; until_is "$what, app killed: off" 3 "0 0 300"
++
++reset; start --script "$record"; until_is "$what, app stopped (hangs): on" 8 "$lit"
++kill -STOP "$pid"; until_is "$what, app hangs: off" 7 "0 0 300"; finish
++
++reset; start --script "$record"; until_is "guard killed: on" 8 "$lit"
++kill -KILL "$(guard_pid)"; until_is "guard killed: off" 3 "0 0 300"; finish
++
++reset; start --script "$record"; until_is "app and guard killed: on" 8 "$lit"
++kill -KILL "$pid" "$(guard_pid)"; until_is "app and guard killed: off" 3 "0 0 300"; finish
++
++reset; start --script "$record"; until_is "LED fault: on" 8 "$lit"
++echo led-over-temperature >"$torch/flash_fault"; until_is "LED fault: off" 3 "0 0 300"; finish
++
++if [[ $what = video ]]; then
++  reset; start --script "wait 2; mode video; light on; wait 1; shutter; wait 3; quit"
++  until_is "closed while recording: on" 8 "$lit"; until_is "closed while recording: off" 6 "0 0 300"; finish
++fi
++
++reset; start --script "wait 2; flash on; shutter; wait 0.8; quit"
++sleep 7; until_is "closed during the flash: off" 1 "0 0 300"; finish
++
++reset; start --script "$record"; until_is "torch tile off meanwhile: on" 8 "$lit"
++echo 0 >"$torch/brightness"; finish; sleep 1; until_is "torch tile off meanwhile: stays off" 1 "0 0 300"
++
++sleep 1
++[[ -z $(guard_pid) ]] && echo "ok   no guard left" || { echo "FAIL a guard is left"; fails=$((fails + 1)); }
++echo "$fails failed"; ((fails == 0))
+-- 
+2.56.1
+
