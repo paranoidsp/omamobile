@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- The Do not disturb tile and card say what alarms do in the sound mode the phone is in: Do not disturb no longer changes that.
+
 ## 0.2.185-1.51 (unreleased)
 
 - Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.

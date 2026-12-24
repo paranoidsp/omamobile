@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Do not disturb by schedule
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-settings/backends/dnd-schedule.py tick
+# the shell may be starting
+Restart=on-failure
+RestartSec=20
