@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The real Voice.qml, offscreen, with a slow stand-in for the reading of the
+# transcript: one recording is delivered once, a cancelled one not at all, and
+# the searches' page shows markup from the web as plain text.
+# SHOTS=DIR keeps a picture of the page. Skips without quickshell or Omarchy's shell; about 12 s.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugins=$here/../plugins omarchy=/usr/share/omarchy
+command -v quickshell >/dev/null && [[ -d $omarchy/shell/Ui && -d $omarchy/themes/tokyo-night ]] || { echo "skip - voice-once: no quickshell or no Omarchy shell"; exit 0; }
+h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+# As in voice-render: Omarchy's modules, and plain Items for the layer-shell windows
+for m in Commons Ui services; do cp -r "$omarchy/shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r "$plugins/omamobile.voice" "$plugins/omamobile.launcher" "$plugins/omamobile.back" "$h/"
+[[ -z ${VOICE_QML:-} ]] || cp "$VOICE_QML" "$h/omamobile.voice/Voice.qml"   # another version, to see the test fail
+python3 -B - "$h/omamobile.voice/Voice.qml" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+s = re.sub(r"\n\s*IdleInhibitor \{[^}]*\}\n", "\n", s)
+s = re.sub(r"(?m)^\s*(screen: Quickshell\.screens[^\n]*|anchors \{ (top|bottom): true[^\n]*|margins \{[^\n]*\}|exclusionMode:[^\n]*|WlrLayershell\.[^\n]*|color: \"transparent\")\n", "", s)
+s = re.sub(r"  PanelWindow \{\n    id: (\w+)\n", r"  Item { anchors.fill: parent\n    id: \1\n", s)
+assert "PanelWindow" not in s
+open(p, "w").write(s)
+PY
+cp "$here/voice-once.qml" "$h/"
+unset XDG_STATE_HOME XDG_CONFIG_HOME
+export HOME=$h/home SHOTS=${SHOTS:-}
+mkdir -p "$h/bin" "$h/run/voxtype" "$HOME/.local/state/omarchy/current" "$HOME/.local/state/omamobile/voice-jobs" "$HOME/.config/omamobile"
+ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
+echo '{"on": true, "jobs": true}' >"$HOME/.config/omamobile/voice-agent.json"
+now=$(date +%s)
+printf '[{"id":"b","at":%s,"used":%s,"status":"running","turns":[{"q":"when is the next eclipse","a":""}]},{"id":"a","at":%s,"used":%s,"status":"done","turns":[{"q":"how high is the tower","a":"<img src=\\"http://192.0.2.1/x\\"><b>330</b> metres."}]}]' \
+  $now $now $((now - 600)) $((now - 600)) >"$HOME/.local/state/omamobile/voice-jobs/jobs.json"
+printf '#!/bin/sh\nexit 0\n' | tee "$h/bin/voxtype" "$h/bin/voxtype-audio-bridge" "$h/bin/omamobile-voice-preview" "$h/bin/systemctl" "$h/bin/fbcli" >/dev/null
+printf '#!/bin/sh\n/usr/bin/sleep "${SLOW:-0.35}"; exec /usr/bin/cat "$@"\n' >"$h/bin/cat"
+printf '#!/bin/sh\n/usr/bin/cat >/dev/null; echo copied >>"%s/copied"\n' "$h" >"$h/bin/wl-copy"
+chmod +x "$h"/bin/*; : >"$h/copied"
+export PATH=$h/bin:$PATH COPIED=$h/copied
+XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 60 quickshell -p "$h/voice-once.qml" >"$h/log" 2>&1 || true
+sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
+grep -oE '(GOOD|BAD) .*' "$h/log" || true
+if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then
+  grep -E 'Error|ERROR|WARN' "$h/log" | sed -n 1,10p || true
+  echo "not ok - voice-once" >&2; exit 1
+fi
+echo "ok - spoken words are delivered once, a cancelled recording not at all, and the searches' page is plain text"
