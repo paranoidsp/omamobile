@@ -233,6 +233,8 @@ def tell(percent):
 # ---------------------------------------------------------------- freezing
 
 def cable():
+    if os.environ.get("OMAMOBILE_SAVER_ON_CABLE"):        # for a test on a phone that hangs on the computer
+        return False
     return any(read(d + "/type") != "Battery" and read(d + "/online") == "1" for d in glob.glob(ROOT + "/sys/class/power_supply/*"))
 
 
