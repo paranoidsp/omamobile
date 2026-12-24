@@ -1,0 +1,80 @@
+# The lock's pattern, number pad and glance (on 0053, 0055, 0063): the
+# on-screen keyboard never stays over them. The lock folded it once, 0.4 s
+# after they came up. The keyboard drops that as soon as it is asked for
+# again, and a request can land later than the fold: the lock's own one for
+# the password field, on a busy phone, when the pattern is known only after
+# the field was up (the first lock after a start, a slow answer of the
+# verifier). Then the keyboard stayed over the pattern. Now the lock follows
+# whether the keyboard is open (omamobile-osk-watch, from omamobile-shell) and
+# folds it until it is gone. The other way round, a fold that lands after the
+# password was chosen is made good at once, so the password always has a
+# keyboard. Without the watcher the lock does what it did before.
+
+diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
+--- i/shell/plugins/lock/LockView.qml
++++ w/shell/plugins/lock/LockView.qml
+@@ -205,6 +205,7 @@
+   // (squeekboard's sm.puri.OSK0; harmless without it). Nothing here touches
+   // the field, its focus or the PIN.
+   function foldKeyboard() {
++    foldedAt = Date.now()
+     Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
+                              "sm.puri.OSK0", "SetVisible", "b", "false"])
+   }
+@@ -221,6 +222,56 @@
+     onTriggered: if ((root.padShown || root.patternShown || root.holdKeyboard) && root.inputEnabled) root.foldKeyboard()
+   }
+ 
++  // omamobile (0065): one fold as the grid or the pad comes up was not
++  // enough. The keyboard forgets it as soon as anything asks for it, and
++  // nothing folded it again, so it stayed over the pattern. So the lock
++  // follows whether the keyboard is open (omamobile-osk-watch, one line per
++  // change) and, while the pattern, the pad or the glance is up, folds it
++  // until it is gone. Without the watcher the fold above is all there is, as
++  // before. The password field is never part of this.
++  property bool keyboardOpen: false
++  property double foldedAt: 0
++  readonly property bool keyboardAway: keypad && inputEnabled && (padShown || patternShown || holdKeyboard || glance.showing)
++  readonly property bool watchKeyboard: keypad && inputEnabled
++  onWatchKeyboardChanged: {
++    keyboardWatch.running = watchKeyboard
++    if (!watchKeyboard) keyboardOpen = false
++  }
++  // The other way: a fold that arrived late, after the password was chosen,
++  // must not leave its field without a keyboard.
++  onKeyboardOpenChanged: {
++    if (!keyboardOpen && fieldWantsKeyboard && Date.now() - foldedAt < 2000) showTimer.restart()
++  }
++  Timer {
++    objectName: "lockKeyboardAway"
++    interval: 400
++    repeat: true
++    triggeredOnStart: true
++    running: root.keyboardOpen && root.keyboardAway
++    onTriggered: root.foldKeyboard()
++  }
++  Process {
++    id: keyboardWatch
++    objectName: "lockKeyboardWatch"
++    command: ["omamobile-osk-watch"]
++    running: root.watchKeyboard
++    stdout: SplitParser {
++      onRead: function(line) {
++        var words = String(line).trim().split(" ")
++        if (words[0] === "visible") root.keyboardOpen = words[1] === "true"
++      }
++    }
++    onExited: {
++      root.keyboardOpen = false
++      keyboardWatchAgain.restart()
++    }
++  }
++  Timer {
++    id: keyboardWatchAgain
++    interval: 3000
++    onTriggered: keyboardWatch.running = root.watchKeyboard
++  }
++
+   // The other way round for a password: whenever the text field comes up on
+   // a touch-only lock (the glance swiped away, the ABC switch, the end of an
+   // attempt), ask the on-screen keyboard to show. The field's own focus-in
