@@ -26,14 +26,17 @@ mkdir -p "$MNT_BASE" "$TGT"
 
 # Link only top-level regular files (as msm-firmware-loader; never link modem_pr
 # dir, which causes tqftpserv to serve MCFG at boot and trigger an intentional MPSS crash).
+# One ln for the whole directory: one per file (about 950) took 5 s of every start, and udev waits for this.
+# Without -f, ln leaves names that are there already alone, so the first directory wins.
 link_dir() {
 	src=$1
+	to=${2:-$TGT}
 	[ -d "$src" ] || return 0
+	set --
 	for f in "$src"/*; do
-		[ -f "$f" ] || continue
-		base=${f##*/}
-		[ -e "$TGT/$base" ] || ln -s "$f" "$TGT/$base"
+		if [ -f "$f" ]; then set -- "$@" "$f"; fi
 	done
+	[ $# -eq 0 ] || ln -s -t "$to" -- "$@" 2>/dev/null || true
 }
 
 find_part_dev() {
@@ -90,11 +93,7 @@ link_dir "$MNT_BASE/vendor$slot/firmware_mnt/image"
 # Bluetooth WCN399x firmware lives under qca/ (as msm-firmware-loader)
 if [ -d "$MNT_BASE/bluetooth$slot/image" ]; then
 	mkdir -p "$TGT/qca"
-	for f in "$MNT_BASE/bluetooth$slot/image"/*; do
-		[ -e "$f" ] || continue
-		base=${f##*/}
-		[ -e "$TGT/qca/$base" ] || ln -s "$f" "$TGT/qca/$base"
-	done
+	link_dir "$MNT_BASE/bluetooth$slot/image" "$TGT/qca"
 fi
 
 # Venus video encoder/decoder subdirs (as msm-firmware-loader)
@@ -157,12 +156,7 @@ link_dt_prefixes() {
 			*) continue ;;
 		esac
 		mkdir -p "$TGT/$p"
-		for f in "$TGT"/*; do
-			[ -e "$f" ] || continue
-			[ -d "$f" ] && continue
-			base=${f##*/}
-			[ -e "$TGT/$p/$base" ] || ln -s "$f" "$TGT/$p/$base"
-		done
+		link_dir "$TGT" "$TGT/$p"
 	done
 }
 
