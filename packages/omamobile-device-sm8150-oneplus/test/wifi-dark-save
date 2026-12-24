@@ -8,7 +8,7 @@ trap '[[ -z $pid ]] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
 fail() { echo "not ok - $1" >&2; exit 1; }
 mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/{wireless,statistics},proc/asound/card0/pcm1c/sub0}
 echo off >"$t/wlan0"; echo off >"$t/ap0"; echo 5785.0 >"$t/freq"
-packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/rx_packets"; echo "$1" >"$d/tx_packets"; done; }; packets 1000
+packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/rx_packets"; echo "${2:-$1}" >"$d/tx_packets"; done; }; packets 1000
 gets() { local i; for ((i = 0; i < $2; i++)); do [[ $(<"$t/wlan0") == "$1" ]] && return; sleep 0.1; done; return 1; }
 cat >"$t/bin/iw" <<'I'
 #!/bin/bash
@@ -44,12 +44,16 @@ libexec/wifi-dark-save & pid=$!
 for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
 [[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"
 ( i=0; while sleep 0.3; do packets $((++i * 10 + 2000)); done ) & traffic=$!
-trap 'kill $traffic $pid 2>/dev/null; rm -rf "$t"' EXIT
+trap 'kill $traffic $pid 2>/dev/null || true; rm -rf "$t"' EXIT
 echo 0 >"$bl"
 gets off 80 || fail "lit and in use: off within a few seconds"
 sleep 5; [[ $(<"$t/wlan0") == off ]] || fail "lit and in use: it stays off"
 kill $traffic; wait $traffic 2>/dev/null || true
 gets on 70 || fail "lit, nobody uses the network: on after some seconds"
+packets 5000 2000; sleep 1.5; gets on 70 || fail "on again after a jump"
+( i=0; while sleep 0.3; do packets $((++i * 3 + 5000)) 2000; done ) & traffic=$!
+sleep 4; [[ $(<"$t/wlan0") == on ]] || fail "only the network's broadcasts: it stays on"
+kill $traffic; wait $traffic 2>/dev/null || true
 packets 9000; gets off 25 || fail "the first packets: off"
 echo 2437 >"$t/freq"; sleep 6; [[ $(<"$t/wlan0") == off ]] || fail "lit on 2.4 GHz: off"
 echo 5785.0 >"$t/freq"; gets on 80 || fail "back on 5 GHz: on"
