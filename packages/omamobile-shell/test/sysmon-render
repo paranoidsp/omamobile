@@ -81,7 +81,8 @@ held = on(charging, 78, -240, plugged=False, limit=80, can_limit=True, held=True
 weak = on(charging, 55, -180)
 filled = on(charging, 100, 0)
 phone["battery"].update(live(day)["battery"], status="Discharging")
-print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "apps": load("battery-apps"), "week": load("battery-week"), "month": month, "year": year, "charging": charging, "h-day": load("history-day"), "power": load("power"), "power-none": dict(load("power"), since=None, idle=None, best=None, worst=None, days=[]), "h-week": load("history-week"), "h-month": load("history-month"), "shots": [
+apps = dict(load("battery-apps"), basis={"cpu_awake": "measured", "gpu": "estimate"})
+print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "apps": apps, "week": load("battery-week"), "month": month, "year": year, "charging": charging, "h-day": load("history-day"), "power": load("power"), "power-none": dict(load("power"), since=None, idle=None, best=None, worst=None, days=[]), "h-week": load("history-week"), "h-month": load("history-month"), "shots": [
     shot("portrait", 480, 1040, "phone"),
     shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
     shot("landscape", 1040, 480, "phone"),
@@ -95,6 +96,7 @@ print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live
     shot("battery-drag", 480, 1040, "phone", tab="battery", timeline="day", drag=[0.8, 0.9], list="apps", scroll=1),
     shot("battery-app", 480, 1040, "phone", tab="battery", timeline="day", list="apps", open="apps:com.anthropic.Claude", scroll=1),
     shot("battery-part", 480, 1040, "phone", tab="battery", timeline="day", open="parts:unexplained", scroll=1),
+    shot("battery-basis", 480, 1040, "phone", tab="battery", timeline="apps", open="parts:idle", scroll=1),
     shot("battery-wakes", 480, 1040, "phone", tab="battery", timeline="apps", list="wakes", scroll=1),
     shot("battery-data", 480, 1040, "phone", tab="battery", timeline="apps", list="data", open="data:org.chromium.Chromium", scroll=1),
     shot("battery-data-old", 480, 1040, "phone", tab="battery", timeline="day", list="data", scroll=1),

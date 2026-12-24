@@ -574,10 +574,22 @@ Item {
             Label {
               id: nameText
               anchors.left: parent.left
-              anchors.right: valueText.left
-              anchors.rightMargin: Style.spacing.lg
+              width: Math.min(implicitWidth, valueText.x - Style.spacing.lg)
               y: (parent.height - height - meter.height - Style.spacing.md) / 2
               text: row.item.name || ""
+              elide: Text.ElideRight
+            }
+            Label {
+              objectName: "basis"
+              anchors.left: nameText.right
+              anchors.leftMargin: Style.spacing.lg
+              anchors.right: valueText.left
+              anchors.rightMargin: Style.spacing.lg
+              anchors.baseline: nameText.baseline
+              visible: view.list === "parts" && text !== ""
+              text: row.item.basis || ""
+              color: view.faint
+              font.pixelSize: Readable.px(Style.font.caption)
               elide: Text.ElideRight
             }
             Label {
@@ -632,7 +644,7 @@ Item {
                 visible: text !== ""
                 wrapMode: Text.Wrap
                 color: view.faint
-                text: view.list === "parts" ? Model.partDetail(row.item, view.stretch) + " That is " + Model.ofBattery(row.item) + "." : ""
+                text: view.list === "parts" && view.stretch ? Model.partDetail(row.item, view.stretch) + " That is " + Model.ofBattery(row.item) + "." : ""
               }
               // The hours (or days, or months) of one app.
               Hours {
