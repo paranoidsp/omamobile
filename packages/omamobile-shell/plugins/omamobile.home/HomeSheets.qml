@@ -20,7 +20,8 @@ Item {
   id: sheets
 
   property var home: null
-  readonly property string which: home ? home.sheet : ""
+  // An open folder is a sheet too, but FolderView.qml's.
+  readonly property string which: home && home.sheet !== "folder" ? home.sheet : ""
   readonly property color fg: home ? home.foreground : "white"
   readonly property color dim: home ? home.dimForeground : "white"
   readonly property int touch: Math.max(56, Style.space(56))

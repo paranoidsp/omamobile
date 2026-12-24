@@ -342,6 +342,14 @@ elif [[ $rc != 0 ]]; then
 else
   pass "the home screen's swipes: up for the drawer with the finger, sideways and short flicks turn the page, taps and holds still work"
 fi
+rc=0; out=$(ci_part home-folders bash test/home-folders 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "folders on the home screen # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "folders on the home screen (test/home-folders)"
+else
+  pass "folders on the home screen: an app dropped on another makes one, a tap opens it, apps move in, out and within, the last one left is an app again"
+fi
 # Home: Undo after a remove; sheets keep the focused field in view, with
 # their buttons pinned outside the Flickable.
 h=plugins/omamobile.home
