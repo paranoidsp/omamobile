@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-59 (unreleased)
 
-- System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-33).
+- System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-34).
 
 ## 0.2.0-58 (unreleased)
 
