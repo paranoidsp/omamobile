@@ -1,0 +1,53 @@
+# Battery service: the shell doesn't stand still until power-profiles-daemon
+# is there. Naming the PowerProfiles singleton makes Quickshell's client
+# (0.3.2, src/services/upower/powerprofiles.cpp), whose QDBusInterface asks
+# the daemon to describe itself and waits for the answer on the main thread.
+# The daemon is After=multi-user.target, and on a OnePlus 7 that waits for the
+# modem, so at every start the shell showed nothing for 18 s: in 8 of 8 starts
+# it was ready 0.1 to 0.2 s after the daemon came up (52 to 63 s after the
+# kernel), while the same shell restarted later needs 4 s. The first read is a
+# process of its own already (busctl); the listener now comes after its
+# answer. That read may wait longer than D-Bus's usual 25 s, as it does at a
+# start. A computer with a slow service before multi-user.target has the same.
+
+--- i/shell/plugins/services/battery/Service.qml
++++ w/shell/plugins/services/battery/Service.qml
+@@ -99,22 +99,31 @@
+     // interpreter for it trips a CPython 3.14 shutdown race
+     // (python/cpython#124619): the GLib D-Bus worker thread re-enters the
+     // interpreter after finalization and the process dies with SIGSEGV.
+-    command: ["busctl", "--json=short", "get-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"]
++    command: ["busctl", "--timeout=180", "--json=short", "get-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"]
+     stdout: StdioCollector {
+       waitForEnd: true
+       onStreamFinished: root.activePowerProfile = BatteryModel.profileAfterRead(root.activePowerProfile, text, root.powerProfileReadSignals, root.powerProfileSignals)
+     }
+-    onExited: {
++    onExited: function(exitCode) {
++      if (exitCode === 0) root.powerProfilesUp = true
+       // Deferred: the process still reports running while it signals exit.
+       if (root.powerProfileReadPending) Qt.callLater(root.refreshPowerProfile)
+     }
+   }
+ 
+-  Connections {
+-    target: PowerProfiles
+-    function onProfileChanged() {
+-      root.powerProfileSignals++
+-      root.activePowerProfile = root.profileName(PowerProfiles.profile)
++  // Naming PowerProfiles makes Quickshell's client, which waits on the main
++  // thread until power-profiles-daemon answers. The daemon starts after
++  // multi-user.target, so the whole shell stood still until then. Only once
++  // the read above (a process of its own) got its answer.
++  property bool powerProfilesUp: false
++  Loader {
++    active: root.powerProfilesUp
++    sourceComponent: Connections {
++      target: PowerProfiles
++      function onProfileChanged() {
++        root.powerProfileSignals++
++        root.activePowerProfile = root.profileName(PowerProfiles.profile)
++      }
+     }
+   }
+ 
