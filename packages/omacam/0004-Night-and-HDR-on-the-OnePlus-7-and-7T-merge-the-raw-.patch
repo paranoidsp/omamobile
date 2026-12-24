@@ -1,0 +1,209 @@
+From 9051c7e41e4a6de5d7b3ed9c2c78f4cfbf6f5639 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Thu, 24 Dec 2026 14:44:57 +0530
+Subject: [PATCH] Night and HDR on the OnePlus 7 and 7T: merge the raw frames
+
+The photo is as high as the raw frame, so the two match. The raw finish
+corrects the lens's dark corners, as the preview does, and reads the tuning
+file from LIBCAMERA_IPA_CONFIG_PATH too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/omacam-merge/examples/raw_files.rs |  1 +
+ crates/omacam-merge/src/isp.rs            | 45 +++++++++++++++++++----
+ crates/omacam-merge/src/raw.rs            |  1 +
+ crates/omacam/src/photo.rs                | 10 +++--
+ data/oneplus7.toml                        |  4 +-
+ 5 files changed, 50 insertions(+), 11 deletions(-)
+
+diff --git a/crates/omacam-merge/examples/raw_files.rs b/crates/omacam-merge/examples/raw_files.rs
+index ba1dc5b..be16b08 100644
+--- a/crates/omacam-merge/examples/raw_files.rs
++++ b/crates/omacam-merge/examples/raw_files.rs
+@@ -37,6 +37,7 @@ fn params(tuning: &str, awb_r: f32, awb_b: f32, gain: f32) -> IspParams {
+         ccm: with_saturation(CCM, 1.1),
+         gamma: 1.0 / 2.2,
+         contrast_exp: contrast_exp(1.2),
++        shading: [0.0; 3],
+         look: t.look,
+         detail: Detail::for_gain(t.detail, 1.0, gain),
+     }
+diff --git a/crates/omacam-merge/src/isp.rs b/crates/omacam-merge/src/isp.rs
+index b53f197..f954fa4 100644
+--- a/crates/omacam-merge/src/isp.rs
++++ b/crates/omacam-merge/src/isp.rs
+@@ -87,6 +87,8 @@ pub struct IspParams {
+     pub gamma: f32,
+     /// The contrast curve's exponent ([`contrast_exp`]).
+     pub contrast_exp: f32,
++    /// Lens shading: each color times 1 + k1 r², r 1 at the corners.
++    pub shading: [f32; 3],
+     pub look: Look,
+     pub detail: Detail,
+ }
+@@ -98,10 +100,11 @@ pub struct IspParams {
+ pub struct Tuning {
+     pub look: Look,
+     pub detail: Detail,
++    pub shading: [f32; 3],
+ }
+ 
+ impl Tuning {
+-    /// Read the `Look` and `Detail` sections of a tuning file. Missing
++    /// Read the `Look`, `Detail` and `LensShading` sections of a tuning file. Missing
+     /// sections or keys keep libcamera's defaults (no look; no detail).
+     /// Only the flow style the tuning files use is understood: `key: 1.0`
+     /// and `key: [ 1, 2, ... ]`, a list possibly over several lines.
+@@ -149,6 +152,9 @@ impl Tuning {
+                     t.look.vibrance_limit = one.unwrap_or(1.0).max(0.05);
+                 }
+                 ("Look", "toneLift") => t.look.tone_lift = one.unwrap_or(0.0).max(0.0),
++                ("LensShading", "k1") if nums.len() == 3 => {
++                    t.shading = [nums[0], nums[1], nums[2]];
++                }
+                 ("Detail", "sharpen") => t.detail.sharpen = one.unwrap_or(0.0),
+                 ("Detail", "denoise") => t.detail.denoise = one.unwrap_or(0.0),
+                 ("Detail", "chromaDenoise") => t.detail.chroma_denoise = one.unwrap_or(0.0),
+@@ -311,15 +317,15 @@ fn shoulder(x: f32) -> f32 {
+ }
+ 
+ /// One demosaiced pixel to display-encoded RGB in 0..1: black level, white
+-/// balance, the clipped-highlight fade, color matrix, look, roll-off, tone
++/// balance, lens shading (`r2` from the center), the clipped-highlight fade, color matrix, look, roll-off, tone
+ /// lift, gamut, contrast and gamma.
+-fn finish_pixel(rgb: [f32; 3], p: &IspParams) -> [f32; 3] {
++fn finish_pixel(rgb: [f32; 3], r2: f32, p: &IspParams) -> [f32; 3] {
+     let k = 1.0 / (1.0 - p.black);
+     let sensor = rgb.map(|v| (v - p.black) * k);
+     let mut c = [
+-        sensor[0] * p.awb[0],
+-        sensor[1] * p.awb[1],
+-        sensor[2] * p.awb[2],
++        sensor[0] * p.awb[0] * (1.0 + r2 * p.shading[0]),
++        sensor[1] * p.awb[1] * (1.0 + r2 * p.shading[1]),
++        sensor[2] * p.awb[2] * (1.0 + r2 * p.shading[2]),
+     ];
+     // Where the sensor clipped, fade towards the brightest channel (white).
+     let smax = sensor[0].max(sensor[1]).max(sensor[2]);
+@@ -474,9 +480,14 @@ pub fn finish(m: &Mosaic, p: &IspParams) -> Vec<f32> {
+     let (w, h) = (m.width, m.height);
+     let d = dpc(m);
+     let mut rgb = vec![0.0f32; w * h * 3];
++    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
++    let corner = cx * cx + cy * cy;
+     rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+         for (x, o) in row.chunks_exact_mut(3).enumerate() {
+-            o.copy_from_slice(&finish_pixel(debayer_at(&d, w, h, x, y, m.first_red), p));
++            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
++            let r2 = (dx * dx + dy * dy) / corner;
++            let rgb = debayer_at(&d, w, h, x, y, m.first_red);
++            o.copy_from_slice(&finish_pixel(rgb, r2, p));
+         }
+     });
+     drop(d);
+@@ -496,6 +507,7 @@ mod tests {
+             ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+             gamma: 1.0 / 2.2,
+             contrast_exp: 1.0,
++            shading: [0.0; 3],
+             look: Look::default(),
+             detail: Detail::default(),
+         }
+@@ -546,6 +558,25 @@ mod tests {
+         assert_eq!(Tuning::parse(""), Tuning::default());
+     }
+ 
++    #[test]
++    fn shading_lifts_the_corners_only() {
++        let yaml = "algorithms:\n  - LensShading:\n      k1: [ 1.0, 1.0, 1.0 ]\n";
++        let mut p = params();
++        let m = Mosaic {
++            width: 64,
++            height: 48,
++            data: vec![0.2; 64 * 48],
++            first_red: (0, 0),
++        };
++        let flat = finish(&m, &p);
++        p.shading = Tuning::parse(yaml).shading;
++        assert_eq!(p.shading, [1.0; 3]);
++        let lit = finish(&m, &p);
++        let at = |v: &[f32], x: usize, y: usize| v[(y * 64 + x) * 3 + 1];
++        assert!((at(&lit, 32, 24) - at(&flat, 32, 24)).abs() < 1.0);
++        assert!(at(&lit, 2, 2) > at(&flat, 2, 2) * 1.2);
++    }
++
+     #[test]
+     fn gray_stays_gray_and_black_stays_black() {
+         let p = params();
+diff --git a/crates/omacam-merge/src/raw.rs b/crates/omacam-merge/src/raw.rs
+index 1a9f643..1995066 100644
+--- a/crates/omacam-merge/src/raw.rs
++++ b/crates/omacam-merge/src/raw.rs
+@@ -223,6 +223,7 @@ mod tests {
+             ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+             gamma: 1.0 / 2.2,
+             contrast_exp: 1.0,
++            shading: [0.0; 3],
+             look: Default::default(),
+             detail: Default::default(),
+         };
+diff --git a/crates/omacam/src/photo.rs b/crates/omacam/src/photo.rs
+index e4a984f..7615039 100644
+--- a/crates/omacam/src/photo.rs
++++ b/crates/omacam/src/photo.rs
+@@ -276,7 +276,7 @@ pub fn merge_burst(
+ }
+ 
+ /// Where libcamera's simple pipeline looks for a sensor's tuning file, in
+-/// order.
++/// order, after the directories in `LIBCAMERA_IPA_CONFIG_PATH`.
+ const TUNING_DIRS: [&str; 2] = [
+     "/etc/libcamera/ipa/simple",
+     "/usr/share/libcamera/ipa/simple",
+@@ -294,8 +294,11 @@ fn raw_finish(
+         .sensor_model
+         .as_deref()
+         .and_then(|m| {
+-            TUNING_DIRS
+-                .iter()
++            let own = std::env::var("LIBCAMERA_IPA_CONFIG_PATH").unwrap_or_default();
++            own.split(':')
++                .filter(|d| !d.is_empty())
++                .map(|d| format!("{d}/simple"))
++                .chain(TUNING_DIRS.map(String::from))
+                 .find_map(|d| std::fs::read_to_string(format!("{d}/{m}.yaml")).ok())
+         })
+         .map(|t| Tuning::parse(&t))
+@@ -319,6 +322,7 @@ fn raw_finish(
+             .unwrap_or(identity),
+         gamma: 1.0 / isp.gamma.unwrap_or(2.2),
+         contrast_exp: contrast_exp(isp.contrast.unwrap_or(1.0)),
++        shading: tuning.shading,
+         look: tuning.look,
+         detail: Detail::for_gain(tuning.detail, isp.sharpness.unwrap_or(1.0), gain),
+     }
+diff --git a/data/oneplus7.toml b/data/oneplus7.toml
+index a3e9cfd..ca88c26 100644
+--- a/data/oneplus7.toml
++++ b/data/oneplus7.toml
+@@ -6,6 +6,8 @@
+ # preview/still: each driver offers one mode, 4000x3000 (IMX586, binned) and
+ #   1748x1748 (IMX471, binned). The software ISP scales the picture down for
+ #   the preview. Heights are multiples of 4: Adreno's render targets need it.
++#   The photo's height must be the raw frame's, 3000: HDR and Night then merge
++#   the raw frames; the merge of processed ones leaves patches and streaks.
+ # f_number, focal_length_35mm: OnePlus's published figures.
+ # autofocus: the app uses it only where the camera offers it, so it starts
+ #   working when the kernel gets a lens driver.
+@@ -21,7 +23,7 @@ zoom = 1.0
+ f_number = 1.7
+ focal_length_35mm = 26
+ preview = [1984, 1488]
+-still = [3984, 2992]
++still = [3984, 3000]
+ coverage = [1.0, 1.0]
+ autofocus = true
+ 
+-- 
+2.56.1
+

@@ -37,6 +37,7 @@ ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 # No auto-sleep-default, here or in the per-phone packages: sleep is off until it is switched on in Settings.
+for file in share/camera/simple/*.yaml; do install -Dm644 "$file" "$destination/etc/libcamera/ipa/simple/${file##*/}"; done
 install -Dm644 share/autobrightness.default "$destination/usr/share/omamobile/autobrightness.default"
 install -Dm644 charge-limit.conf "$destination/usr/share/omamobile/charge-limit.conf"
 for file in settings.d/*.toml; do install -Dm644 "$file" "$destination/usr/share/omamobile/settings.d/${file##*/}"; done

@@ -18,7 +18,8 @@ optdepends=('alsa-utils: amixer for the device packages call audio'
             'omamobile-gnss>=0.2.13-1.1: Location (the modem GNSS over QMI LOC)')
 # the ModemManager quick suspend drop-in (60-omamobile-sm8150-suspend.conf) needs
 # the multiplexed-bearer cleanup fix (modemmanager 1.24.2-2.2, upstream MR !1401)
-conflicts=('modemmanager<1.24.2-2.2')
+# the camera on the GPU needs libcamera's room for a multiple of 4 rows (0061)
+conflicts=('modemmanager<1.24.2-2.2' 'libcamera<0.7.2-4.27')
 backup=(etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf
         etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf)
 install=omamobile-device-sm8150-oneplus.install

@@ -1,7 +1,8 @@
-From 1a200c0cb8754228890aa376762636346f768752 Mon Sep 17 00:00:00 2001
+From a10b6d24108d5447bb04d5c81e8e0e30aa426a9e Mon Sep 17 00:00:00 2001
 From: claude-camera <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 08:08:45 +0530
-Subject: [PATCH] controller: send the frame limit to a camera's first stream
+Subject: [PATCH 1/2] controller: send the frame limit to a camera's first
+ stream
 
 A camera's frame durations are only known once it has started
 (Event::Started carries max_fps), so the first stream of each camera
@@ -15,10 +16,10 @@ past it. Send the limit to the stream that just started.
  1 file changed, 44 insertions(+)
 
 diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
-index 39fc0c8..614c5bb 100644
+index fb89669..ca60be1 100644
 --- a/crates/omacam-core/src/controller.rs
 +++ b/crates/omacam-core/src/controller.rs
-@@ -1193,6 +1193,24 @@ impl Controller {
+@@ -1197,6 +1197,24 @@ impl Controller {
                  self.focus.reset();
                  let actions = self.switch.on_started(generation);
                  self.run(actions, &mut out);
@@ -43,7 +44,7 @@ index 39fc0c8..614c5bb 100644
              }
              Event::Stopped { generation } => {
                  let actions = self.switch.on_stopped(generation);
-@@ -1821,6 +1839,32 @@ mirror = true
+@@ -1871,6 +1889,32 @@ mirror = true
          assert_eq!(duration(&c.set_mode(Mode::Photo)), Some(33_333));
      }
  

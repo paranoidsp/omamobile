@@ -1,0 +1,41 @@
+From 5689e9cef1a8c1fd352fa5bcbc0ad7650f944857 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Wed, 23 Dec 2026 14:21:19 +0530
+Subject: [PATCH] software_isp: debayer_egl: Leave room for a multiple of 4
+ rows
+
+Mesa's freedreno driver copies in blocks of 16x4 pixels and refuses to
+import a dma-buf that has no room for a height rounded up to 4. With an
+output of 1680x1050 the buffer was a few KB short: every frame failed
+with "debayerGPU failed" and the stream hung (OnePlus 7, IMX471, the size
+GStreamer picks by default). 1280x960 and 3840x2400 worked.
+
+Round the frame size up, not the picture's height.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/libcamera/software_isp/debayer_egl.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index f821d5bc..fbc6bd4c 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -406,7 +406,13 @@ DebayerEGL::strideAndFrameSize(const PixelFormat &outputFormat, const Size &size
+ 	/* Align stride to 256 bytes as a generic GPU memory access alignment */
+ 	unsigned int stride = libcamera::utils::alignUp(size.width * config.bpp / 8, 256);
+ 
+-	return std::make_tuple(stride, stride * size.height);
++	/*
++	 * GPUs may write whole blocks of rows. Mesa's freedreno driver refuses to
++	 * import a buffer without room for a multiple of 4 rows (1680x1050, say).
++	 */
++	unsigned int rows = libcamera::utils::alignUp(size.height, 4);
++
++	return std::make_tuple(stride, stride * rows);
+ }
+ 
+ uint32_t DebayerEGL::preferredInputStride(const PixelFormat &inputFormat, const Size &size)
+-- 
+2.56.1
+

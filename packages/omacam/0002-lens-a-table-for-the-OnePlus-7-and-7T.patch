@@ -1,0 +1,133 @@
+From 108f89a836b070893211df63859d826bd25fa656 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Thu, 24 Dec 2026 12:57:43 +0530
+Subject: [PATCH 2/2] lens: a table for the OnePlus 7 and 7T
+
+Without one the preview ran at the full 12 megapixels. Now it is 1984x1488
+and the photo 3984x2992, multiples of 4 rows for Adreno.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/omacam-core/src/lens.rs | 40 ++++++++++++++++++++++++++++++++++
+ data/oneplus7.toml             | 37 +++++++++++++++++++++++++++++++
+ 2 files changed, 77 insertions(+)
+ create mode 100644 data/oneplus7.toml
+
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index f4d8d92..f313993 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -189,6 +189,9 @@ pub const TEGU: &str = include_str!("../../../data/tegu.toml");
+ /// The built-in table for the Pixel 9 Pro XL.
+ pub const KOMODO: &str = include_str!("../../../data/komodo.toml");
+ 
++/// The built-in table for the OnePlus 7 and 7T.
++pub const ONEPLUS7: &str = include_str!("../../../data/oneplus7.toml");
++
+ /// Highest zoom when the table doesn't say.
+ pub const DEFAULT_MAX_ZOOM: f64 = 8.0;
+ /// ISO at gain 1 when the table doesn't say: phone sensors are about
+@@ -260,6 +263,10 @@ impl TableSpec {
+         TableSpec::parse(KOMODO).expect("built-in lens table parses")
+     }
+ 
++    pub fn oneplus7() -> TableSpec {
++        TableSpec::parse(ONEPLUS7).expect("built-in lens table parses")
++    }
++
+     /// The built-in table for the device whose device-tree `compatible`
+     /// strings are given (the Pixel 7 Pro's when none matches).
+     pub fn builtin(compatible: &[&str]) -> TableSpec {
+@@ -267,6 +274,10 @@ impl TableSpec {
+             TableSpec::komodo()
+         } else if compatible.contains(&"google,zumapro-tegu") {
+             TableSpec::tegu()
++        } else if compatible.contains(&"oneplus,guacamoleb")
++            || compatible.contains(&"oneplus,hotdogb")
++        {
++            TableSpec::oneplus7()
+         } else {
+             TableSpec::cheetah()
+         }
+@@ -508,6 +519,35 @@ mod tests {
+         assert!(spec.resolve(&[]).lenses().is_empty());
+     }
+ 
++    #[test]
++    fn oneplus7_table_matches_its_two_cameras() {
++        let cam = |id: &str, location| CameraInfo {
++            id: id.into(),
++            location,
++            rotation: 90,
++            model: "sensor".into(),
++            autofocus: false,
++            ..cheetah_cameras()[0].clone()
++        };
++        let cams = vec![
++            cam(
++                "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@1a",
++                Location::Back,
++            ),
++            cam(
++                "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@10",
++                Location::Front,
++            ),
++        ];
++        for phone in ["oneplus,guacamoleb", "oneplus,hotdogb"] {
++            let t = TableSpec::builtin(&[phone, "qcom,sm8150"]).resolve(&cams);
++            assert_eq!(t.lenses().len(), 2);
++            assert_eq!(t.get(0).preview, Some(Size::new(1984, 1488)));
++            assert!(!t.get(0).autofocus, "no lens driver, no autofocus");
++            assert!(t.get(1).mirror);
++        }
++    }
++
+     #[test]
+     fn builtin_picks_cheetah_elsewhere() {
+         let t = TableSpec::builtin(&["google,gs201-cheetah", "google,gs201"])
+diff --git a/data/oneplus7.toml b/data/oneplus7.toml
+new file mode 100644
+index 0000000..a3e9cfd
+--- /dev/null
++++ b/data/oneplus7.toml
+@@ -0,0 +1,37 @@
++# Lens table for the OnePlus 7 (guacamoleb) and 7T (hotdogb), SM8150, running
++# Omamobile, in the same format as data/cheetah.toml, which explains every
++# field. Chosen when the device tree says oneplus,guacamoleb or
++# oneplus,hotdogb. Both phones have the same two sensors at the same paths.
++#
++# preview/still: each driver offers one mode, 4000x3000 (IMX586, binned) and
++#   1748x1748 (IMX471, binned). The software ISP scales the picture down for
++#   the preview. Heights are multiples of 4: Adreno's render targets need it.
++# f_number, focal_length_35mm: OnePlus's published figures.
++# autofocus: the app uses it only where the camera offers it, so it starts
++#   working when the kernel gets a lens driver.
++
++device = "oneplus-sm8150"
++max_zoom = 8.0
++
++[[lens]]
++role = "main"
++name = "Main"
++id = "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@1a" # Sony IMX586
++zoom = 1.0
++f_number = 1.7
++focal_length_35mm = 26
++preview = [1984, 1488]
++still = [3984, 2992]
++coverage = [1.0, 1.0]
++autofocus = true
++
++[[lens]]
++role = "front"
++name = "Front"
++id = "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@10" # Sony IMX471
++zoom = 1.0
++f_number = 2.0
++focal_length_35mm = 25
++preview = [1740, 1740]
++still = [1740, 1740]
++mirror = true
+-- 
+2.56.1
+
