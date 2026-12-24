@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-49 (unreleased)
+
+- Settings > System > Keyboard > Short forms and hidden words: add, change and delete your own short forms, and let a word you hid be suggested again. The row needs keyboard 1.43.1-24.
+
 ## 0.2.0-48 (unreleased)
 
 - After Dismiss or Snooze on the lock screen, the alarm's notice no longer stays on top.
