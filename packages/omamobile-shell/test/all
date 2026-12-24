@@ -43,7 +43,8 @@ if [ -n "$part" ] && [ "$part" != rest ]; then
   cmd=$(sed -nE "s/^[^#]*\\bci_part $part (.*)/\\1/p" "test/all" | sed -E 's/( [0-9]*>|\)| \|\||;).*//')
   [ -n "$cmd" ] || { echo "not ok - no part $part" >&2; exit 1; }
   rc=0; eval "$cmd" || rc=$?
-  if [ "$rc" = 77 ]; then echo "ok - $part # SKIP by its own word (exit 77)"; exit 0; fi
+  # 77 is a skip only where the line itself takes it for one (|| rc=$?); elsewhere it fails, as it does in place
+  if [ "$rc" = 77 ] && grep -E "\bci_part $part " test/all | grep -cF '|| rc=$?' >/dev/null; then echo "ok - $part # SKIP by its own word (exit 77)"; exit 0; fi
   if [ "$rc" != 0 ]; then echo "not ok - $part (exit $rc)" >&2; exit 1; fi
   echo "ok - $part"; exit 0
 fi
