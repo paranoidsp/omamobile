@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## For Omarchy 4.6.2 (not released)
+## 0.1.66-1.40 (unreleased)
 
 - The phone can move to Omarchy 4.6.2: every change of ours is ported to it, and the version that is installed decides which set is used.
 - Swap stays at half the memory. Omarchy 4.6 sets it to all of it on machines up to 16 GB.
