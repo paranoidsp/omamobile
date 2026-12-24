@@ -31,6 +31,7 @@ fi'
 fake systemctl 'echo "systemctl $*" >>"$HOME/calls"; [[ ! -e $HOME/systemctl-fails ]] || exit 1
 if [[ $2 == show ]]; then [[ -e $HOME/drop-ins ]] && cat "$HOME/drop-ins"; exit 0; fi
 if [[ $2 == is-active ]]; then [[ -e $HOME/active-${4:-} ]]; exit; fi
+if [[ $2 == is-enabled ]]; then [[ -e $HOME/enabled-${4:-} ]]; exit; fi
 exit 0'
 ln -s "$pkg/bin/omamobile-browser-setup" "$F/omamobile-browser-setup"
 fake hyprctl 'exit 1'
@@ -656,6 +657,12 @@ cp "$H"/.config/hypr/{looknfeel,autostart,monitors}.lua "$hm/.config/hypr/"
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 [[ $(grep -cx 'systemctl --user enable --now omatel-agent.service' "$hm/calls") == 2 ]] || fail "omatel-agent.service is enabled and started at every login"
+# already enabled: only started (enable reloads the whole user manager, over a second of each login)
+touch "$hm/enabled-omatel-agent.service"; : >"$hm/calls"
+RUN_HOME=$hm RUN_USER_UNITS=$U run
+grep -cx 'systemctl --user start omatel-agent.service' "$hm/calls" >/dev/null || fail "an enabled agent is started"
+if grep -c 'enable --now omatel-agent' "$hm/calls" >/dev/null; then fail "an enabled agent isn't enabled again"; fi
+rm "$hm/enabled-omatel-agent.service"
 touch "$hm/systemctl-fails"
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 grep -c 'could not enable omatel-agent.service' "$t/out" >/dev/null || fail "a failed enable is reported, not fatal"

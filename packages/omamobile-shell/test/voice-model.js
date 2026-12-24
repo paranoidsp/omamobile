@@ -64,6 +64,13 @@ test("the destination follows what is in front", () => {
   assert.strictEqual(M.contextDestination(true, false), "type")
   assert.strictEqual(M.contextDestination(false, false), "ask")
   assert.strictEqual(M.contextDestination(false, true), "ask", "no app on screen: the home screen")
+  assert.strictEqual(M.contextDestination(false, false, true), "do", "the voice agent is on"); assert.strictEqual(M.contextDestination(true, false, true), "type")
+  assert.deepStrictEqual(M.destinations(true, false, true), ["type", "do", "copy", "search"])
+  assert.strictEqual(M.afterRead("do", "call mum", true).say, "call mum"); assert.strictEqual(M.afterRead("do", "Feedback: too loud", true).run.action, "feedback")
+  assert.deepStrictEqual(M.deskStep({}, { event: "confirm", id: 3, text: "Call A (1)?" }), { status: "confirm", text: "Call A (1)?", id: 3 })
+  assert.strictEqual(M.deskStep({ status: "working", text: "said" }, { event: "doing", text: "" }).text, "said")
+  assert.deepStrictEqual(M.deskStep({}, { event: "text", text: "It is" }), { status: "working", text: "It is", id: 0 })
+  const w = { status: "working", text: "", id: 0 }; assert.strictEqual(M.deskStep(w, { event: "state" }), w); assert.strictEqual(M.step("desk", false, "idle").phase, "desk")
   assert.strictEqual(M.isAgent("org.omarchy.agent"), true)
   assert.strictEqual(M.isAgent("foot"), false)
   assert.strictEqual(M.isAgent(undefined), false)
@@ -276,6 +283,19 @@ test("feedback: opens from the home screen, is only offered where words are type
   }
   assert.deepStrictEqual(M.feedbackArgv("omamobile-launch", said), ["omamobile-launch", "cmd", "--", "omamobile-voice-feedback", said], "one argument")
   assert.ok(M.OFFER_MS >= 4000 && M.OFFER_MS <= 10000)
+})
+
+test("the searches' page: questions and answers in order, a follow-up only within the hour", () => {
+  const now = 2e12, job = (o) => Object.assign({ id: "a", at: 1e9, used: now / 1000 - 60, status: "done", turns: [{ q: "how high", a: "<b>9</b> m" }] }, o)
+  const rows = (o) => M.searchRows(JSON.stringify([job(o)]), now)[0]
+  assert.strictEqual(rows({}).live, true)
+  assert.deepStrictEqual(rows({}).lines.map((l) => l.text), ["how high", "<b>9</b> m"])
+  assert.strictEqual(rows({ used: now / 1000 - 3601 }).live, false)
+  assert.strictEqual(rows({ used: now / 1000 + 60 }).live, false)
+  assert.strictEqual(rows({ status: "error" }).live, false)
+  assert.strictEqual(rows({ status: "error" }).lines[1].bad, true)
+  assert.strictEqual(rows({ status: "running", turns: [{ q: "x", a: "" }] }).lines[1].text, "Searching\u2026")
+  for (const bad of ["", "{", "{}", "[null, 1]"]) assert.deepStrictEqual(M.searchRows(bad, now), [])
 })
 
 let failed = 0

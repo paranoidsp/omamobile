@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=1.4
+pkgrel=1.5
 # 0.3.3 and the nine commits after it: hardware H.264 where there is an
 # encoder, HDR and Night where the photo and preview sizes match.
 _commit=d4f3ef3e70e3ab14d4065ed3b478f2ca62aedf1a
@@ -40,6 +40,7 @@ depends=(
   'libcamera<0.8'
   libcamera-ipa
   libjpeg-turbo
+  systemd               # systemd-run: the guard of the camera light
 )
 makedepends=(cargo clang pkgconf)
 optdepends=('loupe: open the last photo from the gallery button'
@@ -49,12 +50,14 @@ source=("omacam-$_commit.tar.gz::https://github.com/omamobile/omacam/archive/$_c
         0001-controller-send-the-frame-limit-to-a-camera-s-first-.patch
         0002-lens-a-table-for-the-OnePlus-7-and-7T.patch
         0003-app-offer-to-open-join-or-copy-a-QR-code-in-the-pict.patch
-        0004-Night-and-HDR-on-the-OnePlus-7-and-7T-merge-the-raw-.patch)
+        0004-Night-and-HDR-on-the-OnePlus-7-and-7T-merge-the-raw-.patch
+        0005-Flash-for-photos-a-light-for-videos-and-a-changelog.patch)
 sha256sums=('4da4bb0936d34c1115ed5b116e239616909c37f7baa69be260f5f49c8404007e'
             '83e7057fb4280587ad57a568ba7f80e9bb86b4a681d90144e03b3409fb4c2e6e'
             '435b0d002c6bcdd988683886be718913c17996b46c5f256837e9a40f67184c2d'
             '616fbebc78ee3ad095a42b01fc0f77e704ecbf19bd05ce21e285f167fb75735e'
-            '53d530d79cfcaf7f54a6e8e73f9d9a13833927a261ed9b3fa4b76327538eba7f')
+            '53d530d79cfcaf7f54a6e8e73f9d9a13833927a261ed9b3fa4b76327538eba7f'
+            'af7337c4f1185bd8bfa4b3f8151e17ffca24952b2bc908a888b8d1e38e0e2894')
 
 prepare() {
   cd "omacam-$_commit"
@@ -67,6 +70,8 @@ prepare() {
   patch -Np1 < ../0003-app-offer-to-open-join-or-copy-a-QR-code-in-the-pict.patch
   # Night and HDR from the raw frames, corners corrected.
   patch -Np1 < ../0004-Night-and-HDR-on-the-OnePlus-7-and-7T-merge-the-raw-.patch
+  # Flash and video light, put out by a guard whatever happens to the app.
+  patch -Np1 < ../0005-Flash-for-photos-a-light-for-videos-and-a-changelog.patch
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
@@ -91,4 +96,5 @@ package() {
   install -Dm644 pkgbuild/omacam.desktop "$pkgdir/usr/share/applications/omacam.desktop"
   install -Dm644 data/geoclue/omacam.conf "$pkgdir/etc/geoclue/conf.d/91-omacam.conf"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
 }

@@ -51,6 +51,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 
 CLASSIFY_MODEL = "claude-haiku-5-5"
 WORK_MODEL = "claude-opus-5-5"
@@ -83,7 +84,19 @@ SETTINGS = {
     "connectivity.hotspot": "bool",
 }
 CONFIRM_SETTINGS = {"connectivity.hotspot"}
-TOOLS = ("call", "sms", "setting", "open_app", "alarm", "volume", "none")
+# Values that cut a connection wait for a confirm step too: a misheard sentence must not take the phone off the
+# network. Airplane mode isn't in SETTINGS, so it is refused; it is here in case it ever is.
+CUTS_OFF = {"connectivity.wifi": "false", "connectivity.mobile_data": "false", "connectivity.bluetooth": "false",
+            "connectivity.airplane": "true"}
+RADIO_NAMES = {"connectivity.wifi": "Wi-Fi", "connectivity.mobile_data": "mobile data",
+               "connectivity.bluetooth": "Bluetooth"}
+
+
+def needs_confirm(sid, value):
+    return sid in CONFIRM_SETTINGS or CUTS_OFF.get(sid) == value
+
+
+TOOLS = ("call", "sms", "setting", "open_app", "alarm", "timer", "map", "volume", "none")
 CATEGORIES = ("phone", "work", "feedback", "other")
 UNMATCHED = "unmatched"   # `plan` found no local rule; the popup shows the words with Ask Claude / Type / Cancel
 # Never dialled or texted from here (omatel-agent refuses them too).
@@ -95,7 +108,7 @@ Hyprland). Reply only with the JSON the schema asks for.
 category:
   phone    a simple phone control the phone can do itself: call someone, send an SMS, turn Wi-Fi /
            Bluetooth / mobile data / do not disturb / night light on or off, set the sound mode (ring, vibrate,
-           silent), set a volume (media, ring, calls) or the brightness, open an app, set an alarm.
+           silent), set a volume (media, ring, calls) or the brightness, open an app, set an alarm or a timer, find a place on the map.
   work     complex work for a coding agent: debug, fix, build, investigate, change code or the system.
   feedback the owner tells you about a problem, bug, annoyance or idea about the phone or its software
            ("the keyboard is too small", "Wi-Fi keeps dropping", "it would be nice if ...").
@@ -104,6 +117,8 @@ For phone, fill tool and its fields:
   call: contact (a name as said) or number.       sms: contact or number, and text (the message only).
   setting: setting_id (one of %s) and value (on/off; ring/vibrate/silent; 0-100).
   open_app: app.                                  alarm: when ("07:30", "+10m", "tomorrow 06:45") and label.
+  timer: value ("10m", "90s", or "stop"), for a countdown.
+  map: text (the place), for directions or to see a place on the map.
 Otherwise tool is "none". For feedback, title is a short issue title (under 70 characters, no names or numbers)
 and kind is bug or idea. reply is one short line telling the owner what will happen.
 For other: if it is a question or request you can answer well in a few sentences, put that answer in answer
@@ -519,6 +534,7 @@ TARGETS = [
     (r"night ?light|blue light filter", "display.nightlight"),
 ]
 TARGET_RX = "(?:%s)" % "|".join("(%s)" % t for t, _ in TARGETS)
+TIMER_MAX = 24 * 3600
 WORD_NUM = {"zero": 0, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
             "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "one hundred": 100}
 LEVEL_WORDS = {"max": 100, "maximum": 100, "full": 100, "half": 50, "min": 5, "minimum": 5, "lowest": 5}
@@ -631,6 +647,47 @@ def r_alarm_in(m):
             "label": "Alarm"}
 
 
+TIMER_NUM = dict(WORD_NUM, **{"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                              "eight": 8, "nine": 9, "eleven": 11, "twelve": 12, "fifteen": 15, "half an": 0.5})
+SPAN = r"(\d{1,3}|%s)[ -]?(minutes?|mins?|hours?|hrs?|seconds?|secs?)" % "|".join(sorted(TIMER_NUM, key=len, reverse=True))
+
+
+def r_timer(m):
+    g = [x for x in m.groups() if x]
+    s = float(TIMER_NUM.get(g[0], g[0])) * {"s": 1, "m": 60, "h": 3600}[g[1][0]]
+    return {"tool": "timer", "value": "%ds" % s} if 1 <= s <= TIMER_MAX else None
+
+
+def timer_seconds(value):
+    """"600s", "10m", "2h", also with a plus -> seconds, or None. At most a day, like the timer page."""
+    m = re.fullmatch(r"\+?(\d{1,5})\s?([smh])", str(value or "").strip().lower())
+    s = int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)] if m else 0
+    return s if 1 <= s <= TIMER_MAX else None
+
+
+def span_words(s):
+    parts = [(s // 3600, "h"), (s % 3600 // 60, "min"), (s % 60, "s")]
+    return " ".join("%d %s" % p for p in parts if p[0]) or "0 s"
+
+
+def timer_left():
+    """Seconds left on the phone's one timer (its page in quick settings reads the same file); 0: none runs."""
+    try:
+        with open(os.path.join(HOME, ".config/mobile-os/alarms/timer.alarm")) as f:
+            t = f.read()
+    except OSError:
+        return 0
+    m = re.search(r"^\s*calendar\s*=\s*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s*$", t, re.M)
+    if not m or re.search(r"^\s*enabled\s*=\s*no\s*$", t, re.M):
+        return 0
+    return max(0, int(time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")) - time.time()))
+
+
+def r_map(m):
+    place = next(x for x in m.groups() if x).strip()
+    return {"tool": "map", "text": place} if len(place.split()) <= 10 else None
+
+
 def rule(name, rx, fn, examples, raw=False):
     return {"name": name, "rx": re.compile(rx, re.I if raw else 0), "fn": fn, "examples": examples, "raw": raw}
 
@@ -666,8 +723,15 @@ LOCAL_GRAMMAR = [
     rule("alarm at time", r"(?:set (?:an |the )?)?alarm (?:for|at) %s|wake me(?: up)? at %s" % (CLOCK, CLOCK),
          lambda m: r_alarm_at(_clock_groups(m)),
          ["set an alarm for 7:30", "alarm at 6 am", "wake me up at 5:45 am", "set alarm for 22:15"]),
-    rule("alarm in N", r"(?:set (?:an |a )?(?:alarm|timer) |wake me(?: up)? )?in (\d{1,3}) (minutes?|mins?|hours?|hrs?|seconds?|secs?)",
+    rule("timer", r"(?:(?:set|start) )?(?:a |the |my )?timer (?:for|of|to|in|at)? ?%s|(?:(?:set|start) )?(?:a |an |the )?%s timer" % (SPAN, SPAN),
+         r_timer, ["set a timer for 10 minutes", "timer five minutes", "start a 90 second timer", "20 minute timer"]),
+    rule("timer stop", r"(?:stop|cancel|end|turn off|delete) (?:the |my )?timer", lambda m: {"tool": "timer", "value": "stop"},
+         ["stop the timer", "cancel my timer"]),
+    rule("alarm in N", r"(?:set (?:an |a )?alarm |wake me(?: up)? )?in (\d{1,3}) (minutes?|mins?|hours?|hrs?|seconds?|secs?)",
          r_alarm_in, ["set an alarm in 10 minutes", "wake me up in 2 hours"]),
+    rule("map", r"(?:(?:get |give |show )?(?:me )?(?:the )?(?:directions|route|way)|navigate)(?: me)? to (.+)"
+         r"|(?:show|find) (?:me )?(.+) on (?:the |a )?map", r_map,
+         ["directions to the railway station", "navigate to MG Road", "show Cubbon Park on the map"], raw=True),
     rule("open app", r"(?:open|launch|start up|start) (.+?)(?: app)?", r_open,
          ["open firefox", "launch the files app", "open settings", "open phone"]),
 ]
@@ -802,8 +866,9 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
                 p.update(ok=False, refused=True, error="can't set %s to %s here" % (sid or "that",
                                                                                      model_out.get("value", "")))
                 return p
-            p.update(setting_id=sid, value=v, confirm=sid in CONFIRM_SETTINGS,
-                     summary="Set %s to %s" % (sid, {"true": "on", "false": "off"}.get(v, v)))
+            p.update(setting_id=sid, value=v, confirm=needs_confirm(sid, v),
+                     summary="Turn off %s?" % RADIO_NAMES[sid] if sid in RADIO_NAMES and v == "false"
+                     else "Set %s to %s" % (sid, {"true": "on", "false": "off"}.get(v, v)))
         elif tool == "open_app":
             app = str(model_out.get("app") or "").strip()
             if not app:
@@ -816,6 +881,21 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
                 p.update(ok=False, refused=True, error="volume up or down?")
                 return p
             p.update(value=way, confirm=False, summary="Volume " + way)
+        elif tool == "map":
+            place = " ".join(re.sub(r"[\x00-\x1f]", " ", str(model_out.get("text") or "")).split())[:120]
+            if not place:
+                p.update(ok=False, refused=True, error="which place?")
+                return p
+            # A tap, because the map app asks its search service on the internet for the place.
+            p.update(value=place, confirm=True, summary="Look up \u201c%s\u201d on the map, over the internet?" % place)
+        elif tool == "timer":
+            way = str(model_out.get("value") or "").strip().lower()
+            s = timer_seconds(way)
+            if way != "stop" and s is None:
+                p.update(ok=False, refused=True, error="how long should the timer run? At most a day")
+                return p
+            p.update(value="stop" if s is None else "%ds" % s, confirm=False,
+                     summary="Timer stopped" if s is None else "Timer " + span_words(s))
         elif tool == "alarm":
             when = str(model_out.get("when") or "").strip()
             if not re.fullmatch(r"[\w :+\-./]{1,40}", when):
@@ -1007,7 +1087,7 @@ def carry_out(p, confirmed=False):
             v = check_setting(p.get("setting_id"), p.get("value"))
             if v is None:
                 return 4, {"error": "setting not allowed"}
-            if p["setting_id"] in CONFIRM_SETTINGS and not confirmed:
+            if needs_confirm(p["setting_id"], v) and not confirmed:
                 return 3, {"needs": "confirm", "summary": p.get("summary")}
             argv = ["omamobile-set", "set", p["setting_id"], v, "--actor", "bubble", "--reason", "voice request"]
         elif tool == "volume":
@@ -1016,6 +1096,20 @@ def carry_out(p, confirmed=False):
             argv = ["omamobile-volume", p["value"]]
         elif tool == "open_app":
             argv = ["omamobile-bubble", "act", "open", str(p.get("app", ""))]
+        elif tool == "map":
+            if not confirmed:
+                return 3, {"needs": "confirm", "summary": p.get("summary")}
+            # The map app of the owner's choice; at 0,0 the place is a search. Its own button gives the way there.
+            argv = ["gio", "open", "geo:0,0?q=" + urllib.parse.quote(str(p.get("value") or "")[:120], safe="")]
+        elif tool == "timer":
+            s = timer_seconds(p.get("value"))
+            if p.get("value") != "stop" and s is None:
+                return 4, {"error": "no such timer"}
+            if s is None and not timer_left():
+                return 1, {"err": "no timer is running"}
+            # The one timer of quick settings: a new one takes the place of the old, and its page and chip show it.
+            argv = ["mobile-os", "alarm", "rm", "timer"] if s is None else \
+                   ["mobile-os", "alarm", "add", "--id", "timer", "+%ds" % s, "Timer"]
         elif tool == "alarm":
             argv = alarm_argv(str(p.get("when", "")), str(p.get("label") or "Alarm"))
         else:
