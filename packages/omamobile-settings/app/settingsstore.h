@@ -45,6 +45,7 @@ class SettingsStore : public QObject {
     // "" when the helper is not installed. Enrolment pipes the digits to `pkexec omamobile-pattern set --user` on stdin.
     Q_PROPERTY(bool passwordChangeable READ passwordChangeable NOTIFY changed)
     Q_PROPERTY(bool historyDeletable READ historyDeletable NOTIFY changed)
+    Q_PROPERTY(bool keyboardWords READ keyboardWords NOTIFY changed)
     Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
@@ -72,6 +73,7 @@ public:
     bool messageIsError() const { return m_messageIsError; }
     bool passwordChangeable() const;
     bool historyDeletable() const;
+    bool keyboardWords() const;
     QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
     QString version() const;
