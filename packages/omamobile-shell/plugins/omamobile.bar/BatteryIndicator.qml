@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import QtQuick
+import "MeterModel.js" as MeterModel
 import "StatusModel.js" as StatusModel
 
 // The battery in the status bar, in the style shell.json's bar.batteryStyle
@@ -18,6 +19,8 @@ Row {
 
   property string style: "icon-percent"
   property int percent: -1
+  // The battery's power ("−1.9W" out of it, "+7.4W" into it), under the number: it takes hardly any width there. Empty: not shown.
+  property string watts: ""
   property bool charging: false
   property bool full: false
   property color foreground: "white"
@@ -152,15 +155,32 @@ Row {
     }
   }
 
-  Text {
-    objectName: "batteryPercent"
-    visible: root.withText
+  Column {
+    visible: root.withText || root.watts !== ""
     anchors.verticalCenter: parent.verticalCenter
-    textFormat: Text.PlainText
-    text: root.percent + "%"
-    color: root.style === "percent" ? root.tint : root.foreground
-    font.family: root.fontFamily
-    font.pixelSize: root.textPx
-    font.bold: root.style === "percent"
+    // As wide as the widest reading, so that the icons beside it stay where they are
+    width: root.watts !== "" ? Math.max(widest.width, percentText.visible ? percentText.implicitWidth : 0) : percentText.implicitWidth
+    TextMetrics { id: widest; font.family: root.fontFamily; font.pixelSize: root.textPx; text: MeterModel.WATT_WIDEST }
+
+    Text {
+      id: percentText
+      objectName: "batteryPercent"
+      visible: root.withText
+      textFormat: Text.PlainText
+      text: root.percent + "%"
+      color: root.style === "percent" ? root.tint : root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: root.textPx
+      font.bold: root.style === "percent"
+    }
+    Text {
+      objectName: "batteryWatts"
+      visible: root.watts !== ""
+      textFormat: Text.PlainText
+      text: root.watts
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: root.textPx
+    }
   }
 }

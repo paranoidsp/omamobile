@@ -2,6 +2,15 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.62 (unreleased)
+
+- Status bar: under the battery's percentage stands its power. −1.9W: the phone takes that out of the battery. +7.4W: that much really goes into it.
+- Status bar: the network's speed, down over up, while more than 5 kB a second pass. Not during a call, a recording or a timer, which need the room.
+- Quick settings: both below the clock, on the cable also what the charger gives. Settings > Display > Status bar switches the two in the bar off.
+- Battery saver does more than slow the processor: brightness up to 40 %, the dark theme, no animations; automatic updates, indexing and the weather pause.
+- With it on, apps wait while the screen is off and locked, and go on when it lights: messages in web apps arrive then. Never waiting: calls, texts, alarms, the terminal and what runs in it, remote access, maps and music. While sound plays, the microphone, location or a download runs, or on the cable, no app waits.
+- It goes on by itself at 20 % and says so, with "Turn off" in the notice; off again at 80 % on the cable. Switched on by hand, it stays until you switch it off. Off puts everything back as it was, but what you changed meanwhile stays. The pull-down says when it's on. Settings > Power & Battery > Battery saver has the level and the parts.
+
 ## 0.2.185-1.61 (unreleased)
 
 - Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything that reaches others or opens something waits for a tap. On a locked phone it only sets timers, alarms, volume, sound mode, brightness and night light.

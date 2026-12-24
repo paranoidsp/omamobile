@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-57 (unreleased)
+
+- Auto-brightness keeps to the battery saver's limit. Move the brightness by hand meanwhile and that is the limit until the saver ends; what auto-brightness has learned from you stays as it was.
+
 ## 0.2.0-56 (unreleased)
 
 - Alarms follow only the sound mode: on ring and vibrate they ring out loud, on silent they stay off. Do not disturb never keeps them quiet; its row on the Alarms page is gone.

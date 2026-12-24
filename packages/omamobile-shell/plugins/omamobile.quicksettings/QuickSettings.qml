@@ -639,15 +639,16 @@ Item {
     onExitRequested: function(choice) { tailscale.chooseExit(choice) }
   }
 
-  // Battery saver: power-profiles-daemon's power-saver profile.
+  // Battery saver: omamobile-saver; without it, power-profiles-daemon's power-saver profile.
   QtObject {
     id: batterySaver
-    readonly property bool available: root.probedHas("powerprofile")
+    readonly property bool ours: root.probedHas("saver")
+    readonly property bool available: ours || root.probedHas("powerprofile")
     readonly property bool enabled: available && (root.optimistic["battery-saver"] !== undefined
-      ? root.optimistic["battery-saver"] : root.probed.powerprofile === "power-saver")
+      ? root.optimistic["battery-saver"] : ours ? root.probed.saver === "on" : root.probed.powerprofile === "power-saver")
     readonly property string icon: enabled ? "󰂃" : "󰁹"
     readonly property string status: !available ? "No power profiles"
-      : root.optimistic["battery-saver"] !== undefined ? (enabled ? "On" : "Off")
+      : ours || root.optimistic["battery-saver"] !== undefined ? (enabled ? "On" : "Off")
       : TilesModel.powerStatus(root.probed.powerprofile)
     function toggle() { if (available) root.runTileAction("battery-saver", !enabled) }
   }
@@ -954,6 +955,9 @@ Item {
   readonly property bool hasBattery: !!battery && battery.isPresent === true
 
   // ---------------------------------------------------------------- Wi-Fi
+
+  // The header's second line: battery power, what the charger gives, the network's speed. Read only while the sheet is open.
+  Bar.Meter { id: meter; active: root.opened }
 
   Bar.WifiInternet {
     id: wifiInternet
@@ -2083,6 +2087,35 @@ Item {
               glyph: "󰒓"
               foreground: root.foreground
               onTapped: root.openSettings()
+            }
+          }
+
+          // ---------- Battery power on the left, network speed on the right. The line keeps its height while the numbers come.
+          Item {
+            objectName: "meterLine"
+            visible: !root.editing && meter.files.battery !== ""
+            width: parent.width
+            implicitHeight: visible ? powerText.implicitHeight : 0
+            Text {
+              id: powerText
+              anchors.left: parent.left
+              anchors.right: speedText.left
+              anchors.rightMargin: Style.spacing.md
+              textFormat: Text.PlainText
+              text: (batterySaver.enabled ? "Saver on  \u00b7  " : "") + (meter.powerLine || " ")
+              elide: Text.ElideRight
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+            Text {
+              id: speedText
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: meter.speedLine
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
             }
           }
 

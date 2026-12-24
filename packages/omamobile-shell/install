@@ -55,6 +55,13 @@ install -Dm644 systemd/user/omamobile-setup-user.service "$destination/usr/lib/s
 install -d "$destination/usr/lib/systemd/user/graphical-session-pre.target.wants"
 ln -sfn ../omamobile-setup-user.service "$destination/usr/lib/systemd/user/graphical-session-pre.target.wants/omamobile-setup-user.service"
 # The on-screen keyboard's safety net, for every user's graphical session.
+# started and stopped by omamobile-saver itself, so no .wants link
+install -Dm644 systemd/user/omamobile-saver.service "$destination/usr/lib/systemd/user/omamobile-saver.service"
+# Indexing and automatic updates (the timers' services; an update started by hand is another way) wait while the battery
+# saver is on. A drop-in for a unit that isn't installed does nothing.
+for unit in plocate-updatedb man-db omamobile-sm8150-small-updates omamobile-sm8150-release-updates; do
+  install -Dm644 systemd/not-in-saver.conf "$destination/usr/lib/systemd/system/$unit.service.d/omamobile-saver.conf"
+done
 install -Dm644 systemd/user/omamobile-osk-guard.service "$destination/usr/lib/systemd/user/omamobile-osk-guard.service"
 install -d "$destination/usr/lib/systemd/user/graphical-session.target.wants"
 ln -sfn ../omamobile-osk-guard.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-osk-guard.service"

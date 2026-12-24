@@ -192,7 +192,7 @@ function batteryIcon(percent, charging, full) {
 
 // The bar's own keys in shell.json's bar object (batteryStyle, statusIcons).
 var BATTERY_STYLES = ["icon", "percent", "icon-percent", "horizontal", "horizontal-percent"]
-var STATUS_ICONS = ["bluetooth", "wifi", "cell", "dnd", "unread"]
+var STATUS_ICONS = ["bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed"]
 
 // bar.batteryStyle, one of BATTERY_STYLES. Without one (or an unknown one)
 // the older bar.showBatteryPercent decides, as it did before: false is the

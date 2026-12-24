@@ -49,6 +49,9 @@ for name, icons in [("hidden-bt-wifi", {"bluetooth": False, "wifi": False}),
                   "config": {"batteryStyle": "horizontal-percent", "statusIcons": icons}})
 shots.append({"name": "legacy-no-percent", "png": "%s/bar-legacy-no-percent-%s.png" % (out, theme), "percent": 64, "charging": False,
               "config": {"showBatteryPercent": False}})
+for style in ["icon", "icon-percent", "horizontal-percent"]:
+    shots.append({"name": "watts-" + style + ("-charging" if style == "icon" else ""), "png": "%s/bar-watts-%s-%s.png" % (out, style, theme), "percent": 87, "charging": style == "icon",
+                  "watts": "+7.4W" if style == "icon" else "\u22121.9W", "config": {"batteryStyle": style}})
 print(json.dumps({"shots": shots}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 BAR_JOB="$h/job-$theme.json" timeout 120 quickshell -p "$h/bar-render.qml" > "$h/log-$theme" 2>&1 || true

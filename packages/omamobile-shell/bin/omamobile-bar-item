@@ -1,0 +1,41 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""omamobile-bar-item get NAME | set NAME on|off: one item of the status bar (bar.statusIcons in Omarchy's shell.json)."""
+import json
+import os
+import subprocess
+import sys
+
+NAMES = ("bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed")
+
+
+def main(args):
+    if len(args) not in (2, 3) or args[0] != ("get" if len(args) == 2 else "set") or args[1] not in NAMES or args[2:] not in ([], ["on"], ["off"]):
+        sys.exit("usage: omamobile-bar-item get NAME | set NAME on|off   (%s)" % " ".join(NAMES))
+    path = os.path.realpath(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "omarchy/shell.json"))
+    try:
+        with open(path) as f:
+            config = json.load(f)
+        icons = config["bar"].get("statusIcons")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        sys.exit("omamobile-bar-item: no status bar settings in " + path)
+    icons = icons if isinstance(icons, dict) else {}
+    if args[0] == "get":
+        print("off" if icons.get(args[1]) is False else "on")
+        return
+    icons[args[1]] = args[2] == "on"
+    config["bar"]["statusIcons"] = icons
+    with open(path + ".new", "w") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".new", os.stat(path).st_mode & 0o777)
+    os.replace(path + ".new", path)
+    try:
+        subprocess.run(["omarchy-shell", "shell", "reloadConfig"], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # no shell running: it reads the file when it starts
+
+
+main(sys.argv[1:])

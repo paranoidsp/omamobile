@@ -78,16 +78,24 @@ def read_on():
     return v == "1"
 
 
-def write_bias(b):
+def read_max():
+    """The battery saver's limit (omamobile-saver writes and removes the line)."""
+    try:
+        return max(FLOOR, min(100, int(read_conf("max") or 100)))
+    except ValueError:
+        return 100
+
+
+def write_bias(b, limit=None):
     lines = []
     try:
         with open(CONF) as f:
-            lines = [l.rstrip("\n") for l in f if not l.startswith("bias=")]
+            lines = [l.rstrip("\n") for l in f if not l.startswith(("bias=", "max=") if limit else "bias=")]
     except OSError:
         pass
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
     with open(CONF + ".new", "w") as f:
-        f.write("\n".join(lines + ["bias=%d" % b]) + "\n")
+        f.write("\n".join(lines + ["bias=%d" % b] + (["max=%d" % limit] if limit else [])) + "\n")
     os.replace(CONF + ".new", CONF)
 
 
@@ -143,18 +151,24 @@ class Controller:
             else:
                 self.pending = (now, self.pending[1] + 1)
             if self.pending[1] >= LEARN_TICKS:
-                if FLOOR + 2 < now < 98 and curve(self.lux(), 0) not in (FLOOR, 100):
+                limit, old = read_max(), read_bias()
+                bias, want = old, curve(self.lux(), old)
+                # Darker than the curve wants because the battery saver's limit holds it down: that says nothing about the
+                # user's taste without the saver. Only the limit moves then; the saver takes it away when it ends.
+                held = limit < 100 and want > limit
+                if FLOOR + 2 < now < 98 and curve(self.lux(), 0) not in (FLOOR, 100) and not (held and now <= want):
                     bias = max(-30, min(30, now - curve(self.lux(), 0)))
-                    if bias != read_bias():
-                        write_bias(bias)
-                        print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d" %
-                              (now, self.lux(), bias), file=sys.stderr, flush=True)
+                moved = max(FLOOR, now) if limit < 100 and (held or now > limit) else None
+                if bias != old or moved:
+                    write_bias(bias, moved)
+                    print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d%s" %
+                          (now, self.lux(), bias, ", limit %d%%" % moved if moved else ""), file=sys.stderr, flush=True)
                 self.ours = now
                 self.moving = False
                 self.pending = None
         else:
             self.pending = None
-            want = curve(self.lux(), read_bias())
+            want = min(read_max(), curve(self.lux(), read_bias()))
             diff = want - now
             if abs(diff) >= (1 if self.moving else DEADBAND):
                 step = max(-STEP, min(STEP, diff))

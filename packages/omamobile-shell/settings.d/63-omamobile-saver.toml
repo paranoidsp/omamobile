@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: MIT
+# The battery saver (omamobile-saver): the switch, when it goes on, and its parts.
+
+["saver.on"]
+title = "Battery saver"
+short = "saver"
+glance = true
+summary = "Slows the processor, dims the screen and lets apps wait while the screen is off."
+page = "Power & Battery"
+section = "Battery saver"
+order = 10
+type = "bool"
+default = false
+enforce = false
+get = ["/usr/bin/omamobile-saver", "status"]
+get_path = "on"
+set = ["/usr/bin/omamobile-saver", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.auto"]
+title = "Turn on by itself"
+summary = "At the level below, with a notice. Off again at 80 % on the cable."
+page = "Power & Battery"
+section = "Battery saver"
+order = 11
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-saver", "setting", "get", "auto"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "auto", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.level"]
+title = "Turn on at"
+summary = "The battery level."
+page = "Power & Battery"
+section = "Battery saver"
+order = 12
+type = "int"
+min = 5
+max = 50
+step = 5
+unit = "%"
+default = 20
+get = ["/usr/bin/omamobile-saver", "setting", "get", "level"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "level", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.apps"]
+title = "Apps wait while the screen is off"
+summary = "Messages in web apps arrive when the screen lights. Calls, texts, alarms, terminals, remote access, maps and music go on."
+page = "Power & Battery"
+section = "Battery saver"
+order = 13
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-saver", "setting", "get", "apps"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "apps", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.brightness"]
+title = "Brightness at most"
+summary = "Move the brightness by hand and that is the limit until the saver ends. 100 % means no limit. Counts from the next time the saver goes on."
+page = "Power & Battery"
+section = "Battery saver"
+order = 14
+type = "int"
+min = 10
+max = 100
+step = 10
+unit = "%"
+default = 40
+get = ["/usr/bin/omamobile-saver", "setting", "get", "brightness"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "brightness", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.theme"]
+title = "Dark theme"
+summary = "Counts from the next time the saver goes on."
+page = "Power & Battery"
+section = "Battery saver"
+order = 15
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-saver", "setting", "get", "theme"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "theme", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"
+
+["saver.animations"]
+title = "No animations"
+summary = "Counts from the next time the saver goes on."
+page = "Power & Battery"
+section = "Battery saver"
+order = 16
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-saver", "setting", "get", "animations"]
+set = ["/usr/bin/omamobile-saver", "setting", "set", "animations", "{value}"]
+requires = ["/usr/bin/omamobile-saver", "status"]
+apply = "live"

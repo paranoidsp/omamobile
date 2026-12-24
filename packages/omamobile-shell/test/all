@@ -565,6 +565,7 @@ if command -v node >/dev/null; then
   node test/gesture-model.js >/dev/null || { node test/gesture-model.js | grep -v '^ok'; fail "home and drawer gesture rules"; }
   node test/wifi-model.js || fail "Wi-Fi model"
   bash test/wifi-internet || fail "the sign for Wi-Fi without internet (test/wifi-internet)"
+  bash test/meter || fail "battery power and network speed in the bar (test/meter)"
   node test/bluetooth-model.js || fail "Bluetooth model"
   bash test/typed-password || fail "a finger beside a sheet with something typed (test/typed-password)"
   node test/sensor-model.js || fail "fingerprint sensor model"
@@ -1432,6 +1433,8 @@ if [[ -n ${OMAMOBILE_BAR_RENDER:-} ]]; then
 fi
 if command -v node >/dev/null; then
   node test/status-model.js >/dev/null || { node test/status-model.js; fail "status bar model"; }
+  node test/meter-model.js >/dev/null || { node test/meter-model.js; fail "battery power and network speed (meter model)"; }
+  bash test/bar-item.sh >/dev/null || fail "the status bar items are switched one by one (test/bar-item.sh)"
   node test/battery-state.js || fail "battery state bindings"
   node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
@@ -1671,6 +1674,7 @@ fi
 pass "System monitor"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 ci_part sleepd bash test/sleepd.sh || fail "omamobile-sleepd"
+ci_part saver bash test/saver.sh || fail "the battery saver (test/saver.sh)"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
 python3 -B test/doubletap.py >/dev/null || { python3 -B test/doubletap.py | grep -v '^ok'; fail "omamobile-doubletap"; }
 pass "omamobile-doubletap: double taps and the touchscreen by its capabilities"
