@@ -31,9 +31,10 @@ LINKS = os.environ.get('OMAMOBILE_LINKS_STATE', '/run/omamobile-links')
 WIFI = os.environ.get('WIFI_REJOIN_DEVICES', 'wl')      # how a Wi-Fi interface's name begins
 SCRIPT = os.environ.get('OMAMOBILE_LINKS_SCRIPT', '/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links')
 PREFS = 5311, 5310, 5309
-STEADY, STEP, LATER = float(os.environ.get('WIFI_REJOIN_STEADY', 60)), 5, 30
+STEADY, STEP, LATER = float(os.environ.get('WIFI_REJOIN_STEADY', 60)), 5, float(os.environ.get('WIFI_REJOIN_LATER', 30))
+LIMIT = 3600                            # then what is left stays where it is
 USERS = int(os.environ.get('WIFI_REJOIN_USERS', 1000))       # the first uid of a person
-NEVER = re.compile(r'"(tailscaled|ModemManager|mms[^"]*|omamobile-(mmd|modem)[^"]*)"')
+NEVER = re.compile(r'"(ssh|tailscaled|ModemManager|mms[^"]*|omamobile-(mmd|modem)[^"]*)"')
 EVERY, ANSWER_IN, LINK_IN = .5, 15, 60
 RTMGRP_LINK, RTM_NEWLINK, RTM_DELLINK, IFLA_IFNAME, IFF_LOWER_UP = 1, 16, 17, 3, 0x10000
 RTMGRP_IPV6_IFADDR, RTMGRP_IPV6_ROUTE, RTM_NEWADDR, RTM_NEWROUTE, RTA_OIF, RT_TABLE_MAIN = 0x100, 0x400, 20, 24, 4, 254
@@ -74,9 +75,9 @@ def other_link(wifi):
             return dev, table(dev)
 
 
-def chosen_for(dev):
+def chosen_for(dev, names=True):
     """{cookie: (kind, from, to, programs)} of the connections from this link's addresses whose program didn't choose the link
-    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one."""
+    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one. Without names: cheaper, and with those that NEVER leaves out."""
     out = {}
     try:
         with open(os.path.join(LINKS, dev)) as f:
@@ -88,7 +89,7 @@ def chosen_for(dev):
     if not addresses:
         return out
     # one call for all: with the names of programs it is slow (0.1 s on the phone)
-    p = subprocess.run(['ss', '-H', '-n', '-p', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ' or '.join('src ' + a for a in addresses).split(),
+    p = subprocess.run(['ss', '-H', '-n', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ['-p'] * names + ' or '.join('src ' + a for a in addresses).split(),
                        capture_output=True, text=True)
     for line in p.stdout.splitlines():
         f = line.split(None, 6)                 # tcp|udp, state, 2 queues, from, to, the rest
@@ -235,7 +236,7 @@ class Rejoin:
         self.wifi = self.mobile = None  # connections begun on this mobile link wait to be ended until this Wi-Fi is steady
         self.old, self.ours = set(), {}         # there before the loss (cookies); begun on mobile data because of it (as chosen_for)
         self.steady = self.check = None # answers since; the connection tried just now
-        self.at = 0
+        self.at = self.until = self.heard = 0
         self.again = False              # look whether any are left before a new minute
 
     def link(self, dev, up):
@@ -290,6 +291,7 @@ class Rejoin:
         if self.dev in self.up and self.ours:
             self.wifi, self.mobile = self.dev, self.other
             self.unsteady(0)
+            self.until = time.monotonic() + LIMIT
             self.again = False          # just looked
         self.dev = self.other = self.probe = None
         log(why)
@@ -320,9 +322,13 @@ class Rejoin:
         minute = self.steady is not None and now - self.steady >= STEADY
         # a VPN, a dead Wi-Fi, or someone prefers mobile data: ended connections would only begin there again, so don't even ask
         if (minute or self.steady is None) and not self.over_wifi():
+            if now >= self.until or not set(self.ours) & set(chosen_for(self.mobile, names=False)):
+                self.wifi = None
+                return None
             self.unsteady(LATER)
             return LATER
-        if minute:
+        # the phone slept since the last answer: that one says nothing about now, so ask once more
+        if minute and time.clock_gettime(time.CLOCK_BOOTTIME) - self.heard < STEP + 2:
             left = self.still_ours()
             for kind, here, there, _ in left:
                 subprocess.run(['ss', '-K', '-H', '-n', '-t' if kind == 'tcp' else '-u', 'src', here, 'dst', there], capture_output=True)
@@ -331,7 +337,7 @@ class Rejoin:
             self.wifi = None
             return None
         # looking at the connections costs far more than asking over Wi-Fi: only here, when a minute begins anew, and at its end
-        if self.again and not self.still_ours():
+        if self.again and (now >= self.until or not self.still_ours()):
             self.wifi = None
             return None
         self.again = False
@@ -408,6 +414,7 @@ class Rejoin:
                             self.check.close()
                             self.check = None
                             self.steady = self.steady or time.monotonic()
+                            self.heard = time.clock_gettime(time.CLOCK_BOOTTIME)
                     elif self.probe and x in self.probe.open and self.probe.answered(x):
                         self.done('Wi-Fi passes data %.1f s after it came back' % (time.monotonic() - self.since))
 

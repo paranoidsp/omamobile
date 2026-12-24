@@ -122,8 +122,8 @@ add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autocon
   ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
 nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
 mkdir "$t/bin"      # counts how often the service looks at the connections: that is what costs
-printf '#!/bin/bash\n[[ "$*" != *--inet-sockopt* ]] || echo >>%s/looks\nexec %s "$@"\n' "$t" "$(command -v ss)" >"$t/bin/ss"; chmod 755 "$t/bin/ss"; : >"$t/looks"
-[[ -n ${OLD:-}${NOREJOIN:-} ]] || PATH=$t/bin:$PATH WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
+printf '#!/bin/bash\n[[ "$*" != *--inet-sockopt* ]] || echo >>%s/looks\nexec %s "$@"\n' "$t" "$(command -v ss)" >"$t/bin/ss"; chmod 755 "$t/bin/ss"; ln -s "$(command -v python3)" "$t/bin/ssh"; : >"$t/looks"
+[[ -n ${OLD:-}${NOREJOIN:-} ]] || PATH=$t/bin:$PATH WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_LATER=3 WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
 add wifi0 192.168.50 600; add cell0 100.70.0 700
 nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null
 W=192.168.50.2 C=100.70.0.2
@@ -224,13 +224,14 @@ until_via $W 20 >/dev/null
 python3 -I "$t/keep.py" early tcp address >"$t/k" & k=$!
 : >"$t/looks"
 ip -n net link set rwifi0 down; sleep 1
-for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp" "ssh ssh" "handed tcp handed $t/go" "reuse tcp reuse $t/go" "later tcp later $t/go"; do
+for w in "bound-address tcp address" "bound-interface tcp interface" "program-ssh tcp" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp" "ssh ssh" "handed tcp handed $t/go" "reuse tcp reuse $t/go" "later tcp later $t/go"; do
   # shellcheck disable=SC2086
-  python3 -I "$t/keep.py" $w >>"$t/k" & k+=" $!"
+  p=python3; [[ $w != program-ssh* ]] || p=$t/bin/ssh      # git over port 443, for example
+  "$p" -I "$t/keep.py" $w >>"$t/k" & k+=" $!"
 done
 # an app with a long download: it begins again when it is cut off
 (while :; do curl -s -N -m 200 http://203.0.113.1/slow >>"$t/d" 2>/dev/null || true; done) & k+=" $!"
-sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "11 $C"
+sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "12 $C"
 ip -n net link set rwifi0 up; sleep 6
 check "nothing is ended before that" "$(grep -c ended "$t/k" || true) $(tail -1 "$t/d" | cut -d' ' -f2)" "0 $C"
 touch "$t/go"; sleep $((${STEADY:-10} + 5))
@@ -258,6 +259,21 @@ ip -n net link set rwifi0 down; sleep 1.5; a=$(vpn)
 check "Tailscale's exit node, and its own packets over mobile data" "$a, $(ip route get 8.8.8.8 mark 0x80000 | grep -o 'dev [^ ]*')" "dev ts0, dev cell0"
 ip -n net link set rwifi0 up; sleep 2.5; ip rule del pref 5210; ip rule del pref 5270; ip link del ts0
 until_via $W 20 >/dev/null
+say "2f. A VPN comes on in that minute: nothing is ended, and it stops looking once what it waited for is gone"
+drop() { ip -n net link set rwifi0 down; sleep 1; python3 -I "$t/keep.py" "$1" tcp >"$t/k" & p=$!; sleep 2; ip -n net link set rwifi0 up; until_via $W 20 >/dev/null; }
+looks() { local a; a=$(wc -l <"$t/looks"); sleep 8; echo $(($(wc -l <"$t/looks") - a)); }
+drop vpn; ip link add tun9 type dummy; ip addr add 10.8.0.2/24 dev tun9; ip link set tun9 up; ip route add default dev tun9 metric 50
+sleep $((${STEADY:-10} + 8))
+check "still there, and still waited for" "$(xargs <"$t/k") $(($(looks) > 0))" "vpn from $C 1"
+kill $p; sleep 4; check "gone: no look any more" "$(looks)" 0
+ip link del tun9; until_via $W 20 >/dev/null
+say "2g. The service stood still (as when the phone sleeps) and Wi-Fi is dead when it goes on: asks again before it ends anything"
+drop sleep; sleep $((${STEADY:-10} - 3)); pkill -STOP -f '^[^ ]*python3 .*libexec/wifi-rejoin'
+ip -n net rule add to $W lookup 9 pref 1; sleep 10; pkill -CONT -f '^[^ ]*python3 .*libexec/wifi-rejoin'; sleep 3
+check "nothing is ended on the old answer" "$(xargs <"$t/k")" "sleep from $C"
+ip -n net rule del pref 1; until_via $W 30 >/dev/null; sleep $((${STEADY:-10} + 12))
+check "ended once Wi-Fi was steady again" "$(tail -1 "$t/k")" "sleep ended"
+kill $p 2>/dev/null || true
 
 say "3. Wi-Fi is turned off (or its network left): connections on it end at once"
 stream "$t/s4"; s4=$!; sleep 1
