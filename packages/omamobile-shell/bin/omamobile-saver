@@ -282,7 +282,8 @@ def decline():
 
 def tell(percent, how=""):
     if how:
-        ok, out = run("notify-send", "-a", "Battery saver", "-u", "critical", *(["-A", "off=Turn saver off"] if how == "weak-on" else []),
+        # no app name of its own: with Do not disturb on, or an app in full screen, the shell shows a critical notice only from "notify-send"
+        ok, out = run("notify-send", "-u", "critical", *(["-A", "off=Turn saver off"] if how == "weak-on" else []),
                       "Battery is weaker than shown, charge soon", "It shows %d %%, but the phone can switch off well before 0 %%.%s"
                       % (percent, " Battery saver is on." if how == "weak-on" else ""), timeout=600)
     else:
