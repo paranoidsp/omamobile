@@ -10,8 +10,8 @@
   omamobile-saver watch | thaw           omamobile-saver.service
 
 On, it sets the power-saver profile, a limit for the brightness, the dark theme and no animations. What was there before
-is on disk before each change, and off puts back only what is still as the saver left it. While the screen is off behind
-the lock, the service freezes apps (systemd's cgroup freezer) and thaws them when it lights. The rules for which apps
+is on disk before each change, and off puts back only what is still as the saver left it. Only with the setting "apps",
+off by default: while the screen is off behind the lock, the service freezes apps (systemd's cgroup freezer) and thaws them when it lights. The rules for which apps
 follow omamobile-dozed (Somnius, omamobile pull request 1025), with more left alone: anything unclear is not frozen.
 """
 import fcntl
@@ -27,12 +27,16 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
+# Omarchy's commands need both, and not everything that starts this has them (a service, ssh)
+os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+if "/usr/share/omarchy/bin" not in os.environ.get("PATH", "").split(":"):
+    os.environ["PATH"] = os.environ.get("PATH", "/usr/bin") + ":/usr/share/omarchy/bin"
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "omamobile")
 STATE, CONFIG, AUTOBRIGHT = STATE_DIR + "/saver.json", CONFIG_DIR + "/saver.json", CONFIG_DIR + "/autobrightness.conf"
 ROOT = os.environ.get("OMAMOBILE_SAVER_ROOT", "")          # tests: made-up /sys and /proc
 BACKENDS = os.environ.get("OMAMOBILE_SAVER_BACKENDS", "/usr/lib/omamobile-settings/backends")
-DEFAULTS = {"auto": True, "level": 20, "brightness": 40, "theme": True, "animations": True, "apps": True}
+DEFAULTS = {"auto": True, "level": 20, "brightness": 40, "theme": True, "animations": True, "apps": False}
 FULL = 80                   # on the cable, off again from here
 DARK_FIRST = float(os.environ.get("OMAMOBILE_SAVER_DARK", "60"))
 POLL = float(os.environ.get("OMAMOBILE_SAVER_POLL", "1"))
