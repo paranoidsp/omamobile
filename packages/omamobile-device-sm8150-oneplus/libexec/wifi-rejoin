@@ -45,8 +45,14 @@ def log(text):
     print('wifi-rejoin: ' + text, flush=True)
 
 
+PATIENCE = 5                            # seconds for any program: one that hangs must not hold us up with the rules in
+
+
 def ip(*argv):
-    p = subprocess.run(('ip',) + argv, capture_output=True, text=True)
+    try:
+        p = subprocess.run(('ip',) + argv, capture_output=True, text=True, timeout=PATIENCE)
+    except subprocess.TimeoutExpired:
+        return None
     return p.stdout if p.returncode == 0 else None
 
 
@@ -77,7 +83,8 @@ def other_link(wifi):
 
 def look_at(dev, names):
     """{cookie: (kind, from, to, programs)} of the connections from this link's addresses whose program didn't choose the link
-    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one. Without names: cheaper, and with those that NEVER leaves out."""
+    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one. Without names: cheaper, and with those that NEVER leaves out.
+    None: ss failed or hung, so nothing is known."""
     out = {}
     try:
         with open(os.path.join(LINKS, dev)) as f:
@@ -93,8 +100,18 @@ def look_at(dev, names):
     # one call for all: with the names of programs it is slow (0.1 s on the phone)
     p = subprocess.Popen(['ss', '-H', '-n', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ['-p'] * names + ' or '.join('src ' + a for a in addresses).split(),
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    end = time.monotonic() + PATIENCE
     yield
-    for line in p.communicate()[0].splitlines():
+    try:
+        text = p.communicate(timeout=max(.1, end - time.monotonic()))[0]
+    except subprocess.TimeoutExpired:
+        p.kill()                        # not waited for: that could hang too
+        text = None
+    if text is None or p.returncode != 0:
+        log('ss gave no answer')
+        yield None
+        return
+    for line in text.splitlines():
         f = line.split(None, 6)                 # tcp|udp, state, 2 queues, from, to, the rest
         if len(f) < 7 or '%' in f[4] or 'fwmark:' in f[6] or 'bind_addr_no_port' in f[6] or NEVER.search(f[6]):
             continue
@@ -174,7 +191,10 @@ def tell_ipv6(dev):
     except (OSError, ValueError):
         pass
     if have - known:
-        subprocess.run([SCRIPT, dev, 'address'])
+        try:
+            subprocess.run([SCRIPT, dev, 'address'], timeout=3 * PATIENCE)
+        except subprocess.TimeoutExpired:
+            log('the links script hung')
         log('took in the IPv6 address that came later')
 
 
@@ -283,7 +303,8 @@ class Rejoin:
             ip(family, 'rule', 'add', 'pref', '5311', *way)
         if self.wifi is None:           # else: some still wait since the loss before
             self.ours = {}
-        self.old = set(next(before)) - set(self.ours)
+        before = next(before)           # without it nobody knows what was there: nothing is ended after this drop
+        self.old = None if before is None else set(before) - set(self.ours)
         self.target.look_up()
         self.wait_for(False)
 
@@ -298,7 +319,8 @@ class Rejoin:
         clear()
         if self.probe:
             self.probe.close()
-        self.ours.update((k, x) for k, x in chosen_for(self.other).items() if k not in self.old)
+        if self.old is not None:
+            self.ours.update((k, x) for k, x in (chosen_for(self.other) or {}).items() if k not in self.old)
         if self.dev in self.up and self.ours:
             self.wifi, self.mobile = self.dev, self.other
             self.unsteady(0)
@@ -333,16 +355,23 @@ class Rejoin:
         minute = self.steady is not None and now - self.steady >= STEADY
         # a VPN, a dead Wi-Fi, or someone prefers mobile data: ended connections would only begin there again, so don't even ask
         if (minute or self.steady is None) and not self.over_wifi():
-            if now >= self.until or not set(self.ours) & set(chosen_for(self.mobile, names=False)):
+            there = chosen_for(self.mobile, names=False)
+            if now >= self.until or there is not None and not set(self.ours) & set(there):
                 self.wifi = None
                 return None
-            self.unsteady(LATER)
-            return LATER
+            # right after Wi-Fi's return its route can be a second late: that is none of these
+            wait = 2 if now < self.until - LIMIT + 15 else LATER
+            self.unsteady(wait)
+            return wait
         # the phone slept since the last answer: that one says nothing about now, so ask once more
         if minute and time.clock_gettime(time.CLOCK_BOOTTIME) - self.heard < STEP + 2:
             left = self.still_ours()
             for kind, here, there, _ in left:
-                subprocess.run(['ss', '-K', '-H', '-n', '-t' if kind == 'tcp' else '-u', 'src', here, 'dst', there], capture_output=True)
+                try:
+                    subprocess.run(['ss', '-K', '-H', '-n', '-t' if kind == 'tcp' else '-u', 'src', here, 'dst', there], capture_output=True, timeout=PATIENCE)
+                except subprocess.TimeoutExpired:
+                    log('ss hung: the rest stays where it is')
+                    break
             if left:
                 log('Wi-Fi is steady: ended %d connections that began on mobile data while it was away' % len(left))
             self.wifi = None
@@ -359,7 +388,7 @@ class Rejoin:
 
     def still_ours(self):
         """those of self.ours that are there now, with the same addresses and a program that had them then"""
-        now = chosen_for(self.mobile)
+        now = chosen_for(self.mobile) or {}
         return [x for k, x in self.ours.items() if k in now and now[k][:3] == x[:3] and (now[k][3] & x[3] or now[k][3] == x[3])]
 
     def over_wifi(self):

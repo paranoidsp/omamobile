@@ -122,7 +122,7 @@ add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autocon
   ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
 nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
 mkdir "$t/bin"      # counts how often the service looks at the connections: that is what costs
-printf '#!/bin/bash\n[[ "$*" != *--inet-sockopt* ]] || echo >>%s/looks\nexec %s "$@"\n' "$t" "$(command -v ss)" >"$t/bin/ss"; chmod 755 "$t/bin/ss"; ln -s "$(command -v python3)" "$t/bin/ssh"
+printf '#!/bin/bash\n[[ "$*" != *--inet-sockopt* ]] || { echo >>%s/looks; case $(cat %s/ss 2>/dev/null) in fails) exit 1 ;; hangs) exec sleep 60 ;; esac; }\nexec %s "$@"\n' "$t" "$t" "$(command -v ss)" >"$t/bin/ss"; chmod 755 "$t/bin/ss"; ln -s "$(command -v python3)" "$t/bin/ssh"
 printf '#!/bin/bash\n[[ ! -e %s/slow || "$*" != *"rule add"* ]] || sleep .2\nexec %s "$@"\n' "$t" "$(command -v ip)" >"$t/bin/ip"; chmod 755 "$t/bin/ip"      # a busy phone
 : >"$t/looks"
 [[ -n ${OLD:-}${NOREJOIN:-} ]] || PATH=$t/bin:$PATH WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_LATER=3 WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
@@ -204,6 +204,7 @@ if how == 'mark': s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x80000)
 if how == 'address-late': s.setsockopt(socket.IPPROTO_IP, 24, 1)      # IP_BIND_ADDRESS_NO_PORT, as curl does
 if how.startswith('address'): s.bind(('100.70.0.2', 0))
 if how == 'later': s.bind(('100.70.0.2', 40404))
+if how.isdigit(): s.bind(('100.70.0.2', int(how)))        # even: looks like one that didn't choose
 if how == 'interface': s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'cell0')
 s.settimeout(3); s.connect(('203.0.113.1', {'udp': 443, 'tcp': 80, 'ssh': 22}[kind])); s.settimeout(200)
 if kind == 'tcp': s.sendall(b'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n')
@@ -262,7 +263,7 @@ check "Tailscale's exit node, and its own packets over mobile data" "$a, $(ip ro
 ip -n net link set rwifi0 up; sleep 2.5; ip rule del pref 5210; ip rule del pref 5270; ip link del ts0
 until_via $W 20 >/dev/null
 say "2f. A VPN comes on in that minute: nothing is ended, and it stops looking once what it waited for is gone"
-drop() { ip -n net link set rwifi0 down; sleep 1; python3 -I "$t/keep.py" "$1" tcp >"$t/k" & p=$!; sleep 2; ip -n net link set rwifi0 up; until_via $W 20 >/dev/null; }
+drop() { ip -n net link set rwifi0 down; until_via $C 10 >/dev/null; python3 -I "$t/keep.py" "$1" tcp >"$t/k" & p=$!; sleep 2; ip -n net link set rwifi0 up; until_via $W 20 >/dev/null; }
 looks() { local a; a=$(wc -l <"$t/looks"); sleep 8; echo $(($(wc -l <"$t/looks") - a)); }
 drop vpn; ip link add tun9 type dummy; ip addr add 10.8.0.2/24 dev tun9; ip link set tun9 up; ip route add default dev tun9 metric 50
 sleep $((${STEADY:-10} + 8))
@@ -275,6 +276,19 @@ ip -n net rule add to $W lookup 9 pref 1; sleep 10; pkill -CONT -f '^[^ ]*python
 check "nothing is ended on the old answer" "$(xargs <"$t/k")" "sleep from $C"
 ip -n net rule del pref 1; until_via $W 30 >/dev/null; sleep $((${STEADY:-10} + 12))
 check "ended once Wi-Fi was steady again" "$(tail -1 "$t/k")" "sleep ended"
+kill $p 2>/dev/null || true
+
+say "2h. The list of what was there before the drop fails, or hangs: nothing is ended after that drop, and the service goes on"
+port=40404
+for how in fails hangs; do
+  port=$((port + 2)); python3 -I "$t/keep.py" before tcp $port >"$t/b" & b=$!; sleep 1
+  echo $how >"$t/ss"; ip -n net link set rwifi0 down; until_via $C 10 >/dev/null; python3 -I "$t/keep.py" during tcp >"$t/k" & p=$!
+  sleep 5; rm "$t/ss"; ip -n net link set rwifi0 up; back=$(until_via $W 20); sleep 1
+  check "$how: back on Wi-Fi within 5 s, its rules out" "$(within "$back" 5) $({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" "yes 0"
+  sleep $((${STEADY:-10} + 7)); check "$how: neither from before nor from the drop is ended" "$(xargs <"$t/b"), $(xargs <"$t/k")" "before from $C, during from $C"
+  kill $p $b 2>/dev/null || true
+done
+drop after; sleep $((${STEADY:-10} + 9)); check "the next drop is as always" "$(tail -1 "$t/k")" "after ended"
 kill $p 2>/dev/null || true
 
 say "3. Wi-Fi is turned off (or its network left): connections on it end at once"

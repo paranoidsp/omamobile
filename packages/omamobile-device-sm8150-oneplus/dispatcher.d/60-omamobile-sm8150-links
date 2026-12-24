@@ -25,7 +25,7 @@ forget() { # interface [keep]: keep leaves its sockets open
       ip "$f" route flush table "$table" 2>/dev/null
     done
     [[ ${2:-} == keep ]] || while read -r addr; do
-      ss -K -t -u -H src "$addr" >/dev/null 2>&1
+      timeout 5 ss -K -t -u -H src "$addr" >/dev/null 2>&1
     done
   } <"$file"
   rm -f "$file"
