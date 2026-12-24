@@ -98,7 +98,7 @@ def alarm_mode():
             with open(DND_TILE) as f:
                 was = f.readline().strip()
         except OSError:
-            return mode
+            return get("profile")       # Do not disturb may have ended just now: it sets the mode back, then forgets it
         return next((k for k, v in PROFILES.items() if v == was), "ring")
     return mode
 

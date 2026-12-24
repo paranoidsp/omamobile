@@ -10,7 +10,8 @@ It switches at the two times only, by the way the quick settings tile does.
 Do not disturb that was on already stays on afterwards, and whoever switches
 it off in the night has it off until the next evening. The phone isn't woken
 for it: a timer that was due in sleep runs when the phone wakes.
-DND_FAKE (tests): a folder with `dnd` and `now` instead of the phone.
+If the alert slider moved to silent meanwhile, that stays.
+DND_FAKE (tests): a folder with `now` and `boot`, and `dnd` unless the real scripts are to run.
 """
 import datetime as dt
 import json
@@ -23,11 +24,12 @@ STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.
 CONF, DONE = STATE + '/dnd-schedule.json', STATE + '/dnd-schedule-done.json'
 UNITS = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'systemd/user')
 TIMER = 'omamobile-dnd-schedule.timer'
-TILE = '/usr/share/omamobile/shell/plugins/omamobile.quicksettings/tile-action.sh'
+TILE = os.environ.get('OMAMOBILE_TILE_ACTION') or '/usr/share/omamobile/shell/plugins/omamobile.quicksettings/tile-action.sh'
 DEFAULT = {'on': False, 'from': '22:30', 'to': '07:00', 'nights': 'every'}
 # The weekday an evening begins on (Monday 0)
 NIGHTS = {'every': range(7), 'work': (6, 0, 1, 2, 3), 'weekend': (4, 5)}
 FAKE = os.environ.get('DND_FAKE')
+FAKE_DND = FAKE and os.path.exists(FAKE + '/dnd')
 
 
 def load(path, default):
@@ -58,7 +60,7 @@ def boot():
 
 
 def is_on():
-    if FAKE:
+    if FAKE_DND:
         with open(FAKE + '/dnd') as f:
             return f.read().strip() == 'on'
     r = subprocess.run(['omarchy-shell', 'notifications', 'isDnd'], capture_output=True, text=True, timeout=10).stdout.strip()
@@ -69,13 +71,18 @@ def is_on():
 
 def switch(on):
     word = 'on' if on else 'off'
-    if FAKE:
+    if FAKE_DND:
         with open(FAKE + '/dnd', 'w') as f:
             f.write(word)
         return
     subprocess.run(['omarchy-shell', 'notifications', 'setDnd', word], stdout=subprocess.DEVNULL, timeout=10, check=True)
     subprocess.run(['sh', TILE, 'dnd', word], stdout=subprocess.DEVNULL, timeout=20)
     print('do not disturb: ' + word)
+
+
+def taken_over():
+    """The alert slider was moved meanwhile: it forgets what the tile remembered (tile-action.sh)."""
+    return not FAKE_DND and not os.path.exists(STATE + '/dnd-prev-profile')
 
 
 def window(c, t):
@@ -107,7 +114,7 @@ def tick():
             switch(True)
         save(DONE, {'start': start, 'ours': ours, 'boot': boot()})
     elif done['start']:
-        if done['ours'] and is_on():
+        if done['ours'] and is_on() and not taken_over():
             switch(False)
         os.unlink(DONE)
 

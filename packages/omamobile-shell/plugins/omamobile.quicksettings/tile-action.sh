@@ -243,10 +243,13 @@ case $tile in
       omamobile-sound-osd dnd >/dev/null 2>&1 || true
     else
       [ "$cur" = silent ] || { rm -f "$prev"; exit 0; }
+      # no memory: this silence is the alert slider's, not ours to end
+      [ -e "$prev" ] || exit 0
       back=$(head -n1 "$prev" 2>/dev/null)
       case $back in full | quiet | silent) ;; *) back=full ;; esac
+      # the memory goes last: an alarm due right now reads the profile, then the memory
+      [ "$back" = silent ] || gsettings set org.sigxcpu.feedbackd profile "$back" || exit $?
       rm -f "$prev"
-      [ "$back" = silent ] || gsettings set org.sigxcpu.feedbackd profile "$back"
     fi
     exit 0
     ;;
