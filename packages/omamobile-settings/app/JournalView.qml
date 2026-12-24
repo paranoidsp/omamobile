@@ -35,7 +35,7 @@ Item {
         if (stack.depth > 1) { stack.pop(); return true }
         return false
     }
-    function openCategory(name, only) { stack.push(categoryPage, { category: name, only: only || "" }) }
+    function openCategory(name) { stack.push(categoryPage, { category: name }) }
     // --page and D-Bus Open() (Main.qml routes them here): back to the home page, then the category on top of it
     function home() {
         if (passwordBusy) return
@@ -44,7 +44,7 @@ Item {
         if (query !== "") { search.clear(); query = "" }
         if (stack.depth > 1) stack.pop(null)
     }
-    function showCategory(name, only) { if (passwordBusy) return; home(); openCategory(name, only) }
+    function showCategory(name) { if (passwordBusy) return; home(); openCategory(name) }
     // what the stack draws, for backend.shown: the category on top, "home", or another view
     readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
                                     : stack.depth === 1 ? "home" : "other"
@@ -160,6 +160,7 @@ Item {
         onClicked: root.openSetting(settingId)
         contentItem: RowLayout {
             id: rowBody
+            opacity: row.s.offBecause !== undefined ? .45 : 1
             spacing: 12
             ColumnLayout {
                 Layout.fillWidth: true; spacing: 4
@@ -475,12 +476,11 @@ Item {
         PageScroll {
             id: cp
             property string category
-            property string only: ""      // one section of it and nothing else (the keyboard's own menu opens that)
             readonly property string scope: "category:" + category
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet) && (only === "" || s.section === only))
+            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
@@ -488,7 +488,7 @@ Item {
             }
             readonly property string sectionKey: sections.join("\n")
             readonly property var info: (store.revision, store.category(category))
-            PageHeader { title: cp.only || cp.category; subtitle: cp.info.checking ? "…" : cp.only ? "" : cp.info.glance || "" }
+            PageHeader { title: cp.category; subtitle: cp.info.checking ? "…" : cp.info.glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
                 visible: cp.lockPage
@@ -530,15 +530,16 @@ Item {
                     required property var modelData
                     readonly property string rowKey: root.ids(cp.rows.filter(s => (s.section || "") === modelData))
                     id: section
+                    readonly property bool last: modelData === cp.sections[cp.sections.length - 1]
                     Layout.fillWidth: true; spacing: 8
-                    Caption { visible: modelData !== "" && modelData !== cp.only; text: modelData }
+                    Caption { visible: modelData !== ""; text: modelData }
                     Repeater {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
                     SettingsItemDelegate {
                         objectName: "keyboardWords"
-                        visible: cp.category === "System" && section.modelData === "Keyboard" && (store.revision, store.keyboardWords)
+                        visible: cp.category === "Keyboard" && section.last && (store.revision, store.keyboardWords)
                         Layout.fillWidth: true
                         implicitHeight: Math.max(64, wordsBody.implicitHeight + 24)
                         onClicked: root.openKeyboardWords()
@@ -555,7 +556,7 @@ Item {
                     }
                     SettingsItemDelegate {
                         objectName: "keyboardVersion"
-                        visible: cp.category === "System" && section.modelData === "Keyboard" && (store.revision, store.keyboardChanges.length > 0)
+                        visible: cp.category === "Keyboard" && section.last && (store.revision, store.keyboardChanges.length > 0)
                         Layout.fillWidth: true
                         implicitHeight: Math.max(64, versionBody.implicitHeight + 24)
                         onClicked: root.openKeyboardVersion()
@@ -607,6 +608,7 @@ Item {
             readonly property bool known: !checking && s.unread !== true
             readonly property var hist: (store.history, store.historyOf(settingId))
             readonly property bool locked: s.locked === true
+            readonly property bool off: s.offBecause !== undefined   // does nothing while another setting is off
             PageHeader { title: dp.s.title || dp.settingId; subtitle: [dp.s.note, dp.s.summary].filter(x => x).join("\n") }
 
             Card {
@@ -625,7 +627,7 @@ Item {
                 SettingsSwitch {
                     visible: dp.s.widget === "toggle" && dp.s.value !== undefined && dp.s.value !== null; Layout.fillWidth: true
                     text: dp.s.value === true ? qsTr("On") : qsTr("Off")
-                    checked: dp.s.value === true; enabled: dp.known && !dp.locked && dp.s.saving !== true
+                    checked: dp.s.value === true; enabled: dp.known && !dp.locked && !dp.off && dp.s.saving !== true
                     onToggled: store.set(dp.settingId, checked)
                 }
                 ColumnLayout {
@@ -636,7 +638,7 @@ Item {
                         from: dp.s.min !== undefined ? dp.s.min : 0; to: dp.s.max !== undefined ? dp.s.max : 100
                         stepSize: dp.s.step || (dp.s.type === "int" ? 1 : 0.05); snapMode: Slider.SnapAlways
                         value: typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
-                        enabled: !dp.checking && !dp.locked && dp.s.saving !== true
+                        enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
                         onPressedChanged: if (!pressed && value !== dp.s.value) store.set(dp.settingId, value)
                     }
                     RowLayout {
@@ -657,7 +659,7 @@ Item {
                         readonly property bool current: String(dp.s.value) === modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(64, fontCol.implicitHeight + 20)
                         highlighted: current
-                        enabled: !dp.checking && !dp.locked && dp.s.saving !== true
+                        enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
                         onClicked: if (!current) store.set(dp.settingId, modelData)
                         contentItem: ColumnLayout {
                             id: fontCol
@@ -675,21 +677,25 @@ Item {
                             required property var modelData
                             text: store.display(modelData, dp.settingId)
                             highlighted: String(dp.s.value) === String(modelData)
-                            enabled: !dp.checking && !dp.locked && dp.s.saving !== true
+                            enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
                             onClicked: if (!highlighted) store.set(dp.settingId, String(modelData))
                         }
                     }
                 }
                 RowLayout {
                     visible: dp.s.widget === "stepper"; Layout.fillWidth: true; spacing: 12
-                    SettingsButton { text: "−"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
+                    SettingsButton { text: "−"; enabled: dp.known && !dp.locked && !dp.off; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
                     SettingsLabel { text: root.valueText(dp.s); color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
-                    SettingsButton { text: "+"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
+                    SettingsButton { text: "+"; enabled: dp.known && !dp.locked && !dp.off; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
                 }
                 RowLayout {
                     visible: dp.s.widget === "text"; Layout.fillWidth: true
-                    SettingsTextField { id: textValue; Layout.fillWidth: true; text: dp.s.value || ""; enabled: !dp.checking && !dp.locked; color: root.fg }
-                    SettingsButton { text: qsTr("Save"); enabled: !dp.checking && !dp.locked && textValue.text !== dp.s.value; onClicked: store.set(dp.settingId, textValue.text) }
+                    SettingsTextField { id: textValue; Layout.fillWidth: true; text: dp.s.value || ""; enabled: !dp.checking && !dp.locked && !dp.off; color: root.fg }
+                    SettingsButton { text: qsTr("Save"); enabled: !dp.checking && !dp.locked && !dp.off && textValue.text !== dp.s.value; onClicked: store.set(dp.settingId, textValue.text) }
+                }
+                SettingsLabel {
+                    visible: dp.off; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.muted
+                    text: qsTr("Used when “%1” is on.").arg(dp.s.offBecause || "")
                 }
                 SettingsLabel {
                     visible: dp.locked; Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.muted
@@ -1208,8 +1214,8 @@ Item {
             else if (r === "recent") root.openRecent()
             else if (r === "apps") root.appsRequested()
             else if (r === "alarms") root.alarmsRequested()
-            else if (r === "keyboardwords") { root.openCategory("System", "Keyboard"); root.openKeyboardWords() }
-            else if (r === "keyboardversion") { root.openCategory("System", "Keyboard"); root.openKeyboardVersion() }
+            else if (r === "keyboardwords") { root.openCategory("Keyboard"); root.openKeyboardWords() }
+            else if (r === "keyboardversion") { root.openCategory("Keyboard"); root.openKeyboardVersion() }
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done

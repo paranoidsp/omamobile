@@ -139,7 +139,7 @@ def now_iso():
 
 BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
                 "choices_from", "enforce", "user_data", "confirm")
-PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
+PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview", "needs")
 SCHEMA_ERRORS = []
 
 
@@ -219,10 +219,37 @@ def load_schema(repo_fragments=()):
         if err:
             bad.append(f"{sid}: {err}")
             del schema[sid]
+    for s in schema.values():
+        keyboard_page(s)
     for b in bad:
         SCHEMA_ERRORS.append(f"entry dropped, {b}")
         print(f"omamobile-set: schema entry dropped, {b}", file=sys.stderr)
     return schema
+
+
+# The keyboard has a page of its own. Its package and the shell's say page System, section Keyboard (that also works with
+# an older Settings), so they are moved here, and put in groups; an id not listed goes to the last group.
+KEYBOARD_GROUPS = (
+    ("Vibration", ("haptics.keypress.enabled", "haptics.keypress.strength")),
+    ("Size and language", ("keyboard.key-height", "keyboard.one-handed", "keyboard.number-row", "keyboard.layout")),
+    ("Typing", ("keyboard.swipe-typing", "keyboard.key-popups", "keyboard.hold-symbols", "keyboard.space-moves-cursor",
+                "keyboard.backspace-words", "keyboard.likely-keys")),
+    ("Corrections", ("keyboard.autocorrect", "keyboard.contractions", "keyboard.capitalize-first", "keyboard.capitalize-i",
+                     "keyboard.capitalize-after-stop", "keyboard.double-space-stop")),
+    ("Suggestions and words", ("keyboard.suggestions", "keyboard.next-word", "keyboard.emoji-suggestions", "keyboard.copied-text",
+                               "keyboard.sms_code", "keyboard.learn-words", "keyboard.forget-learned")),
+)
+
+
+def keyboard_page(s):
+    if s.get("page") != "Keyboard" and (s.get("page"), s.get("section")) != ("System", "Keyboard"):
+        return
+    s["page"] = "Keyboard"
+    for g, (name, ids) in enumerate(KEYBOARD_GROUPS):
+        if s["id"] in ids:
+            s.update(section=name, order=100 * g + ids.index(s["id"]))
+            return
+    s.update(section=KEYBOARD_GROUPS[-1][0], order=900 + min(99, max(0, int(s.get("order", 99)))))
 
 
 _CHOICES = {}
@@ -960,6 +987,10 @@ def cmd_set(ctx, a, reset=False):
             return 0
         if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+        v = n.effective(sid)
+        if not reset and w.effective(sid) == v and live_elsewhere(s, v) != v:
+            apply_one(s, v)   # the default, chosen for the first time, over what was set outside Settings: no change in the
+            once_note(ctx.schema, {sid: v})   # journal's values, so commit_world wouldn't apply it
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
                               actor, a.get("reason"))
@@ -1563,7 +1594,7 @@ def cmd_build(ctx, a):
 # ---------- build --stream: the Settings app's reader ----------
 
 # the app's categories and the short page names that land in them (settingsstore.cpp has the same table)
-PAGES = ("Display", "Sound & Haptics", "Power & Battery", "Connectivity", "Calls", "Lock & Security", "Desktop mode", "System")
+PAGES = ("Display", "Keyboard", "Sound & Haptics", "Power & Battery", "Connectivity", "Calls", "Lock & Security", "Desktop mode", "System")
 PAGE_ALIAS = {"Lock": "Lock & Security", "Security": "Lock & Security", "Power": "Power & Battery",
               "Battery": "Power & Battery", "Sound": "Sound & Haptics", "Haptics": "Sound & Haptics"}
 

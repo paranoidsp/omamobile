@@ -25,13 +25,14 @@ namespace {
 struct Category { const char *name, *icon, *blurb; };
 const Category kCategories[] = {
     {"Display", "display", "Brightness, night light, theme and font"},
+    {"Keyboard", "keyboard", "Vibration, height, language, corrections, words"},
     {"Sound & Haptics", "sound", "Sound mode, vibration, do not disturb"},
     {"Power & Battery", "battery", "Charging, sleep and the wake heartbeat"},
     {"Connectivity", "network", "Wi-Fi, mobile data, hotspot, Bluetooth"},
     {"Calls", "call", "Call audio and routing"},
     {"Lock & Security", "lock", "Pattern, password, fingerprint, location"},
     {"Desktop mode", "desktop", "A big screen, keyboard and mouse"},
-    {"System", "system", "Updates, time zone, keyboard, housekeeping"},
+    {"System", "system", "Updates, time zone, housekeeping"},
 };
 const QRegularExpression kId("\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)+\\z");
 const QRegularExpression kCommit("\\A[0-9a-f]{7,40}\\z");
@@ -514,6 +515,18 @@ bool SettingsStore::derive() {
             s.remove("checking"); s.remove("unread");
         }
         m_settings.append(s);
+    }
+    // a setting that does nothing while another one is off: greyed out, its value kept
+    for (auto &v : m_settings) {
+        auto s = v.toMap();
+        const auto needs = s.value("needs").toString();
+        if (needs.isEmpty()) continue;
+        for (const auto &o : std::as_const(m_settings)) {
+            const auto other = o.toMap();
+            if (other.value("id").toString() == needs && other.value("value").typeId() == QMetaType::Bool && !other.value("value").toBool())
+                s["offBecause"] = other.value("title");
+        }
+        v = s;
     }
     m_checking = m_stale || !m_asked.isEmpty();
     rebuildCategories();

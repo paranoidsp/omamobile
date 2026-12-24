@@ -200,7 +200,7 @@ package that owns the behaviour ships the entry, in its own `settings.d/NN-name.
 ["system.debug_log"]                       # the id: dotted, lower case, for good (it is in people's history)
 title = "Debug logging"                    # plain words, no file or service names
 summary = "Keep detailed system logs."     # one line: what changes for the person
-page = "System"                            # Display, Sound & Haptics, Power & Battery, Connectivity, Calls,
+page = "System"                            # Display, Keyboard, Sound & Haptics, Power & Battery, Connectivity, Calls,
 section = "Housekeeping"                   # Lock & Security, Desktop mode or System
 type = "bool"                              # bool, int, float, enum (with choices) or string
 default = true
@@ -220,6 +220,7 @@ apply = "live"                             # live, session (next login) or reboo
   last good tag included; `undo` and `rollback` do. It could lock someone out: `risk = "lockout"`.
 - Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
   changes it; a restart, reset, undo or rollback never does.
+- It does nothing while another switch is off: `needs = "that.id"`. The row is greyed out and keeps its value.
 - `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.
 - `test/settings-backends.py` checks every package's entries: the commands exist and the root action is declared.
 
