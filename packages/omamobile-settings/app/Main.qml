@@ -114,7 +114,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         spacing: 16
         visible: window.loadingJournal
-        BusyIndicator { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
+        SettingsBusy { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
         SettingsLabel { text: qsTr("Settings"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(20); anchors.horizontalCenter: parent.horizontalCenter }
     }
     ColumnLayout {

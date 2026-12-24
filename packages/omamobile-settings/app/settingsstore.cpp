@@ -96,10 +96,22 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
             if (!m_wasInactive) return;
             m_wasInactive = false;
             if (m_stale || m_full) return;   // still starting: the first read is on its way
-            // the quick settings may have switched anything meanwhile: no row counts as known until it is read again
-            m_verified.clear();
-            changedNow();
-            refresh();
+            // The quick settings may have switched anything meanwhile: the page on screen is read again, and only that,
+            // since this runs after every look at another app. Its rows keep the values seen last until the new ones
+            // are there (under a second), without a busy sign.
+            m_returned = true;
+            startStream();
+            if (!m_stream) return;
+            m_quiet = true;
+            emit busyChanged();
+            // a slow command: from here on its row says it is not known, as when a page opens
+            QTimer::singleShot(1000, m_stream, [this] {
+                if (!m_quiet) return;
+                m_quiet = false;
+                emit busyChanged();
+                m_verified.subtract(m_asked);
+                changedNow();
+            });
         });
     m_flush.setSingleShot(true);
     m_flush.setInterval(40);   // answers that come together are drawn together
@@ -187,6 +199,7 @@ void SettingsStore::stopStream() {
 // One reader at a time: a newer one makes the running one's answers old.
 void SettingsStore::startStream() {
     stopStream();
+    m_quiet = false;
     m_streamScope = m_scope;
     m_unread.clear();
     m_asked.clear();
@@ -210,9 +223,20 @@ void SettingsStore::readStream() {
         const auto line = QJsonDocument::fromJson(m_stream->readLine()).object();
         const auto type = line.value("type").toString();
         if (type == "build") {
+            const auto head = m_head, profile = m_profile;
             loadBuild(line);
             settingsTiming("journal values");
-            if (m_full) { m_full = false; afterBuild(); }
+            if (m_full || head != m_head || profile != m_profile) { m_full = m_returned = false; afterBuild(); }
+            else if (m_returned) {
+                m_returned = false;
+                // a row that is not being read now may have changed too: its own page reads it when it opens
+                m_verified.intersect(m_asked);
+                // the reader itself took longer than the quiet second: nothing was asked yet when that ended
+                if (!m_quiet) { m_verified.subtract(m_asked); changedNow(); }
+                // what changes without the journal's head: a change waiting to be kept, and the pattern
+                if (!m_pending.isEmpty() || !QDir(QFileInfo(m_cacheFile).absolutePath() + "/pending").isEmpty()) fetchPending();
+                if (m_scope == "category:Lock & Security") fetchPattern();
+            }
         } else if (type == "live") {
             loadLive(line);
         } else if (type == "choices") {
@@ -232,6 +256,7 @@ void SettingsStore::streamEnded() {
     if (!m_stream) return;
     m_stream->deleteLater();
     m_stream = nullptr;
+    m_quiet = false;
     --m_busy; emit busyChanged();
     // not even the journal: what is drawn is the last run's and stays faded
     if (m_stale) say(tr("The settings on this phone could not be read."), true);
@@ -259,6 +284,10 @@ void SettingsStore::afterBuild() {
         if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
     });
     fetchPending();
+    fetchPattern();
+}
+
+void SettingsStore::fetchPattern() {
     run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
         const auto line = QString::fromUtf8(o).trimmed().section('\n', 0, 0);
         m_patternState = c == 127 ? QString() : (line.isEmpty() ? QStringLiteral("unset") : line);

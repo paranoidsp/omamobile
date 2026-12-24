@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# "Working on it" must not draw the window in every frame, offscreen (settings-return-rereads)
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if grep -nE '\bBusyIndicator *\{' "$here"/../app/*.qml; then echo "not ok - use SettingsBusy: BusyIndicator draws the window in every frame"; exit 1; fi
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - busy sign # skipped: no qmltestrunner"; exit 0; }
+exec "$runner" -input "$here/busy-sign.qml"

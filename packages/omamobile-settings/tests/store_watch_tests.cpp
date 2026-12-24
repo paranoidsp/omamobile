@@ -92,6 +92,114 @@ private slots:
         }
         qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
     }
+    // Coming back to the window (from the quick settings, another app, the lock screen) reads the page on screen and
+    // nothing else. It used to start every reader again, history and profiles included, on each return: most of the
+    // 2 min 55 s of processor time the app took in half an hour on a phone (settings-return-rereads).
+    void returningReadsOnlyThePage() {
+        const auto calls = m_dir.path() + "/calls", wrap = m_dir.path() + "/set-count.sh";
+        QFile f(wrap);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral("#!/bin/sh\necho \"$1\" >>'%1'\nexec '%2' \"$@\"\n").arg(calls, QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8());
+        f.close();
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        const auto cli = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        const auto seen = [&calls] { QFile c(calls); return c.open(QIODevice::ReadOnly) ? QString::fromUtf8(c.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); };
+        const auto awayAndBack = [] { emit qApp->applicationStateChanged(Qt::ApplicationInactive); emit qApp->applicationStateChanged(Qt::ApplicationActive); };
+        qputenv("OMAMOBILE_SETTINGS_CLI", wrap.toUtf8());
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(seen().contains("history"), 5000);
+            QFile::remove(calls);
+            awayAndBack();
+            QVERIFY(store.busy());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QCOMPARE(seen(), QStringList{"build"});
+            // a change waiting to be kept shows its banner on the way back, though the journal's head did not move
+            QFile::remove(calls);
+            QDir().mkpath(m_dir.path() + "/state/pending");
+            QFile w(m_dir.path() + "/state/pending/x.json");
+            QVERIFY(w.open(QIODevice::WriteOnly));
+            w.write("{}"); w.close();
+            awayAndBack();
+            QTRY_VERIFY_WITH_TIMEOUT(seen().contains("pending"), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QVERIFY(!seen().contains("history"));
+            w.remove();
+        }
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
+    // What was switched elsewhere while the window was away is right after the return. Until it is read the old value
+    // stands as it was, without a busy sign; a command that takes long makes only its own row unknown.
+    void returningShowsWhatChangedOutside() {
+        const auto d = m_dir.path() + "/outside";
+        QDir().mkpath(d + "/schema");
+        const auto write = [](const QString &path, const QByteArray &text) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(text) == text.size(); };
+        QVERIFY(write(d + "/wifi", "on\n") && write(d + "/wait", "0\n"));
+        const auto q = [&d](const char *n) { return ("\"" + d + "/" + n + "\"").toUtf8(); };
+        QVERIFY(write(d + "/schema/10.toml", "[\"net.wifi\"]\ntype = \"bool\"\npage = \"Connectivity\"\nglance = true\nenforce = false\ndefault = false\nset = [\"true\"]\n"
+            "get = [\"sh\", \"-c\", \"sleep $(cat $1); cat $0\", " + q("wifi") + ", " + q("wait") + "]\n"
+            "[\"net.other\"]\ntype = \"int\"\npage = \"Connectivity\"\nglance = true\ndefault = 1\nset = [\"true\"]\nget = [\"echo\", \"7\"]\n"));
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), true);
+            QVERIFY(write(d + "/wifi", "off\n") && write(d + "/wait", "2\n"));
+            emit qApp->applicationStateChanged(Qt::ApplicationInactive);
+            emit qApp->applicationStateChanged(Qt::ApplicationActive);
+            QVERIFY(store.busy() && store.quiet());
+            QVERIFY(row(store, "net.wifi").value("value").toBool() && !row(store, "net.wifi").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(row(store, "net.wifi").value("checking").toBool(), 1900);
+            QVERIFY(!store.quiet());
+            QVERIFY(!row(store, "net.other").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), false);
+            QVERIFY(!row(store, "net.wifi").value("checking").toBool());
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
+    // The reader itself starts slowly and then a command hangs: the old value must not stand as known until the hung
+    // command's limit is over (it did for 9.5 s: the quiet second ended before anything was asked).
+    void returningWithASlowReader() {
+        const auto d = m_dir.path() + "/slowreader";
+        QDir().mkpath(d + "/schema");
+        const auto write = [](const QString &path, const QByteArray &text) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(text) == text.size(); };
+        QVERIFY(write(d + "/wait", "0\n") && write(d + "/start", "0\n"));
+        QVERIFY(write(d + "/set.sh", QStringLiteral("#!/bin/sh\nsleep $(cat '%1/start')\nexec '%2' \"$@\"\n").arg(d, QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8()));
+        QVERIFY(QFile::setPermissions(d + "/set.sh", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(write(d + "/schema/10.toml", ("[\"net.wifi\"]\ntype = \"bool\"\npage = \"Connectivity\"\nglance = true\nenforce = false\ndefault = false\nset = [\"true\"]\n"
+            "get = [\"sh\", \"-c\", \"sleep $(cat $0); echo on\", \"" + d + "/wait\"]\n").toUtf8()));
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS"), cli = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_CLI", (d + "/set.sh").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_PROBE_S", "6");
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            QVERIFY(row(store, "net.wifi").value("value").toBool() && !row(store, "net.wifi").value("checking").toBool());
+            QVERIFY(write(d + "/wait", "60\n") && write(d + "/start", "1.3\n"));
+            emit qApp->applicationStateChanged(Qt::ApplicationInactive);
+            emit qApp->applicationStateChanged(Qt::ApplicationActive);
+            QVERIFY(!row(store, "net.wifi").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(row(store, "net.wifi").value("checking").toBool(), 4000);
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QVERIFY(row(store, "net.wifi").value("unread").toBool());
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli);
+        qunsetenv("OMAMOBILE_SETTINGS_PROBE_S");
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
     // A risky change that is not kept goes back without a commit, so nothing moves the branch head: the banner has
     // to look again after its deadline (OP7 2026-12-22: "Going back to On..."
     // stayed 10 s to over a minute after Wi-Fi was back on).
