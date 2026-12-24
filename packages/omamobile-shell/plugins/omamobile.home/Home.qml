@@ -182,6 +182,7 @@ Item {
     if (HomeModel.hasFolders(parsed)) foldersKept = true
     undoLayout = null
     layout = parsed
+    waitingForApps = false // no default any more: there is a file after all
     if (ports.length) saveTimer.restart()
     if (!loaded) { loaded = true; goToPage(layout.home, false) }
     else if (currentPage >= viewLayout.pages.length) goToPage(viewLayout.pages.length - 1, false)

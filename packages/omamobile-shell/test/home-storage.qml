@@ -57,6 +57,17 @@ Item {
       edit()
       compare(JSON.parse(home.disk.written[0]).pages[0].items[0].app, "x")
     }
+    function test_put_back_while_the_first_start_waits_for_apps() {
+      home.apps = []
+      home.disk.loadFailed()
+      verify(home.waitingForApps)
+      read(good)
+      // The apps arrive, or the wait runs out: what Home.qml does then.
+      home.apps = ["foot"]
+      if (home.waitingForApps) home.makeDefault(true)
+      compare(home.disk.written.length, 0, "the default isn't written over the file that came back")
+      compare(home.layout.pages[0].items[0].app, "x")
+    }
     function test_the_first_start_still_writes_the_default() {
       home.disk.loadFailed()
       compare(home.disk.written.length, 1)

@@ -99,7 +99,8 @@ Item {
   property string said: ""
   function flash(t) { said = t }
   function goToPage(i) { currentPage = i }
-  function availableAppIds() { return ["foot"] }
+  property var apps: ["foot"]
+  function availableAppIds() { return apps }
   function migratePorts() { }
   readonly property var owlBackupProc: QtObject { property bool running: false }
   readonly property var defaultTimeout: QtObject { property bool fired: false; function start() { } }
