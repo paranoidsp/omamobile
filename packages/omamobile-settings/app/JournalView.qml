@@ -700,6 +700,7 @@ Item {
                         if (dp.s.min !== undefined) v = Math.max(dp.s.min, v)
                         if (most !== undefined) v = Math.min(most, v)
                         next = canSame ? String(v) : v
+                        SettingsStyle.holdSize()
                         settle.restart()
                     }
                     function save() {
