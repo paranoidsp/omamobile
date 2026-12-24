@@ -29,6 +29,7 @@ var REGISTRY = {
   weather: { name: "Weather",        icon: "󰖐", min: [2, 1], max: [4, 2], size: [4, 1], network: true,
              config: { enabled: false, useLocation: true, place: "", latitude: null, longitude: null, units: "celsius" } },
   battery: { name: "Battery",        icon: "󰁹", min: [1, 1], max: [4, 2], size: [2, 1], network: false, config: {} },
+  batteries: { name: "Batteries",    icon: "󱡏", min: [2, 1], max: [4, 3], size: [4, 2], network: false, config: {} },
   media:   { name: "Media",          icon: "󰝚", min: [3, 1], max: [4, 2], size: [4, 1], network: false, config: {} },
   agenda:  { name: "Calendar",       icon: "󰃭", min: [2, 2], max: [4, 4], size: [4, 3], network: false, config: {} },
   notes:   { name: "Note",           icon: "󰎚", min: [1, 1], max: [4, 6], size: [2, 2], network: false, config: { text: "" } },
@@ -39,7 +40,7 @@ var REGISTRY = {
              schema: [{ key: "enabled", type: "boolean", label: "Use the internet", description: "Off until you turn it on" }] }
 }
 
-var WIDGET_ORDER = ["clock", "weather", "battery", "media", "agenda", "notes", "toggles", "command", "agentLimits"]
+var WIDGET_ORDER = ["clock", "weather", "battery", "batteries", "media", "agenda", "notes", "toggles", "command", "agentLimits"]
 
 // Built-ins from Simon Schubert's omarchy-widgets
 // (https://github.com/SimonSchubert/omarchy-widgets, widgets/simonschubert/;
