@@ -124,7 +124,7 @@ try:
     child.terminate(); child.wait()
     open(tmp + "/old", "w").close(); os.unlink(tmp + "/calls"); run()
     news("bat", Voltage=V("d", 3.1)); news("bat", Voltage=V("d", 3.2))
-    check(len(calls()) == 2 and "weaker than shown" in calls()[1], "a shell that doesn't know it: the plain notice: %s" % calls())
+    check(len(calls()) == 2 and calls()[1].startswith("note -u critical Battery is weaker than shown"), "a shell that doesn't know it: the plain notice: %s" % calls())
 finally:
     if child:
         child.terminate()

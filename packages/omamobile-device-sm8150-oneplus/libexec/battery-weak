@@ -54,9 +54,10 @@ class Watch:
 
 
 def say(percent):
+    # no app name of its own: with Do not disturb on, or an app in full screen, the shell shows a critical notice only from "notify-send"
     print("battery-weak: under %.2f V twice at a shown %d %%" % (LIMIT, percent), flush=True)
     for argv in (["omamobile-saver", "weak", str(percent)],
-                 ["notify-send", "-a", "Battery", "-u", "critical", "Battery is weaker than shown, charge soon"]):
+                 ["notify-send", "-u", "critical", "Battery is weaker than shown, charge soon"]):
         try:
             if subprocess.run(argv, stdin=subprocess.DEVNULL, timeout=90).returncode == 0:
                 return
