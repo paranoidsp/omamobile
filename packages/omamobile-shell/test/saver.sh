@@ -155,7 +155,8 @@ note() { for _ in {1..50}; do grep -q "$1" "$F/notes" 2>/dev/null && return; sle
 "$S" setting set auto off; : >"$F/notes"; "$S" weak 25; note "weaker than shown" && is false || fail "auto off: only the warning"
 echo off >"$F/answer"; "$S" setting set auto on; "$S" weak 25; for _ in {1..50}; do is true || break; sleep .1; done; is false || fail "off from the warning"
 # its button works as long as the notice is there, also after a passing notice's limit; a new one ends the wait of the last
-waiters() { local p n=0; for p in $(cat "$F/waiting"); do ! kill -0 "$p" 2>/dev/null || n=$((n + 1)); done; echo $n; }
+# still running (a zombie answers kill -0 too, where nothing reaps it, as in the build container)
+waiters() { local p n=0; for p in $(cat "$F/waiting"); do [[ ! -e /proc/$p/stat || $(cut -d" " -f3 "/proc/$p/stat" 2>/dev/null) == [ZX]* ]] || n=$((n + 1)); done; echo $n; }
 "$S" level 60 on; rm -f "${F:?}/waiting"; : >"$F/wait"; : >"$F/dismissed"; OMAMOBILE_SAVER_ANSWER=.2 "$S" weak 25
 for _ in {1..50}; do [[ -s $F/waiting ]] && break; sleep .1; done; sleep .6; is true && [[ $(waiters) == 1 ]] || fail "the warning's button after the limit"
 "$S" off; "$S" level 60 on; "$S" weak 24; for _ in {1..50}; do [[ $(wc -l <"$F/waiting") == 2 && $(waiters) == 1 ]] && break; sleep .1; done
