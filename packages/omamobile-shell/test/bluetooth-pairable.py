@@ -31,6 +31,7 @@ def main():
         root = Path(directory)
         (root / "quicksettings").mkdir()
         shutil.copy(plugin / "BluetoothModel.js", root / "quicksettings")
+        (root / "quickshell.js").write_text('function env(name) { return { XDG_STATE_HOME: "/state" }[name] || "" }\n')
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
         test = root / "tst_pairable.qml"

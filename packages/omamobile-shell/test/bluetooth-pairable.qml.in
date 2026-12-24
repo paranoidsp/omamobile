@@ -6,6 +6,7 @@
 import QtQuick
 import QtTest
 import "quicksettings/BluetoothModel.js" as BluetoothModel
+import "quickshell.js" as Quickshell
 
 TestCase {
     id: test
@@ -39,6 +40,21 @@ TestCase {
     component SplitParser: QtObject {
         signal read(string data)
     }
+    // Its FileView: the test puts the file's words in with load().
+    component FileView: QtObject {
+        property string path: ""
+        property bool watchChanges: false
+        property bool printErrors: true
+        property string content: ""
+        signal fileChanged()
+        signal loaded()
+        signal loadFailed(int error)
+        function text() { return content }
+        function reload() {}
+        function load(words) { content = words; loaded() }
+        Component.onCompleted: root.batteryFile = this
+    }
+    property var batteryFile: null
 
     // Quickshell's BluetoothAdapter: plain properties, every write logged.
     QtObject {
@@ -98,6 +114,21 @@ TestCase {
         root.agentProcess.written = []
         root.actionKind = ""
         root.visibleRemaining = 0
+    }
+
+    function test_earphonePartsReachTheRow() {
+        compare(root.batteryFile.path, "/state/omamobile/bluetooth-batteries.json")
+        device.connected = true; device.paired = true
+        fake.devices = { values: [device] }
+        root.open()
+        root.batteryFile.load(JSON.stringify({ devices: [{ id: "aa", parts: [
+            { part: "left", percent: 80, live: true }, { part: "case", percent: 50, live: true }] }] }))
+        verify(JSON.stringify(root.entries).indexOf("L 80% · Case 50%") >= 0, JSON.stringify(root.entries))
+        root.batteryFile.loadFailed(2)
+        root.syncRows(false)
+        verify(JSON.stringify(root.entries).indexOf("L 80%") < 0, "gone with the file")
+        root.close()
+        device.connected = false; device.paired = false
     }
 
     function test_helperOwnsPairableWhenItWasOff() {
