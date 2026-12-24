@@ -4,8 +4,8 @@
 # The sound-mode counterpart of the volume OSD: the same Omarchy on-screen card
 # (same place, style and 1.2 s timing), an icon and a label instead of a bar.
 # Called when the alert slider moves and when the Sound tile or Settings changes
-# the ringer. It also says what alarms do as the phone is now, Do not disturb
-# included (Settings > Sound > Alarms), short enough for the card's 190 units; on
+# the ringer. It also says what alarms do as the phone is now
+# (Settings > Sound > Alarms; Do not disturb changes nothing), short enough for the card's 190 units; on
 # ring only when they don't ring.
 # Never fails: a missing shell must not break the change itself.
 case ${1:-} in
@@ -15,9 +15,7 @@ case ${1:-} in
   dnd) glyph="󰂛"; label="Do not disturb" ;;
   *) echo "usage: omamobile-sound-osd ring|vibrate|silent|dnd" >&2; exit 2 ;;
 esac
-# the tile's card may come before the shell has switched Do not disturb on
-case $label in Do*) set -- dnd ;; *) set -- ;; esac
-case $label:$(omamobile-alarm-ring --how "$@" 2>/dev/null) in
+case $label:$(omamobile-alarm-ring --how 2>/dev/null) in
   Ring:loud) ;;
   *:loud) label="$label, alarms ring" ;;
   *:vibrate) label="$label, alarms vibrate" ;;

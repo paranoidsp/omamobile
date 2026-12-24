@@ -65,23 +65,19 @@ for v in loud vibrate off; do for s in loud vibrate off; do
 done; done
 "$b" set alarms-vibrate vibrate
 [[ $("$ring" --how ring) == loud && $("$ring" --how vibrate) == vibrate && $("$ring" --how silent) == off ]] || no "--how MODE"
-echo on >"$t/dnd"
-mkdir -p "$t/state/omamobile"; echo full >"$t/state/omamobile/dnd-prev-profile"        # the shade's tile did it
-for m in ring vibrate silent; do
-  "$b" set profile $m; for v in loud vibrate off; do "$b" set alarms-dnd $v; rings; [[ $(does) == $v ]] || no "Do not disturb with $v on $m: $(does)"; done
+# Do not disturb never counts (the shell stand-in says it is on), only the slider's mode does
+echo on >"$t/dnd"; "$b" set alarms-vibrate loud; "$b" set alarms-silent off
+for m in ring:loud vibrate:loud silent:off; do
+  "$b" set profile ${m%:*}; rings; [[ $(does) == ${m#*:} ]] || no "switched on in Settings, on ${m%:*}: $(does)"
 done
-rm "$t/state/omamobile/dnd-prev-profile"
-"$b" set alarms-dnd off; "$b" set profile silent
-for v in loud vibrate off; do "$b" set alarms-silent $v; rings; [[ $(does) == $v ]] || no "the slider's silent with $v: $(does)"; done
-"$b" set alarms-dnd loud; rings; [[ $(does) == off ]] || no "the slider's silent, off, but loud for Do not disturb: $(does)"
-"$b" set alarms-dnd off
-for m in ring vibrate; do "$b" set profile $m; rings; [[ $(does) == off ]] || no "switched on in Settings, on $m: $(does)"; done
-"$b" set profile silent
-ok "while Do not disturb is on its own row counts; the alert slider's silent follows the row for silent"
-echo >"$t/dnd"; "$b" set alarms-dnd loud; [[ $("$ring" --how) == loud ]] || no "unknown, on silent: the louder"
-"$b" set alarms-dnd off; [[ $("$ring" --how) == off && $("$ring" --how dnd) == off ]] || no "unknown, both off"
-"$b" set profile ring; [[ $("$ring" --how) == loud ]] || no "unknown, on ring"
-echo off >"$t/dnd"; ok "the shell doesn't say whether it is on: the louder of the two"
+tile=$t/state/omamobile/dnd-prev-profile
+for m in full:loud quiet:loud silent:off; do                            # the shade's tile silences the phone as well
+  "$b" set profile silent; echo ${m%:*} >"$tile"; rings; [[ $(does) == ${m#*:} ]] || no "the shade's tile, slider on ${m%:*}: $(does)"
+done
+echo full >"$tile"; "$b" set profile silent; rings; [[ $(does) == off && $(cat "$tile") == silent ]] || no "silent chosen by hand: $(does)"
+rm "$tile"; [[ $("$ring" --how dnd) == off ]] || no "an older shell's question"
+"$b" set profile ring; [[ $("$ring" --how dnd) == loud ]] || no "an older shell's question, on ring"
+echo off >"$t/dnd"; ok "Do not disturb changes nothing: on ring and vibrate the alarm rings out loud, on silent it stays off"
 ok "every pair of choices: each mode does what its own row says, ring always rings"
 "$b" set alarms-silent off; "$b" set alarms-vibrate vibrate
 python3 - "$("$b" get alarms-silent)" "$("$b" get alarms-vibrate)" <<'P' || no "the rows"
@@ -90,7 +86,7 @@ a, b = map(json.loads, sys.argv[1:])
 assert a == {"value": "off", "note": "Alarms won't wake you in this mode."} and b == {"value": "vibrate", "note": ""}, (a, b)
 P
 ok "Stay off says that alarms won't wake you"
-for bad in "alarms-vibrate ring" "alarms-silent on" "alarms-ring off"; do "$b" set $bad >/dev/null && no "accepted $bad"; done
+for bad in "alarms-dnd off" "alarms-vibrate ring" "alarms-silent on" "alarms-ring off"; do "$b" set $bad >/dev/null && no "accepted $bad"; done
 ok "bad values are refused"
 
 "$b" set profile vibrate; "$b" set alarms-vibrate loud; rings 2

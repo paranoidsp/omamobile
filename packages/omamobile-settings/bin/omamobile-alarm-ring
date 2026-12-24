@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
-"""omamobile-alarm-ring [SECONDS]: ring an alarm the way Settings > Sound > Alarms says for the sound mode the phone is in,
-and for Do not disturb.
+"""omamobile-alarm-ring [SECONDS]: ring an alarm the way Settings > Sound > Alarms says for the sound mode the phone is in.
+Do not disturb never keeps it quiet.
 
 Runs until it is stopped (SIGTERM) or SECONDS are over (300). `--how [MODE]` only prints loud, vibrate or off.
 The sound goes out as an alarm, so it has the Alarms volume (feedbackd plays everything at the ringer's), and never

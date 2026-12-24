@@ -223,6 +223,8 @@ case $tile in
       *) case $cur in full) next=quiet ;; quiet) next=silent ;; *) next=full ;; esac ;;
     esac
     gsettings set org.sigxcpu.feedbackd profile "$next" || exit $?
+    # silent by hand while Do not disturb is on: silent stays when that ends, and alarms go by it
+    if [ "$next" = silent ] && [ -e "$state_dir/dnd-prev-profile" ]; then echo silent >"$state_dir/dnd-prev-profile"; fi
     omamobile-sound-osd "$next" >/dev/null 2>&1 || true
     exit 0
     ;;
