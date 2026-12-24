@@ -4,8 +4,9 @@
 
 var SCHEMA = "omamobile-history/1"
 var RANGES = [["day", "Day"], ["week", "Week"], ["month", "Month"]]
-var METRICS = [["screen", "Screen time"], ["battery", "Battery"], ["data", "Data"]]
-var FIELDS = { screen: ["screen"], battery: ["mAh"], data: ["wifi", "mobile"] }
+// name, on its button, above its bars on an app's page
+var METRICS = [["screen", "Screen", "Screen time"], ["battery", "Battery", "Battery"], ["data", "Data", "Data"], ["wakes", "Wake-ups", "Wake-ups, screen off"]]
+var FIELDS = { screen: ["screen"], battery: ["mAh"], data: ["wifi", "mobile"], wakes: ["wakes"] }
 var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 var MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -16,7 +17,14 @@ function argv(range) { return ["sh", "-c", 'exec /usr/lib/omamobile-battery-stat
 function parse(text) {
   try {
     var h = JSON.parse(String(text || ""))
-    return h && h.schema === SCHEMA && h.slots && h.apps ? h : null
+    if (!h || h.schema !== SCHEMA || !h.slots || !h.apps || !h.by) return null
+    // the recorder counts wake-ups by app only: all of them are the phone's
+    if (!h.by.wakes) {
+      var all = {}
+      h.apps.forEach(function(a) { if (a.by.wakes) plus(all, { wakes: a.by.wakes }) })
+      if (all.wakes) h.by.wakes = all.wakes
+    }
+    return h
   } catch (e) {
     return null
   }
@@ -52,10 +60,11 @@ function bytes(kb) {
   return (kb / 1e6).toFixed(1) + " GB"
 }
 
-function times(n) {
+function count(n) {
   n = Math.round(n)
-  return n === 1 ? "once" : (n < 10000 ? n : n < 1e6 ? Math.round(n / 1e3) + " thousand" : (n / 1e6).toFixed(1) + " million") + " times"
+  return n < 10000 ? String(n) : n < 999500 ? Math.round(n / 1e3) + " thousand" : (n / 1e6).toFixed(1) + " million"
 }
+function times(n) { return Math.round(n) === 1 ? "once" : count(n) + " times" }
 
 function percent(mah, h) {
   var p = h.capacity_mAh > 0 ? mah * 100 / h.capacity_mAh : 0
@@ -64,7 +73,7 @@ function percent(mah, h) {
 
 function text(v, metric, h) {
   if (v === null || v === undefined) return "-"
-  return metric === "screen" ? span(v) : metric === "battery" ? percent(v, h) : bytes(v)
+  return metric === "screen" ? span(v) : metric === "battery" ? percent(v, h) : metric === "wakes" ? count(v) : bytes(v)
 }
 
 function two(n) { return n < 10 ? "0" + n : String(n) }
@@ -91,7 +100,7 @@ function head(h, metric, slot, by) {
   for (var i = 0; i < h.slots.length; i++) if ((h.by.rec || [])[i] > 0) days++
   if (h.range === "day") return { big: text(v, metric, h), sub: "in the last 24 hours" }
   // today has only begun, but it counts as a day; one day alone has no average
-  return days > 1 && v !== null ? { big: text(v / days, metric, h), sub: "a day on average, " + text(v, metric, h) + " in " + days + " days" }
+  return days > 1 && v !== null ? { big: text(v / days, metric, h), sub: (metric === "wakes" ? "a day, " : "a day on average, ") + text(v, metric, h) + " in " + days + " days" }
     : { big: text(v, metric, h), sub: days === 1 ? "in one day" : "" }
 }
 
@@ -140,15 +149,15 @@ function note(h, metric, list) {
   if (!list.length && metric === "screen") return "No app's time was recorded in this stretch. It is counted since this version of the battery stats."
   if (!list.length) return "Nothing recorded in this stretch."
   return metric === "battery" ? "The total is measured. An app's part is estimated from the processor, graphics and data it used; the screen is in no app's part."
+    : metric === "wakes" ? "How often an app started the processor while the screen was off. Many wake-ups keep the phone from resting."
     : metric === "data" ? "Only amounts are counted, never what or with whom. The browser counts as one app." : "Only the app's name is kept, never what it showed."
 }
 
 function facts(p, slot, h) {
-  var out = [], w = at(p.by.wifi, slot), m = at(p.by.mobile, slot), v = at(p.by.vpn, slot), c = at(p.by.cpu, slot), k = at(p.by.wakes, slot)
+  var out = [], w = at(p.by.wifi, slot), m = at(p.by.mobile, slot), v = at(p.by.vpn, slot), c = at(p.by.cpu, slot)
   if (w || m) out.push(["Wi-Fi", bytes(w || 0)], ["Mobile data", bytes(m || 0)])
   if (v) out.push(["of that, through a VPN", bytes(v)])
   if (c) out.push(["Processor time", span(c)])
-  if (k) out.push(["Woke the processor, screen off", times(k)])
   var mem = slot >= 0 ? at(p.by.mem, slot) : p.sum.mem
   if (mem) out.push(["Memory, usually", bytes(mem * 1000)])
   if (slot < 0 && p.sum.mem_max && p.id !== "system") out.push(["Memory, at most", bytes(p.sum.mem_max * 1000)])
@@ -182,6 +191,6 @@ function phone(h, slot, wakeName) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { RANGES: RANGES, METRICS: METRICS, argv: argv, parse: parse, value: value, span: span, bytes: bytes, percent: percent, text: text, slotName: slotName,
+  module.exports = { RANGES: RANGES, METRICS: METRICS, argv: argv, parse: parse, value: value, span: span, bytes: bytes, percent: percent, text: text, count: count, slotName: slotName,
                      tick: tick, head: head, bars: bars, people: people, rows: rows, note: note, facts: facts, phone: phone }
 }

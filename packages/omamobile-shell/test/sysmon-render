@@ -107,9 +107,11 @@ print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live
     shot("history-week", 480, 1040, "phone", tab="history", history="h-week", range="week"),
     shot("history-week-one", 480, 1040, "phone", tab="history", history="h-week", range="week", metric="battery", slot=3),
     shot("history-month", 480, 1040, "phone", tab="history", history="h-month", range="month", metric="data"),
+    shot("history-wakes", 480, 1040, "phone", tab="history", history="h-week", range="week", metric="wakes"),
     shot("history-end", 480, 1040, "phone", tab="history", history="h-week", range="week", scroll=1),
     shot("history-app", 480, 1040, "phone", tab="history", history="h-week", range="week", app="org.chromium.Chromium"),
     shot("history-system", 480, 1040, "phone", tab="history", history="h-week", range="week", app="system"),
+    shot("history-app-end", 480, 1040, "phone", tab="history", history="h-week", range="week", app="org.chromium.Chromium", scroll=1),
     shot("history-landscape", 1040, 480, "phone", tab="history", history="h-week", range="week"),
     shot("history-missing", 480, 1040, "phone", tab="history"),
 ]+ ([shot("battery-month", 480, 1040, "phone", tab="battery", timeline="month", range="month")] if month else [])
