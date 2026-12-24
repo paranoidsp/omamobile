@@ -1,0 +1,39 @@
+# Clipboard: a paste tells the on-screen keyboard before it and after it
+# (osk-outside, in squeekboard-omamobile from 1.43.1-37). The keyboard mends a
+# word by deleting before the cursor, and letters pasted at that moment were
+# lost ("so do i" + Space + " want" gave "waI nt"). Without that command
+# nothing changes.
+
+--- i/bin/omarchy-clipboard-paste-text
++++ w/bin/omarchy-clipboard-paste-text
+@@ -67,6 +67,11 @@
+   exit
+ fi
+ 
++# The on-screen keyboard corrects nothing while the text comes in (osk-outside,
++# keyboard 1.43.1-37): a correction would take letters of it.
++osk() { command -v osk-outside >/dev/null && osk-outside "$1"; return 0; }
++
++osk begin
+ sleep 0.15
+ 
+ # Universal paste presses SUPER + V's own action: Ctrl+Shift+V in terminals,
+@@ -78,3 +83,4 @@
+ else
+   wtype -- "$text" 2>/dev/null || true
+ fi
++osk end
+--- i/bin/omarchy-clipboard-paste-file
++++ w/bin/omarchy-clipboard-paste-file
+@@ -29,5 +29,11 @@
+   exit
+ fi
+ 
++# The on-screen keyboard corrects nothing while the text comes in (osk-outside,
++# keyboard 1.43.1-37): a correction would take letters of it.
++osk() { command -v osk-outside >/dev/null && osk-outside "$1"; return 0; }
++
++osk begin
+ sleep 0.15
+ wtype -M shift -k Insert -m shift 2>/dev/null || true
++osk end

@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.69 (unreleased)
+
+- Voice typing tells the keyboard before it writes, so that a correction at that moment no longer takes a letter of what you said (needs keyboard 1.43.1-37).
+
 ## 0.2.185-1.68 (unreleased)
 
 - Quick settings: a tile's name is no longer cut at a large font size ("Blu…"). It takes two lines, and a long word gets a little smaller. The same goes for the tiles while you arrange them and for the heading of the notifications.

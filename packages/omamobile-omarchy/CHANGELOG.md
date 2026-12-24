@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.42 (unreleased)
+
+- Pasting from the clipboard page tells the keyboard, so that it doesn't correct a word at that moment and take a pasted letter with it (needs keyboard 1.43.1-37).
+
 ## 0.1.66-1.41 (unreleased)
 
 - Lock screen on its side: "No new notifications" no longer lies over the line about the fingerprint sensor. It shows only where it fits.

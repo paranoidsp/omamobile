@@ -434,6 +434,18 @@ sed -i '/^context_window_optimization = true$/d' "$hv/.config/voxtype/config.tom
 RUN_HOME=$hv run
 if vc "$hv" | grep -cx 'context_window_optimization = true' >/dev/null; then fail "a user who removed the setting keeps it removed"; fi
 [[ $(grep -c 'systemctl --user try-restart voxtype.service' "$hv/calls") == 1 ]] || fail "voxtype isn't restarted for nothing"
+# Voxtype's own typing tells the keyboard (osk-outside): once, under [output],
+# only with a keyboard that has the command and no such commands set
+ho=$t/voice-outside; vhome "$ho"; printf '[whisper]\ncontext_window_optimization = true\n\n[output]\nmode = "type"\n' >"$ho/.config/voxtype/config.toml"
+oc() { sed -n '/^\[output\]$/,/^\[/p' "$ho/.config/voxtype/config.toml" | grep -cxE '(pre_output_command = "osk-outside begin"|post_output_command = "osk-outside end")'; }
+hu=$t/voice-own-hook; cp -r "$ho" "$hu"; echo 'post_output_command = "true"' >>"$hu/.config/voxtype/config.toml"
+if [[ ! -e /usr/bin/osk-outside ]]; then RUN_HOME=$ho run; [[ $(oc) == 0 ]] || fail "voxtype isn't told of a command that isn't there"; fi
+fake osk-outside 'exit 0'
+RUN_HOME=$ho run; [[ $(oc) == 2 ]] || fail "voxtype tells the keyboard before and after it types"
+python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$ho/.config/voxtype/config.toml" || fail "voxtype's config stays valid"
+sed -i '/osk-outside/d' "$ho/.config/voxtype/config.toml"; RUN_HOME=$ho run; [[ $(oc) == 0 ]] || fail "a user who removed them keeps them removed"
+RUN_HOME=$hu run; grep -c osk-outside "$hu/.config/voxtype/config.toml" >/dev/null && fail "a user's own commands stay"
+rm "$F/osk-outside"
 # 0.2.62's switch to tiny.en, untouched since: back to base.en, once
 h2=$t/voice-tiny; vhome "$h2"
 printf '[whisper]\nmodel = "tiny.en"\ncontext_window_optimization = false\n' >"$h2/.config/voxtype/config.toml"
