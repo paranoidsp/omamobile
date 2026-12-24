@@ -1848,7 +1848,13 @@ Item {
   // which pays for each layer on every repaint.
   readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
   property bool keepMapped: false
-  Timer { id: keepTimer; interval: 5000; running: !root.softwareRender; onTriggered: root.keepMapped = true }
+  Timer {
+    id: keepTimer
+    interval: 5000
+    // Never while the sheet is out: it has to go once, to be mapped again on top.
+    running: !root.softwareRender && !root.keepMapped && !root.opened && root.reveal <= 0
+    onTriggered: root.keepMapped = true
+  }
 
   // Small windows of the same layer that can be there when the sheet is pulled
   // down. Hyprland puts the one mapped last on top, so after one of them the
@@ -1858,9 +1864,8 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (event.name !== "openlayer" || !root.keepMapped || root.besides.indexOf(event.data) < 0) return
-      root.keepMapped = false
       keepTimer.interval = 1000
-      keepTimer.restart()
+      root.keepMapped = false
     }
   }
 
