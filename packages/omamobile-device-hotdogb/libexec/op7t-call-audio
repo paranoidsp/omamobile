@@ -46,6 +46,9 @@ TX_TOPOLOGY = int(os.environ.get('OP7T_CALL_TX_TOPOLOGY', '0x10F70'), 0)
 # parameter). On a headset it stays off: the calibration is for the phone's own microphone and earpiece.
 ECHO_TOPOLOGY, NO_TOPOLOGY = 0x10F71, 0x10F70
 ECHO_CAL = os.environ.get('OP7T_CALL_ECHO_CAL', '/sys/module/q6voice/parameters/tx_cal')
+# Each route has its own echo path, so its own calibration (True = loudspeaker). A file that isn't there: the set one stays.
+ECHO_CALS = {False: 'voice-tx-handset-wb.bin', True: 'voice-tx-speaker-wb.bin'}
+ECHO_CAL_DIR = os.environ.get('OP7T_CALL_ECHO_CAL_DIR', '/usr/lib/firmware')
 # The voice downlink is stereo on QUAT_MI2S_RX, so the bottom loudspeaker amp plays it too, right next to the handset
 # mic: the main echo source. OP7T_CALL_MUTE_AMP=<i2c address> (e.g. 0x35) mutes that TFA9894 for the length of the call
 # (default 0x35; on the 9874 by turning its amplifier stage off); empty = off. Volatile amp state only.
@@ -295,6 +298,13 @@ def echo_calibration():
     except OSError:
         return ''
     return '' if name == '(null)' else name
+
+
+def echo_calibration_for(speaker):
+    """the calibration this route should have: '' while none is set at all (canceller not allowed)"""
+    now = echo_calibration()
+    name = ECHO_CALS[bool(speaker)]
+    return name if now and os.path.exists(os.path.join(ECHO_CAL_DIR, name)) else now
 
 
 def ports_off(ports):
@@ -1400,6 +1410,8 @@ class VoicePcmAudio(VoicePcm):
             bt_state_write(True, False, True, self.bt_ask)
             time.sleep(0.3)
         self.play_channels, self.play_rate, self.start_must_work = 2, 48000, False
+        if self.echo:
+            self.load_echo_calibration()
         ok = super().open()
         if ok and MUTE_AMP and not self.speaker:
             time.sleep(0.5)  # the amps start (TFA warm start) when the PCM opens; mute after that
@@ -1447,6 +1459,8 @@ class VoicePcmAudio(VoicePcm):
             self.apply_gain()
             self.trace('speaker on' if on else 'speaker off')
         log('speaker %s' % ('on' if on else 'off (earpiece)'))
+        if self.is_open and self.echo and echo_calibration_for(on) != echo_calibration():
+            self.reopen()      # the canceller takes a calibration only with a new voice session
         return True
 
     def reopen(self):
@@ -1478,6 +1492,17 @@ class VoicePcmAudio(VoicePcm):
         cset(self.topology())
         log('echo canceller %s' % ('on' if on else 'off'))
         return self.reopen()
+
+    def load_echo_calibration(self):
+        """Name the route's calibration to the kernel, which reads it when the next voice session starts"""
+        name = echo_calibration_for(self.speaker)
+        if name != echo_calibration():
+            try:
+                with open(ECHO_CAL, 'w') as f:
+                    f.write(name)
+                log('echo canceller calibration: %s' % name)
+            except OSError as e:
+                log('echo canceller calibration not changed: %s' % e.strerror)
 
     def restart_ear_amp(self):
         """Test of a silent call: only the earpiece amp's output stage off and on again; the voice path stays up"""

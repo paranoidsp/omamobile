@@ -416,6 +416,41 @@ class CallAudioControl(unittest.TestCase):
         sh.handle('SelectMode', False, os.path.join(self.d, 'nofifo'))   # UI ends the call
         self.assertEqual((sh.state['SpeakerState'], sh.state['MicState']), (0, 1))
 
+    def test_echo_canceller_has_a_calibration_per_route(self):
+        import os
+        from unittest import mock
+        a, cal, opened = self.audio(), os.path.join(self.d, 'tx_cal'), []
+        now = lambda: open(cal).read()
+
+        def start(pcm):
+            opened.append(now())
+            pcm.pcms = [object()]
+            return True
+        for x in (mock.patch.object(M, 'ECHO_CAL', cal), mock.patch.object(M, 'ECHO_CAL_DIR', self.d),
+                  mock.patch.object(M.VoicePcm, 'open', start), mock.patch.object(M.VoicePcm, 'close', lambda p: setattr(p, 'pcms', [])),
+                  mock.patch.object(M.time, 'sleep'), mock.patch.object(M, 'audio_state_write'),
+                  mock.patch.object(a, 'apply_gain'), mock.patch.object(a, 'trace')):
+            x.start(); self.addCleanup(x.stop)
+        ear, loud = M.ECHO_CALS[False], M.ECHO_CALS[True]
+        open(cal, 'w').close()
+        self.assertFalse(a.set_echo(True))                    # none set: refused, whatever files there are
+        for name in (ear, loud):
+            open(os.path.join(self.d, name), 'w').close()
+        self.assertFalse(a.set_echo(True))
+        open(cal, 'w').write(ear)
+        a.set_speaker(True); a.set_speaker(False)
+        self.assertEqual((opened, now()), ([], ear))          # canceller off: no new session, as ever
+        self.assertTrue(a.set_echo(True))
+        a.set_speaker(True); a.set_speaker(True); a.set_speaker(False)
+        self.assertEqual(opened, [ear, loud, ear])            # one new session for each real change
+        os.unlink(os.path.join(self.d, loud))
+        a.set_speaker(True)
+        self.assertEqual((opened, now()), ([ear, loud, ear], ear))   # no file for it: the set one stays, no gap
+        a.set_speaker(False); open(os.path.join(self.d, loud), 'w').close(); a.set_echo(False); a.set_speaker(True)
+        self.assertEqual((len(opened), now()), (4, ear))
+        self.assertTrue(a.set_echo(True))                     # switched on while on the loudspeaker
+        self.assertEqual(opened[-1], loud)
+
     def test_speaker_brings_the_bottom_amp_back(self):
         a = self.audio()
         self.assertTrue(M.control_line(a, 'speaker 1'))
