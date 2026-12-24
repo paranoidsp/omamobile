@@ -318,6 +318,12 @@ once_failed() {
   log "sleep now: $1"
   notify-send -a "Sleep now" -i weather-clear-night "The phone stays awake" "$1" 2>/dev/null
 }
+# The answer to a tap: under the name of Omarchy's own action messages, which Do not disturb lets through and which
+# aren't kept in the list afterwards.
+once_refused() {
+  log "sleep now: $1"
+  notify-send -e -a omarchy-action "󰒲  The phone stays awake" "$1" 2>/dev/null
+}
 
 count() { local v=; read -r v 2>/dev/null <"$sys/power/suspend_stats/$1"; echo "${v:-0}"; }
 read_count() { local v=; read -r v 2>/dev/null <"$sys/power/suspend_stats/$1"; printf -v "$2" '%s' "${v:-0}"; }
@@ -602,7 +608,7 @@ case "${1:-}" in
     esac
     ;;
   once)
-    if reason=$(once_refusal); then once_failed "$reason"; exit 1; fi
+    if reason=$(once_refusal); then once_refused "$reason"; exit 1; fi
     # Lock and screen off exactly as the power key does it; a phone that is dark already has had that press.
     if ! screen_off; then omamobile-keys power-down; omamobile-keys power-up; fi
     for _ in {1..20}; do
@@ -614,7 +620,7 @@ case "${1:-}" in
       fi
       sleep 0.3
     done
-    once_failed "The screen didn't lock and turn off."
+    once_refused "The screen didn't lock and turn off."
     exit 1
     ;;
   now)

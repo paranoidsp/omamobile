@@ -375,7 +375,7 @@ lit() { reset; rm -f "$t/toggle" "$t/run/omamobile-sleep-now"; touch "$t/active"
   echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"; }
 says() { # NAME WORDS SETUP
   lit; eval "$3"; sleepd once >"$t/out" 2>&1 && fail "sleep now, $1: it refuses"
-  grep -c "notify .*The phone stays awake $2" "$t/log" >/dev/null || fail "sleep now, $1: says why"
+  grep -c "notify .*-a omarchy-action .*The phone stays awake $2" "$t/log" >/dev/null || fail "sleep now, $1: says why, with Do not disturb on too"
   [[ ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now, $1: not asked for"
   [[ $1 == "no lock" ]] || ! grep -c omamobile-keys "$t/log" >/dev/null || fail "sleep now, $1: the screen stays on"
 }
@@ -414,7 +414,7 @@ fake omarchy-shell '[[ "$*" == "lock status" ]] && echo "{\"locked\":true,\"secu
 reset; rm "$t/toggle"; : >"$t/run/omamobile-sleep-now"
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"'
 watch 400; [[ $(suspends) == 3 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: gives up after three failed tries ($(suspends))"
-grep -c "notify .*It couldn.t go to sleep" "$t/log" >/dev/null || fail "sleep now: says that it gave up"
+grep -c "notify -a Sleep now .*It couldn.t go to sleep" "$t/log" >/dev/null || fail "sleep now: says that it gave up, in the list for later"
 unset XDG_RUNTIME_DIR OMAMOBILE_SLEEP_OFFERED OMAMOBILE_WAKE_CLOCK
 fake omarchy-shell '[[ "$*" == "lock status" ]] && echo x >>"$T/lockcalls" && printf "{\"locked\":true,\"secure\":%s}\n" "$(cat "$T/secure")"
 [[ "$*" == "lock dark" ]] && echo "omarchy-shell lock dark at $(cat "$T/clock")" >>"$T/log"
