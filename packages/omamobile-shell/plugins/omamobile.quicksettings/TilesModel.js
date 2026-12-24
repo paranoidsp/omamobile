@@ -46,7 +46,8 @@ var CATALOG = [
   { id: "clipboard", label: "Clipboard" },
   { id: "dictation", label: "Dictation" },
   { id: "sysmon", label: "System monitor" },
-  { id: "timer", label: "Timer" }
+  { id: "timer", label: "Timer" },
+  { id: "sleep-now", label: "Sleep now" }
 ]
 
 // The first four are the collapsed sheet's row, as on Android: the toggles

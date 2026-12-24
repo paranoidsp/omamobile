@@ -295,7 +295,7 @@ Item {
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
     "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon,
-    "timer": timer
+    "timer": timer, "sleep-now": sleepNow
   })
 
   // ---------------------------------------------------------------- layout
@@ -818,6 +818,27 @@ Item {
     id: screenshotLater
     interval: 450
     onTriggered: Quickshell.execDetached(["sh", root.scriptPath("screenshot.sh")])
+  }
+
+  // Locks, turns the screen off and sleeps until the phone is woken by hand
+  // (omamobile-sleepd once). The sheet goes first; a notice says why when
+  // the phone has to stay awake.
+  QtObject {
+    id: sleepNow
+    readonly property bool available: root.probedHas("sleep_now")
+    readonly property bool enabled: false
+    readonly property string icon: "󰒲"
+    readonly property string status: available ? "Until you wake it" : "Off in Settings"
+    function toggle() {
+      if (!available) return
+      root.dismiss()
+      sleepNowLater.restart()
+    }
+  }
+  Timer {
+    id: sleepNowLater
+    interval: 450
+    onTriggered: Quickshell.execDetached(["omamobile-sleepd", "once"])
   }
 
   // Screen recording through omamobile-screenrecord (wf-recorder; Omarchy's
