@@ -330,7 +330,7 @@ esac
 P
 chmod 755 "$t/bin/systemctl"
 switch() { PATH=$t/bin:$PATH OMAMOBILE_SYSTEMCTL=$t/bin/systemctl REJOIN_LOG=$t/rejoin.log WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_LATER=3 \
-  WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$pkg/dispatcher.d/60-omamobile-sm8150-links libexec/handover "$1"; }
+  WIFI_REJOIN_USERS=0 OMAMOBILE_ETC=$t/etc OMAMOBILE_LINKS_SCRIPT=$pkg/dispatcher.d/60-omamobile-sm8150-links libexec/handover "$1"; }
 running() { pgrep -f '^[^ ]*python3 .*libexec/wifi-rejoin$' >/dev/null && echo runs || echo stopped; }
 linkdown() { cat /proc/sys/net/ipv[46]/conf/{all,default,wifi0,cell0}/ignore_routes_with_linkdown /proc/sys/net/ipv6/conf/default/accept_ra_defrtr | xargs; }
 all_of_it() { ip rule; ip -6 rule; { ip route show table all; ip -6 route show table all; } | sed -n '/table 7[1-9]/p' | sort; linkdown; running; switch get; ls /run/omamobile-links; } 2>/dev/null
@@ -364,14 +364,18 @@ say "3d. Installed while Wi-Fi and mobile data are up already, and going back to
 carry() { stream "$t/w"; w=$!; curl -s -N -m 200 --interface $C http://203.0.113.1/slow >"$t/c" 2>/dev/null & c=$!; sleep 1.5; }
 alive() { echo "$(grows "$t/w") $(kill -0 $c 2>/dev/null && echo open || echo ended)"; }
 carry; switch gone
-check "removed: nothing is left, and nothing hangs" "$(is_off) $(alive) $(ls /etc/sysctl.d | wc -l)" "${OFF%false}true yes ended 0"
-nmcli -w 15 con up wifi0 >/dev/null; sleep 1; check "the script, still there until its file goes, adds nothing" "$(is_off)" "${OFF%false}true"
+check "removed: nothing is left, and nothing hangs" "$(is_off) $(alive) $(ls /etc/sysctl.d | wc -l)" "$OFF yes ended 0"
+nmcli -w 15 con up wifi0 >/dev/null; sleep 1; check "the script, still there until its file goes, adds nothing" "$(is_off)" "$OFF"
 kill $w 2>/dev/null || true; until_via $W 20 >/dev/null; carry; switch installed; sleep 1
 check "installed: it knows both links that are up" "$(all_of_it | diff "$t/on1" - && echo same)" same
 check "and cut nothing" "$(alive) $(grows "$t/c")" "yes open yes"
 switch gone; rm /run/omamobile-links.gone; kill $w $c 2>/dev/null || true; carry; REJOIN_LOG=$t/rejoin.log WIFI_REJOIN_DEVICES=wifi "$t/bin/systemctl" start x; sleep 2
 check "the service alone, started late, takes them in too" "$(ip rule | grep -c '^5300:') $(ls /run/omamobile-links | xargs) $(alive)" "2 cell0 wifi0 yes open"
 switch off; switch installed; check "an update leaves it off when it was off" "$(is_off)" "$OFF"
+switch gone; check "gone while it was off: no file of ours in the older version's way" "$(ls /etc/sysctl.d | wc -l)" 0
+rm /run/omamobile-links.gone      # a restart in between
+switch installed; check "the next version is off again" "$(is_off) $(ls "$t/etc/omamobile/handover-was-off" 2>/dev/null)" "$OFF "
+switch gone; switch on; check "gone, but the package stays after all (pacman gave up): on again by the switch" "$(switch get) $(running)" "true runs"
 kill $w $c 2>/dev/null || true; switch on; sleep 1; check "and on again" "$(all_of_it | diff "$t/on1" - && echo same)" same
 fi
 say "4. Nothing is left behind"

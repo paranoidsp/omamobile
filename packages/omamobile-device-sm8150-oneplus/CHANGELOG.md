@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.7.0 (unreleased)
 
 - The quick change to mobile data can be switched off: "Quick change to mobile data" under Connectivity, or `omamobile-set set connectivity.handover false` in a terminal. It works at once, without internet and without a restart, and stays off after one. What is running over mobile data at that moment is ended.
-- It works right after the update, without connecting to Wi-Fi again or a restart, and it goes completely when the package is removed or replaced by an older one.
+- It works right after the update, without connecting to Wi-Fi again or a restart, and it goes completely when the package is removed or replaced by an older one. Switched off, it stays off when a newer version comes back.
 
 ## 0.6.0 (unreleased)
 

@@ -6,7 +6,7 @@
 #   sudo handover on|off      the same without Settings, if that is broken (Settings may put its own value back at the next start)
 #   handover get              true or false
 # Called by the package: installed (after an install or upgrade: starts it now, for what is connected already), gone (hooks/
-# omamobile-sm8150-handover-gone.hook, before a removal or a version without this file: takes it out as off does, but remembers nothing).
+# omamobile-sm8150-handover-gone.hook, before a removal or a version without this file: takes it out as off does; get says false until it is back).
 # One file says off: /etc/sysctl.d/60-omamobile-sm8150-net.conf. It takes the place of the package's file of that name, so the
 # network settings are the kernel's own again, after a restart too, and the script and the service do nothing while it is there.
 # It comes first and in one step: whatever breaks off after that, a restart (or "off" again) finishes it.
@@ -19,6 +19,7 @@ script=/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links
 rejoin=$(dirname "$(readlink -f "$0")")/wifi-rejoin unit=omamobile-sm8150-wifi-rejoin.service
 state=/run/omamobile-links lock=/run/omamobile-links.lock
 gone=/run/omamobile-links.gone          # the dispatcher script does nothing while it is there; a restart removes it
+was_off=${OMAMOBILE_ETC:-/etc}/omamobile/handover-was-off  # switched off when an older version came: off again with the next one that has the switch
 systemctl=${OMAMOBILE_SYSTEMCTL:-systemctl}
 on_now() { [[ ! -e $off && ! -L $off ]]; }
 
@@ -74,7 +75,7 @@ stop_now() { # the network settings to go back to
 
 turn_on() {
   local dev
-  rm -f "$off" "$gone"
+  rm -f "$off" "$gone" "$was_off"
   /usr/lib/systemd/systemd-sysctl "$shipped"
   # what is connected now gets its rules as if it had just come up; nothing is ended
   for dev in $({ ip -4 route show default; ip -6 route show default; } | sed -n 's/.* via .* dev \([^ ]*\).*/\1/p' | sort -u); do [[ -e $state/$dev ]] || "$script" "$dev" reapply; done
@@ -82,7 +83,7 @@ turn_on() {
 }
 
 case ${1:-} in
-  get) on_now && echo true || echo false; exit 0 ;;
+  get) on_now && [[ ! -e $gone ]] && echo true || echo false; exit 0 ;;
   on | off | installed | gone) ;;
   *) sed -n '3,11p' "$0" >&2; exit 2 ;;
 esac
@@ -95,9 +96,11 @@ case $1 in
   off) turn_off ;;
   on) on_now && "$systemctl" -q is-active "$unit" || turn_on ;;
   installed) # restart: the service may still be the one from before
-    rm -f "$gone"; ! on_now || { "$systemctl" daemon-reload; turn_on restart; } ;;
+    "$systemctl" daemon-reload; rm -f "$gone"
+    if [[ -e $was_off ]]; then turn_off && rm -f "$was_off"; elif on_now; then turn_on restart; fi ;;
   gone)
-    # the file that says off goes too: an older version may not know it, and Settings remembers the choice
-    : >"$gone"; rm -f "$off"; before_us >/run/omamobile-handover.conf
+    # the file that says off goes too: an older version may not know it, and would do half of it
+    : >"$gone"; on_now || { mkdir -p "${was_off%/*}"; : >"$was_off"; }
+    rm -f "$off"; before_us >/run/omamobile-handover.conf
     stop_now /run/omamobile-handover.conf ;;
 esac
