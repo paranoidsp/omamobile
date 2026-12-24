@@ -1265,6 +1265,8 @@ grep -c 'o.bind("XF86Dictate", "Keyboard: voice", voice("press"), { device = osk
 if grep -n 'XF86Assistant' hypr/phone.lua squeekboard/keyboards/*.yaml squeekboard/keyboards/*/*.yaml; then fail "no Ask key: Mic is the one"; fi
 # omamobile-voice: the one command for the tile, squeekboard and scripts.
 sh -n bin/omamobile-voice || fail "omamobile-voice parses"
+# The spoken word "feedback": the agent with the feedback skill, or the words kept.
+bash test/voice-feedback.sh || fail "omamobile-voice-feedback"
 grep -c 'toggle | start | done | cancel | snapshot)' bin/omamobile-voice >/dev/null || fail "omamobile-voice's actions"
 grep -c 'if \[ "$want" = on \]; then exec omamobile-voice start; else exec omamobile-voice done; fi' plugins/omamobile.quicksettings/tile-action.sh >/dev/null ||
   fail "the Dictation tile opens the voice bar"

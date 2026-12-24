@@ -196,18 +196,45 @@ function deliveryArgv(dest, text) {
   }
 }
 
+// Fixed rules on what was said, with no model asked: { action, text }, or
+// null when the words are only words. "feedback" as a whole word, in any
+// case, is feedback about the phone; the text stays as it was said.
+function spokenAction(text) {
+  var t = cleanTranscript(text)
+  if (/\bfeedback\b/i.test(t)) return { action: "feedback", text: t }
+  return null
+}
+
+// The agent's terminal with the feedback skill and the words, as one argv
+// element (bin/omamobile-voice-feedback; it keeps the words when there is
+// no Claude Code to take them).
+function feedbackArgv(launch, text) {
+  return [launch, "cmd", "--", "omamobile-voice-feedback", cleanTranscript(text)]
+}
+
+// How long the bar offers "Send as feedback" for words that went elsewhere.
+var OFFER_MS = 6000
+
 // After the transcript is read: the next phase and what to run. ask goes
 // to the result step (or straight to the agent with the check off), the
 // rest deliver at once; the bar shows the final words for a moment in the
 // preview's place (delivered), then closes.
+//
+// Words with a spoken action: on the home screen (ask) it runs at once
+// (run). Words meant for an app or the clipboard are delivered as always,
+// and the action is only offered (offer). A search stays a search.
 function afterRead(dest, text, confirmAsk) {
   var t = cleanTranscript(text)
   if (!t) return { phase: "error", text: "", error: NOTHING_HEARD, argv: null, send: false }
+  var spoken = spokenAction(t)
   if (dest === "ask") {
+    if (spoken) return { phase: "delivered", text: t, error: "", argv: null, send: false, run: spoken }
     if (confirmAsk === false) return { phase: "delivered", text: t, error: "", argv: null, send: true }
     return { phase: "result", text: t, error: "", argv: null, send: false }
   }
-  return { phase: "delivered", text: t, error: "", argv: deliveryArgv(dest, t), send: false }
+  var out = { phase: "delivered", text: t, error: "", argv: deliveryArgv(dest, t), send: false }
+  if (spoken && dest !== "search") out.offer = spoken
+  return out
 }
 
 // ---------------------------------------------------------------- live preview
@@ -522,6 +549,7 @@ if (typeof module !== "undefined") {
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
     doneVerb: doneVerb, destinationHint: destinationHint, deliveryArgv: deliveryArgv, afterRead: afterRead,
+    spokenAction: spokenAction, feedbackArgv: feedbackArgv, OFFER_MS: OFFER_MS,
     permissionText: permissionText, clock: clock, elapsedText: elapsedText, statusText: statusText,
     modelShort: modelShort, pushLevel: pushLevel, meterBars: meterBars, parseLevel: parseLevel,
     themeWarning: themeWarning, SETTINGS_VERSION: SETTINGS_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS,

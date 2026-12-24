@@ -3,7 +3,7 @@
 # Offscreen review shots of the voice bar (omamobile.voice) in each context
 # (an app with the keyboard up, an agent's terminal, the home screen with
 # the destination list open, the check before Ask, transcribing, an error,
-# the delivered words; the live preview's words while listening)
+# the delivered words, also with the offer to send them as feedback; the live preview's words while listening)
 # and of the voice settings, upright and on its side (TOUCH-PLAN 2.4), in a
 # dark and a light Omarchy theme, with checks that the bar sits in the space
 # above the keyboard or the bottom bar and that its chip, its list and its
@@ -78,6 +78,7 @@ print(json.dumps({"transcript": "Check the battery drain from last night and tel
     shot("settings", 480, 1040, "settings", 0),
     shot("landscape-app", 1040, 480, "type", 44),
     shot("delivered", 480, 1040, "delivered", 334),
+    shot("offer", 480, 1040, "offer", 334),
 ]}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 VOICE_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/voice-render.qml" > "$h/log-$theme" 2>&1 || true
@@ -93,8 +94,8 @@ for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
     geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
 def below(a, b): return a["y"] >= b["y"] + b["h"] - 1
-ok = not bad and len(geo) == 9
-if len(geo) != 9: print("not ok - %s: %d of 9 shots taken" % (theme, len(geo)))
+ok = not bad and len(geo) == 10
+if len(geo) != 10: print("not ok - %s: %d of 10 shots taken" % (theme, len(geo)))
 for l in bad: print("  " + l[:200])
 def check(name, good, why=""):
     global ok
@@ -102,7 +103,7 @@ def check(name, good, why=""):
     ok = ok and good
 want = {"type": ["Done · type it", "Cancel"], "agent": ["Done · send", "Cancel"], "home": ["Done · ask", "Cancel"],
         "result": ["Ask", "Again", "Discard"], "transcribing": ["Cancel"], "error": ["Try again", "Close"], "settings": [],
-        "delivered": []}
+        "delivered": [], "offer": ["Send as feedback"]}
 for name, g in geo.items():
     parts, buttons, state, area = g["parts"], g["buttons"], g["state"], g["area"]
     labels = [b["label"] for b in buttons]
@@ -129,6 +130,8 @@ for name, g in geo.items():
               and all(below(b, live) for b in buttons) and inside(live, bar, 1), json.dumps([live, meter]))
     elif state == "delivered":
         check(name + ": the final words on the bar, no buttons", bool(live) and inside(live, bar, 1) and not buttons, json.dumps([live, buttons]))
+    elif state == "offer":
+        check(name + ": one button under the words", bool(live) and len(buttons) == 1 and below(buttons[0], live), json.dumps([live, buttons]))
     else:
         check(name + ": no preview line", live is None, json.dumps(live))
     if state == "agent":
