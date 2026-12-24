@@ -1263,6 +1263,21 @@ Item {
       writeFile(".local/state/omarchy/toggles/lock-hide-notification-text", "")
     }
 
+    // On its side there is little room under the clock: the quiet line goes
+    // before it lies over the hint.
+    function test_the_quiet_line_never_lies_over_the_hint_data() {
+      return [{ tag: "upright", w: 480, h: 1040 }, { tag: "on its side", w: 1040, h: 480 },
+              { tag: "on its side, small", w: 800, h: 400 }]
+    }
+    function test_the_quiet_line_never_lies_over_the_hint(data) {
+      harness.width = data.w
+      harness.height = data.h
+      show()
+      var quiet = one("lockGlanceQuiet")
+      if (data.h > data.w) verify(quiet.visible, "shown where it fits")
+      verify(!quiet.visible || bottomOf("lockGlanceQuiet") <= topOf("lockGlanceHint"), "clear of the hint")
+    }
+
     // With fingerprints the pad keeps the sensor's third clear and fills the
     // screen up to the small clock: no room for media there, so none.
     function test_no_media_row_on_a_full_pin_view() {

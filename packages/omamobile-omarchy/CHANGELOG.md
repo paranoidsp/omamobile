@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Lock screen on its side: "No new notifications" no longer lies over the line about the fingerprint sensor. It shows only where it fits.
+
 ## 0.1.66-1.40 (unreleased)
 
 - After a restart the lock screen comes about 15 seconds sooner: it no longer waits for the modem.

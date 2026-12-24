@@ -418,6 +418,8 @@ private slots:
         };
         QVERIFY(save(directory+"/colors.toml","background='#112233'\nforeground='#eeeeee'\naccent='#66aa88'\nmuted='#778899'\n"));
         QVERIFY(save(directory+"/shell.toml","[font]\nbase-size=12\n[controls]\nnormal-fill-alpha=0.04\n"));
+        const auto own=QDir::homePath()+"/.config/omarchy";
+        QVERIFY(QDir().mkpath(own));
         Backend backend;
         backend.setBackendDir(stubs("off"));
         QCOMPARE(backend.themeTokens()["fontScale"].toDouble(),1.0);
@@ -429,9 +431,6 @@ private slots:
         QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
         QCOMPARE(backend.page(),page);
         // the person's own shell.toml, where the font size is set, goes over the theme's, also when it appears later
-        const auto own=QDir::homePath()+"/.config/omarchy";
-        QVERIFY(QDir().mkpath(own));
-        backend.reloadTheme();
         QVERIFY(save(own+"/shell.toml","[font]\nbase-size = 15\n"));
         QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.25);
         QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
