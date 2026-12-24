@@ -130,6 +130,41 @@ private slots:
         qputenv("OMAMOBILE_SETTINGS_CLI", cli);
         QFile::remove(m_dir.path() + "/state/app-cache.json");
     }
+    // What was switched elsewhere while the window was away is right after the return. Until it is read the old value
+    // stands as it was, without a busy sign; a command that takes long makes only its own row unknown.
+    void returningShowsWhatChangedOutside() {
+        const auto d = m_dir.path() + "/outside";
+        QDir().mkpath(d + "/schema");
+        const auto write = [](const QString &path, const QByteArray &text) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(text) == text.size(); };
+        QVERIFY(write(d + "/wifi", "on\n") && write(d + "/wait", "0\n"));
+        const auto q = [&d](const char *n) { return ("\"" + d + "/" + n + "\"").toUtf8(); };
+        QVERIFY(write(d + "/schema/10.toml", "[\"net.wifi\"]\ntype = \"bool\"\npage = \"Connectivity\"\nglance = true\nenforce = false\ndefault = false\nset = [\"true\"]\n"
+            "get = [\"sh\", \"-c\", \"sleep $(cat $1); cat $0\", " + q("wifi") + ", " + q("wait") + "]\n"
+            "[\"net.other\"]\ntype = \"int\"\npage = \"Connectivity\"\nglance = true\ndefault = 1\nset = [\"true\"]\nget = [\"echo\", \"7\"]\n"));
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), true);
+            QVERIFY(write(d + "/wifi", "off\n") && write(d + "/wait", "2\n"));
+            emit qApp->applicationStateChanged(Qt::ApplicationInactive);
+            emit qApp->applicationStateChanged(Qt::ApplicationActive);
+            QVERIFY(store.busy() && store.quiet());
+            QVERIFY(row(store, "net.wifi").value("value").toBool() && !row(store, "net.wifi").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(row(store, "net.wifi").value("checking").toBool(), 1900);
+            QVERIFY(!store.quiet());
+            QVERIFY(!row(store, "net.other").value("checking").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QCOMPARE(row(store, "net.wifi").value("value").toBool(), false);
+            QVERIFY(!row(store, "net.wifi").value("checking").toBool());
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
     // A risky change that is not kept goes back without a commit, so nothing moves the branch head: the banner has
     // to look again after its deadline (OP7 2026-12-22: "Going back to On..."
     // stayed 10 s to over a minute after Wi-Fi was back on).

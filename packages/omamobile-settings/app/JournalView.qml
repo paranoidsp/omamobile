@@ -223,7 +223,7 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            SettingsBusy { running: store.busy; visible: running; implicitWidth: 28; implicitHeight: 28 }
+            SettingsBusy { running: store.busy && !store.quiet; visible: running; implicitWidth: 28; implicitHeight: 28 }
         }
         // a risky change waits to be kept
         Repeater {

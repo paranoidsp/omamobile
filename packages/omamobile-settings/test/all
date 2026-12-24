@@ -34,6 +34,7 @@ fi
 "$source_dir/test/display-backend.sh"
 "$source_dir/test/charge-backend.sh"
 ci_part settings-cli python3 "$source_dir/test/settings-cli.py"
+python3 "$source_dir/test/quick-values.py"
 ci_part keep-review python3 "$source_dir/test/keep-review.py"
 python3 "$source_dir/test/settings-backends.py"
 python3 "$source_dir/test/pattern-model-sync.py"

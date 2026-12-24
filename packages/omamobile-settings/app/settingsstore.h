@@ -25,6 +25,7 @@ class SettingsStore : public QObject {
     // loading state, not the classic page
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool quiet READ quiet NOTIFY busyChanged)   // busy with a look on return: no busy sign for that
     // some of the shown page's values are not known to be the phone's current ones yet (their rows say `checking`)
     Q_PROPERTY(bool checking READ checking NOTIFY changed)
     // counts the changes: a QML binding that calls setting(id) reads this to be run again
@@ -61,6 +62,7 @@ public:
     bool ready() const { return m_ready; }
     bool loading() const { return m_loading; }
     bool busy() const { return m_busy > 0; }
+    bool quiet() const { return m_quiet; }
     bool checking() const { return m_checking; }
     int revision() const { return m_revision; }
     QVariantList settings() const { return m_settings; }
@@ -155,6 +157,7 @@ private:
     bool m_stale = false;       // the rows are the last run's: not even the journal's values are read yet
     bool m_begun = false;
     bool m_full = true;         // the next build line is followed by history, pending changes, profiles and pattern
+    bool m_quiet = false;
     bool m_returned = false;    // the window came back: the next build line is followed by less than that
     bool m_ownChange = false;   // the next build differs because of our own change, which was read back
     bool m_checking = false;
