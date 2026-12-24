@@ -19,7 +19,7 @@ python3 -B test/qmi-loc-path.py || fail "a LOC report reaches a client, and no l
 awk '/^  on\)$/ {on=1} /^  off\)$/ {on=0} on && /rm -f "\$SETTINGS_OFF"/ {r=NR} on && /fresh_geoclue/ {g=NR} END {exit !(r && g && r < g)}' bin/omamobile-gnss ||
   fail "Location on removes the Settings app's off file before GeoClue starts again"
 # A Qualcomm phone's build has no Android files: it stages all the same.
-q=$(mktemp -d); mkdir "$q/src" "$q/dst"; cp -r . "$q/src/"; rm -rf "$q/src/bionic/prebuilt"
+q=$(mktemp -d); mkdir "$q/src" "$q/dst"; tar cf - --exclude=./pkg --exclude=./src --exclude=./bionic/prebuilt . | tar xf - -C "$q/src"
 bash "$q/src/install" "$q/dst" 2>/dev/null || { rm -rf "$q"; fail "the package stages without the Android files"; }
 [[ -x $q/dst/usr/lib/omamobile-vendor/omamobile-gnss-qmi-loc && -z $(find "$q/dst" -name '*.so' -o -path '*.wants/*') ]] ||
   { rm -rf "$q"; fail "without the Android files: the Qualcomm path is staged and nothing is enabled"; }
