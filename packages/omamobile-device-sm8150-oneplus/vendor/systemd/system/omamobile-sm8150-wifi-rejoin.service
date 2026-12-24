@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Keep new connections on mobile data until a returning Wi-Fi passes data
+After=NetworkManager.service
+Requisite=NetworkManager.service
+PartOf=NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-rejoin
+ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-rejoin clear
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=NetworkManager.service

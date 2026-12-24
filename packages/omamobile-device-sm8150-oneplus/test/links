@@ -9,6 +9,7 @@
 # user namespaces are missing, and inside a sandbox that has no /sys of its own.
 #   test/links             the shipped files
 #   OLD=1 test/links       without them: shows the faults the files are for (exits 1)
+#   NOREJOIN=1 test/links  without libexec/wifi-rejoin only: step 2b fails
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 if [[ -z ${_IN_NS:-} ]]; then
@@ -103,6 +104,7 @@ for _ in {1..50}; do nmcli -t general >/dev/null 2>&1 && break; sleep .2; done
 add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autoconnect no ipv6.method disabled \
   ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
 nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
+[[ -n ${OLD:-}${NOREJOIN:-} ]] || WIFI_REJOIN_DEVICES=wifi libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
 add wifi0 192.168.50 600; add cell0 100.70.0 700
 nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null
 W=192.168.50.2 C=100.70.0.2
@@ -140,6 +142,32 @@ check "back on Wi-Fi once it answers" "$(within "$(until_via $W 25)" 10)" yes
 check "a stream begun on mobile data goes on" "$(grows "$t/s3" 3)" yes
 kill $s3 2>/dev/null || true
 
+say "2b. Wi-Fi comes back after 3 s, but passes data only 3 s later"
+# without NetworkManager's own check, which comes too rarely to help here (shipped: 5 min; more often right after a change)
+sed -i 's/^interval=.*/interval=0/' /etc/NetworkManager/NetworkManager.conf; nmcli general reload conf
+until_via $W 10 >/dev/null; stream "$t/s5"; s5=$!; sleep 1
+ip -n net rule add to $W lookup 9 pref 1; ip -n net link set rwifi0 down; sleep 3
+stream "$t/s6"; s6=$!; ip -n net link set rwifi0 up
+hung=0 other=0 end=$((${EPOCHREALTIME/./} + 3000000))
+while ((${EPOCHREALTIME/./} < end)); do
+  case $(via 1) in none) hung=$((hung + 1)) ;; "$C") other=$((other + 1)) ;; esac; sleep .1
+done
+check "no new connection hangs meanwhile" "$hung" 0
+check "they use mobile data" "$( ((other > 5)) && echo yes || echo "$other")" yes
+check "the local network stays on Wi-Fi" "$(ip route get 192.168.50.1 | grep -o 'dev [^ ]*')" "dev wifi0"
+ip -n net rule del pref 1
+check "back on Wi-Fi within 2 s once data passes" "$(within "$(until_via $W 8)" 1)" yes
+check "its rules are out again" "$({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" 0
+check "a stream begun on Wi-Fi before goes on" "$(grows "$t/s5" 3)" yes
+check "a stream begun on mobile data goes on" "$(grows "$t/s6" 3)" yes
+kill $s5 $s6 2>/dev/null || true
+say "2c. The same, but it never passes data: given up after 15 s, nothing stays"
+ip -n net rule add to $W lookup 9 pref 1; ip -n net link set rwifi0 down; sleep 1
+[[ -n ${OLD:-}${NOREJOIN:-} ]] || check "the rules are in, for IPv4 and IPv6" "$(ip rule | grep -cE '^53(09|1[01]):' || true) $(ip -6 rule | grep -cE '^53(09|1[01]):' || true)" "3 3"
+ip -n net link set rwifi0 up; sleep 17
+check "its rules are out" "$({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" 0
+ip -n net rule del pref 1; until_via $W 20 >/dev/null
+
 say "3. Wi-Fi is turned off (or its network left): connections on it end at once"
 stream "$t/s4"; s4=$!; sleep 1
 s=$EPOCHREALTIME; nmcli -w 10 con down wifi0 >/dev/null
@@ -155,7 +183,7 @@ nmcli con down wifi0 >/dev/null; nmcli con down cell0 >/dev/null; sleep 1
 check "no rules" "$(ip rule show pref 5300 | wc -l)" 0
 check "no routes in our tables" "$(ip route show table all | grep -cE 'table 71[0-9][0-9]' || true)" 0
 check "the VoLTE link's kind of device takes no default route from the kernel" "$(ip link add ims0 type veth peer name ims1; sysctl -n net.ipv6.conf.ims0.accept_ra_defrtr)" 0
-[[ -z ${KEEP:-} ]] || { cat "$t/nm.log" "$t/disp.log" >"$KEEP"; }
+[[ -z ${KEEP:-} ]] || { cat "$t/nm.log" "$t/disp.log" "$t/rejoin.log" >"$KEEP"; }
 echo "# $fails failed"
 kill $(jobs -p) 2>/dev/null || true
 exit $((fails > 0))

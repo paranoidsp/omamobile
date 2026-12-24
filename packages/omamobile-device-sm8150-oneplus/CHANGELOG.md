@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.4.5 (unreleased)
+
+- When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on.
+- When Wi-Fi is turned off or left for good, open connections end at once, so apps reconnect right away instead of waiting.
+
 ## 0.4.4 (unreleased)
 
 - OnePlus 7: Wi-Fi saves power while the screen is dark, about 40 mA less in our measurement. Answers from the phone can take up to 60 ms longer then. If you set "Wi-Fi power saving" in Settings yourself, that counts, dark or not.
