@@ -26,6 +26,7 @@ cmd omarchy-hyprland-animations-off <<'X'
 X
 cmd omarchy-hyprland-toggle <<'X'
 #!/bin/sh
+[ -n "$OMARCHY_PATH" ] || exit 1        # as Omarchy's: it copies a file from there
 if [ "$2" = on ]; then : >"$F/noanim"; else rm -f "${F:?}/noanim"; fi
 X
 cmd omarchy-theme-color <<'X'
@@ -77,7 +78,7 @@ case $1 in
 esac
 X
 printf '#!/bin/sh\ncat "$F/auto"\n' >"$t/backends/autobrightness.sh"; chmod +x "$t/backends/autobrightness.sh"
-export PATH=$t/bin:$PATH
+export PATH=$t/bin:$PATH; unset OMARCHY_PATH
 
 theme() { cat "$HOME/.local/state/omarchy/current/theme.name"; }
 settheme() { echo "$1" >"$HOME/.local/state/omarchy/current/theme.name"; }

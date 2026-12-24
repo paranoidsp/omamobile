@@ -27,6 +27,10 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
+# Omarchy's commands need both, and not everything that starts this has them (a service, ssh)
+os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+if "/usr/share/omarchy/bin" not in os.environ.get("PATH", "").split(":"):
+    os.environ["PATH"] = os.environ.get("PATH", "/usr/bin") + ":/usr/share/omarchy/bin"
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "omamobile")
 STATE, CONFIG, AUTOBRIGHT = STATE_DIR + "/saver.json", CONFIG_DIR + "/saver.json", CONFIG_DIR + "/autobrightness.conf"
