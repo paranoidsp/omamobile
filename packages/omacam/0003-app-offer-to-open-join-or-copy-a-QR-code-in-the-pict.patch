@@ -1,4 +1,4 @@
-From 078147ba2cb7dfc033de91ba32fe7094afe5b520 Mon Sep 17 00:00:00 2001
+From eb2b6105b8ffc7bf66cbf3a74106899226e45f32 Mon Sep 17 00:00:00 2001
 From: karvi <karthik@wisefowl.org>
 Date: Thu, 24 Dec 2026 13:41:50 +0530
 Subject: [PATCH] app: offer to open, join or copy a QR code in the picture
@@ -11,12 +11,12 @@ never logged. A switch in the settings turns it off.
 ---
  Cargo.lock                    |  80 +++++-
  crates/omacam/Cargo.toml      |   2 +
- crates/omacam/src/app.rs      | 169 +++++++++++++
+ crates/omacam/src/app.rs      | 169 ++++++++++++
  crates/omacam/src/main.rs     |   1 +
  crates/omacam/src/prefs.rs    |   8 +
- crates/omacam/src/qr.rs       | 449 ++++++++++++++++++++++++++++++++++
+ crates/omacam/src/qr.rs       | 468 ++++++++++++++++++++++++++++++++++
  crates/omacam/src/settings.rs |   4 +
- 7 files changed, 712 insertions(+), 1 deletion(-)
+ 7 files changed, 731 insertions(+), 1 deletion(-)
  create mode 100644 crates/omacam/src/qr.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
@@ -449,10 +449,10 @@ index 67943ea..8c46f90 100644
      let saving = adw::PreferencesGroup::builder().title("Saving").build();
 diff --git a/crates/omacam/src/qr.rs b/crates/omacam/src/qr.rs
 new file mode 100644
-index 0000000..db0acf3
+index 0000000..6b5da21
 --- /dev/null
 +++ b/crates/omacam/src/qr.rs
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,468 @@
 +//! QR codes in the viewfinder: read one from a preview frame, and say what
 +//! it is, so the app can offer to open, join or copy it. Nothing happens
 +//! without a tap, and a code's text is never logged (it can hold a
@@ -565,7 +565,14 @@ index 0000000..db0acf3
 +    }
 +}
 +
++/// The host a browser goes to, or None when it and we could read the link
++/// differently (`https://evil.test\@bank.example/`): that is only text.
 +fn web_host(uri: &str) -> Option<String> {
++    let odd = |c: char| c == '\\' || c.is_whitespace() || c.is_control();
++    let authority = uri.split_once("://")?.1.split(['/', '?', '#']).next()?;
++    if uri.contains(odd) || authority.contains('@') {
++        return None;
++    }
 +    let parsed = glib::Uri::parse(uri, glib::UriFlags::NONE).ok()?;
 +    let host = parsed.host().filter(|h| !h.is_empty())?;
 +    let ascii = if host.is_ascii() {
@@ -853,9 +860,21 @@ index 0000000..db0acf3
 +        let label = |s: &str| Code::parse(s).label();
 +        assert_eq!(label("https://example.org/x"), "Open example.org");
 +        assert_eq!(label("HTTPS://EXAMPLE.ORG"), "Open EXAMPLE.ORG");
-+        assert_eq!(label("https://bank.example@evil.test/"), "Open evil.test");
++        assert_eq!(label("https://example.org:8443/a@b"), "Open example.org");
 +        assert!(label("https://b\u{0430}nk.example/").starts_with("Open xn--"));
-+        assert!(matches!(Code::parse("https://"), Code::Text(_)));
++        // Links that browsers and GLib read differently, or that dress up
++        // the host, are only text.
++        for s in [
++            r"https://evil.test\@bank.example/",
++            "https://bank.example@evil.test/",
++            "https://bank.example\t.evil.test/",
++            "https://bank.example/ x",
++            "https://",
++            "https:evil.test",
++            "https:///evil.test/",
++        ] {
++            assert!(matches!(Code::parse(s), Code::Text(_)), "{s}");
++        }
 +    }
 +
 +    #[test]

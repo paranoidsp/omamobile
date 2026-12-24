@@ -52,7 +52,7 @@ source=("omacam-$_commit.tar.gz::https://github.com/omamobile/omacam/archive/$_c
 sha256sums=('4da4bb0936d34c1115ed5b116e239616909c37f7baa69be260f5f49c8404007e'
             '83e7057fb4280587ad57a568ba7f80e9bb86b4a681d90144e03b3409fb4c2e6e'
             '435b0d002c6bcdd988683886be718913c17996b46c5f256837e9a40f67184c2d'
-            'a6820f84af8bba412c5ce85ec1df144d2090e1c2a8401d3d3ee16a23c8ce69ef')
+            '616fbebc78ee3ad095a42b01fc0f77e704ecbf19bd05ce21e285f167fb75735e')
 
 prepare() {
   cd "omacam-$_commit"
