@@ -501,7 +501,7 @@ Item {
             if (step > 0 && !ticked && lastApps.peek(step)) { ticked = true; root.tick() }
           }
           onActiveChanged: {
-            if (active) { swipeY = 0; step = 0; ticked = false }
+            if (active) { root.voiceMoved(); swipeY = 0; step = 0; ticked = false }
             // Sideways: the last app, as along the pill over an app.
             else if (step > 0) lastApps.go(step)
             // Through the CLI, like Omarchy's background does: a plugin may
@@ -671,7 +671,19 @@ Item {
   // feedback profile decides).
   function voiceHold() {
     root.tick()
-    return voiceCall("start")
+    var answer = voiceCall("start")
+    voiceHeldAt = answer === "busy" ? 0 : Date.now()
+    return answer
+  }
+
+  // A slow pull is still within the touch slop when the hold takes, and only
+  // then shows that it is a swipe: the voice bar goes again. Not once someone
+  // has been talking for a while with the finger down: a thumb drifts that
+  // far, and the words would be lost.
+  property double voiceHeldAt: 0
+  function voiceMoved() {
+    if (voiceHeldAt > 0 && Date.now() - voiceHeldAt < 1000) voiceCall("cancel")
+    voiceHeldAt = 0
   }
 
   function voiceCall(method) {
@@ -1255,6 +1267,7 @@ Item {
     TapHandler {
       id: pillTouch
       longPressThreshold: 0.45
+      onPressedChanged: if (pressed) root.voiceHeldAt = 0
       onTapped: pill.tapped()
       onLongPressed: pill.held()
     }
@@ -1325,9 +1338,10 @@ Item {
     // Android's assistant gesture does. It fires only while the finger
     // hasn't moved past the drag threshold: a swipe takes the touch first
     // and cancels it, and a finger that moves after it fired is still a
-    // swipe (home or recent apps).
+    // swipe (home or recent apps), which takes the voice bar back
+    // (root.voiceMoved).
     TapHandler {
-      onPressedChanged: if (pressed) swipeArea.landedAt = Date.now()
+      onPressedChanged: if (pressed) { swipeArea.landedAt = Date.now(); root.voiceHeldAt = 0 }
       id: doubleTap
       property bool lastOwn: false
       longPressThreshold: 0.45
@@ -1397,6 +1411,7 @@ Item {
       }
       onActiveChanged: {
         if (active) {
+          root.voiceMoved()
           swipeY = 0; recents = false; step = 0; ticked = false; canStep = false
           // From where the finger landed: a quick flick is over within two
           // moves of the drag, too few to tell its speed.

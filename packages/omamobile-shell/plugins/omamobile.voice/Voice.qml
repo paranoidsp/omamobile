@@ -394,8 +394,10 @@ Item {
   }
 
   function cancel() {
+    var early = phase === "starting" && mine
     if (busy && mine) Quickshell.execDetached(VoiceModel.CANCEL_ARGV)
     reset()
+    if (early) undoTimeout.restart()
     return "ok"
   }
 
@@ -408,6 +410,7 @@ Item {
 
   function listen(hold) {
     if (busy) return
+    undoTimeout.stop()
     dest = VoiceModel.contextDestination(appOnScreen, agentInFront)
     mine = true
     phase = "starting"
@@ -456,6 +459,10 @@ Item {
 
   function handleVox(text) {
     var vox = VoiceModel.voxState(text)
+    if (VoiceModel.startedLate(undoTimeout.running, mine, vox)) {
+      undoTimeout.stop()
+      Quickshell.execDetached(VoiceModel.CANCEL_ARGV)
+    }
     var was = phase
     var r = VoiceModel.step(phase, mine, vox)
     if (mine && VoiceModel.ticks(was, r.phase)) Quickshell.execDetached(VoiceModel.HAPTIC_ARGV)
@@ -539,7 +546,7 @@ Item {
   Timer {
     interval: 500
     repeat: true
-    running: root.busy
+    running: root.busy || undoTimeout.running
     onTriggered: stateFile.reload()
   }
 
@@ -555,6 +562,12 @@ Item {
     id: startTimeout
     interval: 4000
     onTriggered: if (root.phase === "starting") root.fail("Voxtype didn't start listening. Is voxtype.service running?")
+  }
+
+  // A recording cancelled while it was starting is watched for this long.
+  Timer {
+    id: undoTimeout
+    interval: startTimeout.interval
   }
 
   Timer {
