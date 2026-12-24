@@ -1267,7 +1267,7 @@ Item {
     // before it lies over the hint.
     function test_the_quiet_line_never_lies_over_the_hint_data() {
       return [{ tag: "upright", w: 480, h: 1040 }, { tag: "on its side", w: 1040, h: 480 },
-              { tag: "on its side, small", w: 800, h: 400 }]
+              { tag: "on its side, no room", w: 700, h: 340 }]
     }
     function test_the_quiet_line_never_lies_over_the_hint(data) {
       harness.width = data.w
