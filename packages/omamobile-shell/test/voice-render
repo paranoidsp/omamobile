@@ -68,7 +68,13 @@ def shot(name, w, h, state, below, **extra):
 # below: what sits under the bar (the keyboard and the strip, the strip, the dock)
 print(json.dumps({"transcript": "Check the battery drain from last night and tell me which service woke the phone most.",
                   "partial": "check the battery drain from last night and tell me which service woke the",
+                  "desk-working": {"status": "working", "text": "Asking Claude", "id": 0},
+                  "desk-confirm": {"status": "confirm", "text": "Text Testy Example (+15550100): \u201cI'm ten minutes late, start without me.\u201d?", "id": 1},
+                  "desk-done": {"status": "done", "text": "I turned the volume up a step and set an alarm for 06:15.", "id": 0},
                   "shots": [
+    shot("desk-working", 480, 1040, "desk-working", 96),
+    shot("desk-confirm", 480, 1040, "desk-confirm", 96),
+    shot("desk-done", 480, 1040, "desk-done", 96),
     shot("app", 480, 1040, "type", 334),
     shot("agent", 480, 1040, "agent", 44),
     shot("home", 480, 1040, "home", 96),
@@ -94,8 +100,8 @@ for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
     geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
 def below(a, b): return a["y"] >= b["y"] + b["h"] - 1
-ok = not bad and len(geo) == 10
-if len(geo) != 10: print("not ok - %s: %d of 10 shots taken" % (theme, len(geo)))
+ok = not bad and len(geo) == 13
+if len(geo) != 13: print("not ok - %s: %d of 13 shots taken" % (theme, len(geo)))
 for l in bad: print("  " + l[:200])
 def check(name, good, why=""):
     global ok
@@ -103,7 +109,8 @@ def check(name, good, why=""):
     ok = ok and good
 want = {"type": ["Done · type it", "Cancel"], "agent": ["Done · send", "Cancel"], "home": ["Done · ask", "Cancel"],
         "result": ["Ask", "Again", "Discard"], "transcribing": ["Cancel"], "error": ["Try again", "Close"], "settings": [],
-        "delivered": [], "offer": ["Send as feedback"]}
+        "delivered": [], "offer": ["Send as feedback"],
+        "desk-working": ["Stop"], "desk-confirm": ["Yes", "No"], "desk-done": ["Talk", "Close"]}
 for name, g in geo.items():
     parts, buttons, state, area = g["parts"], g["buttons"], g["state"], g["area"]
     labels = [b["label"] for b in buttons]
@@ -134,6 +141,9 @@ for name, g in geo.items():
         check(name + ": one button under the words", bool(live) and len(buttons) == 1 and below(buttons[0], live), json.dumps([live, buttons]))
     else:
         check(name + ": no preview line", live is None, json.dumps(live))
+    if state.startswith("desk"):
+        only = {"desk-working": ["Stop"], "desk-confirm": ["No", "Yes"], "desk-done": ["Close", "Talk"]}[state]
+        check(name + ": what the desk says and its buttons", sorted(labels) == only and "deskText" in parts and inside(parts["deskText"], bar, 1), json.dumps([labels, parts.get("deskText")]))
     if state == "agent":
         check(name + ": the agent's hint line", g.get("hint") == "Types what you say into the prompt and presses Enter.", repr(g.get("hint")))
     if state == "home":

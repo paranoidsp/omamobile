@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# The voice agent's desk (bin/omamobile-voice-agent), started by the voice bar
+# for the first sentence and ending by itself when idle. Never enabled; it
+# refuses to run unless ~/.config/omamobile/voice-agent.json says on.
+[Unit]
+Description=Omamobile voice agent
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-voice-agent serve
+SuccessExitStatus=3
+KillMode=control-group
+TimeoutStopSec=5
