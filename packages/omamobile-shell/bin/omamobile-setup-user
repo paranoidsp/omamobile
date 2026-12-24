@@ -660,7 +660,9 @@ fi
 # they open; this is for the notifications between their openings.
 units=${OMAMOBILE_USER_UNITS:-/usr/lib/systemd/user}
 if [[ -f $units/omatel-agent.service ]]; then
-  systemctl --user enable --now omatel-agent.service ||
+  # enable reloads the whole user manager, 1.4 s of every login: only when it isn't enabled yet
+  { systemctl --user is-enabled --quiet omatel-agent.service && systemctl --user start omatel-agent.service; } ||
+    systemctl --user enable --now omatel-agent.service ||
     echo "omamobile-setup-user: could not enable omatel-agent.service; trying again at the next login" >&2
 fi
 # Omarchy's bt-agent.service (`bt-agent -c NoInputNoOutput`, accepting every
