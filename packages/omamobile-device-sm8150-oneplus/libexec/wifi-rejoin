@@ -75,7 +75,8 @@ def other_link(wifi):
 
 
 def chosen_for(dev):
-    """{cookie: (kind, from, to)} of the connections from this link's addresses whose program didn't choose the link itself"""
+    """{cookie: (kind, from, to, programs)} of the connections from this link's addresses whose program didn't choose the link
+    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one."""
     out = {}
     try:
         with open(os.path.join(LINKS, dev)) as f:
@@ -84,22 +85,23 @@ def chosen_for(dev):
             low, high = map(int, f.read().split())
     except (OSError, ValueError):
         return out
-    for kind in '-t', '-u':
-        for a in addresses:
-            p = subprocess.run(['ss', '-H', '-n', '-p', '-e', '-O', '--inet-sockopt', kind, 'src', a], capture_output=True, text=True)
-            for line in p.stdout.splitlines():
-                line = line if line[:1].isalpha() else '- ' + line.lstrip()     # for UDP it leaves the state out
-                f = line.split(None, 5)
-                if len(f) < 6 or '%' in f[3] or 'fwmark:' in f[5] or 'bind_addr_no_port' in f[5] or NEVER.search(f[5]):
-                    continue
-                port, cookie = int(f[3].rpartition(':')[2]), re.search(r'\bsk:(\w+)', f[5])
-                uid = re.search(r'\buid:(\d+)', f[5])         # not shown: root
-                if kind == '-t':
-                    ours = low <= port <= high and (port - low) % 2 == 0 and not f[4].endswith(':22')     # ssh: a terminal can't resume
-                else:
-                    ours = f[4].endswith(':443') and int(uid[1] if uid else 0) >= USERS
-                if cookie and ours:
-                    out[cookie[1]] = (kind, f[3], f[4])
+    if not addresses:
+        return out
+    # one call for all: with the names of programs it is slow (0.1 s on the phone)
+    p = subprocess.run(['ss', '-H', '-n', '-p', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ' or '.join('src ' + a for a in addresses).split(),
+                       capture_output=True, text=True)
+    for line in p.stdout.splitlines():
+        f = line.split(None, 6)                 # tcp|udp, state, 2 queues, from, to, the rest
+        if len(f) < 7 or '%' in f[4] or 'fwmark:' in f[6] or 'bind_addr_no_port' in f[6] or NEVER.search(f[6]):
+            continue
+        cookie, uid = re.search(r'\bsk:(\w+)', f[6]), re.search(r'\buid:(\d+)', f[6])     # uid not shown: root
+        if f[0] == 'tcp':
+            port = int(f[4].rpartition(':')[2])
+            ours = low <= port <= high and (port - low) % 2 == 0 and not f[5].endswith(':22')     # ssh: a terminal can't resume
+        else:
+            ours = f[5].endswith(':443') and int(uid[1] if uid else 0) >= USERS
+        if cookie and ours:
+            out[cookie[1]] = (f[0], f[4], f[5], frozenset(re.findall(r'\("([^"]*)",pid=(\d+)', f[6])))
     return out
 
 
@@ -231,9 +233,10 @@ class Rejoin:
         self.target, self.probe = Target(), None
         self.ipv6 = {}                  # interface: when to look at its IPv6 addresses
         self.wifi = self.mobile = None  # connections begun on this mobile link wait to be ended until this Wi-Fi is steady
-        self.old, self.ours = set(), set()      # cookies: there before the loss; begun on mobile data because of it
+        self.old, self.ours = set(), {}         # there before the loss (cookies); begun on mobile data because of it (as chosen_for)
         self.steady = self.check = None # answers since; the connection tried just now
         self.at = 0
+        self.again = False              # look whether any are left before a new minute
 
     def link(self, dev, up):
         before, self.up[dev] = self.up.get(dev), up
@@ -266,9 +269,9 @@ class Rejoin:
             ip(family, 'rule', 'add', 'pref', '5310', 'lookup', 'main', 'suppress_prefixlength', '0')
             ip(family, 'rule', 'add', 'pref', '5311', *way)
         if self.wifi is None:           # else: some still wait since the loss before
-            self.ours = set()
+            self.ours = {}
         # after the rules, so that these stay quick; what began in between counts as there before and is left alone
-        self.old = set(chosen_for(other[0])) - self.ours
+        self.old = set(chosen_for(other[0])) - set(self.ours)
         self.target.look_up()
         self.wait_for(False)
 
@@ -283,10 +286,11 @@ class Rejoin:
         clear()
         if self.probe:
             self.probe.close()
-        self.ours |= set(chosen_for(self.other)) - self.old
+        self.ours.update((k, x) for k, x in chosen_for(self.other).items() if k not in self.old)
         if self.dev in self.up and self.ours:
             self.wifi, self.mobile = self.dev, self.other
             self.unsteady(0)
+            self.again = False          # just looked
         self.dev = self.other = self.probe = None
         log(why)
 
@@ -294,6 +298,7 @@ class Rejoin:
         if self.check:
             self.check.close()
         self.steady = self.check = None
+        self.again = True
         self.at = time.monotonic() + wait
 
     def settle(self):
@@ -312,23 +317,33 @@ class Rejoin:
         if self.check:                  # no answer since the last step
             self.unsteady(LATER)
             return LATER
-        left = [x for cookie, x in chosen_for(self.mobile).items() if cookie in self.ours]
-        if not left:
+        minute = self.steady is not None and now - self.steady >= STEADY
+        # a VPN, a dead Wi-Fi, or someone prefers mobile data: ended connections would only begin there again, so don't even ask
+        if (minute or self.steady is None) and not self.over_wifi():
+            self.unsteady(LATER)
+            return LATER
+        if minute:
+            left = self.still_ours()
+            for kind, here, there, _ in left:
+                subprocess.run(['ss', '-K', '-H', '-n', '-t' if kind == 'tcp' else '-u', 'src', here, 'dst', there], capture_output=True)
+            if left:
+                log('Wi-Fi is steady: ended %d connections that began on mobile data while it was away' % len(left))
             self.wifi = None
             return None
-        if self.steady is not None and now - self.steady >= STEADY:
-            if not self.over_wifi():    # a VPN, or someone prefers mobile data: ended connections would only begin there again
-                self.unsteady(LATER)
-                return LATER
-            for kind, here, there in left:
-                subprocess.run(['ss', '-K', '-H', '-n', kind, 'src', here, 'dst', there], capture_output=True)
-            log('Wi-Fi is steady: ended %d connections that began on mobile data while it was away' % len(left))
+        # looking at the connections costs far more than asking over Wi-Fi: only here, when a minute begins anew, and at its end
+        if self.again and not self.still_ours():
             self.wifi = None
             return None
+        self.again = False
         self.check = Probe(self.wifi)
         self.check.send(self.target.found)
         self.at = now + STEP
         return STEP
+
+    def still_ours(self):
+        """those of self.ours that are there now, with the same addresses and a program that had them then"""
+        now = chosen_for(self.mobile)
+        return [x for k, x in self.ours.items() if k in now and now[k][:3] == x[:3] and (now[k][3] & x[3] or now[k][3] == x[3])]
 
     def over_wifi(self):
         """new connections use Wi-Fi"""
