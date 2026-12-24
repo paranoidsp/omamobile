@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next
+
+- Lock screen: the clock never stands still. It did when the screen was lit without the lock noticing.
+
 ## 0.1.66-1.28 (unreleased)
 
 - The "Process crashed" notice goes away by itself, comes once a day per program, and asks before it starts an agent.

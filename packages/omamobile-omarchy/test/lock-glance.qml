@@ -507,17 +507,25 @@ Item {
       tryCompare(glance(), "showing", true, 2500)
     }
 
-    // Patch 0038: Quickshell's clock sleeps through a sleep, so it is off
-    // while the display is dark and on again at a wake, which reads the time.
-    function test_clock_is_off_while_dark_and_on_at_a_wake() {
+    // Patch 0038: a sleep stops the timer of Quickshell's clock, so a wake
+    // turns it off and on, which reads the time. It is never left off: the
+    // panel can be lit without the lock hearing of it, and the clock then
+    // stood still (OP7, 2026-12-24).
+    function test_clock_runs_while_dark_and_rereads_at_a_wake() {
       var clock = findChild(glance(), "lockGlanceClock")
       if (!clock) skip("this family has no patch 0038")
       compare(clock.enabled, true, "lit: the clock runs")
       blank()
-      compare(clock.enabled, false, "dark: the clock is off")
-      harness.view.wakeSerial += 1
+      compare(clock.enabled, true, "dark: the clock still runs")
+      var seen = []
+      var note = function() { seen.push(clock.enabled) }
+      clock.enabledChanged.connect(note)
       harness.view.displayDark = false
-      compare(clock.enabled, true, "woken: the clock is on again")
+      compare(seen, [false, true], "lit by the lock: the time is read again")
+      harness.view.wakeSerial += 1
+      compare(seen, [false, true, false, true], "a wake with the display not known dark reads it too")
+      clock.enabledChanged.disconnect(note)
+      compare(clock.enabled, true)
     }
 
     function test_blank_on_pin_view_returns_to_glance() {
