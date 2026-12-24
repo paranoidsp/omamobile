@@ -44,6 +44,35 @@ function drawerColumns(columns, gridWidth, shortSide, margin) {
   return Math.max(base, Math.floor(base * gridWidth / portraitGrid))
 }
 
+// The letter an app stands under in the drawer's strip (LetterStrip.qml): its
+// name's first, without accents and in capitals; # for digits and signs.
+function letterOf(name) {
+  var c = String(name || "").trim().normalize("NFD").charAt(0).toUpperCase()
+  return c && c.toLowerCase() !== c ? c : c > "\u02ff" ? c : "#"
+}
+
+// The strip's letters for the drawer's apps by name, in the drawer's order:
+// each with the place of its first app.
+function letterIndex(names) {
+  var out = [], seen = {}
+  for (var i = 0; i < names.length; i++) {
+    var l = letterOf(names[i])
+    if (seen[l]) continue
+    seen[l] = true
+    out.push({ letter: l, index: i })
+  }
+  return out
+}
+
+// The letter under a finger y px below the first one's top; a finger past an
+// end keeps that end's.
+function letterAt(y, step, count) {
+  return count > 0 && step > 0 ? Math.max(0, Math.min(count - 1, Math.floor(y / step))) : -1
+}
+
+// A drawer with fewer apps is all on the screen, or nearly.
+var LETTERS_FROM = 20
+
 function mergedSettings(defaults, config, pluginId) {
   var out = {}
   var base = isPlainObject(defaults) ? defaults : {}
@@ -228,6 +257,10 @@ if (typeof module !== "undefined") {
     cornerRadius: cornerRadius,
     cornerClearance: cornerClearance,
     drawerColumns: drawerColumns,
+    letterOf: letterOf,
+    letterIndex: letterIndex,
+    letterAt: letterAt,
+    LETTERS_FROM: LETTERS_FROM,
     mergedSettings: mergedSettings,
     argv: argv,
     wordCount: wordCount,

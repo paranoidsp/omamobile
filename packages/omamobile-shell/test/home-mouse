@@ -17,7 +17,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home"
-cp "$plugin/AppTile.qml" "$plugin/LongPressEdit.qml" "$work/home/"
+cp "$plugin/AppTile.qml" "$plugin/TileTouch.qml" "$plugin/HomeModel.js" "$plugin/LongPressEdit.qml" "$work/home/"
 cp "$here/home-mouse.qml" "$work/tst_home_mouse.qml"
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1

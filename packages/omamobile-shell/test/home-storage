@@ -1,0 +1,156 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The home screen never writes over the only good home.json. Three layers:
+# 1 the copy commands cut out of Home.qml, with a disk that fills up half-way
+#   (a stand-in cp): they fail, and no broken copy takes a good one's place;
+# 2 Home.qml's own load, save and backup code in qmltestrunner: a failed
+#   copy saves nothing and is tried again, and a home.json that disappears
+#   while the shell runs doesn't bring the default layout;
+# 3 the same with the real Home.qml in Quickshell on a real 2 MB disk, where
+#   Quickshell, Omarchy's shell and bubblewrap's user namespaces are there
+#   (not on GitHub; a SKIP line says so).
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$here/../plugins/omamobile.home
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+fail() { echo "not ok - home storage: $1" >&2; exit 1; }
+
+# ---------- 1
+python3 -B - "$plugin/Home.qml" "$work" <<'PY'
+import json, re, sys
+src = open(sys.argv[1]).read()
+for name in ("backupProc", "folderBackupProc"):
+    part = src[src.index("id: " + name + "\n"):]
+    open("%s/%s.sh" % (sys.argv[2], name), "w").write(json.loads(re.search(r'command: \["sh", "-c", ("(?:[^"\\]|\\.)*")', part).group(1)))
+PY
+mkdir "$work/bin" "$work/c"; j=$work/c/home.json
+cat >"$work/bin/cp" <<'SH'
+#!/bin/bash
+: >"${@: -1}"; echo "cp: No space left on device" >&2; exit 1
+SH
+chmod +x "$work/bin/cp"
+echo good >"$j"
+full() { PATH=$work/bin:$PATH sh "$work/$1.sh" "$j" "${2:-}" 2>/dev/null; }
+sh "$work/backupProc.sh" "$j" && cmp -s "$j" "$j.bad" || fail "the .bad copy"
+echo newer >"$j"
+if full backupProc; then fail "a full disk is a failure (.bad)"; fi
+[[ $(<"$j.bad") == good && $(<"$j") == newer ]] || fail "a failed copy leaves the old copy and the file alone"
+if full folderBackupProc; then fail "a full disk is a failure (.before-folders)"; fi
+[[ ! -e $j.before-folders ]] || fail "no broken .before-folders"
+sh "$work/folderBackupProc.sh" "$j" move && [[ $(<"$j.before-folders") == newer && $(<"$j.before-move") == newer ]] || fail "the copies before folders and before a move"
+echo newest >"$j"
+if full folderBackupProc move; then fail "a full disk is a failure (.before-move)"; fi
+[[ $(<"$j.before-move") == newer && $(<"$j.before-folders") == newer ]] || fail "older copies stay whole"
+rm "$j"; sh "$work/backupProc.sh" "$j" && sh "$work/folderBackupProc.sh" "$j" move || fail "nothing there yet is no failure"
+echo "ok - home storage: a copy that doesn't fit fails and replaces nothing"
+
+# ---------- 2
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+if [[ -z $runner ]]; then echo "ok - home storage: the shell's save code # SKIP no qmltestrunner"; else
+  mkdir "$work/q"; cp "$plugin/HomeModel.js" "$work/q/"; cp "$here/home-storage.qml" "$work/q/tst_home_storage.qml"
+  python3 -B - "$plugin/Home.qml" "$work/q/StorageHarness.qml" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+def block(start):
+    depth, j = 0, src.index("{", start)
+    while True:
+        depth += src[j] == "{"; depth -= src[j] == "}"; j += 1
+        if depth == 0: return src[start:j]
+def element(kind, ident):
+    at = src.index("    id: %s\n" % ident)
+    return block(src.rindex("  %s {" % kind, 0, at))
+store = element("FileView", "store")
+functions = "\n\n".join(block(src.index("  function %s(" % n)) for n in ("loadText", "makeDefault", "flush", "commit"))
+# The timers and processes are the test's: it says when one ends, and how.
+parts = "\n".join([store, element("Process", "backupProc"), element("Process", "folderBackupProc")])
+for a, b in (("FileView {", "FakeStore {"), ("Process {", "FakeProcess {")): parts = parts.replace(a, b)
+functions = functions.replace("DesktopEntries.", "root.desktop.")
+open(sys.argv[2], "w").write("""import QtQuick
+import "HomeModel.js" as HomeModel
+Item {
+  id: root
+  component FakeStore: QtObject {
+    property string path; property bool watchChanges; property bool atomicWrites; property bool printErrors
+    property var written: []
+    signal fileChanged(); signal loaded(); signal loadFailed()
+    property string content
+    function text() { return content }
+    function reload() { }
+    function setText(t) { written = written.concat([t]) }
+  }
+  component FakeProcess: QtObject {
+    property var command; property bool running: false
+    signal exited(int code)
+    function end(code) { running = false; exited(code) }
+  }
+  property var layout: HomeModel.emptyLayout(HomeModel.GRID)
+  readonly property var viewLayout: layout
+  property var userCatalog: ({})
+  property bool loaded: false
+  property bool corrupt: false
+  property bool lossy: false
+  property bool foldersKept: false
+  property bool keepBeforeMove: false
+  property bool waitingForApps: false
+  property string lastWritten: ""
+  property string layoutPath: "/x/home.json"
+  property int currentPage: 0
+  property var undoLayout: null
+  property string said: ""
+  function flash(t) { said = t }
+  function goToPage(i) { currentPage = i }
+  property var apps: ["foot"]
+  function availableAppIds() { return apps }
+  function migratePorts() { }
+  readonly property var owlBackupProc: QtObject { property bool running: false }
+  readonly property var defaultTimeout: QtObject { property bool fired: false; function start() { } }
+  readonly property var saveTimer: QtObject { function restart() { } }
+  readonly property alias disk: store
+  readonly property alias bad: backupProc
+  readonly property alias keep: folderBackupProc
+%s
+%s
+}
+""" % (parts, functions))
+PY
+  rc=0; out=$(QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 "$runner" -import "$here/qml-stubs" -input "$work/q/tst_home_storage.qml" 2>&1) || rc=$?
+  [[ $rc == 0 ]] || { printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "the shell's save code"; }
+  echo "ok - home storage: no copy, no save; a file that disappears doesn't bring the default layout"
+fi
+
+# ---------- 3
+shell=${OMARCHY_PATH:-/usr/share/omarchy}/shell
+box=(bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --ro-bind-try /etc/fonts /etc/fonts
+     --proc /proc --dev /dev --tmpfs /tmp --size 2097152 --tmpfs /tmp/user/.config/omamobile --clearenv --setenv PATH /usr/bin --setenv LANG C.UTF-8)
+if ! command -v quickshell >/dev/null || [[ ! -d $shell/Commons ]] || ! "${box[@]}" true 2>/dev/null; then
+  echo "ok - home storage: the real shell on a full disk # SKIP no Quickshell, Omarchy shell or user namespaces"; exit 0
+fi
+mkdir "$work/job" "$work/out"; cp "$here/home-storage-shell.qml" "$work/job/shell.qml"
+cat >"$work/job/run" <<'SH'
+set -euo pipefail
+h=/tmp/h; mkdir -p $h /tmp/xdg /tmp/user/.local/share/applications; chmod 700 /tmp/xdg
+export XDG_RUNTIME_DIR=/tmp/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 HOME=/tmp/user XDG_DATA_HOME=/tmp/user/.local/share XDG_DATA_DIRS=/tmp/none
+for m in Commons Ui services; do cp -r "/omarchy-shell/$m" $h/; done
+# As test/home-render: the palette qualified, the layer surface a plain Item.
+find $h/Commons $h/Ui $h/services -name '*.qml' -exec sed -i -E -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in $h/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r /plugins/omamobile.home $h/home; cp -r /plugins/omamobile.launcher /plugins/omamobile.back $h/
+sed -i -E -e '/^    (screen: Quickshell\.screens|anchors \{ top: true|exclusionMode:|WlrLayershell\.|color: |mask: Region)/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' $h/home/Home.qml
+cp /job/shell.qml $h/
+for a in one two; do printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\n' $a >$XDG_DATA_HOME/applications/$a.desktop; done
+cp /job/home.json $HOME/.config/omamobile/home.json
+timeout 60 quickshell -p $h/shell.qml >/out/log 2>&1 || true
+SH
+# One item no version knows: the shell has to drop it, and keep a copy.
+echo '{"version":1,"grid":{"columns":4,"rows":6},"home":0,"nextId":9,"pages":[{"items":[{"id":"a2","kind":"app","app":"one","x":0,"y":5,"w":1,"h":1},{"id":"q1","kind":"unheardof","x":1,"y":1}]}]}' >"$work/job/home.json"
+"${box[@]}" --ro-bind "$shell" /omarchy-shell --ro-bind "$here/../plugins" /plugins --ro-bind "$work/job" /job --bind "$work/out" /out bash /job/run || true
+check() { [[ $(cat "$work/out/$1" 2>/dev/null) == "$2" ]] || { tail -5 "$work/out/log" >&2; fail "real shell: $3 ($1: $(cat "$work/out/$1" 2>/dev/null))"; }; }
+orig=$(<"$work/job/home.json")
+check 1-home "$orig" "a full disk: the file stays as it was"
+check 1-bad "" "a full disk: no broken copy"
+check 2-bad "$orig" "with room again: the copy is whole"
+check 2-items "one two" "and the edit is saved"
+check 3-items "one two" "home.json gone: the layout stays"
+check 3-home "" "and no default layout is written"
+check 4-items "one two two" "the next edit writes the layout there is"
+echo "ok - home storage: the real shell on a full 2 MB disk, and with home.json gone for a while"

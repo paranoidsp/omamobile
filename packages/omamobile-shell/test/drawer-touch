@@ -21,7 +21,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/launcher"
-cp "$plugin/AppFollow.qml" "$plugin/LauncherModel.js" "$plugin/Readable.js" "$work/launcher/"
+cp "$plugin/AppFollow.qml" "$plugin/LetterStrip.qml" "$plugin/LauncherModel.js" "$plugin/Readable.js" "$work/launcher/"
 python3 -B - "$plugin/Launcher.qml" "$work/launcher/DrawerHarness.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()

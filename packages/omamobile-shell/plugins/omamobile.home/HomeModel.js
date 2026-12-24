@@ -411,7 +411,7 @@ function fitPages(raw, grid, catalog) {
     for (var i = 0; i < items.length; i++) {
       var item = cleanItem(items[i], grid, catalog)
       if (!item) continue
-      if (!item.id || seen[item.id]) item.id = takeId(layout, item.kind === "app" ? "a" : "w")
+      if (!item.id || seen[item.id]) item.id = takeId(layout, item.kind === "app" ? "a" : item.kind === "folder" ? "f" : "w")
       seen[item.id] = true
       if (isFree(page.items, grid, item, null)) page.items.push(item)
       else homeless.push({ page: p, item: item })
@@ -439,6 +439,14 @@ function cleanItem(raw, grid, catalog) {
     item.app = normalizeAppId(raw.app)
     if (!item.app) return null
     item.w = 1; item.h = 1
+  } else if (raw.kind === "folder") {
+    // What is usable in a damaged folder is kept: its good apps, and one
+    // that is left alone as a plain app.
+    var apps = folderAppIds(raw.apps)
+    if (apps.length === 0) return null
+    if (apps.length === 1) { item.kind = "app"; item.app = apps[0] }
+    else { item.name = folderName(raw.name); item.apps = apps }
+    item.w = 1; item.h = 1
   } else if (raw.kind === "widget") {
     // A port from before the OWL built-ins becomes its OWL original, in the
     // same place and size (portPlacements lists them).
@@ -458,6 +466,15 @@ function cleanItem(raw, grid, catalog) {
   item.x = clampInt(raw.x, 0, grid.columns - item.w, 0)
   item.y = clampInt(raw.y, 0, grid.rows - item.h, 0)
   return item
+}
+
+// Whether reading raw (a parsed file) into layout dropped any item: the
+// caller then keeps the file as it was before it writes over it.
+function lostItems(raw, layout) {
+  var count = function(pages) {
+    return (pages || []).reduce(function(n, page) { return n + (page && Array.isArray(page.items) ? page.items.length : 0) }, 0)
+  }
+  return !!raw && !!layout && count(raw.pages) > count(layout.pages)
 }
 
 // The widget's defaults, overlaid with stored values of the same type.
@@ -500,6 +517,7 @@ function serialize(layout) {
                 return { items: page.items.map(function(item) {
                   var o = { id: item.id, kind: item.kind }
                   if (item.kind === "app") o.app = item.app
+                  else if (item.kind === "folder") { o.name = item.name; o.apps = item.apps }
                   else { o.type = item.type }
                   o.x = item.x; o.y = item.y; o.w = item.w; o.h = item.h
                   if (item.kind === "widget") o.config = item.config
@@ -533,7 +551,10 @@ function missingApps(layout, availableApps) {
   ;(availableApps || []).forEach(function(id) { have[normalizeAppId(id)] = true })
   var out = []
   layout.pages.forEach(function(page) {
-    page.items.forEach(function(item) { if (item.kind === "app" && !have[item.app]) out.push(item.app) })
+    page.items.forEach(function(item) {
+      (item.kind === "app" ? [item.app] : item.kind === "folder" ? item.apps : [])
+        .forEach(function(app) { if (!have[app]) out.push(app) })
+    })
   })
   return out
 }
@@ -661,6 +682,206 @@ function moveItem(layout, id, pageIndex, x, y) {
   item.x = spot.x; item.y = spot.y
   out.pages[page].items.push(item)
   out.moved = page !== found.page || spot.x !== found.item.x || spot.y !== found.item.y
+  return out
+}
+
+// ---------------------------------------------------------------- folders
+//
+// A folder is an item of one cell: { id, kind: "folder", name, apps: [app
+// id, ...], x, y, w: 1, h: 1 }, two apps or more. With one app left it is
+// that app again. An app that isn't installed stays in the file (desktop
+// entries arrive after the shell starts, and a package may come back) but is
+// not shown (folderShown), and goes when its folder dissolves.
+
+var FOLDER_NAME = "Folder"
+var FOLDER_NAME_MAX = 40
+// How near the middle of another app (in cells) an app must be dropped to
+// make a folder; further out the two swap places.
+var FOLDER_DROP = 0.3
+
+function folderName(name) {
+  var value = typeof name === "string" ? name.replace(/[\u0000-\u001f\u007f]+/g, " ").trim() : ""
+  return value.slice(0, FOLDER_NAME_MAX).trim() || FOLDER_NAME
+}
+
+// An app's name as shown inside a folder: "Google Calendar" is "Calendar" in
+// the folder "Google", where the whole name would be cut off after "Google".
+function nameInFolder(name, folder) {
+  var full = String(name || ""), start = String(folder || "").toLowerCase() + " "
+  var rest = full.toLowerCase().indexOf(start) === 0 ? full.slice(start.length).trim() : ""
+  return rest || full
+}
+
+// App ids as a folder keeps them: strings, without ".desktop", each once.
+function folderAppIds(apps) {
+  var out = []
+  ;(Array.isArray(apps) ? apps : []).forEach(function(raw) {
+    var app = typeof raw === "string" ? normalizeAppId(raw) : ""
+    if (app && out.indexOf(app) < 0) out.push(app)
+  })
+  return out
+}
+
+function hasFolders(layout) {
+  return !!layout && layout.pages.some(function(page) {
+    return page.items.some(function(item) { return item.kind === "folder" })
+  })
+}
+
+// The installed ones among a folder's apps. No list of installed apps (not
+// read yet): all of them.
+function folderShown(apps, available) {
+  if (!available || available.length === 0) return (apps || []).slice()
+  var have = {}
+  available.forEach(function(id) { have[normalizeAppId(id)] = true })
+  return (apps || []).filter(function(app) { return have[app] })
+}
+
+// The item an app dropped at cell (x, y) goes into: a folder there, or
+// another app when it was let go near its middle (dx, dy: how far off the
+// cell it was, in cells). null: it is an ordinary move.
+function dropTarget(items, item, x, y, dx, dy) {
+  if (!item || item.kind !== "app") return null
+  for (var i = 0; i < (items || []).length; i++) {
+    var other = items[i]
+    if (other.id === item.id || other.x !== x || other.y !== y) continue
+    if (other.kind === "folder") return other
+    if (other.kind === "app" && other.app !== item.app
+        && Math.abs(dx) <= FOLDER_DROP && Math.abs(dy) <= FOLDER_DROP) return other
+  }
+  return null
+}
+
+// The app `id` dropped on `targetId`: into that folder, or a new folder of
+// the two where the target was. result.folder is the folder's id.
+function dropInto(layout, id, targetId) {
+  var from = findItem(layout, id), to = findItem(layout, targetId)
+  if (!from || !to || id === targetId || from.item.kind !== "app") return layout
+  if (to.item.kind !== "folder" && (to.item.kind !== "app" || to.item.app === from.item.app)) return layout
+  var out = copy(layout)
+  var target = out.pages[to.page].items[to.index]
+  if (target.kind === "app") {
+    target = { id: takeId(out, "f"), kind: "folder", name: FOLDER_NAME, apps: [target.app],
+               x: target.x, y: target.y, w: 1, h: 1 }
+    out.pages[to.page].items[to.index] = target
+  }
+  if (target.apps.indexOf(from.item.app) < 0) target.apps.push(from.item.app)
+  out.pages[from.page].items.splice(from.index, 1)
+  out.folder = target.id
+  return out
+}
+
+// An app out of its folder onto page `pageIndex` at (x, y), or the nearest
+// free cell there, or wherever placeOn finds one. A folder with one
+// installed app left becomes that app; with none, it goes. null: no such
+// app, or no room anywhere.
+function takeOut(layout, folderId, app, pageIndex, x, y, available) {
+  var found = findItem(layout, folderId)
+  if (!found || found.item.kind !== "folder" || found.item.apps.indexOf(app) < 0) return null
+  var out = copy(layout)
+  var items = out.pages[found.page].items
+  var folder = items[found.index]
+  folder.apps = folder.apps.filter(function(a) { return a !== app })
+  var left = folderShown(folder.apps, available)
+  if (left.length === 0) items.splice(found.index, 1)
+  else if (left.length === 1)
+    items[found.index] = { id: takeId(out, "a"), kind: "app", app: left[0], x: folder.x, y: folder.y, w: 1, h: 1 }
+  var page = clampInt(pageIndex, 0, out.pages.length - 1, found.page)
+  var item = { id: takeId(out, "a"), kind: "app", app: app, w: 1, h: 1,
+               x: clampInt(x, 0, out.grid.columns - 1, 0), y: clampInt(y, 0, out.grid.rows - 1, 0) }
+  if (!isFree(out.pages[page].items, out.grid, item, null)) {
+    var spot = nearestFreeSpot(out.pages[page].items, out.grid, item.x, item.y, 1, 1, null)
+    if (spot) { item.x = spot.x; item.y = spot.y }
+  }
+  out = placeOn(out, page, item)
+  if (!out.placed) return null
+  out.placed.id = item.id
+  return out
+}
+
+// An app to the place of another one in the same folder.
+function moveInFolder(layout, folderId, app, targetApp) {
+  var found = findItem(layout, folderId)
+  if (!found || found.item.kind !== "folder") return layout
+  var from = found.item.apps.indexOf(app), to = found.item.apps.indexOf(targetApp)
+  if (from < 0 || to < 0 || from === to) return layout
+  var out = copy(layout)
+  var apps = out.pages[found.page].items[found.index].apps
+  apps.splice(to, 0, apps.splice(from, 1)[0])
+  return out
+}
+
+function renameFolder(layout, folderId, name) {
+  var found = findItem(layout, folderId)
+  if (!found || found.item.kind !== "folder" || found.item.name === folderName(name)) return layout
+  var out = copy(layout)
+  out.pages[found.page].items[found.index].name = folderName(name)
+  return out
+}
+
+// A folder of these apps on the first free cell from page `pageIndex` on.
+// One of that name is there already: it gets the apps it lacks. With `move`
+// the folder's apps that also stand on a page by themselves leave it, so
+// each is only in the folder; other folders and emptied pages stay. Nothing
+// else on the pages changes. result: { layout, status, added, moved },
+// status "made", "added", "same", "few" (fewer than two apps for a new one)
+// or "full"; moved counts the tiles taken off the pages.
+function addFolder(layout, pageIndex, name, apps, move) {
+  var ids = folderAppIds(apps), title = folderName(name)
+  var none = function(status) { return { layout: layout, status: status, added: 0, moved: 0 } }
+  var out = copy(layout), folder = null, added = 0, moved = 0
+  out.pages.forEach(function(page) {
+    page.items.forEach(function(item) {
+      if (!folder && item.kind === "folder" && item.name.toLowerCase() === title.toLowerCase()) folder = item
+    })
+  })
+  var made = !folder
+  if (made && ids.length < 2) return none("few")
+  if (made) {
+    folder = { id: takeId(out, "f"), kind: "folder", name: title, apps: ids, x: -1, y: -1, w: 1, h: 1 }
+    added = ids.length
+  } else {
+    var more = ids.filter(function(app) { return folder.apps.indexOf(app) < 0 })
+    folder.apps = folder.apps.concat(more)
+    added = more.length
+  }
+  if (move) out.pages.forEach(function(page) {
+    page.items = page.items.filter(function(item) {
+      if (item.kind !== "app" || ids.indexOf(item.app) < 0) return true
+      moved += 1
+      return false
+    })
+  })
+  if (made) {
+    out = placeOn(out, pageIndex, folder)
+    if (!out.placed) return none("full")
+  }
+  if (!made && added === 0 && moved === 0) return none("same")
+  return { layout: out, status: made ? "made" : "added", added: added, moved: moved }
+}
+
+// The desktop ids of the apps wanted, in order. Each wanted entry is an id
+// or a name, or a list of them of which the first installed one counts.
+// entries: [{ id, name }]. Exact, apart from upper and lower case: "Messages"
+// never finds "Google Messages".
+function resolveApps(wanted, entries) {
+  var byId = {}, byName = {}
+  ;(entries || []).forEach(function(e) {
+    var id = normalizeAppId(e.id)
+    if (!id) return
+    byId["$" + id.toLowerCase()] = id
+    var name = "$" + String(e.name || "").trim().toLowerCase()
+    if (name !== "$" && !byName[name]) byName[name] = id
+  })
+  var out = []
+  ;(Array.isArray(wanted) ? wanted : []).forEach(function(want) {
+    var options = Array.isArray(want) ? want : [want]
+    for (var i = 0; i < options.length; i++) {
+      var key = "$" + normalizeAppId(options[i]).toLowerCase()
+      var id = byId[key] || byName[key]
+      if (id) { if (out.indexOf(id) < 0) out.push(id); return }
+    }
+  })
   return out
 }
 
@@ -1133,6 +1354,9 @@ if (typeof module !== "undefined") {
     findItem: findItem, missingApps: missingApps,
     placeOn: placeOn, addWidget: addWidget, addApp: addApp, removeItem: removeItem, restoreItem: restoreItem,
     moveItem: moveItem, resizeItem: resizeItem, setConfig: setConfig,
+    lostItems: lostItems, FOLDER_NAME: FOLDER_NAME, FOLDER_NAME_MAX: FOLDER_NAME_MAX, folderName: folderName, folderAppIds: folderAppIds, hasFolders: hasFolders, nameInFolder: nameInFolder,
+    folderShown: folderShown, dropTarget: dropTarget, dropInto: dropInto, takeOut: takeOut, moveInFolder: moveInFolder,
+    renameFolder: renameFolder, addFolder: addFolder, resolveApps: resolveApps,
     addPage: addPage, removePage: removePage, movePage: movePage, setHome: setHome, setGrid: setGrid, transposeLayout: transposeLayout,
     weatherText: weatherText, localeUnit: localeUnit, geocodeUrl: geocodeUrl, forecastUrl: forecastUrl,
     parseGeocode: parseGeocode, parseForecast: parseForecast, parseAgenda: parseAgenda, AGENDA_ARGV: AGENDA_ARGV,
