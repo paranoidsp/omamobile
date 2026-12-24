@@ -20,7 +20,7 @@ for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/d
 cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/omamobile.bar" "$h/"
 for f in "$h"/quicksettings/*.qml; do
   grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
-  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
 done
 cp "$here/tile-taps.qml" "$h/"
 export ST=$h/st HOME=$h/home
