@@ -68,6 +68,8 @@ test("the destination follows what is in front", () => {
   assert.deepStrictEqual(M.destinations(true, false, true), ["type", "do", "copy", "search"])
   assert.strictEqual(M.afterRead("do", "call mum", true).say, "call mum"); assert.strictEqual(M.afterRead("do", "Feedback: too loud", true).run.action, "feedback")
   assert.deepStrictEqual(M.deskStep({}, { event: "confirm", id: 3, text: "Call A (1)?" }), { status: "confirm", text: "Call A (1)?", id: 3 })
+  assert.strictEqual(M.deskStep({ status: "working", text: "said" }, { event: "doing", text: "" }).text, "said")
+  assert.deepStrictEqual(M.deskStep({}, { event: "text", text: "It is" }), { status: "working", text: "It is", id: 0 })
   const w = { status: "working", text: "", id: 0 }; assert.strictEqual(M.deskStep(w, { event: "state" }), w); assert.strictEqual(M.step("desk", false, "idle").phase, "desk")
   assert.strictEqual(M.isAgent("org.omarchy.agent"), true)
   assert.strictEqual(M.isAgent("foot"), false)

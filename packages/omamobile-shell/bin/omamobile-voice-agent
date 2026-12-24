@@ -15,6 +15,7 @@ the route's own checks, and it, not the session, asks for the tap: with the real
 
 Two sockets in $XDG_RUNTIME_DIR/omamobile-voice-agent/ (0700), one JSON object a line:
   front   the bar or `say`. In: {"say": words} {"answer": id, "yes": bool} {"stop": true} {"state": true}
+              {"ready": true}: the owner is about to speak, so the session may start (it asks Claude nothing yet)
           Out: {"event": "doing"|"text"|"confirm"|"done"|"error"|"state", ...}
   tools   the session's tools. In: {"tool": name, "args": {}}. A tap can't be given here.
 
@@ -41,6 +42,7 @@ RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getu
 WORK = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile", "voice-agent")
 MODEL = "sonnet"
 IDLE_MINUTES = 10
+UNUSED_LIMIT = 90     # seconds a session started early waits for its first words
 PER_DAY = 60          # sentences to the session; the local rules don't count
 TURN_LIMIT = 60       # seconds for one answer, a wait for a tap not counted
 TAP_LIMIT = 30        # seconds; no tap is a no
@@ -51,7 +53,8 @@ into text on the phone, so expect small mishearings. Do what is asked with your 
 sentence of plain text, as it will be read at a glance: no lists, no markdown. The tools are all you have: no
 shell, files, screen or web. If they can't do something, say so in one sentence. Never claim that something was
 done unless the tool's answer says so. Each message starts with the time now. Calls and texts wait for the owner's tap on the phone; the tool answers
-after that. If a tool says no, don't try again another way. Ask back only when you can't act without it."""
+after that. If a tool says no, don't try again another way. Ask back only when you can't act without it.
+New words may cut your answer off: they are a correction or the next wish, go on from them."""
 
 
 def route():
@@ -147,6 +150,7 @@ def safe_when_locked(p):
 # ------------------------------------------------------------------ the session
 def claude_argv(claude, model, mcp):
     return [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages",
             "--model", model, "--effort", "low", "--system-prompt", PROMPT,
             # Nothing but our tools: no built-in one, no settings, hooks, plugins or servers of the owner's.
             "--tools", "", "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(mcp),
@@ -172,10 +176,18 @@ class Session:
         self.proc = None
         self.busy = False
         self.stopping = False
+        self.dropped = False    # the answer under way was cut off: nobody hears its end
+        self.spoken = False     # has this process had any words yet
+        self.starting = threading.Lock()
         self.used = time.monotonic()
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
+
+    def ready(self):
+        with self.starting:
+            if not self.running():
+                self.start()
 
     def start(self):
         claude = os.environ.get("OMAMOBILE_VOICE_AGENT_CLAUDE") or route().claude_bin()
@@ -185,28 +197,59 @@ class Session:
         me = os.path.realpath(__file__)
         mcp = {"mcpServers": {"phone": {"type": "stdio", "command": sys.executable, "args": ["-B", me, "tools"],
                                         "env": {"XDG_RUNTIME_DIR": os.path.dirname(RUN)}}}}
-        self.stopping = False
+        self.stopping = self.dropped = self.spoken = False
+        self.used = time.monotonic()
         self.proc = subprocess.Popen(claude_argv(claude, str(config().get("model") or MODEL), mcp), cwd=WORK,
                                      env=claude_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
 
     def say(self, words):
-        if not self.running():
-            self.start()
-        self.used, self.busy = time.monotonic(), True
+        self.ready()
+        self.used, self.busy, self.spoken = time.monotonic(), True, True
         words = "[%s] %s" % (datetime.datetime.now().strftime("%A %Y-%m-%d %H:%M"), words)
         self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n")
         self.proc.stdin.flush()
 
+    def interrupt(self):
+        """Cut the answer off but keep the conversation. A session that doesn't react is ended."""
+        self.dropped = True
+        try:
+            self.proc.stdin.write(json.dumps({"type": "control_request", "request_id": str(time.monotonic()),
+                                              "request": {"subtype": "interrupt"}}) + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+        until = time.monotonic() + 2
+        while self.busy and time.monotonic() < until:
+            time.sleep(0.02)
+        if self.busy:
+            self.stop()
+            self.busy = False
+
     def read(self, proc):
+        said, told = "", 0.0
         for line in proc.stdout:
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
-            if e.get("type") == "result":
+            if e.get("type") == "stream_event":
+                # The answer as it is written, a few times a second.
+                x = e.get("event") or {}
+                if x.get("type") == "message_start":
+                    said, told = "", 0.0
+                elif (x.get("delta") or {}).get("type") == "text_delta":
+                    said += str(x["delta"].get("text") or "")
+                    if not self.dropped and time.monotonic() - told > 0.2 and said.strip():
+                        told = time.monotonic()
+                        self.on_event("text", said.strip())
+            elif e.get("type") == "result":
+                dropped, self.dropped = self.dropped, False
                 self.used, self.busy = time.monotonic(), False
+                if dropped:
+                    self.on_event("dropped", "")
+                    continue
                 u = e.get("usage") or {}
                 self.on_event("end", str(e.get("result") or ""), error=bool(e.get("is_error")),
                               ms=e.get("duration_ms"), usd_total=e.get("total_cost_usd"),
@@ -215,6 +258,9 @@ class Session:
         proc.wait()
         if self.busy and proc is self.proc:
             self.busy = False
+            if self.dropped:
+                self.dropped = False
+                return self.on_event("dropped", "")
             self.on_event("end", "Stopped." if self.stopping else "Claude ended without an answer. Is it signed in?",
                           error=not self.stopping)
 
@@ -246,6 +292,8 @@ class Desk:
         self.tap = None                 # {"id", "event", "yes"} while a tap is waited for
         self.taps = 0
         self.turn = 0
+        self.stops = 0                  # an action asked for before a stop isn't done after it
+        self.asking = threading.Lock()
         self.waited = 0.0
         self.day, self.asked = None, 0
 
@@ -261,7 +309,11 @@ class Desk:
                     self.fronts.remove(f)
 
     def heard(self, kind, text, error=False, **more):
-        if kind == "end":
+        if kind == "dropped":
+            self.turn += 1
+        elif kind == "text":
+            self.tell("text", text=text)
+        elif kind == "end":
             self.turn += 1
             self.tell("error" if error else "done", text=text, by="claude", **more)
 
@@ -286,12 +338,17 @@ class Desk:
 
     def act(self, p):
         """Carry out a plan the route has checked. (ok, sentence)."""
+        stops = self.stops
         with self.doing:
+            if stops != self.stops:
+                return False, "Stopped."
             if p.get("confirm"):
                 if not self.need_tap(p["summary"]):
                     return False, "Not done: the owner didn't agree."
                 if locked():
                     return False, "Not done: the phone is locked."
+                if stops != self.stops:
+                    return False, "Stopped."
             self.tell("doing", text=p["summary"])
             code, res = self.route.carry_out(p, confirmed=bool(p.get("confirm")))
         if code == 0:
@@ -318,7 +375,17 @@ class Desk:
             return self.tell("done" if ok else "error", text=text, by="rules")
         if is_locked:
             return self.tell("error", text="Unlock the phone for that.", by="rules")
-        self.ask(words)
+        with self.asking:
+            self.ask(words)
+
+    def ready(self):
+        """The owner holds the button: have the session up by the time the words are there."""
+        if locked() or self.asked >= number(config().get("perDay"), PER_DAY, 0, 1000):
+            return
+        try:
+            self.session.ready()
+        except OSError:
+            pass    # said when there are words for it
 
     def ask(self, words):
         today = datetime.date.today()
@@ -326,10 +393,12 @@ class Desk:
             self.day, self.asked = today, 0
         if self.asked >= number(config().get("perDay"), PER_DAY, 0, 1000):
             return self.tell("error", text="That was the last question to Claude for today.", by="rules")
-        if self.session.busy:
-            return self.tell("error", text="Still busy with the last one. Say stop to end it.", by="rules")
+        if self.session.busy:   # a correction, or a next thought: it goes on from here
+            self.stops += 1
+            self.session.interrupt()
+            self.turn += 1
         self.asked += 1
-        self.tell("doing", text="Asking Claude")
+        self.tell("doing", text="")
         self.waited = 0.0
         turn = self.turn
         try:
@@ -368,8 +437,12 @@ class Desk:
         return ok, "Done." if ok else text
 
     def stop(self):
+        self.stops += 1
+        self.turn += 1
         self.answer(self.taps, False)
-        self.tell("done", text="Stopped." if self.session.stop() else "Nothing was running.", by="rules")
+        self.session.dropped = self.session.busy    # the bar hears "Stopped." once, from here
+        self.tell("done", text="Stopped.", by="rules")
+        self.session.stop()
 
     def state(self):
         return {"event": "state", "session": self.session.running(), "busy": self.session.busy, "asked": self.asked,
@@ -386,7 +459,8 @@ class Desk:
             elif time.monotonic() - since > minutes * 60:
                 return
             if self.session.running() and not self.session.busy and \
-                    (time.monotonic() - self.session.used > minutes * 60 or locked()):
+                    (time.monotonic() - self.session.used > (minutes * 60 if self.session.spoken else UNUSED_LIMIT)
+                     or locked()):
                 self.session.stop()
 
 
@@ -434,6 +508,8 @@ def serve():
                 threading.Thread(target=desk.say, args=(m["say"],), daemon=True).start()
             elif "answer" in m:
                 desk.answer(m["answer"], m.get("yes"))
+            elif m.get("ready"):
+                threading.Thread(target=desk.ready, daemon=True).start()
             elif m.get("stop"):
                 desk.stop()
             elif m.get("state"):

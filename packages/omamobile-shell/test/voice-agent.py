@@ -38,8 +38,13 @@ for line in sys.stdin:
         _, name, args = w.split(" ", 2)
         r = rpc("tools/call", name=name, arguments=json.loads(args))
         say = r["content"][0]["text"]
-    elif w == "HANG":
-        import time; time.sleep(60)
+    elif w in ("HANG", "DEAF"):
+        print(json.dumps({"type": "stream_event", "event": {"type": "message_start"}}))
+        print(json.dumps({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "Once upon"}}}), flush=True)
+        while json.loads(sys.stdin.readline() or "{}").get("type") != "control_request" or w == "DEAF":
+            pass
+        print(json.dumps({"type": "result", "result": "cut off", "is_error": True}), flush=True)
+        continue
     else:
         say = "tools: " + " ".join(names)
     print(json.dumps({"type": "result", "result": say, "is_error": False}), flush=True)
@@ -96,7 +101,7 @@ class Front:
 lock("false")
 p = subprocess.run([sys.executable, "-B", TOOL, "serve"], env=ENV, capture_output=True, text=True, timeout=10)
 check("off unless its config says on", p.returncode == 3 and not os.path.exists(W + "/run/omamobile-voice-agent"), p)
-json.dump({"on": True, "perDay": 10}, open(CONF, "w"))
+json.dump({"on": True, "perDay": 18}, open(CONF, "w"))
 desk = subprocess.Popen([sys.executable, "-B", TOOL, "serve"], env=ENV)
 try:
     for _ in range(50):
@@ -148,11 +153,21 @@ try:
         clear(); f.send(say=words); e, _ = f.until("done", "error")
         check("refused: " + words[5:], want in e["text"] and "claude started" not in log().replace("claude started", "", 1) and "busctl" not in log() and "set set" not in log(), (e, log()))
 
-    clear(); f.send(say="HANG"); f.until("doing"); time.sleep(0.5); f.send(say="stop"); e, _ = f.until("done", "error")
+    clear(); f.send(say="HANG"); e, _ = f.until("text"); check("the answer shows while it is written", e["text"] == "Once upon", e)
+    f.send(say="no, something else"); e, seen = f.until("done", "error")
+    check("new words cut the answer off, in the same conversation", e["text"].startswith("tools:") and "claude started" not in log(), (e, log()))
+    clear(); f.send(say="DEAF"); f.until("text"); f.send(say="go on"); e, _ = f.until("done", "error")
+    check("a session that ignores that is replaced", e["text"].startswith("tools:") and log().count("claude started") == 1, (e, log()))
+    f.send(say="DEAF"); f.until("text"); f.send(say="stop"); e, _ = f.until("done", "error"); check("stop answers at once", e["text"] == "Stopped.", e)
+    time.sleep(0.5); clear(); f.send(ready=True); time.sleep(1); f.send(state=True); s, _ = f.until("state")
+    check("the held button starts the session, with no question to it", s["session"] and not s["busy"] and log().count("claude started") == 1, (s, log()))
+    f.send(say="hello"); e, _ = f.until("done", "error"); check("and the words go to that one", log().count("claude started") == 1 and e["event"] == "done", (e, log()))
+    f.send(say="HANG"); f.until("text"); f.send(say="stop"); f.until("done", "error")
     time.sleep(0.5); f.send(state=True); s, _ = f.until("state")
     check("stop ends the session at once", s["session"] is False, s)
 
     lock("true")
+    clear(); f.send(ready=True); time.sleep(0.6); check("locked: the button starts nothing", "claude" not in log(), log())
     clear(); f.send(say="call Testy"); e, _ = f.until("done", "error", "confirm")
     check("locked: no call, not even the question", e["event"] == "error" and "Unlock" in e["text"], e)
     f.send(say="turn off wifi"); e, _ = f.until("done", "error"); check("locked: no radio", "Unlock" in e["text"], e)
@@ -161,7 +176,7 @@ try:
     f.send(say="volume up"); e, _ = f.until("done", "error"); check("locked: the volume works", e["event"] == "done" and "omamobile-volume up" in log(), (e, log()))
     lock(""); f.send(say="turn off wifi"); e, _ = f.until("done", "error"); check("no answer from the lock counts as locked", "Unlock" in e["text"], e)
     lock("false")
-    for _ in range(9):
+    for _ in range(18):
         f.send(say="hello there"); e, _ = f.until("done", "error")
     check("the day's limit holds", "for today" in e["text"], e)
 finally:

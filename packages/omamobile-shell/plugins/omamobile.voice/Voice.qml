@@ -406,6 +406,7 @@ Item {
 
   function choose(d) {
     if (choices.indexOf(d) >= 0) dest = d
+    if (dest === "do" && busy) desk.ready()
     chooserOpen = false
   }
 
@@ -414,7 +415,9 @@ Item {
   function listen(hold) {
     if (busy) return
     undoTimeout.stop()
-    dest = VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
+    // The next sentence of a conversation goes where the last one went.
+    dest = phase === "desk" ? "do" : VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
+    if (dest === "do") desk.ready()
     mine = true
     phase = "starting"
     chooserOpen = false
@@ -507,7 +510,7 @@ Item {
     if (r.run) runSpoken(r.run)
     offer = r.offer || null
     if (r.say) {
-      deskView = { status: "working", text: "", id: 0 }
+      deskView = { status: "working", text: "“" + r.say + "”", id: 0 }
       desk.say(r.say)
     }
     phase = r.phase
@@ -950,9 +953,8 @@ Item {
           SheetAction {
             objectName: "deskYes"
             width: (parent.width - parent.spacing) / 2
-            visible: root.deskView.status !== "working"
             label: root.deskView.status === "confirm" ? "Yes" : "Talk"
-            primary: true
+            primary: root.deskView.status !== "working"
             tone: root.deskView.status === "confirm" ? root.warning : Commons.Color.accent
             enabled: root.deskView.status !== "confirm" || !yesGuard.running
             onTapped: root.deskView.status === "confirm" ? root.deskAnswer(true) : root.again()
@@ -960,7 +962,7 @@ Item {
 
           SheetAction {
             objectName: "deskNo"
-            width: root.deskView.status === "working" ? parent.width : (parent.width - parent.spacing) / 2
+            width: (parent.width - parent.spacing) / 2
             label: root.deskView.status === "confirm" ? "No" : root.deskView.status === "working" ? "Stop" : "Close"
             onTapped: {
               if (root.deskView.status === "confirm") root.deskAnswer(false)

@@ -223,7 +223,9 @@ function feedbackArgv(launch, text) {
 function deskStep(was, e) {
   var text = String((e && e.text) || "").trim().slice(0, 400)
   switch (e && e.event) {
-  case "doing": return { status: "working", text: text, id: 0 }
+  // No words yet: what the owner said stays. text: the answer as it is written.
+  case "doing": return { status: "working", text: text || (was && was.text) || "", id: 0 }
+  case "text": return { status: "working", text: text, id: 0 }
   case "confirm": return { status: "confirm", text: text, id: Number(e.id) || 0 }
   case "done": return { status: "done", text: text || "Done.", id: 0 }
   case "error": return { status: "error", text: text || "That didn't work.", id: 0 }

@@ -5,8 +5,9 @@ import Quickshell.Io
 
 // The bar's line to omamobile-voice-agent (the desk: local rules first, then
 // a Claude Code session with only the phone's tools). Nothing runs until
-// words are sent: say() starts its service and connects, close() hangs up;
-// the desk ends itself later. Off unless voice-agent.json says on.
+// the owner speaks: ready() or say() starts its service and connects, close()
+// hangs up; the desk ends itself later. ready() lets Claude Code start while
+// the owner is still talking. Off unless voice-agent.json says on.
 Item {
   id: link
   property bool on: false
@@ -16,8 +17,11 @@ Item {
   property string waiting: ""
   property int tries: 0
 
-  function say(words) {
-    waiting = JSON.stringify({ say: words }) + "\n"
+  function ready() { hand({ ready: true }) }
+  function say(words) { hand({ say: words }) }
+  function hand(message) {
+    stopGuard.stop()
+    waiting += JSON.stringify(message) + "\n"
     tries = 0
     if (socket.connected) flush()
     else {
@@ -26,8 +30,18 @@ Item {
     }
   }
   function answer(id, yes) { send({ answer: id, yes: yes === true }) }
-  function stop() { send({ stop: true }) }
-  function close() { waiting = ""; knock.stop(); socket.connected = false }
+  // Stop always works: a desk that isn't there yet or doesn't answer is ended.
+  function stop() {
+    if (socket.connected) { send({ stop: true }); stopGuard.restart() }
+    else endDesk()
+  }
+  function endDesk() {
+    close()
+    Quickshell.execDetached(["systemctl", "--user", "stop", "omamobile-voice-agent.service"])
+    link.event({ event: "done", text: "Stopped." })
+  }
+  Timer { id: stopGuard; interval: 3000; onTriggered: link.endDesk() }
+  function close() { waiting = ""; knock.stop(); stopGuard.stop(); socket.connected = false }
 
   function send(message) {
     if (!socket.connected) return
@@ -51,7 +65,11 @@ Item {
     }
     parser: SplitParser {
       onRead: function(line) {
-        try { link.event(JSON.parse(line)) } catch (e) { console.warn("omamobile-voice: the desk said", line) }
+        try {
+          var e = JSON.parse(line)
+          if (e.event === "done" || e.event === "error") stopGuard.stop()
+          link.event(e)
+        } catch (e) { console.warn("omamobile-voice: the desk said", line) }
       }
     }
   }
