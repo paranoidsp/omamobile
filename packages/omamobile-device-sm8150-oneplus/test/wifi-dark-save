@@ -6,14 +6,17 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 t=$(mktemp -d); pid=''
 trap '[[ -z $pid ]] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
 fail() { echo "not ok - $1" >&2; exit 1; }
-mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/wireless,proc/asound/card0/pcm1c/sub0}
-echo off >"$t/wlan0"; echo off >"$t/ap0"
+mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/{wireless,statistics},proc/asound/card0/pcm1c/sub0}
+echo off >"$t/wlan0"; echo off >"$t/ap0"; echo 5785.0 >"$t/freq"
+packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/rx_packets"; echo "$1" >"$d/tx_packets"; done; }; packets 1000
+gets() { local i; for ((i = 0; i < $2; i++)); do [[ $(<"$t/wlan0") == "$1" ]] && return; sleep 0.1; done; return 1; }
 cat >"$t/bin/iw" <<'I'
 #!/bin/bash
 d=$(dirname "$0")/..
 case "$3 ${4:-}" in
   "info ") [[ $2 == ap0 ]] && echo "	type AP" || echo "	type managed" ;;
   "get power_save") echo "Power save: $(<"$d/$2")" ;;
+  "link ") echo "	freq: $(<"$d/freq")" ;;
   "set power_save") echo "$5" >"$d/$2" ;;
 esac
 I
@@ -40,12 +43,19 @@ rm "$nm"
 libexec/wifi-dark-save & pid=$!
 for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
 [[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"
+( i=0; while sleep 0.3; do packets $((++i * 10 + 2000)); done ) & traffic=$!
+trap 'kill $traffic $pid 2>/dev/null; rm -rf "$t"' EXIT
 echo 0 >"$bl"
-for _ in {1..80}; do [[ $(<"$t/wlan0") == off ]] && break; sleep 0.1; done
-[[ $(<"$t/wlan0") == off ]] || fail "off within a few seconds of the screen"
-echo 4 >"$bl"
-for _ in {1..80}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
+gets off 80 || fail "lit and in use: off within a few seconds"
+sleep 5; [[ $(<"$t/wlan0") == off ]] || fail "lit and in use: it stays off"
+kill $traffic; wait $traffic 2>/dev/null || true
+gets on 70 || fail "lit, nobody uses the network: on after some seconds"
+packets 9000; gets off 25 || fail "the first packets: off"
+echo 2437 >"$t/freq"; sleep 6; [[ $(<"$t/wlan0") == off ]] || fail "lit on 2.4 GHz: off"
+echo 5785.0 >"$t/freq"; gets on 80 || fail "back on 5 GHz: on"
+echo "state: RUNNING" >"$mic"; gets off 25 || fail "the microphone: off"; echo closed >"$mic"
+echo 4 >"$bl"; gets on 80 || fail "dark: on"
 kill "$pid"; wait "$pid" || fail "it ends cleanly"
 pid=''
 [[ $(<"$t/wlan0") == off ]] || fail "off again when it ends"
-echo "ok - Wi-Fi power save only while the screen is dark"
+echo "ok - Wi-Fi power save in the dark, and lit on 5 GHz while nobody uses the network"

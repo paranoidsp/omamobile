@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.7.0 (unreleased)
+
+- OnePlus 7: Wi-Fi also saves power while the screen is on, as soon as nothing has used the network for about three seconds. It stops with the first traffic, so pages and typing stay as quick as before. Only on 5 GHz networks. "Wi-Fi power saving" in Settings still decides if you set it yourself.
+
 ## 0.6.0 (unreleased)
 
 - When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on. With a VPN on, nothing changes: new connections wait for Wi-Fi inside it.
