@@ -92,13 +92,26 @@ function tick(h, i) {
   return (h.slots.length - 1 - i) % 7 === 0 ? d.getDate() + " " + MO[d.getMonth()] : ""
 }
 
+// How many days this was recorded on: wake-ups, data and each app's screen time are counted since a later version than the rest.
+function daysOf(h, metric, ofApp) {
+  var n = 0, began = false
+  for (var i = 0; i < h.slots.length; i++) {
+    if (!((h.by.rec || [])[i] > 0)) continue
+    if (!ofApp || metric !== "screen") { if (value(h.by, metric, i) !== null) n++; continue }
+    // the phone's own screen time is older than the apps'; once theirs has begun, a day without any is a day
+    began = began || h.apps.some(function(a) { return value(a.by, metric, i) !== null })
+    if (began) n++
+  }
+  return n
+}
+
 // The number on top and the line under it.
 function head(h, metric, slot, by) {
   if (!h) return { big: "", sub: "" }
-  var b = by || h.by, v = value(b, metric, slot), days = 0
+  var b = by || h.by, v = value(b, metric, slot)
   if (slot >= 0) return { big: text(v, metric, h), sub: slotName(h, slot) }
-  for (var i = 0; i < h.slots.length; i++) if ((h.by.rec || [])[i] > 0) days++
   if (h.range === "day") return { big: text(v, metric, h), sub: "in the last 24 hours" }
+  var days = daysOf(h, metric, !!by)
   // today has only begun, but it counts as a day; one day alone has no average
   return days > 1 && v !== null ? { big: text(v / days, metric, h), sub: (metric === "wakes" ? "a day, " : "a day on average, ") + text(v, metric, h) + " in " + days + " days" }
     : { big: text(v, metric, h), sub: days === 1 ? "in one day" : "" }
@@ -125,10 +138,22 @@ function plus(to, by) {
   }
 }
 function people(h, nameOf) {
-  var out = [], sys = { id: "system", name: "System", by: {}, sum: {}, parts: [] }, seen = {}
+  var out = [], sys = { id: "system", name: "System", by: {}, sum: {}, parts: [] }, seen = {}, named = {}
   h.apps.forEach(function(a) {
     var row = { id: a.name, name: nameOf(a.name), by: a.by, sum: a.sum }
-    if (a.kind === "app" || a.kind === "other") { if (!seen[a.name]) out.push(row); seen[a.name] = 1; return }
+    if (a.kind === "app" || a.kind === "other") {
+      if (seen[a.name]) return
+      seen[a.name] = 1
+      // one app can be recorded under two names, its window's and its program's (org.chromium.Chromium, chromium)
+      var one = named[row.name]
+      if (!one) { named[row.name] = row; out.push(row); return }
+      var by = {}, all = {}
+      plus(by, one.by); plus(by, a.by)
+      for (var s in one.sum) all[s] = one.sum[s]
+      for (s in a.sum) all[s] = s === "mem_max" ? Math.max(all[s] || 0, a.sum[s]) : (all[s] || 0) + a.sum[s]
+      one.by = by; one.sum = all
+      return
+    }
     plus(sys.by, a.by)
     for (var k in a.sum) sys.sum[k] = (sys.sum[k] || 0) + a.sum[k]
     sys.parts.push(row)
