@@ -30,8 +30,7 @@ EXPECT = {
     "omamobile.fingerprint/Fingerprint.qml": ["fingerprint setup"],
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
     "omamobile.launcher/Launcher.qml": ["app list"],
-    "omamobile.quicksettings/QuickSettings.qml": ["quick settings"],
-    "omamobile.quicksettings/ReplyPanel.qml": ["reply"],
+    "omamobile.quicksettings/QuickSettings.qml": ["quick settings", "reply"],
     "omamobile.switcher/Switcher.qml": ["recent apps"],
     "omamobile.share/Share.qml": ["share sheet"],
     "omamobile.home/Home.qml": ["home screen"],
@@ -86,6 +85,7 @@ FAKES = '''
   property alias languages: languageWindow
   property alias screen: owl
   property alias cell: owlCell
+  property alias panel: replyPanel
   QtObject {
     id: root
     property bool oskOpen: false
@@ -106,6 +106,11 @@ FAKES = '''
     function dismissSettings() { note("dismissSettings"); opened = false }
     function reset() { note("reset"); phase = "idle" }
     function backOneLevel() { note("backOneLevel"); backLevel = ""; return true }
+  }
+  QtObject {
+    id: replyPanel
+    property bool opened: false
+    function close() { root.note("closeReply"); opened = false }
   }
   QtObject {
     id: languageWindow
@@ -185,14 +190,14 @@ TestCase {
   function test_voiceResult() { alone(make(vres), "voice result", function(o) { o.fake.phase = "result" }, "reset") }
   function test_appList() { alone(make(list), "app list", function(o) { o.fake.opened = true }, "back") }
   function test_quickSettings() { alone(make(quick), "quick settings", function(o) { o.fake.opened = true }, "back") }
-  function test_reply() { alone(make(reply), "reply", function(o) { o.fake.opened = true }, "close") }
+  function test_reply() { alone(make(reply), "reply", function(o) { o.panel.opened = true }, "closeReply") }
   // Answering a message: Back puts the keyboard away, then closes the panel.
   function test_keyboardOverTheReply() {
     var p = make(reply), keys = make(kb)
-    p.fake.opened = true
+    p.panel.opened = true
     keys.fake.oskOpen = true
     compare(back(), "keyboard")
-    verify(p.fake.opened)
+    verify(p.panel.opened)
     compare(back(), "reply")
     compare(sent(), 0)
   }
