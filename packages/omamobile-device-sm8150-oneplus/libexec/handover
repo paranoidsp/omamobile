@@ -35,8 +35,8 @@ take_out() {
       for kind in -t -u; do
         # not those bound to the interface (%): they never needed the rules
         while read -r here there; do
-          [[ $here == *%* ]] || ss -K -H -n "$kind" src "$here" dst "$there" >/dev/null 2>&1
-        done < <(ss -H -n -O "$kind" state connected src "$addr" 2>/dev/null | awk '{print $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 4 : 3), $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 5 : 4)}')
+          [[ $here == *%* ]] || timeout 5 ss -K -H -n "$kind" src "$here" dst "$there" >/dev/null 2>&1
+        done < <(timeout 5 ss -H -n -O "$kind" state connected src "$addr" 2>/dev/null | awk '{print $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 4 : 3), $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 5 : 4)}')
       done
     done < <(tail -n +2 "$file")
   done
