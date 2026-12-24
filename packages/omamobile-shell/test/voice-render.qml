@@ -125,6 +125,10 @@ ShellRoot {
         voice.deliveredText = harness.job.transcript
         voice.offer = s.state === "offer" ? { action: "feedback", text: harness.job.transcript } : null
         voice.phase = "delivered"
+      } else if (s.state.indexOf("desk") === 0) {
+        voice.dest = "do"
+        voice.deskView = harness.job[s.state]
+        voice.phase = "desk"
       } else if (s.state === "error") {
         voice.dest = "ask"
         voice.errorText = "Didn't catch that. Try again, a little closer to the phone."

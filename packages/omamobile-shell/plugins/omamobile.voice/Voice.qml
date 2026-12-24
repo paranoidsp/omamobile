@@ -95,7 +95,7 @@ Item {
 
   readonly property bool busy: phase === "starting" || phase === "listening" || phase === "transcribing"
   readonly property bool listening: phase === "listening"
-  readonly property bool barShown: busy || phase === "result" || phase === "error" || phase === "delivered"
+  readonly property bool barShown: busy || phase === "result" || phase === "error" || phase === "delivered" || phase === "desk"
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string transcriptPath: VoiceModel.transcriptPath(runtimeDir)
   readonly property string statePath: runtimeDir + "/voxtype/state"
@@ -103,7 +103,7 @@ Item {
   // The app in front is an agent's terminal (Omarchy's one class for them).
   readonly property bool agentInFront: appOnScreen && !!ToplevelManager.activeToplevel
     && VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)
-  readonly property var choices: VoiceModel.destinations(appOnScreen, agentInFront)
+  readonly property var choices: VoiceModel.destinations(appOnScreen, agentInFront, desk.on)
 
   readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
@@ -414,7 +414,7 @@ Item {
   function listen(hold) {
     if (busy) return
     undoTimeout.stop()
-    dest = VoiceModel.contextDestination(appOnScreen, agentInFront)
+    dest = VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
     mine = true
     phase = "starting"
     chooserOpen = false
@@ -451,6 +451,7 @@ Item {
     offer = null
     deliveredTimer.stop()
     startTimeout.stop()
+    if (desk.on) desk.close()
     editor.focus = false
   }
 
@@ -505,6 +506,10 @@ Item {
     if (r.send) sendAsk(r.text)
     if (r.run) runSpoken(r.run)
     offer = r.offer || null
+    if (r.say) {
+      deskView = { status: "working", text: "", id: 0 }
+      desk.say(r.say)
+    }
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
     // closes.
@@ -513,6 +518,32 @@ Item {
       deliveredTimer.restart()
     }
   }
+
+  // Do it: the words go to the desk, its answers and questions come here.
+  property var deskView: ({ status: "working", text: "", id: 0 })
+  onDeskViewChanged: {
+    if (deskView.status === "confirm") yesGuard.restart()
+    if (deskView.status === "done") deskShown.restart()
+    else deskShown.stop()
+  }
+  DeskLink {
+    id: desk
+    onEvent: function(e) { if (root.phase === "desk") root.deskView = VoiceModel.deskStep(root.deskView, e) }
+    onLost: if (root.phase === "desk" && root.deskView.status !== "done")
+      root.deskView = { status: "error", text: "The voice agent stopped.", id: 0 }
+  }
+  function deskAnswer(yes) {
+    if (deskView.status !== "confirm") return
+    desk.answer(deskView.id, yes)
+    deskView = { status: "working", text: deskView.text, id: 0 }
+  }
+  Timer {
+    id: deskShown
+    interval: VoiceModel.DESK_SHOWN_MS
+    onTriggered: if (root.phase === "desk" && root.deskView.status === "done") root.reset()
+  }
+  // A question that comes up under a finger isn't answered by it.
+  Timer { id: yesGuard; interval: 700 }
 
   // A spoken action: feedback opens the agent with the feedback skill.
   function runSpoken(spoken) {
@@ -896,6 +927,47 @@ Item {
           glyph: "󰍭"
           text: root.errorText
           urgent: true
+        }
+
+        // ---------- the desk: what it does, asks or answers
+        InfoRow {
+          objectName: "deskText"
+          width: parent.width
+          visible: root.phase === "desk"
+          glyph: root.deskView.status === "confirm" ? "󰋗" : root.deskView.status === "done" ? "󰄬" : root.deskView.status === "error" ? "󰀦" : "󰔟"
+          text: root.deskView.text || "One moment"
+          urgent: root.deskView.status === "error"
+        }
+
+        Row {
+          objectName: "deskButtons"
+          width: parent.width
+          height: root.touchSize
+          spacing: Style.spacing.lg
+          layoutDirection: Qt.RightToLeft
+          visible: root.phase === "desk"
+
+          SheetAction {
+            objectName: "deskYes"
+            width: (parent.width - parent.spacing) / 2
+            visible: root.deskView.status !== "working"
+            label: root.deskView.status === "confirm" ? "Yes" : "Talk"
+            primary: true
+            tone: root.deskView.status === "confirm" ? root.warning : Commons.Color.accent
+            enabled: root.deskView.status !== "confirm" || !yesGuard.running
+            onTapped: root.deskView.status === "confirm" ? root.deskAnswer(true) : root.again()
+          }
+
+          SheetAction {
+            objectName: "deskNo"
+            width: root.deskView.status === "working" ? parent.width : (parent.width - parent.spacing) / 2
+            label: root.deskView.status === "confirm" ? "No" : root.deskView.status === "working" ? "Stop" : "Close"
+            onTapped: {
+              if (root.deskView.status === "confirm") root.deskAnswer(false)
+              else if (root.deskView.status === "working") desk.stop()
+              else root.reset()
+            }
+          }
         }
 
         // ---------- delivered, and it could be feedback too

@@ -177,7 +177,9 @@ class Session:
         return self.proc is not None and self.proc.poll() is None
 
     def start(self):
-        claude = os.environ.get("OMAMOBILE_VOICE_AGENT_CLAUDE") or shutil.which("claude") or HOME + "/.local/bin/claude"
+        claude = os.environ.get("OMAMOBILE_VOICE_AGENT_CLAUDE") or route().claude_bin()
+        if not claude:
+            raise FileNotFoundError(2, "it isn't installed")
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         me = os.path.realpath(__file__)
         mcp = {"mcpServers": {"phone": {"type": "stdio", "command": sys.executable, "args": ["-B", me, "tools"],
