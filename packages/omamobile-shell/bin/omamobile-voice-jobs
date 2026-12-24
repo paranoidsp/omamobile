@@ -277,7 +277,7 @@ class Jobs:
             kind = e.get("type")
             if kind == "system" and e.get("subtype") == "init":
                 if e.get("tools") != [TOOL] or e.get("mcp_servers") or e.get("session_id") != j["id"]:
-                    end["error"] = "Stopped: Claude Code came with more than a web search."
+                    end["error"] = ("Stopped: Claude Code came with more than a web search: %s" % ", ".join(map(str, (e.get("tools") or []) + (e.get("mcp_servers") or []))))[:300]
                     self.kill(p)
                     return None
                 checked = True
