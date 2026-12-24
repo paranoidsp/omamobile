@@ -28,7 +28,7 @@ expect WATT "[+6.0W]" "charging"
 expect LINE "[Battery +6.0 W  ·  charger 9.0 W]" "charging, in words"
 for _ in 1 2 3 4; do net 40000000; sleep 1.5; done
 expect SPEED true "a download"
-last DOWN | grep -qE '^DOWN ↓[0-9.]+M$' || die "its speed: $(last DOWN)"
+last DOWN | grep -cE '^DOWN ↓[0-9.]+M$' >/dev/null || die "its speed: $(last DOWN)"
 expect SPEED false "and gone when it is quiet"
 echo 4 >"$r/sys/class/backlight/panel0/bl_power"; sleep 5; n=$(reads); sleep 8; [[ $(reads) == "$n" ]] || die "it reads while the panel is dark"
 echo 0 >"$r/sys/class/backlight/panel0/bl_power"; for _ in {1..100}; do [[ $(reads) == "$n" ]] || break; sleep .1; done; [[ $(reads) -gt $n ]] || die "it doesn't start again"
