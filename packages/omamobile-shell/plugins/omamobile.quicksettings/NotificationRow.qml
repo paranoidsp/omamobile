@@ -20,6 +20,12 @@ Item {
   // and forgetNotification(entry).
   property var host: null
   property var entry: ({})
+  // Where the row stands in its app's group (NotificationsModel.rows): how
+  // many more a folded group has, and whether this is an unfolded one's last.
+  property int more: 0
+  property bool last: false
+  property string group: ""
+  readonly property bool answerable: !!host && !!host.answerable && host.answerable(entry)
   // Off while the list is scrolling.
   property bool swipeEnabled: true
   readonly property bool actionable: !!NotificationsModel.tapArgv(entry)
@@ -120,6 +126,53 @@ Item {
         maximumLineCount: 2
         elide: Text.ElideRight
       }
+
+      Row {
+        visible: row.answerable || row.more > 0 || row.last
+        spacing: Style.spacing.md
+
+        RowButton {
+          objectName: "reply"
+          visible: row.answerable
+          label: "Reply"
+          onTapped: row.host.replyTo(row.entry)
+        }
+        RowButton {
+          objectName: "unfold"
+          visible: row.more > 0 || row.last
+          label: row.more > 0 ? row.more + " more" : "Show less"
+          onTapped: row.host.toggleGroup(row.group)
+        }
+        RowButton {
+          objectName: "clearGroup"
+          visible: row.last
+          label: "Clear these"
+          onTapped: row.host.forgetGroup(row.group)
+        }
+      }
+    }
+  }
+
+  // A word to tap under the text; the row's own tap doesn't see it.
+  component RowButton: Item {
+    id: button
+    property string label: ""
+    signal tapped()
+    width: buttonText.implicitWidth + Style.spacing.md
+    height: Math.max(48, Style.space(48))
+    Text {
+      id: buttonText
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: button.label
+      color: Commons.Color.accent
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+      font.bold: true
+    }
+    MouseArea {
+      anchors.fill: parent
+      onClicked: button.tapped()
     }
   }
 
