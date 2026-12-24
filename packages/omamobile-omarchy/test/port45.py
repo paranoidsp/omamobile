@@ -11,6 +11,8 @@ import sys
 
 def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml):
     label = 'real' + version[:3]
+    # OMARCHY_SERIES: a series the package doesn't select yet, so it is named
+    forced = os.environ.get('OMARCHY_SERIES')
     root, _ = make_root('real45', os.path.join(ex, '.MTREE'))
     for folder in ('patches', 'patches-4.6', 'legacy-4.0.6'):
         shutil.copytree(
@@ -25,7 +27,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     auth = 'usr/share/omarchy/shell/services/AuthServiceStore.js'
     auth_before = read(root, auth)
 
-    rc, output = run(root, 'apply')
+    rc, output = run(root, 'apply', series=forced)
     ok(rc == 0, f'{label}: version-selected runtime series applies to signed aarch64 package')
     if rc:
         print(output)
@@ -45,7 +47,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     count = len(glob.glob(os.path.join(series, '*.patch')))
     ok(len(status['applied']) == count and not status['upstream'],
        f'{label}: every shipped runtime patch applied')
-    ok(status['series'].endswith('/' + os.path.basename(series)), f'{label}: selects its own family')
+    ok(forced or status['series'].endswith('/' + os.path.basename(series)), f'{label}: selects its own family')
     ok(policy_fixture.read_text() == sentinel, f'{label}: external policy fixture untouched')
     ok('omamobile-update' in read(root, 'usr/bin/omarchy-update'),
        f'{label}: packaged absolute bin symlink routes updater handoff correctly')
@@ -72,14 +74,18 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
 
     rc, _ = run(root, 'verify')
     ok(rc == 0, f'{label}: verify patched package state')
-    rc, output = run(root, 'apply')
+    rc, output = run(root, 'apply', series=forced)
     ok(rc == 0 and 'already applied' in output, f'{label}: apply is idempotent')
 
     env = dict(os.environ)
     env['OMARCHY_SHELL_DIR'] = os.path.join(root, 'usr/share/omarchy/shell')
     node = shutil.which('node')
+    # Omarchy's own functions of that version, or of the newest one kept here
+    functions = 'upstream' + version[:3].replace('.', '')
+    if not os.path.isdir(os.path.join(package, 'test', functions)):
+        functions = sorted(d for d in os.listdir(os.path.join(package, 'test')) if d.startswith('upstream'))[-1]
     node_tests = [
-        ('upstream' + version[:3].replace('.', '') + '/notifications/logic.cjs', [], 'actual notification functions'),
+        (functions + '/notifications/logic.cjs', [], 'actual notification functions'),
         ('notification-store45.cjs', [env['OMARCHY_SHELL_DIR']], 'keyed store and lock-glance compatibility'),
     ]
     for script, arguments, label in node_tests:
@@ -137,7 +143,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     lock_service = Path(root) / (lock + 'Service.qml')
     patched = lock_service.read_text()
     lock_service.write_text(patched + '\n// synthetic external edit\n')
-    rc, _ = run(root, 'apply')
+    rc, _ = run(root, 'apply', series=forced)
     ok(rc != 0 and lock_service.read_text().endswith('// synthetic external edit\n'),
        f'{label}: external lock edits cause refusal and remain unchanged')
     lock_service.write_text(patched)
@@ -149,7 +155,7 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     # An unsupported future version must not borrow either family's contexts.
     future_root, database = make_root('real-unknown', os.path.join(ex, '.MTREE'))
     description = Path(database) / 'desc'
-    description.write_text(description.read_text().replace(version, '4.7.0-1'))
+    description.write_text(description.read_text().replace(version, '99.0.0-1'))
     rc, output = run(future_root, 'apply')
     ok(rc != 0 and 'no qualified mobile patch series' in output,
        'unknown Omarchy family refuses before patch writes')
