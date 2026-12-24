@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.47 (unreleased)
+
+- A green sign after the clock while an app uses the microphone or a camera, also over a fullscreen app and on the lock screen. A tap in the bar says which app.
+- Say "feedback" to the voice button on the home screen and Claude Code opens with your words and the feedback skill. In an app the words are typed as always, and a button offers it.
+- Sleep now, a quick settings tile (add it with Edit) and in the menu of the held power key, on phones whose package offers it (the OnePlus 7). It locks the phone and lets it sleep until you wake it. Calls, texts and alarms still come through. If it can't sleep, it says why. On the OnePlus 7 and 7T, Suspend is gone from the power menu: it skipped the phone's own checks.
+- With sleep switched on, a download or an alarm within two minutes keeps the phone awake.
+- An alarm lights the screen of a phone that was asleep.
+
 ## 0.2.185-1.45 (unreleased)
 
 - History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
