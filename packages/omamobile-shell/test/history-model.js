@@ -7,7 +7,7 @@ const name = id => id
 for (const [range, n] of [["day", 24], ["week", 7], ["month", 30]]) {
   const h = load(range), list = M.people(h, name)
   assert.strictEqual(M.bars(h, "screen").list.length, n)
-  for (const m of ["screen", "battery", "data"]) {
+  for (const m of ["screen", "battery", "data", "wakes"]) {
     const rows = M.rows(list, m, -1, h)
     assert(rows.length > 2 && rows.every((r, i) => !i || rows[i - 1].value >= r.value), range + " " + m)
     // one bar's apps, added up over all bars, are the whole
@@ -25,5 +25,13 @@ assert(M.phone(w, -1, name).some(f => /Battery, hottest/.test(f[0])))
 assert.strictEqual(M.parse("Usage: omamobile-battery"), null)
 assert.strictEqual(M.rows([], "screen", -1, w).length, 0)
 assert.strictEqual(M.text(M.value({}, "screen", 2), "screen", w), "-")
+assert.deepStrictEqual([M.count(0.4), M.count(9999), M.count(709452), M.count(999700)], ["0", "9999", "709 thousand", "1.0 million"])
+// the phone's wake-ups are its apps' together, and an app that woke nothing isn't listed
+const k = M.parse(JSON.stringify({ schema: "omamobile-history/1", slots: [[0, 1], [1, 2]], by: { rec: [1, 1] }, apps: [
+  { name: "a", kind: "app", sum: {}, by: { wakes: [30, null] } }, { name: "b", kind: "app", sum: {}, by: { wakes: [70, null] } }, { name: "c", kind: "app", sum: {}, by: {} }] }))
+assert.deepStrictEqual(k.by.wakes, [100, null])
+assert.deepStrictEqual(M.rows(M.people(k, name), "wakes", 0, k).map(r => r.id), ["b", "a"])
+assert.deepStrictEqual(M.bars(k, "wakes").list.map(b => b.a), [100, 0])
+assert.deepStrictEqual(k.apps[0].by.wakes, [30, null])
 assert.deepStrictEqual([M.span(30), M.span(3660), M.bytes(2500), M.bytes(1.2e6)], ["1 min", "1 h 1 min", "2.5 MB", "1.2 GB"])
 console.log("ok - history model")

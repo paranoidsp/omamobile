@@ -96,7 +96,7 @@ Item {
         : "The history isn't available. It needs the package omamobile-battery-stats 0.5 or newer."
     }
 
-    // ---------- What is counted. On an app's page all three stand below each other instead.
+    // ---------- What is counted. On an app's page all of them stand below each other instead.
     Row {
       width: parent.width
       visible: view.hasData && !view.app
@@ -106,7 +106,7 @@ Item {
         delegate: Choice {
           required property var modelData
           objectName: "metric-" + modelData[0]
-          width: (page.width - Style.spacing.md * 2) / 3
+          width: (page.width - Style.spacing.md * (Model.METRICS.length - 1)) / Model.METRICS.length
           label: modelData[1]
           primary: view.metric === modelData[0]
           onTapped: view.metric = modelData[0]
@@ -120,7 +120,7 @@ Item {
         required property var modelData
         width: page.width
         metric: modelData[0]
-        title: view.app ? modelData[1] : ""
+        title: view.app ? modelData[2] : ""
         by: view.app ? view.app.by : null
         visible: !view.app || Model.value(view.app.by, metric, -1) > 0
       }
