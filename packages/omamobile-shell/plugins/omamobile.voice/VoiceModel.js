@@ -81,6 +81,13 @@ function step(phase, mine, vox) {
   return { phase: "transcribing", read: true }
 }
 
+// A recording cancelled before the daemon said it had started: a cancel that
+// reaches it first does nothing, and the microphone would run with no bar.
+// So it is cancelled once more when the start shows.
+function startedLate(undo, mine, vox) {
+  return !!undo && !mine && (vox === "recording" || vox === "streaming")
+}
+
 // How long the delivered words stay in the bar before it closes.
 var DELIVERED_MS = 900
 
@@ -510,7 +517,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     VOXTYPE: VOXTYPE, MAX_SECONDS: MAX_SECONDS, DURATIONS: DURATIONS, TRANSCRIPT_NAME: TRANSCRIPT_NAME, HOLD_MS: HOLD_MS,
     LEVEL_BARS: LEVEL_BARS, STOP_ARGV: STOP_ARGV, CANCEL_ARGV: CANCEL_ARGV, NOTHING_HEARD: NOTHING_HEARD,
-    startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step,
+    startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step, startedLate: startedLate,
     cleanTranscript: cleanTranscript, releaseStops: releaseStops,
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
