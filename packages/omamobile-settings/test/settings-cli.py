@@ -514,6 +514,14 @@ ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", s
 cli("set", "radio.wifi", "1", check=0)
 ok(open(os.path.join(fake, "radio")).read().strip() == "1", "choosing the recorded value again brings the phone to it")
 
+open(os.path.join(schema, "31-size.toml"), "w").write(
+    '["size.own"]\ntype = "int"\ndefault = 9\nenforce = false\nset = ["%s", "set", "size", "{value}"]\nget = ["%s", "get", "size"]\nget_path = "v"\n'
+    % (os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+open(os.path.join(fake, "size"), "w").write("12\n")   # written by hand, never set in Settings
+r = cli("set", "size.own", "9")
+ok(r.returncode == 0 and open(os.path.join(fake, "size")).read().strip() == "9", "the default can be chosen over a value set elsewhere", r.stderr)
+os.remove(os.path.join(schema, "31-size.toml"))
+
 # --- enforce = "once": applied once per value; a change made outside Settings then stays (theme, font)
 def once_schema(enforce):
     open(os.path.join(schema, "32-once.toml"), "w").write(
