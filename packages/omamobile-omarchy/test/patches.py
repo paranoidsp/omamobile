@@ -322,7 +322,7 @@ def real_package(t):
     info = dict(l.split(" = ", 1) for l in open(os.path.join(ex, ".PKGINFO")).read().splitlines() if " = " in l)
     version = info["pkgver"]
     # OMARCHY_SERIES: a series for a version the package doesn't select yet
-    selected_series = os.environ.get("OMARCHY_SERIES") or os.path.join(PKG, {"4.0.6": "legacy-4.0.6", "4.6.2": "patches-4.6"}.get(version.rsplit("-", 1)[0], "patches"))
+    selected_series = os.environ.get("OMARCHY_SERIES") or os.path.join(PKG, {"4.0.6": "legacy-4.0.6", "4.6.2": "patches-4.6", "4.6.3": "patches-4.6"}.get(version.rsplit("-", 1)[0], "patches"))
 
     def make_root(name, mtree_from):
         root = os.path.join(t, name)
@@ -336,7 +336,7 @@ def real_package(t):
             shutil.copy(mtree_from, os.path.join(entry, "mtree"))
         return root, entry
 
-    if version.startswith(("4.5.0-", "4.6.2-")) or os.environ.get("OMARCHY_SERIES"):
+    if version.startswith(("4.5.0-", "4.6.2-", "4.6.3-")) or os.environ.get("OMARCHY_SERIES"):
         import port45
         label = "real" + version[:3]
         port45.actual(t, ex, version, make_root, run, ok, read, selected_series, PKG, qml_parse)

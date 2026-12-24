@@ -14,7 +14,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 package_root=${OMARCHY_PKG_ROOT:?an extracted omarchy package}
 case $(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO") in
   4.5.0-*) series=patches ;;
-  4.6.2-*) series=patches-4.6 ;;
+  4.6.[23]-*) series=patches-4.6 ;;
   *) pass "stranded lock (0037) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
 esac
 t=$(mktemp -d)

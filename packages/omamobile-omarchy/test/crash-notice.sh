@@ -13,7 +13,7 @@ package_root=${OMARCHY_PKG_ROOT:?an extracted omarchy package}
 version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
 case "$version" in
   4.5.0-*) series=patches ;;
-  4.6.2-*) series=patches-4.6 ;;
+  4.6.[23]-*) series=patches-4.6 ;;
   *) pass "crash notice (0064) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
 esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT

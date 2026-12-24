@@ -11,7 +11,8 @@ select = module['default_series']
 assert select('/fixture', [('omarchy', '4.0.6-2', None)]).endswith('/legacy-4.0.6')
 assert select('/fixture', [('omarchy', '4.5.0-3', None)]).endswith('/patches')
 assert select('/fixture', [('omarchy', '4.6.2-1', None)]).endswith('/patches-4.6')
-for unknown in ('4.6.0-1', '4.6.1-1', '4.7.0-1'):
+assert select('/fixture', [('omarchy', '4.6.3-1', None)]).endswith('/patches-4.6')
+for unknown in ('4.6.0-1', '4.6.1-1', '4.6.4-1', '4.7.0-1'):
     try:
         select('/fixture', [('omarchy', unknown, None)])
     except module['Failure']:

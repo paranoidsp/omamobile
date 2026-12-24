@@ -16,7 +16,7 @@ src=$package_root/usr/share/omarchy
 version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
 case $version in
   4.5.0-*) series=patches ;;
-  4.6.2-*) series=patches-4.6 ;;
+  4.6.[23]-*) series=patches-4.6 ;;
   *) pass "the shell's device environment (0034) # SKIP not in the $version family"; exit 0 ;;
 esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT

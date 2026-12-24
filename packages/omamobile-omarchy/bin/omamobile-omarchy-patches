@@ -9,7 +9,7 @@
 
 The installed Omarchy version selects the series under
 /usr/share/omamobile/omarchy: legacy-4.0.6/ for 4.0.6, patches/ for 4.5.0,
-patches-4.6/ for 4.6.2.
+patches-4.6/ for 4.6.2 and 4.6.3.
 Each family applies *.patch in name order against Omarchy's source tree.
 Every run starts again from Omarchy's own files, never from the patched ones:
 
@@ -515,7 +515,7 @@ def default_series(root, packages):
         return os.path.join(root, "usr/share/omamobile/omarchy/legacy-4.0.6")
     if families == {"4.5.0"}:
         return os.path.join(root, SERIES)
-    if families == {"4.6.2"}:
+    if families in ({"4.6.2"}, {"4.6.3"}):
         return os.path.join(root, SERIES_46)
     raise Failure("Omarchy version has no qualified mobile patch series; refusing")
 

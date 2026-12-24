@@ -16,7 +16,7 @@ version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
 case $version in
   4.0.6-*) series=legacy-4.0.6 ;;
   4.5.0-*) series=patches ;;
-  4.6.2-*) series=patches-4.6 ;;
+  4.6.[23]-*) series=patches-4.6 ;;
   *) fail "no sleep-lock patch family for package version '$version'" ;;
 esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
