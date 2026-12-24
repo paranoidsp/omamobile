@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.61 (unreleased)
+
+- Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything with an effect waits for a tap, and nothing is done on a locked phone.
+- Timers by voice: set one, stop it, ask what is left. It is the one timer of quick settings, so a new one takes the place of the running one.
+- "Directions to ..." opens the place in Maps, after a tap.
+- Turning Wi-Fi, mobile data or Bluetooth off by voice waits for a tap.
+
 ## 0.2.185-1.51 (unreleased)
 
 - Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.
