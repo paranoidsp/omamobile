@@ -6,8 +6,11 @@
   haptics.py set KEY VALUE      exit 0, or {"error": ...} and exit 2
   haptics.py refresh            rewrite our theme if it differs from what this version writes (run at session start)
 
-  keys          on | off   key and button taps (key-pressed, button-pressed)
+  keys          on | off   the on-screen keyboard's keys (key-pressed; the keyboard sends that from 1.43.1-36 on)
   keypress      0-100  how strong they are; kept while they are off. Setting 0 switches them off, as before there was `keys`
+  touch         on | off   Back, a held icon, the lock pattern (button-pressed). Until it has a value of its own it is as
+                `keys` is, which was for both before; the first change of either writes both down
+  touch-strength  0-100  as keypress, for these
   notification  0-100  the buzz for notifications and messages; 0 = none
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
@@ -15,10 +18,10 @@
                 for "off". In ring mode they always ring. Do not disturb never counts. omamobile-alarm-ring asks
                 `haptics.py alarm`, which prints the one that counts now
 
-keypress and notification are a custom feedbackd theme, "omamobile-settings", in
+keypress, touch-strength and notification are a custom feedbackd theme, "omamobile-settings", in
 $XDG_CONFIG_HOME/feedbackd/themes, with the device's own theme (the DT's first compatible, e.g. oneplus,hotdogb) as its
 parent when one is installed, else the default theme: only the events named here are changed, and
-the two strengths are kept in $XDG_STATE_HOME/omamobile/haptics.json to write it from. The theme is selected through
+the strengths are kept in $XDG_STATE_HOME/omamobile/haptics.json to write it from. The theme is selected through
 the gsettings key org.sigxcpu.feedbackd theme, and feedbackd is told to reload (SIGHUP) after a change.
 HAPTICS_FAKE (tests): a directory whose gsettings stand-in is used and in which nothing is signalled.
 """
@@ -29,12 +32,12 @@ import sys
 
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
-DEFAULTS = {"keypress": 40, "notification": 70}
-SWITCH = "keys"
+DEFAULTS = {"keypress": 40, "touch-strength": 40, "notification": 70}
+SWITCHES = {"keys": "keypress", "touch": "touch-strength"}      # a switch and the strength it keeps while it is off
 ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
-KEY_EVENTS = ("key-pressed", "button-pressed")
+TAP_EVENTS = {"key-pressed": "keys", "button-pressed": "touch"}
 # The default theme's full (ring) profile only has sounds for incoming calls and message-new-instant, so a plain
 # notification, an SMS or an email made none (found 2026-12-20): ring them with the freedesktop sound theme.
 RING_EVENTS = {"notification-new-generic": "message", "message-new-sms": "message-new-instant", "message-new-email": "message"}
@@ -79,10 +82,14 @@ def strengths():
             d = json.load(f)
         s = {k: int(d.get(k, v)) for k, v in DEFAULTS.items()}
         # before there was a switch, "off" was a strength of 0
-        s[SWITCH] = d[SWITCH] is True if SWITCH in d else s["keypress"] > 0
+        s["keys"] = d["keys"] is True if "keys" in d else s["keypress"] > 0
+        # before touches had a switch of their own, they went by the keys'
+        s["touch"] = d["touch"] is True if "touch" in d else s["keys"]
+        if "touch-strength" not in d:
+            s["touch-strength"] = s["keypress"]
         return s
     except (OSError, ValueError, AttributeError, TypeError):
-        return dict(DEFAULTS, **{SWITCH: True})
+        return dict(DEFAULTS, **{k: True for k in SWITCHES})
 
 
 def alarms():
@@ -153,10 +160,10 @@ def theme_text(s):
 
 def theme(s):
     feedbacks = []
-    k = s["keypress"] / 100 if s[SWITCH] else 0
     parent = parent_theme()
     tap = device_tap(parent)
-    for e in KEY_EVENTS:
+    for e, switch in TAP_EVENTS.items():
+        k = s[SWITCHES[switch]] / 100 if s[switch] else 0
         if tap and k:
             # The device's tuned tap at the default of 40, scaled by the setting. Its length too: the AW8697 starts every
             # buzz with the same overdrive, which is most of an 18 ms tap, and the magnitude is at its top from 50 on.
@@ -204,12 +211,12 @@ def pct(value):
 
 
 def get(key):
-    if key == SWITCH:
-        return "off" if gsettings("get", SCHEMA, "theme").strip("'") == THEME and not strengths()[SWITCH] else "on"
+    if key in SWITCHES:
+        return "off" if gsettings("get", SCHEMA, "theme").strip("'") == THEME and not strengths()[key] else "on"
     if key in DEFAULTS:
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
             # feedbackd's own theme: taps at 0.2, buzzes at full strength
-            return {"keypress": 20, "notification": 100}[key]
+            return {"keypress": 20, "touch-strength": 20, "notification": 100}[key]
         return strengths()[key]
     if key == "max":
         return round(float(gsettings("get", SCHEMA, "max-haptic-strength")) * 100)
@@ -223,20 +230,22 @@ def get(key):
 
 
 def set_(key, value):
-    if key in DEFAULTS or key == SWITCH:
+    if key in DEFAULTS or key in SWITCHES:
         s = strengths()
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
-            s[SWITCH] = True   # what `get` says while feedbackd's own theme plays, whatever an old file of ours has
-        if key == SWITCH:
+            for k, strength in SWITCHES.items():    # what `get` says while feedbackd's own theme plays, whatever an old file of ours has
+                s[k], s[strength] = True, s[strength] or DEFAULTS[strength]
+        if key in SWITCHES:
             if value not in ("on", "off"):
                 raise Fail("on or off")
-            s[SWITCH] = value == "on"
-            if s[SWITCH]:
-                s["keypress"] = s["keypress"] or DEFAULTS["keypress"]
+            s[key] = value == "on"
+            if s[key]:
+                s[SWITCHES[key]] = s[SWITCHES[key]] or DEFAULTS[SWITCHES[key]]
         else:
             s[key] = pct(value)
-            if key == "keypress" and not s[key]:
-                s[SWITCH] = False
+            for k, strength in SWITCHES.items():
+                if key == strength and not s[key]:
+                    s[k] = False
         write_atomic(THEME_FILE, theme_text(s))
         write_atomic(STATE_FILE, json.dumps(s) + "\n")
         if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
