@@ -37,6 +37,7 @@
 #                 Mobile network page) has the modem off for this boot: the
 #                 tile stays dimmed but keeps its chevron, so the page that
 #                 turns it back on can be reached; absent otherwise
+#   sleep_now     yes where the phone offers it (omamobile-sleepd once)
 #   timer         yes where mobile-os can ring it
 #   dictation     voxtype: on while recording, busy while transcribing, off
 #                 when idle; down when its user service isn't running, none
@@ -153,6 +154,9 @@ fi
 
 # timer: an alarm of mobile-os (omamobile-settings)
 if have mobile-os; then echo "timer=yes"; else echo "timer=none"; fi
+
+# sleep_now
+if have omamobile-sleepd && t omamobile-sleepd once-offered; then echo "sleep_now=yes"; else echo "sleep_now=none"; fi
 
 # dictation: the daemon writes idle, recording or transcribing to its state
 # file (state_file = "auto" in Omarchy's voxtype config). A stale file

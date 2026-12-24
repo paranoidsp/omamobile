@@ -495,6 +495,20 @@ if omarchy-done ensure omamobile-menu-pin; then
   fi
 fi
 
+# System > Suspend is a bare "systemctl suspend": the screen's lock and the
+# phone's own checks are skipped, and after the first wake it stays awake. On a
+# phone that sets a wake clock before every sleep it is "Sleep now" instead
+# (omamobile-sleepd once), shown where the phone offers it. Once.
+if [[ -e ${OMAMOBILE_WAKE_CLOCK:-/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf} ]] &&
+   omarchy-done ensure omamobile-menu-sleep-now; then
+  extension=~/.config/omarchy/extensions/omarchy-menu.jsonc
+  mkdir -p "$(dirname "$extension")"
+  [[ -s $extension ]] || printf '{\n}\n' >"$extension"
+  if ! grep -q '"system.suspend"' "$extension"; then
+    sed -i '0,/^{/s//{\n  "system.suspend": {"icon":"󰒲","label":"Sleep now","description":"Lock, screen off, and sleep until you wake it","when":"omamobile-sleepd once-offered","action":"omamobile-sleepd once"},/' "$extension"
+  fi
+fi
+
 # System > Previous snapshot: recovery from the phone itself. The
 # device's update tool supplies omamobile-boot-previous (omamobile-sm8150-update
 # 0.3); the row shows only when it is installed and has a snapshot to go back
