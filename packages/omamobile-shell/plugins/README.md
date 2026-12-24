@@ -611,6 +611,7 @@ wallpaper, swiped sideways, with page dots above the dock.
 | Clock | 2x1-4x3 | Time and date, Qt formats in its settings |
 | Weather | 2x1-4x2 | Off until turned on with a place; then Open-Meteo (below) |
 | Battery | 1x1-4x2 | UPower's display device: level, charging, time left |
+| Batteries | 2x1-4x3 | A ring for the phone and each Bluetooth battery: earphones as left, right and case, the last value of a device that is gone for a day |
 | Media | 3x1-4x2 | MPRIS: cover, title, artist; previous, play/pause, next |
 | Calendar | 2x2-4x4 | The next 7 days from khal when it's installed, else the month |
 | Note | 1x1-4x6 | Your text, kept in `home.json`; tap to edit |
