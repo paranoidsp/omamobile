@@ -2,6 +2,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.Pipewire
@@ -163,6 +164,7 @@ Item {
       item.name = "quick settings"
       item.handler = function() { return root.back() }
       item.sheet = "omamobile-quicksettings"
+      item.sheetOpen = Qt.binding(function() { return root.settled })
       item.active = Qt.binding(function() { return root.opened })
     }
   }
@@ -1846,7 +1848,28 @@ Item {
   // which pays for each layer on every repaint.
   readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
   property bool keepMapped: false
-  Timer { interval: 5000; running: !root.softwareRender; onTriggered: root.keepMapped = true }
+  Timer { id: keepTimer; interval: 5000; running: !root.softwareRender; onTriggered: root.keepMapped = true }
+
+  // Small windows of the same layer that can be there when the sheet is pulled
+  // down. Hyprland puts the one mapped last on top, so after one of them the
+  // closed sheet is mapped again.
+  readonly property var besides: ["omamobile-call-top", "omamobile-call", "omamobile-rotate", "omamobile-recording", "omamobile-in-use"]
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name !== "openlayer" || !root.keepMapped || root.besides.indexOf(event.data) < 0) return
+      root.keepMapped = false
+      keepTimer.interval = 1000
+      keepTimer.restart()
+    }
+  }
+
+  // Down and at rest: only now Back lays its strips over the sheet. Making
+  // their two windows takes 50 ms, which the slide would lose, and they have
+  // to be mapped after this window. They go when the sheet is up again.
+  property bool settled: false
+  onRevealChanged: if (reveal <= 0) settled = false
+  Timer { interval: 60; running: root.opened && root.reveal >= 1 && !root.settled; onTriggered: root.settled = true }
 
   PanelWindow {
     id: window

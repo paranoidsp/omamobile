@@ -113,8 +113,6 @@ Item {
   Component.onCompleted: BackLink.watchSheets(function(list) { root.saidSheets = list })
   Component.onDestruction: BackLink.watchSheets(null)
 
-  readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
-
   // A swipe that was far enough. Returns what it did.
   function swiped(rightEdge) {
     if (fullscreenOnScreen && sheets.length === 0 && !again.running) {
@@ -201,10 +199,9 @@ Item {
     property bool rightEdge: false
     property bool overSheet: false
 
-    // The second pair stays mapped too, without touch: making its two windows
-    // held up the shell for 50 ms in the middle of a sheet's slide.
-    readonly property bool wanted: overSheet ? root.sheets.length > 0 : !root.saverOnScreen
-    visible: wanted || (overSheet && !root.softwareRender)
+    // The second pair is mapped anew over each sheet: Hyprland puts the layer
+    // mapped last on top, so a pair that stayed would lie under the sheet.
+    visible: overSheet ? root.sheets.length > 0 : !root.saverOnScreen
     anchors { top: true; bottom: true; left: !win.rightEdge; right: win.rightEdge }
     implicitWidth: root.reach
     exclusionMode: ExclusionMode.Normal
@@ -213,7 +210,7 @@ Item {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     // Only the strip at the very edge takes touches.
-    mask: Region { item: win.wanted ? strip : null }
+    mask: Region { item: strip }
 
     Item {
       anchors.fill: parent

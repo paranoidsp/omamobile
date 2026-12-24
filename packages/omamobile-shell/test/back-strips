@@ -38,11 +38,6 @@ Item {
     when: windowShown
     function windows(list) { hypr.focusedWorkspace = { toplevels: { values: list.map(function(o) { return { lastIpcObject: o } }) } }; back.hyprRevision++ }
     function hyprSays(what, ns) { hypr.rawEvent({ name: what, data: ns }) }
-    // No masks here, so the second pair goes away as for a software renderer; with a GPU it stays, untouchable.
-    function initTestCase() {
-      verify(strip("omamobile-back-over-left").visible && !strip("omamobile-back-over-left").wanted)
-      Quickshell.envVars = { QT_QUICK_BACKEND: "software" }
-    }
     function init() { while (back.mappedSheets.length) hyprSays("closelayer", back.mappedSheets[0]); BackLink.setSheet("omamobile-quicksettings", false); covered(false); windows([]); Quickshell.executed = [] }
     function strip(name) { var s = null; for (var i = 0; i < stage.children.length; i++) if (stage.children[i].objectName === name) s = stage.children[i]; verify(s, name); return s }
     // A sheet over the usual strips: the compositor gives them no touch.
