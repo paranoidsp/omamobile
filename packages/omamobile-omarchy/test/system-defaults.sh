@@ -22,8 +22,10 @@ echo '-kernel.nmi_watchdog = 0' >"$t/r/etc/sysctl.d/99-omarchy-nmi-watchdog.conf
 nmi=$(systemd-analyze --root="$t/r" cat-config sysctl.d | sed -n 's/^-kernel.nmi_watchdog = //p' | tail -1)
 [[ $nmi == 1 ]] || fail "the hard lockup detector stays on ($nmi)"
 echo "ok - sysctl: the hard lockup detector stays on"
-conf=$t/r/usr/lib/sddm/sddm.conf.d/10-omamobile-wayland.conf
+conf=$t/r/usr/lib/sddm/sddm.conf.d/omamobile-wayland.conf
 grep -x 'DisplayServer=wayland' "$conf" >/dev/null || fail "SDDM needs no X server"
+last=$(printf '%s\n' default.conf "${conf##*/}" | LC_ALL=C sort | tail -1)
+[[ $last == "${conf##*/}" ]] || fail "SDDM reads our settings after its own default.conf, which says x11"
 lua=$(sed -n 's/^CompositorCommand=.*--config //p' "$conf")
 [[ -s $t/r$lua ]] || fail "SDDM's compositor configuration is installed ($lua)"
 grep "zram-generator sddm " PKGBUILD >/dev/null || fail "the package brings sddm, which Omarchy 4.6 doesn't"

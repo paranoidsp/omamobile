@@ -52,7 +52,7 @@ for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
 install -Dm644 zram/96-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/96-omamobile.conf"
-install -Dm644 sddm/10-omamobile-wayland.conf "$d/usr/lib/sddm/sddm.conf.d/10-omamobile-wayland.conf"
+install -Dm644 sddm/omamobile-wayland.conf "$d/usr/lib/sddm/sddm.conf.d/omamobile-wayland.conf"
 install -Dm644 sddm/hyprland.lua "$d/usr/share/omamobile/sddm/hyprland.lua"
 install -Dm644 sysctl/99-zz-omamobile.conf "$d/usr/lib/sysctl.d/99-zz-omamobile.conf"
 install -Dm644 systemd/user/omarchy-browser-prewarm.service.d/10-omamobile.conf \
