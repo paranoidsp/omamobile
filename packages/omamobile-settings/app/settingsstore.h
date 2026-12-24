@@ -47,6 +47,7 @@ class SettingsStore : public QObject {
     Q_PROPERTY(bool historyDeletable READ historyDeletable NOTIFY changed)
     Q_PROPERTY(bool keyboardWords READ keyboardWords NOTIFY changed)
     Q_PROPERTY(QVariantList keyboardChanges READ keyboardChanges NOTIFY changed)
+    Q_PROPERTY(QString keyboardVersion READ keyboardVersion NOTIFY changed)
     Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
@@ -76,6 +77,7 @@ public:
     bool historyDeletable() const;
     bool keyboardWords() const;
     QVariantList keyboardChanges() const;
+    QString keyboardVersion() const;
     QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
     QString version() const;

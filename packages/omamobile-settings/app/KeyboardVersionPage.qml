@@ -7,18 +7,24 @@ import "."
 Item {
     id: page
     property var changes: []        // [{ version, lines }]
+    property string installed: ""
+    readonly property bool listed: changes.some(c => c.version === installed)
     ListView {
         id: list
         anchors.fill: parent
         clip: true; spacing: 22; boundsBehavior: Flickable.StopAtBounds
         model: page.changes
+        header: Item {              // a build without an entry of its own
+            visible: page.installed !== "" && !page.listed
+            width: list.width; height: visible ? name.implicitHeight + 22 : 0
+            SettingsLabel { id: name; width: parent.width; text: qsTr("%1, on this phone").arg(page.installed); color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(18); wrapMode: Text.Wrap }
+        }
         delegate: ColumnLayout {
             id: one
             required property var modelData
-            required property int index
             width: list.width
             spacing: 8
-            SettingsLabel { text: one.index === 0 ? qsTr("%1, on this phone").arg(one.modelData.version) : one.modelData.version; color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(18); wrapMode: Text.Wrap; Layout.fillWidth: true }
+            SettingsLabel { text: one.modelData.version === page.installed ? qsTr("%1, on this phone").arg(one.modelData.version) : one.modelData.version; color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(18); wrapMode: Text.Wrap; Layout.fillWidth: true }
             Repeater {
                 model: one.modelData.lines
                 // (plain: a sign like < is a sign here)
