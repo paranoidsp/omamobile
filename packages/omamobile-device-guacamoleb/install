@@ -31,4 +31,6 @@ install -Dm644 device.env "$destination/usr/share/omamobile/sm8150-oneplus/devic
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-guacamoleb/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/device-guacamoleb/version"
+# "Sleep now" in quick settings and the power menu (omamobile-sleepd once).
+install -Dm644 /dev/null "$destination/usr/share/omamobile/sleep-now"
 # No auto-sleep-default: sleep stays off until it is switched on in Settings (Sleep when the screen is off).
