@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-59 (unreleased)
+
+- System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-32).
+
 ## 0.2.0-58 (unreleased)
 
 - Auto-brightness keeps to the battery saver's limit. Move the brightness by hand meanwhile and that is the limit until the saver ends; what auto-brightness has learned from you stays as it was.
