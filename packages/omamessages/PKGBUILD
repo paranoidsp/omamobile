@@ -14,12 +14,12 @@
 # pinned tag, in prepare(), and builds offline.
 pkgname=omamessages
 pkgver=0.2.3
-pkgrel=2
+pkgrel=3
 pkgdesc="Messages: SMS and MMS conversations with search, drafts, delivery reports and blocking"
 arch=(aarch64)
 url="https://github.com/omamobile/omamessages"
 license=('GPL-3.0-or-later' 'MIT')
-depends=('omatel-agent>=0.2.4-5' gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.5' sqlite hicolor-icon-theme)
+depends=('omatel-agent>=0.2.4-6' gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.5' sqlite hicolor-icon-theme)
 makedepends=(cargo git pkgconf gtk4 libadwaita sqlite)
 install=omamessages.install
 options=('!debug' '!lto')
@@ -31,11 +31,14 @@ _omatel=0.2.4
 source=("omamessages-$pkgver.tar.gz::https://github.com/omamobile/omamessages/archive/refs/tags/v$pkgver.tar.gz"
         "omatel-$_omatel.tar.gz::https://github.com/omamobile/omatel/archive/refs/tags/v$_omatel.tar.gz"
         0001-pictures-attachments-and-group-messages.patch
-        omatel-crates-MMS.patch)
+        omatel-crates-MMS.patch
+        # Ours: what is shown and opened of the files a stranger can send
+        0002-files-someone-sent.patch)
 sha256sums=('ee4d393de64095d8ffa6e29658761c1f1cf1bf1a76c341de012368255f4817d0'
             'e02986f33b70e89accb67bf62c4d4e1b695b2d12acc801008db80c1bf6242670'
             '03021ebae74253e034db3f1f8cdc69dad38c3eefad4cc93afd22aa5cfe94185b'
-            '90f299dc1fcb2e534f98a1b700742b79a95c1c523534859b81b615545ec00d5b')
+            '90f299dc1fcb2e534f98a1b700742b79a95c1c523534859b81b615545ec00d5b'
+            '3ca06ca1eb991ddf62c05282a672fa856ec76aca1787cafbd71acba7c26ba409')
 
 prepare() {
   rm -rf omatel
@@ -43,6 +46,7 @@ prepare() {
   patch -d omatel -Np1 -i "$srcdir/omatel-crates-MMS.patch"
   cd "omamessages-$pkgver"
   patch -Np1 -i "$srcdir/0001-pictures-attachments-and-group-messages.patch"
+  patch -Np1 -i "$srcdir/0002-files-someone-sent.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

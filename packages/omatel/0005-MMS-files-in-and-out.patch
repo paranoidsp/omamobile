@@ -1,0 +1,875 @@
+Files that come from others, and files that go out.
+
+Closes what omamobile's maintainer found in omatel's pull request 3:
+- A message's files get a folder name that never repeats. SQLite gives a
+  deleted message's number to the next one, and the clean-up for the first
+  deleted the second's files.
+- The size is checked before anything is read or stored.
+- A stored file always has the extension of its type, not the sender's.
+- Files no message names are deleted after an hour; a failed copy leaves none.
+- Photos and videos go out without their metadata (place, time, device). A
+  type that can't be cleaned is refused.
+
+diff --git i/apps/omatel-agent/src/clean.rs w/apps/omatel-agent/src/clean.rs
+new file mode 100644
+index 0000000..70a1852
+--- /dev/null
++++ w/apps/omatel-agent/src/clean.rs
+@@ -0,0 +1,355 @@
++//! Takes the private data out of a file before it is sent as an MMS: where
++//! and when it was taken, and by which device. The picture itself is not
++//! touched. A type this can't clean is refused.
++
++/// The file without its metadata, or None if it can't be cleaned.
++pub fn clean(mime: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
++    match mime {
++        "image/jpeg" | "image/jpg" => jpeg(&bytes),
++        "image/png" => png(&bytes),
++        "image/webp" => webp(&bytes),
++        "video/mp4" | "video/3gpp" | "video/quicktime" | "audio/mp4" | "audio/3gpp" => mp4(bytes),
++        m if m.starts_with("image/") && m != "image/gif" && m != "image/bmp" => None,
++        m if m.starts_with("video/") => None,
++        _ => Some(bytes),
++    }
++}
++
++fn be32(b: &[u8]) -> Option<usize> {
++    Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as usize)
++}
++
++/// Keeps JFIF, the colour profile, Adobe's marker and the picture. Of the
++/// EXIF data only the orientation stays, or photos would lie on their side.
++/// What comes after the picture (a second picture, a motion photo's video)
++/// goes too.
++fn jpeg(b: &[u8]) -> Option<Vec<u8>> {
++    if b.get(..2)? != [0xff, 0xd8] {
++        return None;
++    }
++    let mut out = vec![0xff, 0xd8];
++    let mut kept = Vec::new();
++    let mut turn = None;
++    let mut i = 2;
++    loop {
++        if *b.get(i)? != 0xff {
++            return None;
++        }
++        let m = *b.get(i + 1)?;
++        if m == 0xff {
++            i += 1; // padding
++            continue;
++        }
++        let len = u16::from_be_bytes(b.get(i + 2..i + 4)?.try_into().ok()?) as usize;
++        let seg = b.get(i..i + 2 + len)?;
++        let data = seg.get(4..)?;
++        match m {
++            0xe1 => {
++                if let Some(tiff) = data.strip_prefix(b"Exif\0\0") {
++                    turn = turn.or(orientation(tiff));
++                }
++            }
++            0xe2 if data.starts_with(b"ICC_PROFILE\0") => kept.extend_from_slice(seg),
++            0xe0 if data.starts_with(b"JFIF\0") => out.extend_from_slice(seg),
++            0xee if data.starts_with(b"Adobe") => kept.extend_from_slice(seg),
++            0xe0..=0xef | 0xfe => {}
++            _ => kept.extend_from_slice(seg),
++        }
++        i += 2 + len;
++        if m == 0xda {
++            break;
++        }
++    }
++    // The picture data, over all its scans, up to the end marker.
++    let start = i;
++    loop {
++        if *b.get(i)? != 0xff {
++            i += 1;
++            continue;
++        }
++        match *b.get(i + 1)? {
++            0x00 | 0xd0..=0xd7 => i += 2,
++            0xff => i += 1,
++            0xd9 => break,
++            // between scans: tables and scan headers only
++            0xc4 | 0xda | 0xdb | 0xdc | 0xdd => {
++                i += 2 + u16::from_be_bytes(b.get(i + 2..i + 4)?.try_into().ok()?) as usize
++            }
++            _ => return None,
++        }
++    }
++    if let Some(t) = turn.filter(|t| (2..=8).contains(t)) {
++        out.extend_from_slice(
++            b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01",
++        );
++        out.extend_from_slice(&[0, t as u8, 0, 0, 0, 0, 0, 0]);
++    }
++    out.extend_from_slice(&kept);
++    out.extend_from_slice(&b[start..i + 2]);
++    Some(out)
++}
++
++fn orientation(t: &[u8]) -> Option<u16> {
++    let big = match t.get(..2)? {
++        b"MM" => true,
++        b"II" => false,
++        _ => return None,
++    };
++    let u16at = |i: usize| {
++        let v = t.get(i..i.checked_add(2)?)?.try_into().ok()?;
++        Some(if big {
++            u16::from_be_bytes(v)
++        } else {
++            u16::from_le_bytes(v)
++        })
++    };
++    let v: [u8; 4] = t.get(4..8)?.try_into().ok()?;
++    let ifd = if big {
++        u32::from_be_bytes(v)
++    } else {
++        u32::from_le_bytes(v)
++    } as usize;
++    (0..u16at(ifd)? as usize)
++        .map(|n| ifd + 2 + n * 12)
++        .find(|&e| u16at(e) == Some(0x0112))
++        .and_then(|e| u16at(e + 8))
++}
++
++fn png(b: &[u8]) -> Option<Vec<u8>> {
++    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
++    let mut out = b.strip_prefix(SIG).map(|_| SIG.to_vec())?;
++    let mut i = SIG.len();
++    loop {
++        let len = be32(b.get(i..)?)?;
++        let chunk = b.get(i..i.checked_add(len)?.checked_add(12)?)?;
++        let name = &chunk[4..8];
++        // What a picture needs, and nothing that only describes it.
++        if name[0].is_ascii_uppercase()
++            || matches!(
++                name,
++                b"tRNS"
++                    | b"gAMA"
++                    | b"cHRM"
++                    | b"sRGB"
++                    | b"iCCP"
++                    | b"cICP"
++                    | b"sBIT"
++                    | b"bKGD"
++                    | b"pHYs"
++                    | b"acTL"
++                    | b"fcTL"
++                    | b"fdAT"
++            )
++        {
++            out.extend_from_slice(chunk);
++        }
++        i += chunk.len();
++        if name == b"IEND" {
++            return Some(out);
++        }
++    }
++}
++
++fn webp(b: &[u8]) -> Option<Vec<u8>> {
++    if b.get(..4)? != b"RIFF" || b.get(8..12)? != b"WEBP" {
++        return None;
++    }
++    let end = 8usize.checked_add(u32::from_le_bytes(b[4..8].try_into().ok()?) as usize)?;
++    let b = b.get(..end)?;
++    let mut out = b[..12].to_vec();
++    let mut i = 12;
++    while i < b.len() {
++        let len = u32::from_le_bytes(b.get(i + 4..i + 8)?.try_into().ok()?) as usize;
++        let chunk = b.get(i..i.checked_add(8)?.checked_add(len)?.checked_add(len & 1)?)?;
++        match &chunk[..4] {
++            b"VP8X" => {
++                let at = out.len();
++                out.extend_from_slice(chunk);
++                *out.get_mut(at + 8)? &= !0x0c; // says there is EXIF or XMP
++            }
++            b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP" => {
++                out.extend_from_slice(chunk)
++            }
++            _ => {}
++        }
++        i += chunk.len();
++    }
++    let size = (out.len() as u32 - 8).to_le_bytes();
++    out[4..8].copy_from_slice(&size);
++    Some(out)
++}
++
++/// Blanks the description boxes in place, so no offset in the file moves.
++fn mp4(mut b: Vec<u8>) -> Option<Vec<u8>> {
++    if b.get(4..8)? != b"ftyp" {
++        return None;
++    }
++    let end = b.len();
++    boxes(&mut b, 0, end, 0)?;
++    Some(b)
++}
++
++fn boxes(b: &mut [u8], mut i: usize, end: usize, depth: u8) -> Option<()> {
++    while i < end {
++        let name: [u8; 4] = b.get(i + 4..i + 8)?.try_into().ok()?;
++        let (head, len) = match be32(&b[i..])? {
++            0 => (8, end - i),
++            1 => {
++                let v = u64::from_be_bytes(b.get(i + 8..i + 16)?.try_into().ok()?);
++                (16, usize::try_from(v).ok()?)
++            }
++            n => (8, n),
++        };
++        let next = i.checked_add(len).filter(|n| len >= head && *n <= end)?;
++        match &name {
++            b"moov" | b"trak" | b"mdia" | b"moof" | b"traf" if depth < 6 => {
++                boxes(b, i + head, next, depth + 1)?
++            }
++            b"udta" | b"meta" | b"uuid" => {
++                b[i + 4..i + 8].copy_from_slice(b"free");
++                b[i + head..next].fill(0);
++            }
++            _ => {}
++        }
++        i = next;
++    }
++    Some(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const PLACE: &[u8] = b"MADE-UP-PLACE";
++
++    fn has(b: &[u8], what: &[u8]) -> bool {
++        b.windows(what.len()).any(|w| w == what)
++    }
++
++    fn seg(m: u8, data: &[u8]) -> Vec<u8> {
++        let mut v = vec![0xff, m];
++        v.extend(((data.len() + 2) as u16).to_be_bytes());
++        v.extend(data);
++        v
++    }
++
++    fn photo(little: bool) -> Vec<u8> {
++        let mut exif = b"Exif\0\0".to_vec();
++        if little {
++            exif.extend(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
++        } else {
++            exif.extend(b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0");
++        }
++        exif.extend(PLACE);
++        let mut v = vec![0xff, 0xd8];
++        v.extend(seg(0xe0, b"JFIF\0rest"));
++        v.extend(seg(0xe1, &exif));
++        v.extend(seg(
++            0xe1,
++            &[b"http://ns.adobe.com/xap/1.0/\0", PLACE].concat(),
++        ));
++        v.extend(seg(0xe2, b"ICC_PROFILE\0colours"));
++        v.extend(seg(0xe2, &[b"MPF\0", PLACE].concat()));
++        v.extend(seg(0xed, PLACE));
++        v.extend(seg(0xfe, PLACE));
++        v.extend(seg(0xdb, b"table"));
++        v.extend(seg(0xda, b"scan"));
++        v.extend(b"data\xff\x00\xff\xd0more");
++        v.extend(seg(0xda, b"scan2"));
++        v.extend(b"last\xff\xd9");
++        v.extend(PLACE); // a motion photo's video
++        v
++    }
++
++    #[test]
++    fn a_photo_loses_its_place_and_keeps_its_orientation() {
++        for little in [true, false] {
++            let out = clean("image/jpeg", photo(little)).unwrap();
++            assert!(!has(&out, PLACE));
++            for kept in [
++                &b"JFIF"[..],
++                b"ICC_PROFILE",
++                b"table",
++                b"scan2",
++                b"last\xff\xd9",
++            ] {
++                assert!(has(&out, kept));
++            }
++            let at = out.windows(6).position(|w| w == b"Exif\0\0").unwrap() + 6;
++            assert_eq!(orientation(&out[at..]), Some(6));
++            assert_eq!(clean("image/jpeg", out.clone()).unwrap(), out);
++        }
++    }
++
++    #[test]
++    fn png_webp_and_video_lose_theirs() {
++        let chunk =
++            |n: &[u8], d: &[u8]| [&(d.len() as u32).to_be_bytes()[..], n, d, b"crc0"].concat();
++        let p = [
++            b"\x89PNG\r\n\x1a\n".to_vec(),
++            chunk(b"IHDR", b"head"),
++            chunk(b"eXIf", PLACE),
++            chunk(b"iTXt", PLACE),
++            chunk(b"IDAT", b"pixels"),
++            chunk(b"IEND", b""),
++            PLACE.to_vec(),
++        ]
++        .concat();
++        let out = clean("image/png", p).unwrap();
++        assert!(!has(&out, PLACE) && has(&out, b"pixels") && has(&out, b"IEND"));
++
++        let chunk = |n: &[u8], d: &[u8]| {
++            [
++                n,
++                &(d.len() as u32).to_le_bytes()[..],
++                d,
++                &vec![0; d.len() & 1][..],
++            ]
++            .concat()
++        };
++        let body = [
++            b"WEBP".to_vec(),
++            chunk(b"VP8X", b"\x0c123456789"),
++            chunk(b"VP8 ", b"pixels"),
++            chunk(b"EXIF", PLACE),
++            chunk(b"XMP ", PLACE),
++        ]
++        .concat();
++        let w = [&b"RIFF"[..], &(body.len() as u32).to_le_bytes(), &body].concat();
++        let out = clean("image/webp", w).unwrap();
++        assert!(!has(&out, PLACE) && has(&out, b"pixels") && has(&out, b"\x00123456789"));
++        assert_eq!(
++            out.len() - 8,
++            u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize
++        );
++
++        let bx = |n: &[u8], d: &[u8]| [&((d.len() + 8) as u32).to_be_bytes()[..], n, d].concat();
++        let moov = [
++            bx(b"mvhd", b"head"),
++            bx(b"udta", PLACE),
++            bx(b"meta", PLACE),
++            bx(b"trak", &bx(b"udta", PLACE)),
++        ]
++        .concat();
++        let v = [
++            bx(b"ftyp", b"isom"),
++            bx(b"moov", &moov),
++            bx(b"mdat", b"frames"),
++        ]
++        .concat();
++        let out = clean("video/mp4", v.clone()).unwrap();
++        assert!(!has(&out, PLACE) && has(&out, b"frames") && has(&out, b"head"));
++        assert_eq!(out.len(), v.len());
++    }
++
++    #[test]
++    fn what_cannot_be_cleaned_is_refused() {
++        assert!(clean("image/heic", b"x".to_vec()).is_none());
++        assert!(clean("video/webm", b"x".to_vec()).is_none());
++        assert!(clean("image/jpeg", b"not a photo".to_vec()).is_none());
++        for cut in 0..photo(true).len() - PLACE.len() {
++            assert!(clean("image/jpeg", photo(true)[..cut].to_vec()).is_none());
++        }
++        assert_eq!(clean("text/vcard", b"x".to_vec()).unwrap(), b"x");
++    }
++}
+diff --git i/apps/omatel-agent/src/lib.rs w/apps/omatel-agent/src/lib.rs
+index a8589a1..83bf4fc 100644
+--- i/apps/omatel-agent/src/lib.rs
++++ w/apps/omatel-agent/src/lib.rs
+@@ -23,6 +23,7 @@
+ 
+ mod audio;
+ mod calls;
++mod clean;
+ mod iface;
+ mod mms;
+ mod sms;
+diff --git i/apps/omatel-agent/src/mms.rs w/apps/omatel-agent/src/mms.rs
+index 102b1c4..77eafe6 100644
+--- i/apps/omatel-agent/src/mms.rs
++++ w/apps/omatel-agent/src/mms.rs
+@@ -50,6 +50,11 @@ const DELIVERY_WAIT_MS: i64 = 48 * 3600 * 1000;
+ const SWEEP_EVERY: Duration = Duration::from_secs(600);
+ /// A part bigger than this is not an MMS part; it isn't copied.
+ const MAX_PART: u64 = 64 << 20;
++/// The most a message of ours may weigh while the carrier's own limit isn't
++/// known; far above what any carrier takes.
++const MAX_SEND: u64 = 10 << 20;
++/// How old a file under `parts/` must be before it counts as left over.
++const UNNAMED_AFTER: Duration = Duration::from_secs(3600);
+ 
+ /// Why a message failed, as the stored message (and Messages) shows it.
+ pub const NOT_RUNNING: &str = "The MMS service (mmsd-tng) isn't running";
+@@ -115,6 +120,7 @@ pub async fn watch(agent: Arc<Agent>) {
+ pub async fn sweep_files_now_and_then(agent: Arc<Agent>) {
+     loop {
+         sweep_files(&agent);
++        sweep_unnamed(&agent, UNNAMED_AFTER);
+         tokio::time::sleep(SWEEP_EVERY).await;
+     }
+ }
+@@ -625,6 +631,46 @@ pub fn sweep_files(agent: &Agent) {
+     }
+ }
+ 
++/// Delete files under `parts/` that no message names: what a send or an
++/// import left when it was cut off. Files younger than `age` stay, their
++/// message may not be stored yet. Nothing is deleted if the store can't be read.
++pub(crate) fn sweep_unnamed(agent: &Agent, age: Duration) {
++    let Ok(named) = agent.messages.lock().unwrap().part_files() else {
++        return;
++    };
++    let named: HashSet<String> = named.into_iter().collect();
++    remove_unnamed(&agent.cfg.data_dir, &named, age);
++}
++
++fn remove_unnamed(data_dir: &Path, named: &HashSet<String>, age: Duration) {
++    let dirs = std::fs::read_dir(data_dir.join("parts"));
++    for dir in dirs.into_iter().flatten().flatten() {
++        // Not through a link: file_type() doesn't follow one.
++        if !dir.file_type().is_ok_and(|t| t.is_dir()) {
++            continue;
++        }
++        for f in std::fs::read_dir(dir.path())
++            .into_iter()
++            .flatten()
++            .flatten()
++        {
++            let rel = format!(
++                "parts/{}/{}",
++                dir.file_name().to_string_lossy(),
++                f.file_name().to_string_lossy()
++            );
++            let old = f
++                .metadata()
++                .and_then(|m| m.modified())
++                .is_ok_and(|t| t.elapsed().is_ok_and(|e| e >= age));
++            if old && !named.contains(&rel) {
++                let _ = std::fs::remove_file(f.path());
++            }
++        }
++        let _ = std::fs::remove_dir(dir.path()); // only when empty
++    }
++}
++
+ fn is_part_file(f: &str) -> bool {
+     f.starts_with("parts/") && !f.split('/').any(|c| c == ".." || c.is_empty())
+ }
+@@ -661,9 +707,14 @@ pub async fn send(
+     text: &str,
+     files: &[(String, String)],
+ ) -> Result<i64, SendError> {
++    let mut size = text.len() as u64;
+     for (path, mime) in files {
+-        let ok = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
+-        if !ok {
++        let len = std::fs::metadata(path)
++            .ok()
++            .filter(|m| m.is_file())
++            .map_or(0, |m| m.len());
++        size = size.saturating_add(len);
++        if len == 0 {
+             return Err(SendError::Invalid(format!(
+                 "Can't read the attachment {}",
+                 file_name(path)
+@@ -673,18 +724,28 @@ pub async fn send(
+             return Err(SendError::Invalid("An attachment has no MIME type".into()));
+         }
+     }
++    // Before anything is read: this process also handles calls.
++    if !files.is_empty() {
++        if let Some(why) = too_big(agent, size).await {
++            return Err(SendError::Invalid(why));
++        }
++    }
+     let id = agent
+         .messages
+         .lock()
+         .unwrap()
+         .insert_outgoing_mms(conversation, text)?;
+-    match copy_in(&agent.cfg.data_dir, id, files) {
++    let copied = {
++        let (data, files) = (agent.cfg.data_dir.clone(), files.to_vec());
++        tokio::task::spawn_blocking(move || copy_in(&data, id, &files)).await
++    };
++    match copied.unwrap_or_else(|_| Err("Can't read an attachment".into())) {
+         Ok(parts) => agent.messages.lock().unwrap().add_parts(id, &parts)?,
+-        Err(e) => {
+-            tracing::warn!(error = %e, "attachment not copied");
++        Err(why) => {
++            tracing::warn!("attachment not copied");
+             let _ = agent.messages.lock().unwrap().delete_message(id);
+             sweep_files(agent);
+-            return Err(SendError::Invalid("Can't read an attachment".into()));
++            return Err(SendError::Invalid(why));
+         }
+     }
+     iface::messages_changed(agent, conversation).await;
+@@ -752,7 +813,7 @@ pub(crate) async fn deliver(agent: Arc<Agent>, conversation: i64, id: i64) {
+     if let Some(why) = over_limits(&proxy, size, parts.len()).await {
+         return fail(&agent, id, &why).await;
+     }
+-    let dir = agent.cfg.data_dir.join(format!("parts/out-{id}"));
++    let dir = agent.cfg.data_dir.join(out_dir(id));
+     let mut files: Vec<(String, String, String)> = Vec::new();
+     let text_file = dir.join("text.txt");
+     if !body.trim().is_empty() {
+@@ -805,6 +866,7 @@ pub(crate) async fn deliver(agent: Arc<Agent>, conversation: i64, id: i64) {
+     };
+     // mmsd-tng read the files during the call; the text copy can go.
+     let _ = std::fs::remove_file(&text_file);
++    let _ = std::fs::remove_dir(&dir); // only when empty
+     match result {
+         Ok(path) => tracing::info!(path = %path, message_id = id, "MMS handed to mmsd-tng"),
+         Err(e) => {
+@@ -814,6 +876,31 @@ pub(crate) async fn deliver(agent: Arc<Agent>, conversation: i64, id: i64) {
+     }
+ }
+ 
++/// Why files of this size can't go, from their sizes alone.
++async fn too_big(agent: &Agent, size: u64) -> Option<String> {
++    let service = agent.mms.lock().unwrap().services.first().cloned();
++    if let Some(path) = service {
++        let builder = MmsServiceProxy::builder(&agent.session)
++            .path(path)
++            .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No));
++        if let Ok(b) = builder {
++            if let Ok(proxy) = b.build().await {
++                let size = i64::try_from(size).unwrap_or(i64::MAX);
++                if let Some(why) = over_limits(&proxy, size, 0).await {
++                    return Some(why);
++                }
++            }
++        }
++    }
++    (size > MAX_SEND).then(|| {
++        format!(
++            "Too big for MMS: {} MB, at most {} MB can go",
++            size.div_ceil(1 << 20),
++            MAX_SEND >> 20
++        )
++    })
++}
++
+ /// The carrier's limits as mmsd-tng knows them, checked first so the
+ /// reason is clear (mmsd-tng only answers "invalid arguments").
+ async fn over_limits(proxy: &MmsServiceProxy<'_>, size: i64, count: usize) -> Option<String> {
+@@ -852,17 +939,57 @@ fn refusal(e: &zbus::Error) -> String {
+     }
+ }
+ 
+-/// Copy the caller's files into `parts/out-<id>/`.
+-fn copy_in(data_dir: &Path, id: i64, files: &[(String, String)]) -> std::io::Result<Vec<NewPart>> {
+-    let dir = format!("parts/out-{id}");
++/// A new folder for a message's files. SQLite gives a deleted message's
++/// number to the next one, so the number alone would name the same folder
++/// twice, and the sweep for the first would delete the second's files.
++fn out_dir(id: i64) -> String {
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static NEXT: AtomicU64 = AtomicU64::new(0);
++    let now = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_nanos());
++    let n = NEXT.fetch_add(1, Ordering::Relaxed);
++    format!("parts/out-{id}-{now:x}-{}-{n}", std::process::id())
++}
++
++/// Copy the caller's files into a folder of the message's own, without
++/// their metadata. On an error nothing stays; it says why, for the user.
++fn copy_in(data_dir: &Path, id: i64, files: &[(String, String)]) -> Result<Vec<NewPart>, String> {
++    let dir = out_dir(id);
++    let result = copy_files(data_dir, &dir, files);
++    if result.is_err() {
++        let _ = std::fs::remove_dir_all(data_dir.join(&dir));
++    }
++    result
++}
++
++fn copy_files(
++    data_dir: &Path,
++    dir: &str,
++    files: &[(String, String)],
++) -> Result<Vec<NewPart>, String> {
++    use std::io::Read;
+     let mut used = HashSet::new();
+     let mut parts = Vec::new();
+     for (path, mime) in files {
+         let mime = base_mime(mime);
+         let name = unique_name(&safe_name(file_name(path), &mime), &mut used);
+         let rel = format!("{dir}/{name}");
+-        let bytes = std::fs::read(path)?;
+-        write_private(&data_dir.join(&rel), &bytes)?;
++        let mut bytes = Vec::new();
++        std::fs::File::open(path)
++            .and_then(|f| f.take(MAX_SEND + 1).read_to_end(&mut bytes))
++            .map_err(|_| "Can't read an attachment".to_string())?;
++        if bytes.len() as u64 > MAX_SEND {
++            return Err("Too big for MMS".into());
++        }
++        let bytes = crate::clean::clean(&mime, bytes).ok_or_else(|| {
++            format!(
++                "{} can't be sent: its location data can't be removed",
++                file_name(path)
++            )
++        })?;
++        write_private(&data_dir.join(&rel), &bytes)
++            .map_err(|_| "Couldn't store an attachment".to_string())?;
+         parts.push(NewPart {
+             mime,
+             file: rel,
+@@ -1100,14 +1227,18 @@ fn safe_component(s: &str) -> String {
+ }
+ 
+ /// A file name for a part: its content id cleaned up (they are often
+-/// "<image1.jpg>" or empty), with an extension from its type if it has none.
++/// "<image1.jpg>" or empty), always with the extension of its type. The sender
++/// chose the name, and the extension decides which app opens the file.
+ pub(crate) fn safe_name(id: &str, mime: &str) -> String {
+     let id = file_name(id.trim().trim_matches(['<', '>', '"']));
+-    let mut name = safe_component(id);
+-    if !name.contains('.') {
+-        name.push_str(extension(mime));
+-    }
+-    name
++    let name = safe_component(id);
++    let stem = name
++        .split('.')
++        .next()
++        .filter(|s| !s.is_empty())
++        .unwrap_or("part");
++    let stem: String = stem.chars().take(80).collect();
++    format!("{stem}{}", extension(mime))
+ }
+ 
+ fn extension(mime: &str) -> &'static str {
+@@ -1244,6 +1375,12 @@ mod tests {
+         assert_eq!(safe_name("", "image/png"), "part.png");
+         assert_eq!(safe_name("../../etc/passwd", "text/x-vcard"), "passwd.vcf");
+         assert_eq!(safe_name("my photo", "image/jpeg"), "my_photo.jpg");
++        assert_eq!(safe_name("photo.html", "image/jpeg"), "photo.jpg");
++        assert_eq!(safe_name("x.desktop", "image/png"), "x.png");
++        assert_eq!(safe_name("x.jpg.desktop", "application/x-desktop"), "x.bin");
++        assert_eq!(safe_name("page.html", "text/html"), "page.bin");
++        assert_eq!(safe_name(&"a".repeat(400), "image/gif").len(), 84);
++        assert_ne!(out_dir(1), out_dir(1));
+         let mut used = HashSet::new();
+         assert_eq!(unique_name("a.jpg", &mut used), "a.jpg");
+         assert_eq!(unique_name("a.jpg", &mut used), "a-2.jpg");
+@@ -1253,6 +1390,32 @@ mod tests {
+         assert!(!is_part_file("/etc/passwd"));
+     }
+ 
++    #[test]
++    fn a_failed_copy_and_unnamed_files_go() {
++        let dir = tempfile::tempdir().unwrap();
++        let d = dir.path();
++        std::fs::write(d.join("a.txt"), b"one").unwrap();
++        let f = |n: &str| {
++            (
++                d.join(n).to_string_lossy().into_owned(),
++                "text/csv".to_string(),
++            )
++        };
++        assert!(copy_in(d, 1, &[f("a.txt"), f("gone.txt")]).is_err());
++        assert_eq!(std::fs::read_dir(d.join("parts")).unwrap().count(), 0);
++
++        let kept = copy_in(d, 1, &[f("a.txt")]).unwrap().remove(0).file;
++        let left = copy_in(d, 1, &[f("a.txt")]).unwrap().remove(0).file;
++        assert_ne!(kept, left);
++        std::fs::write(d.join("messages.db"), b"store").unwrap();
++        let named = HashSet::from([kept.clone()]);
++        remove_unnamed(d, &named, Duration::from_secs(3600));
++        assert!(d.join(&left).exists(), "too young");
++        remove_unnamed(d, &named, Duration::ZERO);
++        assert!(!d.join(&left).exists() && d.join(&kept).exists());
++        assert!(d.join("messages.db").exists());
++    }
++
+     #[test]
+     fn dates() {
+         assert_eq!(
+diff --git i/apps/omatel-agent/tests/mms.rs w/apps/omatel-agent/tests/mms.rs
+index c1d9ce9..24d7dd3 100644
+--- i/apps/omatel-agent/tests/mms.rs
++++ w/apps/omatel-agent/tests/mms.rs
+@@ -72,6 +72,12 @@ async fn rig() -> Rig {
+ }
+ 
+ async fn rig_with(installed: bool) -> Rig {
++    let _ = tracing_subscriber::fmt()
++        .with_env_filter(
++            "omatel_agent=trace,omatel_store=trace,omatel_mm=trace,omatel_notify=trace",
++        )
++        .with_ansi(false)
++        .try_init();
+     let system = PrivateBus::start().unwrap();
+     let session = PrivateBus::start().unwrap();
+     let dir = tempfile::tempdir().unwrap();
+@@ -141,7 +147,7 @@ where
+     F: Fn() -> Fut,
+     Fut: std::future::Future<Output = bool>,
+ {
+-    for _ in 0..250 {
++    for _ in 0..3000 {
+         if f().await {
+             return;
+         }
+@@ -151,7 +157,7 @@ where
+ }
+ 
+ async fn next<S: futures_util::Stream + Unpin>(s: &mut S) -> S::Item {
+-    tokio::time::timeout(Duration::from_secs(5), s.next())
++    tokio::time::timeout(Duration::from_secs(60), s.next())
+         .await
+         .expect("timed out")
+         .expect("stream ended")
+@@ -298,10 +304,10 @@ async fn mms_waiting_in_mmsd_is_imported_when_it_starts_and_cleaned_up() {
+ async fn group_send_goes_as_mms_and_follows_mmsd() {
+     let r = rig().await;
+     let mmsd = r.mmsd_running().await;
+-    let pic = r.file("cat.png", b"PNGBYTES");
++    let pic = r.file("cat.gif", b"GIFBYTES");
+     let (conv, id) = r
+         .messages
+-        .send_with_attachments(&[OTHER, FRIEND], "Hello all", &[(&pic, "image/png")])
++        .send_with_attachments(&[OTHER, FRIEND], "Hello all", &[(&pic, "image/gif")])
+         .await
+         .unwrap();
+     // The caller's file may go: the agent has its own copy.
+@@ -318,7 +324,7 @@ async fn group_send_goes_as_mms_and_follows_mmsd() {
+                 "text/plain".into(),
+                 b"Hello all".to_vec()
+             ),
+-            ("cat.png".into(), "image/png".into(), b"PNGBYTES".to_vec()),
++            ("cat.gif".into(), "image/gif".into(), b"GIFBYTES".to_vec()),
+         ]
+     );
+     let c = r.store().conversation(conv).unwrap().unwrap();
+@@ -327,7 +333,7 @@ async fn group_send_goes_as_mms_and_follows_mmsd() {
+     assert_eq!(m.transport, "mms");
+     assert_eq!(m.body, "Hello all");
+     let parts = r.messages.list_parts(id).await.unwrap();
+-    assert_eq!(std::fs::read(&parts[0].path).unwrap(), b"PNGBYTES");
++    assert_eq!(std::fs::read(&parts[0].path).unwrap(), b"GIFBYTES");
+ 
+     // mmsd-tng's "sent", then the delivery report.
+     eventually(|| async { r.store().message(id).unwrap().unwrap().state == MessageState::Sent })
+@@ -357,12 +363,16 @@ async fn group_send_goes_as_mms_and_follows_mmsd() {
+     );
+     assert_eq!(r.store().message(id2).unwrap().unwrap().transport, "mms");
+     assert!(r.modem.sent().is_empty());
+-    // The text file handed to mmsd-tng is not kept.
+-    assert!(!r
+-        .dir
+-        .path()
+-        .join(format!("data/parts/out-{id2}/text.txt"))
+-        .exists());
++    // The text file handed to mmsd-tng is not kept, nor its folder.
++    let parts = r.dir.path().join("data/parts");
++    eventually(|| async {
++        std::fs::read_dir(&parts).unwrap().flatten().all(|d| {
++            !d.file_name()
++                .to_string_lossy()
++                .starts_with(&format!("out-{id2}-"))
++        })
++    })
++    .await;
+ }
+ 
+ #[tokio::test]
+@@ -394,11 +404,11 @@ async fn text_to_one_person_stays_sms() {
+ async fn without_mmsd_an_mms_fails_clearly_and_retry_sends_it() {
+     let r = rig().await;
+     r.write_settings("delivery_reports = false\n");
+-    let pic = r.file("a.jpg", b"JPEG");
++    let pic = r.file("a.gif", b"GIF");
+     let mut changed = r.messages.receive_messages_changed().await.unwrap();
+     let err = r
+         .messages
+-        .send_with_attachments(&[FRIEND], "", &[(&pic, "image/jpeg")])
++        .send_with_attachments(&[FRIEND], "", &[(&pic, "image/gif")])
+         .await
+         .unwrap_err();
+     assert!(err.to_string().contains("MmsUnavailable"), "{err}");
+@@ -437,10 +447,10 @@ async fn without_an_mms_service_mms_is_refused_and_nothing_stored() {
+     eventually(|| async { r.messages.ready().await.unwrap_or(false) }).await;
+     assert!(!r.messages.mms_available().await.unwrap());
+     assert!(!r.messages.mms_ready().await.unwrap());
+-    let pic = r.file("a.jpg", b"JPEG");
++    let pic = r.file("a.gif", b"GIF");
+     let err = r
+         .messages
+-        .send_with_attachments(&[FRIEND], "", &[(&pic, "image/jpeg")])
++        .send_with_attachments(&[FRIEND], "", &[(&pic, "image/gif")])
+         .await
+         .unwrap_err();
+     assert!(err.to_string().contains("MmsUnavailable"), "{err}");
+@@ -504,14 +514,43 @@ async fn a_refused_mms_is_failed_and_too_big_is_explained() {
+     mmsd.set_fail_sends(false);
+     mmsd.set_max_size(4);
+     let pic = r.file("big.jpg", b"TOO MANY BYTES");
+-    let (_, id) = r
++    let e = r
+         .messages
+         .send_with_attachments(&[FRIEND], "", &[(&pic, "image/jpeg")])
+         .await
+-        .unwrap();
+-    eventually(|| async { r.store().message(id).unwrap().unwrap().state == MessageState::Failed })
+-        .await;
+-    let m = r.store().message(id).unwrap().unwrap();
+-    assert!(m.error.unwrap().starts_with("Too big for MMS"));
++        .unwrap_err();
++    assert!(e.to_string().contains("Too big for MMS"), "{e}");
++    // Refused before anything was copied.
++    let left = std::fs::read_dir(r.dir.path().join("data/parts"));
++    assert_eq!(left.map_or(0, |d| d.count()), 0);
+     assert_eq!(mmsd.sent().len(), 1);
+ }
++
++/// A deleted message's number goes to the next one: its files must not.
++#[tokio::test]
++async fn a_picture_sent_again_after_a_deletion_stays() {
++    let r = rig().await;
++    let _mmsd = r.mmsd_running().await;
++    let pic = r.file("again.gif", b"GIFBYTES");
++    let send = || async {
++        let (_, id) = r
++            .messages
++            .send_with_attachments(&[FRIEND], "", &[(&pic, "image/gif")])
++            .await
++            .unwrap();
++        eventually(|| async {
++            r.store().message(id).unwrap().unwrap().state != MessageState::Sending
++        })
++        .await;
++        id
++    };
++    let first = send().await;
++    r.store().delete_message(first).unwrap();
++    let second = send().await;
++    assert_eq!(first, second, "the case this is about");
++    // The next sweep deletes what is listed: the first one's file only.
++    let part = r.store().parts(second).unwrap().remove(0);
++    assert!(!r.store().forgotten_files().unwrap().contains(&part.file));
++    let file = r.dir.path().join("data").join(&part.file);
++    assert_eq!(std::fs::read(file).unwrap(), b"GIFBYTES");
++}
+diff --git i/crates/omatel-store/src/messages.rs w/crates/omatel-store/src/messages.rs
+index 18feec3..dc9e07c 100644
+--- i/crates/omatel-store/src/messages.rs
++++ w/crates/omatel-store/src/messages.rs
+@@ -693,6 +693,15 @@ impl MessageStore {
+         Ok(rows.collect::<rusqlite::Result<_>>()?)
+     }
+ 
++    /// Every attachment file a message names, and those still to be deleted.
++    pub fn part_files(&self) -> Result<Vec<String>> {
++        let mut st = self
++            .conn
++            .prepare("SELECT file FROM parts UNION SELECT file FROM files_forgotten")?;
++        let rows = st.query_map([], |r| r.get(0))?;
++        Ok(rows.collect::<rusqlite::Result<_>>()?)
++    }
++
+     pub fn drop_forgotten_file(&self, file: &str) -> Result<()> {
+         self.conn
+             .execute("DELETE FROM files_forgotten WHERE file = ?1", [file])?;

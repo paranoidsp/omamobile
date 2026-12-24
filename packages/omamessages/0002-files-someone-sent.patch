@@ -1,0 +1,495 @@
+Files someone sent: what is shown, and what opens.
+
+Closes what omamobile's maintainer found in omamessages' pull request 3:
+- Only JPEG, PNG, GIF and WebP up to 25 megapixels are decoded, one at a
+  time and off the main thread. Their place in the thread is kept.
+- From a number that isn't in the contacts a picture loads after a tap.
+- A tap opens pictures, video and sound whose name fits their type, asks
+  first for contact cards, calendars and PDFs, and only saves the rest.
+
+diff --git i/src/app.rs w/src/app.rs
+index 5956ec9..13029f9 100644
+--- i/src/app.rs
++++ w/src/app.rs
+@@ -1532,16 +1532,20 @@ impl Ui {
+         let list = t.attachments.borrow().clone();
+         t.strip_scroll.set_visible(!list.is_empty());
+         for (i, a) in list.iter().enumerate() {
+-            let preview: gtk::Widget = match self
+-                .texture(&a.path)
+-                .filter(|_| a.mime.starts_with("image/"))
+-            {
+-                Some(tex) => {
+-                    let p = gtk::Picture::for_paintable(&tex);
++            let shown =
++                a.mime.starts_with("image/") && crate::files::picture_dimensions(&a.path).is_some();
++            let preview: gtk::Widget = match shown.then(gtk::Picture::new) {
++                Some(p) => {
+                     p.set_content_fit(gtk::ContentFit::Cover);
+                     p.set_size_request(72, 72);
+                     p.set_overflow(gtk::Overflow::Hidden);
+                     p.add_css_class("attachment-thumb");
++                    let weak = p.downgrade();
++                    self.with_texture(&a.path, move |tex| {
++                        if let (Some(p), Some(tex)) = (weak.upgrade(), tex) {
++                            p.set_paintable(Some(&tex));
++                        }
++                    });
+                     p.upcast()
+                 }
+                 None => {
+@@ -1579,21 +1583,86 @@ impl Ui {
+         }
+     }
+ 
+-    /// A picture, decoded at most [`PICTURE_PX`] on a side, kept for the
+-    /// next refresh.
+-    fn texture(&self, path: &Path) -> Option<gdk::Texture> {
+-        if let Some(t) = self.textures.borrow().get(path) {
+-            return Some(t.clone());
++    /// A picture, decoded at most [`PICTURE_PX`] on a side off the main
++    /// thread and kept for the next refresh; `done` gets None if it can't be.
++    fn with_texture(
++        self: &Rc<Self>,
++        path: &Path,
++        done: impl FnOnce(Option<gdk::Texture>) + 'static,
++    ) {
++        let kept = self.textures.borrow().get(path).cloned();
++        if kept.is_some() {
++            return done(kept);
+         }
+-        let pixbuf =
+-            gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, PICTURE_PX, PICTURE_PX, true).ok()?;
+-        let texture = gdk::Texture::for_pixbuf(&pixbuf);
+-        let mut cache = self.textures.borrow_mut();
+-        if cache.len() >= TEXTURES_KEPT {
+-            cache.clear();
++        let weak = Rc::downgrade(self);
++        let path = path.to_path_buf();
++        glib::spawn_future_local(async move {
++            let file = path.clone();
++            let tex = gio::spawn_blocking(move || crate::files::decode(&file, PICTURE_PX))
++                .await
++                .ok()
++                .flatten();
++            if let (Some(ui), Some(tex)) = (weak.upgrade(), &tex) {
++                let mut cache = ui.textures.borrow_mut();
++                if cache.len() >= TEXTURES_KEPT {
++                    cache.clear();
++                }
++                cache.insert(path, tex.clone());
++            }
++            done(tex);
++        });
++    }
++
++    /// A tap on a file someone sent: open it, ask first, or only save it.
++    fn open_part(self: &Rc<Self>, path: &Path, mime: &str) {
++        match crate::files::opening(mime, path) {
++            crate::files::Opening::Direct => self.launch_file(path),
++            crate::files::Opening::Save => self.save_part(path),
++            crate::files::Opening::Ask => {
++                let dialog = adw::AlertDialog::new(
++                    Some("Open this file?"),
++                    Some("Open it only if you know who sent it."),
++                );
++                dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save"), ("open", "Open")]);
++                dialog.set_default_response(Some("cancel"));
++                dialog.set_close_response("cancel");
++                let weak = Rc::downgrade(self);
++                let path = path.to_path_buf();
++                dialog.connect_response(None, move |_, response| {
++                    let Some(ui) = weak.upgrade() else { return };
++                    match response {
++                        "open" => ui.launch_file(&path),
++                        "save" => ui.save_part(&path),
++                        _ => {}
++                    }
++                });
++                dialog.present(Some(&self.window));
++            }
+         }
+-        cache.insert(path.to_path_buf(), texture.clone());
+-        Some(texture)
++    }
++
++    fn save_part(self: &Rc<Self>, path: &Path) {
++        let dialog = gtk::FileDialog::builder()
++            .title("Save")
++            .initial_name(file_label(path))
++            .build();
++        let weak = Rc::downgrade(self);
++        let path = path.to_path_buf();
++        dialog.save(Some(&self.window), gio::Cancellable::NONE, move |to| {
++            let (Some(ui), Ok(to)) = (weak.upgrade(), to) else {
++                return;
++            };
++            let copied = gio::File::for_path(&path).copy(
++                &to,
++                gio::FileCopyFlags::OVERWRITE,
++                gio::Cancellable::NONE,
++                None,
++            );
++            if let Err(e) = copied {
++                tracing::warn!(error = %e, "attachment not saved");
++                ui.toast("The file couldn't be saved");
++            }
++        });
+     }
+ 
+     /// Open a file with the app the desktop picks for it.
+@@ -1798,8 +1867,10 @@ impl Ui {
+         } else {
+             Vec::new()
+         };
++        // Someone who isn't in the contacts: a picture loads after a tap.
++        let known = out || parts.is_empty() || self.knows_sender(m);
+         for p in &parts {
+-            let w = self.part_widget(p);
++            let w = self.part_widget(p, known);
+             w.set_halign(side);
+             col.append(&w);
+         }
+@@ -1864,47 +1935,77 @@ impl Ui {
+         }
+     }
+ 
+-    /// An attachment in a bubble: the picture itself, or a row with the
+-    /// file's name and size. A tap opens it in the desktop's app for it.
+-    fn part_widget(self: &Rc<Self>, p: &Part) -> gtk::Widget {
+-        let path = p.path(&omatel_store::data_dir());
+-        let picture = p
+-            .is_image()
+-            .then(|| self.texture(&path))
+-            .flatten()
+-            .map(|tex| {
+-                let (w, h) = picture_size(tex.width(), tex.height());
+-                let pic = gtk::Picture::for_paintable(&tex);
+-                pic.set_content_fit(gtk::ContentFit::Cover);
+-                pic.set_size_request(w, h);
+-                pic.set_overflow(gtk::Overflow::Hidden);
+-                pic.add_css_class("bubble-picture");
+-                pic.set_can_shrink(true);
+-                let weak = Rc::downgrade(self);
+-                let path = path.clone();
+-                let click = gtk::GestureClick::new();
+-                click.connect_released(move |g, _, _, _| {
+-                    g.set_state(gtk::EventSequenceState::Claimed);
+-                    if let Some(ui) = weak.upgrade() {
+-                        ui.launch_file(&path);
+-                    }
+-                });
+-                pic.add_controller(click);
+-                // A picture asks for its full size; the clamps hold it
+-                // to the bubble's.
+-                let tall = adw::Clamp::builder()
+-                    .orientation(gtk::Orientation::Vertical)
+-                    .maximum_size(h)
+-                    .tightening_threshold(h)
+-                    .child(&pic)
+-                    .build();
+-                adw::Clamp::builder()
+-                    .maximum_size(w)
+-                    .tightening_threshold(w)
+-                    .child(&tall)
+-                    .build()
+-                    .upcast::<gtk::Widget>()
++    fn knows_sender(&self, m: &Message) -> bool {
++        // Only a group's messages name their sender.
++        let number = if m.sender.is_empty() {
++            match self.store.conversation(m.conversation_id) {
++                Ok(Some(c)) => Self::primary_number(&c),
++                _ => return false,
++            }
++        } else {
++            m.sender.clone()
++        };
++        self.book.borrow().lookup(&number).is_some()
++    }
++
++    /// The picture, clamped to a bubble's size. Its place is kept from the
++    /// start, so nothing moves when it is decoded.
++    fn picture_widget(self: &Rc<Self>, p: &Part, path: &Path, size: (i32, i32)) -> gtk::Widget {
++        let place = adw::Bin::new();
++        let (w, h) = picture_size(size.0, size.1);
++        place.set_size_request(w, h);
++        let weak = Rc::downgrade(self);
++        let (bin, file, mime) = (place.downgrade(), path.to_path_buf(), p.mime.clone());
++        self.with_texture(path, move |tex| {
++            let (Some(bin), Some(tex)) = (bin.upgrade(), tex) else {
++                return;
++            };
++            let (w, h) = picture_size(tex.width(), tex.height());
++            let pic = gtk::Picture::for_paintable(&tex);
++            pic.set_content_fit(gtk::ContentFit::Cover);
++            pic.set_size_request(w, h);
++            pic.set_overflow(gtk::Overflow::Hidden);
++            pic.add_css_class("bubble-picture");
++            pic.set_can_shrink(true);
++            let click = gtk::GestureClick::new();
++            click.connect_released(move |g, _, _, _| {
++                g.set_state(gtk::EventSequenceState::Claimed);
++                if let Some(ui) = weak.upgrade() {
++                    ui.open_part(&file, &mime);
++                }
+             });
++            pic.add_controller(click);
++            // A picture asks for its full size; the clamps hold it to the
++            // bubble's.
++            let tall = adw::Clamp::builder()
++                .orientation(gtk::Orientation::Vertical)
++                .maximum_size(h)
++                .tightening_threshold(h)
++                .child(&pic)
++                .build();
++            let wide = adw::Clamp::builder()
++                .maximum_size(w)
++                .tightening_threshold(w)
++                .child(&tall)
++                .build();
++            bin.set_size_request(w, h);
++            bin.set_child(Some(&wide));
++        });
++        place.upcast()
++    }
++
++    /// An attachment in a bubble: the picture itself, or a row with the
++    /// file's name and size. A tap opens it as far as its type allows.
++    fn part_widget(self: &Rc<Self>, p: &Part, known: bool) -> gtk::Widget {
++        let path = p.path(&omatel_store::data_dir());
++        let size = p
++            .is_image()
++            .then(|| crate::files::picture_dimensions(&path))
++            .flatten();
++        let seen = self.textures.borrow().contains_key(&path);
++        let picture = size
++            .filter(|_| known || seen)
++            .map(|size| self.picture_widget(p, &path, size));
+         picture.unwrap_or_else(|| {
+             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+             let ct = gio::content_type_from_mime_type(&p.mime)
+@@ -1913,7 +2014,11 @@ impl Ui {
+                 &gio::content_type_get_symbolic_icon(&ct),
+             ));
+             let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
+-            let name = label(&file_label(&path), &[]);
++            let title = match size {
++                Some(_) => "Picture, tap to show".to_string(),
++                None => file_label(&path),
++            };
++            let name = label(&title, &[]);
+             name.set_ellipsize(pango::EllipsizeMode::Middle);
+             name.set_max_width_chars(22);
+             text.append(&name);
+@@ -1925,9 +2030,17 @@ impl Ui {
+             let b = gtk::Button::builder().child(&row).build();
+             b.add_css_class("bubble-file");
+             let weak = Rc::downgrade(self);
+-            b.connect_clicked(move |_| {
+-                if let Some(ui) = weak.upgrade() {
+-                    ui.launch_file(&path);
++            let part = p.clone();
++            b.connect_clicked(move |b| {
++                let Some(ui) = weak.upgrade() else { return };
++                let Some(size) = size else {
++                    return ui.open_part(&path, &part.mime);
++                };
++                if let Some(col) = b.parent().and_downcast::<gtk::Box>() {
++                    let pic = ui.picture_widget(&part, &path, size);
++                    pic.set_halign(b.halign());
++                    col.insert_child_after(&pic, Some(b));
++                    col.remove(b);
+                 }
+             });
+             b.upcast()
+diff --git i/src/files.rs w/src/files.rs
+new file mode 100644
+index 0000000..40e7255
+--- /dev/null
++++ w/src/files.rs
+@@ -0,0 +1,173 @@
++//! What may happen with a file someone sent: which pictures are decoded,
++//! and which files open in an app. Anyone who knows the number can send one.
++
++use std::io::Read;
++use std::path::Path;
++
++use gtk::gdk;
++use gtk4 as gtk;
++
++/// The largest picture that is decoded, in pixels: a 25 megapixel photo
++/// takes about 100 MB while it is scaled down.
++const MAX_PIXELS: i64 = 25_000_000;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Opening {
++    /// Pictures, video and sound whose name fits their type.
++    Direct,
++    /// Contact cards, calendars and PDFs: ask first.
++    Ask,
++    /// Everything else can only be saved.
++    Save,
++}
++
++pub fn opening(mime: &str, path: &Path) -> Opening {
++    let ext = path
++        .extension()
++        .map(|e| e.to_string_lossy().to_ascii_lowercase())
++        .unwrap_or_default();
++    let fits = |list: &[&str]| list.contains(&ext.as_str());
++    let (how, fits) = match mime {
++        "image/jpeg" | "image/jpg" => (Opening::Direct, fits(&["jpg", "jpeg"])),
++        "image/png" => (Opening::Direct, fits(&["png"])),
++        "image/gif" => (Opening::Direct, fits(&["gif"])),
++        "image/webp" => (Opening::Direct, fits(&["webp"])),
++        "video/mp4" => (Opening::Direct, fits(&["mp4"])),
++        "video/3gpp" => (Opening::Direct, fits(&["3gp"])),
++        "audio/amr" => (Opening::Direct, fits(&["amr"])),
++        "audio/mpeg" => (Opening::Direct, fits(&["mp3"])),
++        "audio/mp4" => (Opening::Direct, fits(&["m4a"])),
++        "text/x-vcard" | "text/vcard" => (Opening::Ask, fits(&["vcf"])),
++        "text/x-vcalendar" | "text/calendar" => (Opening::Ask, fits(&["ics"])),
++        "application/pdf" => (Opening::Ask, fits(&["pdf"])),
++        _ => (Opening::Save, true),
++    };
++    if fits {
++        how
++    } else {
++        Opening::Save
++    }
++}
++
++/// Whether the first bytes are one of the four picture formats we decode.
++fn is_picture(head: &[u8]) -> bool {
++    head.starts_with(b"\xff\xd8\xff")
++        || head.starts_with(b"\x89PNG\r\n\x1a\n")
++        || head.starts_with(b"GIF8")
++        || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
++}
++
++/// The size of a picture we would show, from its header alone; None for
++/// anything else and for one that is too large.
++pub fn picture_dimensions(path: &Path) -> Option<(i32, i32)> {
++    let mut head = Vec::new();
++    std::fs::File::open(path)
++        .ok()?
++        .take(12)
++        .read_to_end(&mut head)
++        .ok()?;
++    if !is_picture(&head) {
++        return None;
++    }
++    let (_, w, h) = gtk::gdk_pixbuf::Pixbuf::file_info(path)?;
++    (w > 0 && h > 0 && w as i64 * h as i64 <= MAX_PIXELS).then_some((w, h))
++}
++
++/// Decode a picture, at most `px` on a side. Slow: never on the main thread.
++pub fn decode(path: &Path, px: i32) -> Option<gdk::Texture> {
++    // One at a time, so a thread full of photos doesn't need memory for all.
++    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
++    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
++    let (w, h) = picture_dimensions(path)?;
++    // Never larger than it is.
++    let px = px.min(w.max(h));
++    let p = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, px, px, true).ok()?;
++    let p = p.apply_embedded_orientation().unwrap_or(p);
++    Some(gdk::Texture::for_pixbuf(&p))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_what_fits_its_type_opens() {
++        let o = |m: &str, f: &str| opening(m, Path::new(f));
++        assert_eq!(o("image/jpeg", "a.jpg"), Opening::Direct);
++        assert_eq!(o("image/jpeg", "a.JPEG"), Opening::Direct);
++        assert_eq!(o("image/jpeg", "a.html"), Opening::Save);
++        assert_eq!(o("image/png", "x.desktop"), Opening::Save);
++        assert_eq!(o("image/png", "noext"), Opening::Save);
++        assert_eq!(o("image/svg+xml", "a.svg"), Opening::Save);
++        assert_eq!(o("text/html", "a.html"), Opening::Save);
++        assert_eq!(o("text/vcard", "a.vcf"), Opening::Ask);
++        assert_eq!(o("application/pdf", "a.pdf"), Opening::Ask);
++        assert_eq!(o("application/pdf", "a.sh"), Opening::Save);
++    }
++
++    /// A PNG of one colour, any size: small on disk.
++    fn png(w: u32, h: u32) -> Vec<u8> {
++        fn crc(b: &[u8]) -> u32 {
++            !b.iter().fold(!0u32, |mut c, &x| {
++                c ^= x as u32;
++                for _ in 0..8 {
++                    c = if c & 1 == 1 {
++                        c >> 1 ^ 0xedb8_8320
++                    } else {
++                        c >> 1
++                    };
++                }
++                c
++            })
++        }
++        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
++        let mut chunk = |name: &[u8], data: &[u8]| {
++            let body = [name, data].concat();
++            out.extend((data.len() as u32).to_be_bytes());
++            out.extend(&body);
++            out.extend(crc(&body).to_be_bytes());
++        };
++        let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[1, 0, 0, 0, 0]].concat();
++        chunk(b"IHDR", &head);
++        // zlib with stored blocks: 1 bit a pixel, a filter byte a row
++        let raw = vec![0u8; (w as usize).div_ceil(8) * h as usize + h as usize];
++        let mut z = vec![0x78, 0x01];
++        let n = raw.chunks(65535).count();
++        for (i, c) in raw.chunks(65535).enumerate() {
++            z.push((i + 1 == n) as u8);
++            z.extend((c.len() as u16).to_le_bytes());
++            z.extend((!(c.len() as u16)).to_le_bytes());
++            z.extend(c);
++        }
++        let b = raw.len() as u32 % 65521;
++        z.extend((b << 16 | 1).to_be_bytes());
++        chunk(b"IDAT", &z);
++        chunk(b"IEND", b"");
++        out
++    }
++
++    #[test]
++    fn a_huge_picture_and_other_formats_are_not_decoded() {
++        let dir = std::env::temp_dir().join(format!("omamessages-files-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let file = |n: &str, b: &[u8]| {
++            let p = dir.join(n);
++            std::fs::write(&p, b).unwrap();
++            p
++        };
++        let ok = file("ok.png", &png(1600, 800));
++        assert_eq!(picture_dimensions(&ok), Some((1600, 800)));
++        let t = decode(&ok, 720).unwrap();
++        use gtk::prelude::TextureExt;
++        assert_eq!((t.width(), t.height()), (720, 360));
++        let huge = file("huge.png", &png(12000, 12000));
++        assert!(picture_dimensions(&huge).is_none() && decode(&huge, 720).is_none());
++        let svg = file(
++            "a.png",
++            b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
++        );
++        assert!(decode(&svg, 720).is_none());
++        assert!(decode(&dir.join("gone.png"), 720).is_none());
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++}
+diff --git i/src/main.rs w/src/main.rs
+index e06e5da..8c234a6 100644
+--- i/src/main.rs
++++ w/src/main.rs
+@@ -6,6 +6,7 @@
+ //! `org.omamobile.Messages1`; it never talks to the modem itself.
+ 
+ mod app;
++mod files;
+ mod format;
+ mod mmsconfig;
+ mod script;
