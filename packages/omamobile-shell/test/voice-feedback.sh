@@ -14,6 +14,7 @@ fake omarchy-agent-account-home 'printf %s "$ACCOUNT"'
 fake omarchy-notification-send 'printf "%s\n" "$@" >"$T/notice"'
 fake omarchy-launch-tui 'printf "%s\0" "$@" >"$T/launched"'
 fake claude 'exit 0'
+fake omarchy-shell '[[ "$*" == "lock isLocked" ]] && echo "${LOCKED:-false}"'
 export T=$t AGENT=claude ACCOUNT=
 said='Feedback: "$(touch pwned)" `touch pwned`; the clock is small'
 run() { rm -rf "$t/launched" "$t/notice" "$t/home/.local"; (cd "$t/work" && env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u CLAUDE_CONFIG_DIR HOME="$t/home" PATH="$t/bin:/usr/bin:/bin" "$OLDPWD/bin/omamobile-voice-feedback" "$said"); }
@@ -28,6 +29,7 @@ run; kept "not signed in" "signed in"
 echo '{"claudeAiOauth":{"refreshToken":"x"}}' >"$t/home/.claude/.credentials.json"
 AGENT=codex run; kept "another agent" "default agent"
 AGENT= run; kept "no agent" "default agent"
+LOCKED=true run; kept "behind the lock" "locked"
 mkdir "$t/second"; ACCOUNT=$t/second run; kept "the active account isn't signed in" "signed in"
 run
 mapfile -d '' -t argv <"$t/launched"
