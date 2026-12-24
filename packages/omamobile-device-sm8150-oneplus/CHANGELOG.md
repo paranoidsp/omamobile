@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.4.5 (unreleased)
 
 - When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on. With a VPN on, nothing changes: new connections wait for Wi-Fi inside it.
-- A transfer that began on mobile data during such a drop doesn't stay there: once Wi-Fi has answered steadily for a minute, it is ended. The app sees an ended connection; most begin again by themselves, now over Wi-Fi, but a download without a way to continue may have to be started again. What you or an app put on mobile data on purpose stays, and so do calls and messages.
+- A transfer that began on mobile data during such a drop doesn't stay there: once Wi-Fi has answered steadily for a minute, it is ended. So an app may lose a connection once; most begin again by themselves, now over Wi-Fi, but a download without a way to continue may have to be started again. What you or an app put on mobile data on purpose stays, and so do calls, messages and ssh sessions.
 - When Wi-Fi is turned off or left for good, open connections end at once, over IPv6 too, so apps reconnect right away instead of waiting.
 
 ## 0.4.4 (unreleased)

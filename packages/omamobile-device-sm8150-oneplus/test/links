@@ -86,6 +86,15 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True
 class S6(S): address_family = socket.AF_INET6
+def ssh():                            # port 22: a session that says something now and then
+    class E(socketserver.BaseRequestHandler):
+        def handle(self):
+            try:
+                while True: self.request.sendall(b'x'); time.sleep(.5)
+            except OSError: pass
+    socketserver.ThreadingTCPServer.daemon_threads = True
+    socketserver.ThreadingTCPServer(('203.0.113.1', 22), E).serve_forever()
+threading.Thread(target=ssh, daemon=True).start()
 def udp():                            # answers every packet, like a web server over UDP
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(('203.0.113.1', 443))
     while True:
@@ -186,7 +195,7 @@ if how == 'mark': s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x80000)
 if how == 'address-late': s.setsockopt(socket.IPPROTO_IP, 24, 1)      # IP_BIND_ADDRESS_NO_PORT, as curl does
 if how.startswith('address'): s.bind(('100.70.0.2', 0))
 if how == 'interface': s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'cell0')
-s.settimeout(3); s.connect(('203.0.113.1', 443 if kind == 'udp' else 80)); s.settimeout(200)
+s.settimeout(3); s.connect(('203.0.113.1', {'udp': 443, 'tcp': 80, 'ssh': 22}[kind])); s.settimeout(200)
 if kind == 'tcp': s.sendall(b'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n')
 print(name, 'from', s.getsockname()[0], flush=True)
 try:
@@ -199,13 +208,13 @@ ip rule add pref 5210 fwmark 0x80000/0xff0000 lookup main      # as Tailscale ha
 until_via $W 20 >/dev/null
 python3 -I "$t/keep.py" early tcp address >"$t/k" & k=$!
 ip -n net link set rwifi0 down; sleep 1
-for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp"; do
+for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp" "ssh ssh"; do
   # shellcheck disable=SC2086
   python3 -I "$t/keep.py" $w >>"$t/k" & k+=" $!"
 done
 # an app with a long download: it begins again when it is cut off
 (while :; do curl -s -N -m 200 http://203.0.113.1/slow >>"$t/d" 2>/dev/null || true; done) & k+=" $!"
-sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "8 $C"
+sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "9 $C"
 ip -n net link set rwifi0 up; sleep 6
 check "nothing is ended before that" "$(grep -c ended "$t/k" || true) $(tail -1 "$t/d" | cut -d' ' -f2)" "0 $C"
 sleep $((${STEADY:-10} + 5))
