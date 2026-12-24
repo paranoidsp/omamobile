@@ -34,10 +34,11 @@ BACKENDS = os.environ.get("OMAMOBILE_SAVER_BACKENDS", "/usr/lib/omamobile-settin
 DEFAULTS = {"auto": True, "level": 20, "brightness": 40, "theme": True, "animations": True, "apps": True}
 FULL = 80                   # on the cable, off again from here
 DARK_FIRST = float(os.environ.get("OMAMOBILE_SAVER_DARK", "60"))
-POLL = float(os.environ.get("OMAMOBILE_SAVER_POLL", "2"))
-AGAIN = 15 * POLL
-BUSY_BPS = 50000            # a download or a stream: apps are left alone
+POLL = float(os.environ.get("OMAMOBILE_SAVER_POLL", "1"))
+AGAIN = 30 * POLL
+BUSY_BPS = 20000            # a download or a stream: apps are left alone
 UNIT = "omamobile-saver.service"
+ANR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-saver-anr")   # there: we switched the dialog off
 
 # Never frozen, by a part of the unit's or the app's name, or by a program inside it (its comm, 15 characters)
 NEVER_NAME = re.compile(r"autostart|omamobile|omatel|omaphone|omamessages|omarchy|quickshell|phone|call|dialer|messag|sms|clock|alarm|timer"
@@ -125,8 +126,8 @@ def theme():
 
 
 def apply(state, key, before, change):
-    """Write down what was there, then change it."""
-    state["before"][key] = before
+    """Write down what was there, then change it. What an "off" could not put back yet stays the older one."""
+    state["before"].setdefault(key, before)
     save(STATE, state)
     change()
 
@@ -136,7 +137,7 @@ def turn_on(by):
     if state.get("on"):
         return
     s = settings()
-    state = {"on": True, "by": by, "since": int(time.time()), "before": {}}
+    state = {"on": True, "by": by, "since": int(time.time()), "before": state.get("before", {})}
     save(STATE, state)
     was = profile()
     if was and was != "power-saver":
@@ -166,27 +167,52 @@ def animations(on):
     run("hyprctl", "reload")
 
 
+def back(key, was):
+    """Put one part back if it is still as the saver left it. False: it could not be, try again later."""
+    if key == "profile":
+        now = profile()
+        return bool(now) and (now != "power-saver" or run("powerprofilesctl", "set", was)[0])
+    if key == "cap":
+        cap(None)
+    elif key == "brightness":
+        now = brightness()
+        if now is None:
+            return False
+        return abs(now - was[1]) > 1 or run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % was[0])[0]
+    elif key == "animations" and run("omarchy-hyprland-animations-off")[0]:
+        animations(True)
+        return not run("omarchy-hyprland-animations-off")[0]
+    elif key == "theme" and was[0] and theme() == (was[1] or theme()) and theme() != was[0]:
+        run("omarchy-theme-set", was[0], timeout=60)
+        return theme() == was[0]
+    elif key == "apps":
+        return thaw_all()
+    return True
+
+
+def put_back(state):
+    before = state.setdefault("before", {})
+    for key in list(before):
+        try:
+            done = back(key, before[key])
+        except OSError:
+            done = False
+        if done:
+            del before[key]
+            save(STATE, state)
+        else:
+            print("omamobile-saver: %s could not be put back yet" % key, file=sys.stderr, flush=True)
+
+
 def turn_off():
     state = load(STATE)
     if not state.get("on"):
         return
-    before = state.get("before", {})
-    run("systemctl", "--user", "--no-ask-password", "stop", UNIT, timeout=20)
-    thaw_all()
-    if "profile" in before and profile() == "power-saver":
-        run("powerprofilesctl", "set", before["profile"])
-    if "cap" in before:
-        cap(None)
-    if "brightness" in before:
-        now, (was, ours) = brightness(), before["brightness"]
-        if now is not None and abs(now - ours) <= 1:
-            run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % was)
-    if "animations" in before and run("omarchy-hyprland-animations-off")[0]:
-        animations(True)
-    if "theme" in before and before["theme"][0] and (theme() == before["theme"][1] or not before["theme"][1]):
-        run("omarchy-theme-set", before["theme"][0], timeout=60)
-    # last: ended by a crash or a restart before this, the next "off" does it all again
-    save(STATE, {"on": False})
+    run("systemctl", "--user", "--no-ask-password", "stop", UNIT, timeout=70)
+    state.setdefault("before", {})["apps"] = True
+    # ended by a crash before "on" is false, the next "off" goes on here; a part that fails now is tried again by level()
+    put_back(state)
+    save(STATE, {"on": False, "before": state["before"]})
 
 
 def watcher(s):
@@ -196,17 +222,25 @@ def watcher(s):
 def level(percent, plugged):
     s, state = settings(), load(STATE)
     if state.get("on"):
-        if plugged and percent >= FULL:
+        # switched on by hand, it is only switched off by hand
+        if plugged and percent >= FULL and state.get("by") != "hand":
             turn_off()
             return
-        # Omarchy sets its remembered profile when the cable comes or goes, and a restart ends the service
-        if "profile" in state.get("before", {}) and profile() not in ("", "power-saver"):
-            run("powerprofilesctl", "set", "power-saver")
+        # Omarchy sets its remembered profile when the cable comes or goes and after a start: take it back then, and only then,
+        # so that a profile the user picks meanwhile stays
+        when = [plugged, read("/proc/sys/kernel/random/boot_id")]
+        if state.get("seen") != when:
+            if "seen" in state and "profile" in state.get("before", {}) and profile() not in ("", "power-saver"):
+                run("powerprofilesctl", "set", "power-saver")
+            state["seen"] = when
+            save(STATE, state)
         watcher(s)
         return
+    if state.get("before"):
+        put_back(state)
     if plugged or percent > s["level"]:
-        if state.get("declined"):
-            save(STATE, {"on": False})
+        if state.pop("declined", None):
+            save(STATE, state)
         return
     if s["auto"] and not state.get("declined"):
         turn_on("level")
@@ -223,7 +257,8 @@ def decline():
 
 def tell(percent):
     ok, out = run("notify-send", "-a", "Battery saver", "-t", "30000", "-A", "off=Turn off", "Battery saver is on",
-                  "%d %% left. Apps wait while the screen is off; calls, texts and alarms don't." % percent, timeout=600)
+                  ("%d %% left. " % percent) + ("Calls, texts and alarms come through. Apps wait while the screen is off: "
+                  "chat messages in web apps come when it lights." if settings()["apps"] else ""), timeout=600)
     if ok and out.strip() == "off":
         with lock():
             turn_off()
@@ -284,17 +319,19 @@ def refusal():
                "org.freedesktop.GeoClue2.Manager", "InUse")[1].strip() != "b false":
             return "location is in use"
     a = received()
-    time.sleep(min(3, POLL))
-    if received() - a > BUSY_BPS * min(3, POLL):
+    time.sleep(2 * POLL)
+    if received() - a > BUSY_BPS * 2 * POLL:
         return "a download is running"
     return ""
 
 
 def units():
-    """{unit: {Slice, ControlGroup, FreezerState}} of the running app units; {} without an answer."""
+    """{unit: {Slice, ControlGroup, FreezerState}} of the running app units; None without an answer."""
     ok, out = run("systemctl", "--user", "--no-ask-password", "show", "-p", "Id,Slice,ControlGroup,FreezerState,ActiveState", "app-*.scope", "app-*.service")
+    if not ok:
+        return None
     found = {}
-    for block in out.split("\n\n") if ok else []:
+    for block in out.split("\n\n"):
         d = dict(l.split("=", 1) for l in block.split("\n") if "=" in l)
         if d.get("Id") and d.get("ActiveState") in ("active", "activating"):
             found[d["Id"]] = d
@@ -321,24 +358,58 @@ def may_freeze(unit, d):
     return True
 
 
+def anr(on):
+    """Hyprland offers to end an app that doesn't answer it. Not while we are why it doesn't. True: it is as asked."""
+    if on and not os.path.exists(ANR):
+        return True
+    if not on:
+        ok, out = run("hyprctl", "-j", "getoption", "misc:enable_anr_dialog")
+        try:
+            now = json.loads(out)
+            now = bool(now["bool"] if "bool" in now else now["int"])
+        except (ValueError, KeyError, TypeError):
+            return False
+        if not now:
+            return True
+        open(ANR, "w").close()
+    ok, out = run("hyprctl", "eval", "hl.config({ misc = { enable_anr_dialog = %s } })" % ("true" if on else "false"))
+    if ok and out.strip() == "ok" and on:
+        os.unlink(ANR)
+    return ok and out.strip() == "ok"
+
+
 def thaw_all():
-    """By fact, not by memory: every frozen app unit."""
-    frozen = [u for u, d in units().items() if d.get("FreezerState", "running") != "running"]
+    """By fact, not by memory: every frozen app unit. False when one is left or systemd doesn't say."""
+    now = units()
+    if now is None:
+        return False
+    frozen = [u for u, d in now.items() if d.get("FreezerState", "running") != "running"]
     left = [u for u in frozen if not run("systemctl", "--user", "--no-ask-password", "thaw", u)[0]]
-    return not left
+    if frozen and not left and os.path.exists(ANR):
+        time.sleep(min(3, 3 * POLL))        # time for the apps to answer Hyprland, or it asks about them after all
+    return not left and anr(True)
 
 
-def freeze():
-    count = 0
-    for unit, d in units().items():
+def thaw_surely():
+    """For the ends: a few tries."""
+    for _ in range(5):
+        if thaw_all():
+            return True
+        time.sleep(POLL)
+    return False
+
+
+def freeze(now=False):
+    """The apps that may wait. now: for a measurement, also with the screen on."""
+    if not anr(False):
+        return
+    for unit, d in (units() or {}).items():
         if not may_freeze(unit, d):
             continue
-        if not panel_off():
+        if not now and not panel_off():
             break
         if run("systemctl", "--user", "--no-ask-password", "freeze", unit)[0]:
-            count += 1
             print("omamobile-saver: froze " + unit, flush=True)
-    return count
 
 
 def alive(word=b"WATCHDOG=1"):
@@ -353,13 +424,13 @@ def alive(word=b"WATCHDOG=1"):
 
 def watch():
     def end(*_):
-        thaw_all()
+        thaw_surely()
         sys.exit(0)
     signal.signal(signal.SIGTERM, end)
     signal.signal(signal.SIGINT, end)
-    thaw_all()
+    dark_since = asked = None
+    frozen_at = None if thaw_all() else time.monotonic()        # a thaw without an answer is tried again below
     alive(b"READY=1")
-    dark_since = frozen_at = asked = None
     said = ""
     while True:
         now = time.monotonic()
@@ -386,7 +457,7 @@ def watch():
                         continue
         alive()
         # Lit, nothing hurries: apps are frozen a minute after dark at the earliest
-        time.sleep(POLL if frozen_at is not None else 5 * POLL)
+        time.sleep(POLL if frozen_at is not None else 10 * POLL)
 
 
 def lock():
@@ -433,7 +504,7 @@ def main(args):
     elif args == ["status"]:
         s, state = settings(), load(STATE)
         print(json.dumps({"on": bool(state.get("on")), "by": state.get("by", ""), "auto": s["auto"], "level": s["level"],
-                          "frozen": sum(d.get("FreezerState") == "frozen" for d in units().values())}))
+                          "frozen": sum(d.get("FreezerState") == "frozen" for d in (units() or {}).values())}))
     elif len(args) == 3 and args[0] == "level" and re.match(r"\d{1,3}$", args[1]) and args[2] in ("on", "off"):
         with lock():
             level(int(args[1]), args[2] == "on")
@@ -443,12 +514,14 @@ def main(args):
         setting(args[1:])
     elif args == ["check"]:
         print("now: " + (refusal() or "apps would be frozen"))
-        for unit, d in sorted(units().items()):
+        for unit, d in sorted((units() or {}).items()):
             print("%s  %s" % ("freeze" if may_freeze(unit, d) else "leave ", unit))
     elif args == ["watch"]:
         watch()
+    elif args == ["freeze-now"]:         # for a measurement, no questions asked; thaw ends it
+        freeze(True)
     elif args == ["thaw"]:
-        sys.exit(0 if thaw_all() else 1)
+        sys.exit(0 if thaw_surely() else 1)
     else:
         sys.exit(__doc__)
 

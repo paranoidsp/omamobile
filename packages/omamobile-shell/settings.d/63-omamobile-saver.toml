@@ -63,7 +63,7 @@ apply = "live"
 
 ["saver.brightness"]
 title = "Brightness at most"
-summary = "Go above it by hand and your choice stays. 100 % means no limit. Counts from the next time the saver goes on."
+summary = "Move the brightness by hand and that is the limit until the saver ends. 100 % means no limit. Counts from the next time the saver goes on."
 page = "Power & Battery"
 section = "Battery saver"
 order = 14

@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-57 (unreleased)
 
-- Auto-brightness keeps to the battery saver's limit. Set the screen brighter by hand and your choice stays.
+- Auto-brightness keeps to the battery saver's limit. Move the brightness by hand meanwhile and that is the limit until the saver ends; what auto-brightness has learned from you stays as it was.
 
 ## 0.2.0-56 (unreleased)
 

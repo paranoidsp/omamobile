@@ -5,14 +5,15 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); S=$here/bin/omamobile-saver
 t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "${t:?}"' EXIT
-export HOME=$t/home XDG_STATE_HOME=$t/state XDG_CONFIG_HOME=$t/config F=$t/fake OMAMOBILE_SAVER_ROOT=$t/root OMAMOBILE_SAVER_BACKENDS=$t/backends
+export HOME=$t/home XDG_RUNTIME_DIR=$t/run XDG_STATE_HOME=$t/state XDG_CONFIG_HOME=$t/config F=$t/fake OMAMOBILE_SAVER_ROOT=$t/root OMAMOBILE_SAVER_BACKENDS=$t/backends
 export OMAMOBILE_SAVER_DARK=0.4 OMAMOBILE_SAVER_POLL=0.1
 r=$t/root; mkdir -p "$HOME/.local/state/omarchy/current" "$XDG_STATE_HOME/omamobile" "$XDG_CONFIG_HOME/omamobile" "$F" "$t/bin" "$t/backends" \
-  "$r"/sys/class/{power_supply/{bat,chg},backlight/p} "$r/proc/net"
+  "$r"/sys/class/{power_supply/{bat,chg},backlight/p} "$r/proc/net" "$t/run"
 fail() { echo "not ok - saver: $1" >&2; exit 1; }
 cmd() { cat >"$t/bin/$1"; chmod +x "$t/bin/$1"; }
 cmd powerprofilesctl <<'X'
 #!/bin/sh
+[ ! -e "$F/silent" ] || exit 1
 [ "$1" = get ] && cat "$F/profile"; [ "$1" = set ] && echo "$2" >"$F/profile"; exit 0
 X
 cmd brightnessctl <<'X'
@@ -36,7 +37,11 @@ cmd omarchy-theme-set <<'X'
 [ ! -e "$F/die" ] || kill -9 "$PPID"
 echo "$1" >"$HOME/.local/state/omarchy/current/theme.name"
 X
-cmd hyprctl <<<'#!/bin/sh'
+cmd hyprctl <<'X'
+#!/bin/sh
+case "$*" in *getoption*) echo "{\"bool\": $(cat "$F/anr")}" ;; eval*true*) echo true >"$F/anr"; echo ok ;; eval*false*) echo false >"$F/anr"; echo ok ;; esac
+X
+echo true >"$F/anr"
 cmd notify-send <<'X'
 #!/bin/sh
 echo "$*" >>"$F/notes"; cat "$F/answer" 2>/dev/null
@@ -58,7 +63,7 @@ cmd systemctl <<'X'
 #!/bin/bash
 [[ $1 != --user ]] || shift; [[ $1 != --no-ask-password ]] || shift
 case $1 in
-  show) for u in "$F"/units/*; do [[ -d $u ]] || continue; printf 'Id=%s\nSlice=%s\nControlGroup=/%s\nFreezerState=%s\nActiveState=active\n\n' "${u##*/}" "$(cat "$u/slice")" "${u##*/}" "$(cat "$u/state")"; done ;;
+  show) [[ ! -e $F/noshow ]] || exit 1; for u in "$F"/units/*; do [[ -d $u ]] || continue; printf 'Id=%s\nSlice=%s\nControlGroup=/%s\nFreezerState=%s\nActiveState=active\n\n' "${u##*/}" "$(cat "$u/slice")" "${u##*/}" "$(cat "$u/state")"; done ;;
   freeze) echo frozen >"$F/units/$2/state" ;;
   thaw) echo running >"$F/units/$2/state" ;;
   is-active) [[ -e $F/geoclue ]] ;;
@@ -98,9 +103,14 @@ fresh; "$S" level 21 off; is false || fail "21 %: not yet"
 "$S" level 20 on; is false || fail "20 % on the cable: no"
 "$S" level 20 off; is true || fail "20 %: on by itself"
 for _ in {1..50}; do [[ -s $F/notes ]] && break; sleep .1; done; grep -q "Turn off" "$F/notes" || fail "it says so, with a way out"
-echo balanced >"$F/profile"; "$S" level 19 off; [[ $(cat "$F/profile") == power-saver ]] || fail "it holds its profile"
+"$S" level 19 off; echo performance >"$F/profile"; "$S" level 18 off; [[ $(cat "$F/profile") == power-saver ]] && fail "a profile picked meanwhile stays"
+"$S" level 18 on; [[ $(cat "$F/profile") == power-saver ]] || fail "the cable came, Omarchy set its own: taken back"
+"$S" level 19 off
 "$S" level 79 on; is true || fail "79 % on the cable: still on"; "$S" level 80 on; is false || fail "80 % on the cable: off"
 [[ $(now) == "balanced 72 moving catppuccin-latte on=0 bias=3" ]] || fail "charged: everything back: $(now)"
+"$S" on; "$S" level 85 on; "$S" level 95 on; is true || fail "switched on by hand it stays on"; "$S" off; "$S" level 95 on
+"$S" on; : >"$F/silent"; "$S" off 2>/dev/null; rm -f "${F:?}/silent"; is false && [[ $(cat "$F/profile") == power-saver ]] || fail "the profile service was silent"
+"$S" level 94 on; [[ $(now) == "balanced 72 moving catppuccin-latte on=0 bias=3" ]] || fail "what failed is put back later: $(now)"
 "$S" level 20 off; "$S" off; "$S" level 19 off; is false || fail "switched off by hand it stays off"
 "$S" level 60 on; "$S" level 20 off; is true || fail "and comes again after charging"; "$S" off; "$S" level 60 on
 echo off >"$F/answer"; "$S" level 15 off; for _ in {1..50}; do is true || break; sleep .1; done; is false || fail "Turn off in the notification"
@@ -112,12 +122,13 @@ rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $
 "$S" off; ! "$S" setting set level 90 2>/dev/null && ! "$S" setting set nothing on 2>/dev/null || fail "nonsense is refused"
 echo "ok - on by itself at a level, off when charged, and a no is a no"
 
-# what the timers' services ask first
-ask=$(sed -n "s/^ExecCondition=\/bin\/sh -c '\(.*\)'$/\1/p" "$here/systemd/not-in-saver.conf"); [[ -n $ask ]] || fail "the condition"
-grep -qxF "ExecCondition=/bin/sh -c '$ask'" "$here/systemd/user/omamobile-weather.service" || fail "the weather asks the same"
-echo balanced >"$F/profile"; sh -c "$ask" || fail "updates run without the saver"
-echo power-saver >"$F/profile"; ! sh -c "$ask" || fail "updates and indexing wait with it"
-mv "$t/bin/powerprofilesctl" "$t/bin/away"; PATH=$t/bin sh=1 /bin/sh -c "$ask" || fail "no answer: they run"; mv "$t/bin/away" "$t/bin/powerprofilesctl"
+# what the timers' services ask first; the state file, not the profile
+for f in systemd/not-in-saver.conf systemd/user/omamobile-weather.service; do
+  ask=$(sed -nE "s/^ExecCondition=\+?\/bin\/sh -c '(.*)'$/\1/p" "$here/$f"); [[ -n $ask ]] || fail "the condition in $f"
+  ask=${ask//"/home/*/.local/state"/$XDG_STATE_HOME}; ask=${ask//%S/$XDG_STATE_HOME}
+  "$S" on; ! sh -c "$ask" || fail "$f waits with the saver on"
+  "$S" off; echo power-saver >"$F/profile"; sh -c "$ask" || fail "$f runs without the saver, whatever the profile"
+done
 echo "ok - indexing, updates and the weather wait while the saver is on"
 
 pid=100
@@ -149,7 +160,10 @@ all() { for _ in {1..150}; do [[ $(frozen) != "$1" ]] || return 0; sleep .1; don
 never() { for _ in {1..25}; do [[ -z $(frozen) ]] || fail "$1: $(frozen)"; sleep .1; done; }
 never "the screen is on"
 echo 4 >"$bl"; all "$want" "dark and locked: these two and no others"
-echo 0 >"$bl"; all "" "lit: they run"
+[[ $(cat "$F/anr") == false ]] || fail "Hyprland doesn't ask about a frozen app"
+# systemd doesn't answer just when the screen lights
+: >"$F/noshow"; echo 0 >"$bl"; sleep 1; [[ $(frozen) == "$want" ]] || fail "the case itself"; rm -f "${F:?}/noshow"; all "" "lit, one failed answer: they run"
+for _ in {1..30}; do [[ $(cat "$F/anr") != true ]] || break; sleep .1; done; [[ $(cat "$F/anr") == true ]] || fail "Hyprland asks again"
 hold() { echo 0 >"$bl"; all "" "lit"; eval "$2"; echo 4 >"$bl"; never "$1"; eval "$3"; all "$want" "after: $1"; }
 hold "not locked" 'echo false >"$F/locked"' 'echo true >"$F/locked"'
 hold "a call" 'cp "$F/call" "$F/inhibitors"' 'cp "$F/free" "$F/inhibitors"'
@@ -163,7 +177,9 @@ hold "Stay awake" ': >"$awake/stay-awake"' 'mv "$awake/stay-awake" "$awake/was"'
 sed -i s/SUSPENDED/RUNNING/ "$F/sinks"; all "" "sound while frozen"; sed -i s/RUNNING/SUSPENDED/ "$F/sinks"; all "$want" "and again"
 kill $W; wait $W 2>/dev/null || true; all "" "the service is stopped"
 "$S" watch >>"$t/log" 2>&1 & W=$!; all "$want" "a new start"; kill -9 $W; wait $W 2>/dev/null || true; [[ $(frozen) == "$want" ]] || fail "killed hard"
-"$S" thaw; [[ -z $(frozen) ]] || fail "systemd's ExecStopPost lets them go"
+[[ $(cat "$F/anr") == false ]] || fail "still off after a kill"; : >"$F/noshow"; ! "$S" thaw || fail "thaw without an answer is a failure"
+(sleep .2; rm -f "${F:?}/noshow") & "$S" thaw || fail "thaw tries again"; [[ $(cat "$F/anr") == true ]] || fail "thaw brings Hyprland's question back"
+[[ -z $(frozen) ]] || fail "systemd's ExecStopPost lets them go"
 grep -qx 'ExecStopPost=/usr/bin/omamobile-saver thaw' "$here/systemd/user/omamobile-saver.service" || fail "the unit thaws however it ends"
 "$S" watch >>"$t/log" 2>&1 & W=$!; all "$want" "again"; kill -9 $W; wait $W 2>/dev/null || true
 echo '{"on": true, "before": {}}' >"$XDG_STATE_HOME/omamobile/saver.json"
