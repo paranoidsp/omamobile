@@ -101,7 +101,15 @@ class Front:
 lock("false")
 p = subprocess.run([sys.executable, "-B", TOOL, "serve"], env=ENV, capture_output=True, text=True, timeout=10)
 check("off unless its config says on", p.returncode == 3 and not os.path.exists(W + "/run/omamobile-voice-agent"), p)
-json.dump({"on": True, "perDay": 18}, open(CONF, "w"))
+def conf(**more):
+    json.dump(dict({"on": True, "perDay": 18}, **more), open(CONF + ".new", "w")); os.replace(CONF + ".new", CONF)
+
+
+def cloud(allowed):
+    json.dump({"allowCloud": allowed}, open(W + "/none.new", "w")); os.replace(W + "/none.new", W + "/none")
+
+
+conf(withoutAsking=True)
 desk = subprocess.Popen([sys.executable, "-B", TOOL, "serve"], env=ENV)
 try:
     for _ in range(50):
@@ -179,6 +187,27 @@ try:
     for _ in range(18):
         f.send(say="hello there"); e, _ = f.until("done", "error")
     check("the day's limit holds", "for today" in e["text"], e)
+    desk.terminate(); desk.wait(10); clear()
+    desk = subprocess.Popen([sys.executable, "-B", TOOL, "serve"], env=ENV); time.sleep(1.5); f = Front()
+    f.send(say="hello there"); e, _ = f.until("done", "error")
+    check("and still holds after the desk was started again", "for today" in e["text"] and "claude" not in log(), (e, log()))
+
+    conf(perDay=100)
+    clear(); f.send(say="what can you do"); c, _ = f.until("confirm", "done", "error"); time.sleep(0.3)
+    check("without the setting an unknown sentence waits for a tap", c["event"] == "confirm" and "what can you do" in c["text"] and "claude" not in log(), (c, log()))
+    f.send(answer=c["id"], yes=False); e, _ = f.until("done", "error"); check("a no keeps it on the phone", e["text"] == "Not done." and "claude" not in log(), (e, log()))
+    f.send(say="what can you do"); c, _ = f.until("confirm"); lock("true"); f.send(answer=c["id"], yes=True); e, _ = f.until("done", "error"); lock("false")
+    check("a tap after locking sends nothing", "Unlock" in e["text"] and "claude" not in log(), (e, log()))
+    f.send(say="what can you do"); f.until("confirm"); f.send(say="set brightness to 40"); e, _ = f.until("done", "error")
+    check("newer words take the question away, and only they are answered", e["event"] == "done" and "claude" not in log(), (e, log()))
+    f.send(say="what can you do"); c, _ = f.until("confirm"); f.send(answer=c["id"], yes=True); e, _ = f.until("done", "error")
+    check("a yes sends it", e.get("by") == "claude" and log().count("claude started") == 1, (e, log()))
+    f.send(say="what can you do"); c, _ = f.until("confirm"); cloud(False); f.send(answer=c["id"], yes=True); e, _ = f.until("done", "error")
+    check("Claude switched off while the question is up: nothing is sent", "switched off" in e["text"], e)
+    conf(perDay=100, withoutAsking=True); f.send(stop=True); f.until("done"); time.sleep(0.5)
+    clear(); f.send(ready=True); time.sleep(0.6); f.send(say="what can you do"); e, _ = f.until("confirm", "done", "error")
+    check("allowCloud false: no word to Claude and no session, whatever the other settings", e["event"] == "error" and "switched off" in e["text"] and "claude" not in log(), (e, log()))
+    f.send(say="set brightness to 40"); e, _ = f.until("done", "error"); check("and the local rules still work", e["event"] == "done", e)
 finally:
     desk.terminate(); desk.wait(10)
     shutil.rmtree(W, ignore_errors=True)

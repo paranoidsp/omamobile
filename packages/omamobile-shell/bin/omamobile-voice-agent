@@ -20,6 +20,8 @@ Two sockets in $XDG_RUNTIME_DIR/omamobile-voice-agent/ (0700), one JSON object a
   tools   the session's tools. In: {"tool": name, "args": {}}. A tap can't be given here.
 
 ~/.config/omamobile/voice-agent.json: {"on": true} switches it on; "model", "idleMinutes", "perDay".
+A sentence no rule knows leaves the phone only after a tap on "Ask Claude?". "withoutAsking": true drops that tap:
+then every such sentence goes to Claude at once. "allowCloud": false in bubble.json keeps them all on the phone.
 """
 import datetime
 import importlib.machinery
@@ -47,6 +49,7 @@ PER_DAY = 60          # sentences to the session; the local rules don't count
 TURN_LIMIT = 60       # seconds for one answer, a wait for a tap not counted
 TAP_LIMIT = 30        # seconds; no tap is a no
 MAX_WORDS = 2000
+NO_TAP = "Not done: the owner didn't agree."
 
 PROMPT = """You are the voice of a Linux phone. Its owner speaks to you through a voice bar; speech was turned
 into text on the phone, so expect small mishearings. Do what is asked with your tools, then answer in one short
@@ -164,7 +167,9 @@ def claude_env():
     env = {k: os.environ[k] for k in keep if k in os.environ}
     # A tool call may wait for a tap.
     env.update(MCP_TOOL_TIMEOUT=str((TAP_LIMIT + 30) * 1000), CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
-               CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", DISABLE_AUTOUPDATER="1")
+               CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", DISABLE_AUTOUPDATER="1",
+               # The owner's words go to Claude and nothing goes anywhere else: no usage numbers, no error reports.
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
     return env
 
 
@@ -294,8 +299,41 @@ class Desk:
         self.turn = 0
         self.stops = 0                  # an action asked for before a stop isn't done after it
         self.asking = threading.Lock()
+        self.heard_last = 0             # the newest sentence's number: an older one says nothing more
         self.waited = 0.0
         self.day, self.asked = None, 0
+        self.count()
+
+    def count(self, more=0):
+        """Today's sentences to Claude, kept in a file: the desk ends when idle and must not start again from 0."""
+        path, today = os.path.join(WORK, "asked.json"), datetime.date.today().isoformat()
+        if self.day != today:
+            self.day, self.asked = today, 0
+        try:
+            with open(path) as f:
+                c = json.load(f)
+            if c["day"] == today:
+                self.asked = max(self.asked, int(c["asked"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if more:
+            self.asked += more
+            try:
+                os.makedirs(WORK, mode=0o700, exist_ok=True)
+                with open(path + ".new", "w") as f:
+                    json.dump({"day": today, "asked": self.asked}, f)
+                os.replace(path + ".new", path)
+            except OSError:
+                pass
+        return self.asked
+
+    def no_cloud(self):
+        """Why nothing may go to Claude now, or None."""
+        if self.route.config().get("allowCloud") is False:
+            return "Asking Claude is switched off on this phone."
+        if self.count() >= number(config().get("perDay"), PER_DAY, 0, 1000):
+            return "That was the last question to Claude for today."
+        return None
 
     # events to every front
     def tell(self, event, **more):
@@ -344,7 +382,7 @@ class Desk:
                 return False, "Stopped."
             if p.get("confirm"):
                 if not self.need_tap(p["summary"]):
-                    return False, "Not done: the owner didn't agree."
+                    return False, NO_TAP
                 if locked():
                     return False, "Not done: the phone is locked."
                 if stops != self.stops:
@@ -360,6 +398,7 @@ class Desk:
         words = str(words or "").strip()[:MAX_WORDS]
         if not words:
             return
+        self.heard_last = me = self.heard_last + 1
         self.answer(self.taps, False)   # new words: the open question is a no
         if re.fullmatch(r"(stop|cancel|never ?mind)[.! ]*", words, re.I):
             return self.stop()
@@ -372,32 +411,45 @@ class Desk:
             if is_locked and not safe_when_locked(p):
                 return self.tell("error", text="Unlock the phone for that.", by="rules")
             ok, text = self.act(p)
-            return self.tell("done" if ok else "error", text=text, by="rules")
+            if not ok and me != self.heard_last:
+                return
+            # "the owner didn't agree" is for the session; the owner knows.
+            return self.tell("done" if ok else "error", text="Not done." if text == NO_TAP else text, by="rules")
         if is_locked:
             return self.tell("error", text="Unlock the phone for that.", by="rules")
         with self.asking:
-            self.ask(words)
+            self.ask(words, me)
 
     def ready(self):
         """The owner holds the button: have the session up by the time the words are there."""
-        if locked() or self.asked >= number(config().get("perDay"), PER_DAY, 0, 1000):
+        if locked() or self.no_cloud():
             return
         try:
             self.session.ready()
         except OSError:
             pass    # said when there are words for it
 
-    def ask(self, words):
-        today = datetime.date.today()
-        if today != self.day:
-            self.day, self.asked = today, 0
-        if self.asked >= number(config().get("perDay"), PER_DAY, 0, 1000):
-            return self.tell("error", text="That was the last question to Claude for today.", by="rules")
+    def ask(self, words, me):
+        no = self.no_cloud()
+        if no:
+            self.session.stop()
+            return self.tell("error", text=no, by="rules")
         if self.session.busy:   # a correction, or a next thought: it goes on from here
             self.stops += 1
             self.session.interrupt()
             self.turn += 1
-        self.asked += 1
+        if config().get("withoutAsking") is not True:
+            stops = self.stops
+            with self.doing:
+                yes = self.need_tap("Ask Claude: \u201c%s\u201d?" % (words if len(words) < 200 else words[:200] + "\u2026"))
+            if stops != self.stops or me != self.heard_last:
+                return      # "Stopped." was said already, or newer words have the bar
+            if not yes or locked():
+                return self.tell("error", text="Not done." if not yes else "Unlock the phone for that.", by="rules")
+            no = self.no_cloud()    # it may have been switched off meanwhile
+            if no:
+                return self.tell("error", text=no, by="rules")
+        self.count(1)
         self.tell("doing", text="")
         self.waited = 0.0
         turn = self.turn
@@ -460,7 +512,7 @@ class Desk:
                 return
             if self.session.running() and not self.session.busy and \
                     (time.monotonic() - self.session.used > (minutes * 60 if self.session.spoken else UNUSED_LIMIT)
-                     or locked()):
+                     or locked() or self.route.config().get("allowCloud") is False):
                 self.session.stop()
 
 
