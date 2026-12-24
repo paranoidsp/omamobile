@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.50 (unreleased)
+
+- Battery page: below the idle number stands how long a full battery lasts, idle and at your average (with battery recorder 0.6.1).
+- Battery page: each part in the list says whether its number is measured, our estimate or the maker's figure.
+- If you say "feedback" and the phone is locked before the words are ready, Claude Code no longer opens behind the lock. The words are kept, and a notice says so.
+
 ## 0.2.185-1.49 (unreleased)
 
 - Battery page: how many watts the phone takes. On top: idle, on average since the last charge, and now. Below: with the screen on, off or asleep, and for how long; a line over the days, where a tap shows that day and the release it ran; how long a full battery would last at the idle draw; the best and the worst idle hour. All of it measured at the battery, time on the cable left out; it says so when there isn't enough yet. It needs omamobile-battery-stats 0.6.
