@@ -96,7 +96,7 @@ class Front:
 lock("false")
 p = subprocess.run([sys.executable, "-B", TOOL, "serve"], env=ENV, capture_output=True, text=True, timeout=10)
 check("off unless its config says on", p.returncode == 3 and not os.path.exists(W + "/run/omamobile-voice-agent"), p)
-json.dump({"on": True, "perDay": 9}, open(CONF, "w"))
+json.dump({"on": True, "perDay": 10}, open(CONF, "w"))
 desk = subprocess.Popen([sys.executable, "-B", TOOL, "serve"], env=ENV)
 try:
     for _ in range(50):
@@ -127,6 +127,10 @@ try:
           and "--dangerously-skip-permissions" not in a, a)
     check("and no key or display from the desk's environment", not [k for k in j["env"] if "ANTHROPIC" in k or "WAYLAND" in k or k == "DBUS_SESSION_BUS_ADDRESS"], sorted(j["env"]))
 
+    for words in ("turn off wifi", 'TOOL set_setting {"id": "connectivity.mobile_data", "value": "off"}'):
+        clear(); f.send(say=words); c, _ = f.until("confirm", "done", "error"); asked = c["event"] == "confirm" and "set set" not in log()
+        f.send(answer=c.get("id"), yes=False); f.until("done", "error")
+        check("cutting a connection waits for a tap: " + words, asked and "set set" not in log(), (c, log()))
     clear(); f.send(say='TOOL send_text {"who": "Testy", "text": "late"}'); c, _ = f.until("confirm")
     check("the session's text waits for a tap, in our words", "Testy Example (+15550100)" in c["text"] and "late" in c["text"] and "Send" not in log(), c)
     t = Front("tools"); t.send(answer=c["id"], yes=True); time.sleep(0.4)

@@ -112,6 +112,16 @@ check("emergency numbers are refused locally", rc == 4 and p.get("refused"), jso
 rc, p = local("call Arun")
 check("an ambiguous contact is refused locally", rc == 4 and p.get("refused") and len(p.get("candidates", [])) == 2, json.dumps(p))
 
+# So does everything else that cuts a connection, both ways of saying it; turning one on does not.
+for words in ("wifi off", "turn off bluetooth", "disable mobile data"):
+    rc, p = local(words)
+    check(words + " wants a confirm step", p.get("confirm") is True and p.get("summary", "").startswith("Turn off "), json.dumps(p))
+    reset_log()
+    rc, so, _ = tool("run", json.dumps(dict(p, confirm=False)))
+    check(words + " without --confirmed does nothing", rc == 3 and "omamobile-set" not in logged(), so)
+for words in ("turn on wifi", "bluetooth on", "enable mobile data", "do not disturb on"):
+    check(words + " runs at once", local(words)[1].get("confirm") is False)
+
 # The hotspot drops the Wi-Fi client link: it needs a confirm, even though the words came from a rule.
 reset_log()
 rc, p = local("turn on the hotspot")
