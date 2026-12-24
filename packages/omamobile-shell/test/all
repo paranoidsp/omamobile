@@ -1389,6 +1389,7 @@ if command -v node >/dev/null; then
   node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
 python3 -B test/camera-watch.py || fail "omamobile-camera-watch"
+python3 -B test/earphones.py 2>/dev/null || { python3 -B test/earphones.py; fail "omamobile-earphones"; }
 grep -cF 'namespace = "^omamobile-in-use$" }, above_lock = 1' hypr/phone.lua >/dev/null || fail "the microphone and camera sign shows on the lock"
 if grep -n 'namespace = "[^"]*omamobile-in-use-card' hypr/phone.lua; then fail "the lock never shows which app it is"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-cell-watch || fail "omamobile-cell-watch parses"

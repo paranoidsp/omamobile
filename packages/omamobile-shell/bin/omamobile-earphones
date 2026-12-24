@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Battery of wireless earphones: left, right and case.
+
+BlueZ knows one number per device at most. Two families say more, over a channel of their own once they are connected:
+  AirPods         L2CAP channel 0x1001 (message layout as documented by the LibrePods project)
+  OnePlus / OPPO  RFCOMM "enco link" (layout as documented by OpoMelodyTray, MIT / Apache-2.0)
+Earphones of other makes are shown with BlueZ's single number, if they have one.
+
+It writes ~/.local/state/omamobile/bluetooth-batteries.json for the shell (home screen widget, Bluetooth panel), shows
+a notice when earphones connect or their case opens, and one when a part falls to 20 percent. It never sends a setting
+to the earphones and doesn't log addresses. Between messages it sleeps.
+
+omamobile-earphones          run (user service)
+omamobile-earphones status   print what the file says, without addresses
+"""
+import errno
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+STATE = os.environ.get('OMAMOBILE_EARPHONES_STATE') or os.path.join(
+    os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'omamobile/bluetooth-batteries.json')
+APPLE_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a'
+OPPO_UUID = '0000079a-d102-11e1-9b23-00025b00a5a5'
+AUDIO_UUIDS = ('0000110b-0000-1000-8000-00805f9b34fb', '0000111e-0000-1000-8000-00805f9b34fb')   # music sink, hands-free
+LOW, LOW_AGAIN = 20, 30          # one warning at 20 percent, the next only after the part was above 30
+REFRESH = 600                    # seconds after which an unchanged live value gets a new time stamp
+KEEP = 24 * 3600                 # a part not heard for this long is dropped
+RETRY = (1, 3, 8, 20, 60)        # seconds before each new try to open the channel
+NOTICE_GAP = 45                  # not two notices for the same earphones within this time
+NAMES = {'left': 'Left', 'right': 'Right', 'case': 'Case', 'main': 'Battery'}
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+# --- the two protocols: bytes in, {part: (percent, charging)} out ---
+class Apple:
+    """Messages come whole, one per packet."""
+    PARTS = {0x04: 'left', 0x02: 'right', 0x08: 'case', 0x01: 'main'}
+    HELLO = (bytes.fromhex('00000400010002000000000000000000'), bytes.fromhex('040004000f00ffffffff'))
+
+    @staticmethod
+    def open():
+        return socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP), 0x1001
+
+    def feed(self, data):
+        """-> (batteries or None, bytes to answer)"""
+        if data[:6] != b'\x04\x00\x04\x00\x04\x00' or len(data) < 7:
+            return None, b''
+        got = {}
+        for i in range(data[6]):
+            e = data[7 + 5 * i:12 + 5 * i]
+            if len(e) < 5:
+                break
+            part = self.PARTS.get(e[0])
+            if part and e[2] <= 100 and e[3] in (1, 2):      # 1 charging, 2 not; 4 = that part isn't in reach
+                got[part] = (e[2], e[3] == 1)
+        return got, b''
+
+
+class Oppo:
+    """AA, length (7 bits a byte), 00 00, command, sequence, payload length, payload; in a byte stream."""
+    PARTS = {1: 'left', 2: 'right', 3: 'case'}
+
+    def __init__(self):
+        self.buf = b''
+
+    @staticmethod
+    def open():
+        return socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM), 15
+
+    @staticmethod
+    def frame(command, seq, payload=b''):
+        return (bytes([0xaa, 7 + len(payload), 0, 0]) + command.to_bytes(2, 'little') + bytes([seq])
+                + len(payload).to_bytes(2, 'little') + payload)
+
+    @property
+    def HELLO(self):
+        return (self.frame(0x0100, 1), self.frame(0x0200, 2),
+                self.frame(0x0205, 3, bytes.fromhex('09f1f2f301020304080b')), self.frame(0x0106, 4))
+
+    def frames(self, data):
+        self.buf = (self.buf + data)[-8192:]
+        while True:
+            i = self.buf.find(b'\xaa')
+            if i < 0:
+                self.buf = b''
+                return
+            self.buf = self.buf[i:]
+            n = used = 0
+            for used, b in enumerate(self.buf[1:4], 1):
+                n |= (b & 0x7f) << 7 * (used - 1)
+                if not b & 0x80:
+                    break
+            else:
+                if len(self.buf) < 4:
+                    return
+                self.buf = self.buf[1:]
+                continue
+            if not 7 <= n <= 4096:
+                self.buf = self.buf[1:]
+                continue
+            if len(self.buf) < 1 + used + n:
+                return
+            body, self.buf = self.buf[1 + used:1 + used + n], self.buf[1 + used + n:]
+            yield int.from_bytes(body[2:4], 'little'), body[4], body[7:]
+
+    def pairs(self, p):
+        got = {}
+        for i in range(1, min(len(p) - 1, 2 * p[0]) if p else 0, 2):
+            part = self.PARTS.get(p[i])
+            if part and p[i + 1] & 0x7f <= 100:
+                got[part] = (p[i + 1] & 0x7f, bool(p[i + 1] & 0x80))
+        return got
+
+    def feed(self, data):
+        got, answer = None, b''
+        for command, seq, p in self.frames(data):
+            if command == 0x0204 and p[:1] == b'\x01':
+                got = self.pairs(p[1:])
+            elif command == 0x8106 and p[:1] == b'\x00':
+                got = self.pairs(p[1:])
+            elif command == 0x0500:         # the earphones ask for the time and wait for it
+                answer += self.frame(0x8500, seq, b'\0' + int(time.time()).to_bytes(4, 'little'))
+        return got, answer
+
+
+def protocol(uuids):
+    uuids = [u.lower() for u in uuids]
+    return Apple if APPLE_UUID in uuids else Oppo if OPPO_UUID in uuids else None
+
+
+# --- what is known, the file and the notices ---
+class Store:
+    def __init__(self, path=STATE, notify=None, now=time.time):
+        self.path, self.now, self.notify = path, now, notify or show
+        self.devices, self.warned, self.last_notice, self.notice_ids = {}, set(), {}, {}
+        try:
+            with open(path) as f:
+                for d in json.load(f)['devices']:
+                    d['connected'] = False
+                    for p in d['parts']:
+                        p['live'] = False
+                    self.devices[d['id']] = d
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        self.written = None
+
+    def device(self, address, name=None, kind='earbuds'):
+        d = self.devices.setdefault(address, {'id': address, 'name': name or 'Earphones', 'kind': kind,
+                                              'connected': False, 'parts': []})
+        if name:
+            d['name'] = name
+        return d
+
+    def part(self, d, name):
+        return next((p for p in d['parts'] if p['part'] == name), None)
+
+    def connected(self, address, name, on, kind='earbuds'):
+        d = self.device(address, name, kind)
+        d['connected'] = on
+        if not on:
+            for p in d['parts']:
+                p['live'] = False
+            self.last_notice.pop(address, None)
+        self.save()
+
+    def heard(self, address, got):
+        """A device reported all the parts it can reach now"""
+        d, t = self.device(address), int(self.now())
+        old_case = self.part(d, 'case')
+        case_opened = 'case' in got and not (old_case and old_case['live'])
+        for p in d['parts']:
+            if p['part'] not in got:
+                p['live'] = False
+        for name, (percent, charging) in got.items():
+            p = self.part(d, name)
+            if not p:
+                p = {'part': name, 'percent': percent, 'charging': charging, 'live': True, 'at': t}
+                d['parts'].append(p)
+            elif (p['percent'], p['charging'], p['live']) != (percent, charging, True) or t - p['at'] >= REFRESH:
+                p.update(percent=percent, charging=charging, live=True, at=t)
+        d['parts'].sort(key=lambda p: ('left', 'right', 'case', 'main').index(p['part']))
+        self.save()
+        first = address not in self.last_notice
+        if got and (first or (case_opened and t - self.last_notice[address] > NOTICE_GAP)):
+            self.last_notice[address] = t
+            self.say(d)
+        self.low(d, got)
+
+    def low(self, d, got):
+        for name, (percent, charging) in got.items():
+            key = (d['id'], name)
+            if percent > LOW_AGAIN or charging:
+                self.warned.discard(key)
+            elif percent <= LOW and key not in self.warned:
+                self.warned.add(key)
+                what = {'left': 'The left one is', 'right': 'The right one is', 'case': 'The case is'}.get(name, 'They are')
+                self.notify((d['id'], 'low'), d['name'], '%s at %d%%' % (what, percent), True)
+
+    def say(self, d):
+        text = '   '.join('%s %d%%%s' % (NAMES[p['part']], p['percent'], ' charging' if p['charging'] else '')
+                          for p in d['parts'] if p['live'])
+        self.notify((d['id'], 'level'), d['name'], text, False)
+
+    def save(self):
+        t = self.now()
+        for a, d in list(self.devices.items()):
+            d['parts'] = [p for p in d['parts'] if p['live'] or t - p['at'] < KEEP]
+            if not d['parts'] and not d['connected']:
+                del self.devices[a]
+        text = json.dumps({'schema': 1, 'devices': [d for d in self.devices.values() if d['parts']]})
+        if text == self.written:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            fd = os.open(self.path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w') as f:
+                f.write(text)
+            os.replace(self.path + '.new', self.path)
+            self.written = text
+        except OSError as e:
+            log('state file: %s' % e.strerror)
+
+
+shown = {}
+
+
+def show(key, title, text, low):
+    """A notice; the next one about the same thing takes its place"""
+    argv = ['notify-send', '-p', '-a', 'Earphones', '-i', 'battery-low' if low else 'audio-headphones',
+            '-u', 'normal', '-t', '10000' if low else '6000']
+    if key in shown:
+        argv += ['-r', shown[key]]
+    try:
+        r = subprocess.run(argv + ['--', title, text], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            shown[key] = r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        log('no notice: notify-send failed')
+
+
+# --- one connected pair of earphones ---
+class Channel:
+    """Their battery channel: opened when they connect, opened again if it closes while they stay connected"""
+
+    def __init__(self, address, proto, store, glib):
+        self.address, self.proto, self.store, self.glib = address, proto, store, glib
+        self.sock, self.watch, self.timer, self.tries, self.closed = None, 0, 0, 0, False
+        self.later()
+
+    def later(self):
+        if self.closed:
+            return
+        wait = RETRY[min(self.tries, len(RETRY) - 1)]
+        if self.tries >= 12:
+            log('the earphones do not open their battery channel, no more tries')
+            return
+        self.tries += 1
+        self.timer = self.glib.timeout_add(wait * 1000, self.open)
+
+    def open(self):
+        self.timer = 0
+        self.p = self.proto()
+        try:
+            self.sock, port = self.p.open()
+            self.sock.setblocking(False)
+            r = self.sock.connect_ex((self.address, port))
+        except OSError as e:
+            r = e.errno
+        if r not in (0, errno.EINPROGRESS, errno.EAGAIN):
+            self.drop('open: %s' % os.strerror(r or 0))
+            return False
+        self.watch = self.glib.io_add_watch(self.sock.fileno(), self.glib.PRIORITY_DEFAULT,
+                                            self.glib.IO_OUT | self.glib.IO_ERR | self.glib.IO_HUP, self.ready)
+        return False
+
+    def ready(self, *_):
+        self.watch = 0
+        r = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        if r:
+            self.drop('open: %s' % os.strerror(r))
+            return False
+        try:
+            for m in self.p.HELLO:
+                self.sock.send(m)
+        except OSError as e:
+            self.drop('hello: %s' % e.strerror)
+            return False
+        log('battery channel open (%s)' % self.proto.__name__)
+        self.watch = self.glib.io_add_watch(self.sock.fileno(), self.glib.PRIORITY_DEFAULT,
+                                            self.glib.IO_IN | self.glib.IO_ERR | self.glib.IO_HUP, self.read)
+        return False
+
+    def read(self, *_):
+        try:
+            data = self.sock.recv(4096)
+        except BlockingIOError:
+            return True
+        except OSError as e:
+            data, why = b'', e.strerror
+        else:
+            why = 'closed'
+        if not data:
+            self.watch = 0
+            self.drop(why)
+            return False
+        got, answer = self.p.feed(data)
+        if answer:
+            try:
+                self.sock.send(answer)
+            except OSError:
+                pass
+        if got is not None:
+            self.tries = 0
+            self.store.heard(self.address, got)
+        return True
+
+    def drop(self, why):
+        log('battery channel: %s' % why)
+        self.release()
+        self.later()
+
+    def release(self):
+        for source in (self.watch, self.timer):
+            if source:
+                self.glib.source_remove(source)
+        self.watch = self.timer = 0
+        if self.sock:
+            self.sock.close()
+            self.sock = None
+
+    def close(self):
+        self.closed = True
+        self.release()
+
+
+class Follower:
+    """BlueZ's devices -> channels and the store"""
+
+    def __init__(self, store, channel):
+        self.store, self.channel, self.objects, self.channels, self.plain = store, channel, {}, {}, set()
+
+    def update(self, path, interface, props):
+        if interface not in ('org.bluez.Device1', 'org.bluez.Battery1'):
+            return
+        self.objects.setdefault(path, {}).setdefault(interface, {}).update(props)
+        self.check(path)
+
+    def removed(self, path, interfaces):
+        for i in interfaces:
+            self.objects.get(path, {}).pop(i, None)
+        self.check(path)
+
+    def check(self, path):
+        o = self.objects.get(path, {})
+        dev = o.get('org.bluez.Device1', {})
+        address = dev.get('Address') or next((a for a, p in self.channels.items() if p[0] == path), None)
+        uuids = [u.lower() for u in dev.get('UUIDs', [])]
+        up = bool(dev.get('Connected') and dev.get('Paired') and dev.get('ServicesResolved', True))
+        proto = protocol(uuids)
+        if up and proto and address not in self.channels:
+            self.store.connected(address, dev.get('Alias'), True)
+            self.channels[address] = (path, self.channel(address, proto))
+        elif not dev.get('Connected') and address in self.channels:
+            self.channels.pop(address)[1].close()
+            self.store.connected(address, None, False)
+        if proto or not address or not set(uuids) & set(AUDIO_UUIDS):
+            return
+        level = o.get('org.bluez.Battery1', {}).get('Percentage')
+        if up and level is not None:
+            if address not in self.plain:
+                self.plain.add(address)
+                self.store.connected(address, dev.get('Alias'), True, 'headphones')
+            self.store.heard(address, {'main': (level, False)})
+        elif not dev.get('Connected') and address in self.plain:
+            self.plain.discard(address)
+            self.store.connected(address, None, False)
+
+
+def status():
+    try:
+        with open(STATE) as f:
+            devices = json.load(f)['devices']
+    except (OSError, ValueError, KeyError):
+        devices = []
+    for d in devices:
+        print('%s (%s): %s' % (d['name'], 'connected' if d['connected'] else 'away', ', '.join(
+            '%s %d%%%s%s' % (p['part'], p['percent'], ' charging' if p['charging'] else '', '' if p['live'] else ' (last known)')
+            for p in d['parts'])))
+    if not devices:
+        print('no earphones seen yet')
+    return 0
+
+
+def main(argv):
+    if argv == ['status']:
+        return status()
+    if argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    store = Store()
+    follower = Follower(store, lambda address, proto: Channel(address, proto, store, GLib))
+
+    def changed(_c, _s, path, _i, signal, args):
+        if signal == 'PropertiesChanged':
+            follower.update(path, args[0], args[1])
+        elif signal == 'InterfacesAdded':
+            for i, props in args[1].items():
+                follower.update(args[0], i, props)
+        elif signal == 'InterfacesRemoved':
+            follower.removed(args[0], args[1])
+
+    def on_signal(c, s, path, i, signal, args):
+        changed(c, s, path, i, signal, args.unpack())
+
+    # Only devices: an adapter that scans changes often, and nothing here needs it
+    for iface in ('org.bluez.Device1', 'org.bluez.Battery1'):
+        bus.signal_subscribe('org.bluez', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', None, iface,
+                             Gio.DBusSignalFlags.NONE, on_signal)
+    for signal in ('InterfacesAdded', 'InterfacesRemoved'):
+        bus.signal_subscribe('org.bluez', 'org.freedesktop.DBus.ObjectManager', signal, '/', None,
+                             Gio.DBusSignalFlags.NONE, on_signal)
+
+    def appeared(*_):
+        try:
+            objects = bus.call_sync('org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', None,
+                                    GLib.VariantType('(a{oa{sa{sv}}})'), 0, 10000, None).unpack()[0]
+        except GLib.Error:
+            return
+        for path, interfaces in objects.items():
+            for i, props in interfaces.items():
+                follower.update(path, i, props)
+
+    def vanished(*_):
+        for path in list(follower.objects):
+            follower.removed(path, list(follower.objects[path]))
+        follower.objects.clear()
+
+    Gio.bus_watch_name(Gio.BusType.SYSTEM, 'org.bluez', Gio.BusNameWatcherFlags.NONE, appeared, vanished)
+    store.save()
+    loop = GLib.MainLoop()
+    log('waiting for earphones')
+    try:
+        loop.run()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
