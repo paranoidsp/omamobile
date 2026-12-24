@@ -108,7 +108,7 @@ echo off >"$F/answer"; "$S" level 15 off; for _ in {1..50}; do is true || break;
 "$S" level 60 on; "$S" setting set auto off; "$S" level 10 off; is false || fail "auto off"
 rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $("$S" setting get level) == 30 ]] || fail "the level"
 "$S" level 30 off; is true || fail "at the chosen level"
-"$S" setting set apps off; tail -1 "$F/service" | grep -q "^stop" || fail "without freezing the service stops"
+"$S" setting set apps off; tail -1 "$F/service" | grep -c "^stop" >/dev/null || fail "without freezing the service stops"
 "$S" off; ! "$S" setting set level 90 2>/dev/null && ! "$S" setting set nothing on 2>/dev/null || fail "nonsense is refused"
 echo "ok - on by itself at a level, off when charged, and a no is a no"
 
