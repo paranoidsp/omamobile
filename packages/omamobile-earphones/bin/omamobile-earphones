@@ -13,7 +13,8 @@ to the earphones and doesn't log addresses. Between messages it sleeps.
 
 omamobile-earphones          run (user service)
 omamobile-earphones status   print what the file says, without addresses
-omamobile-earphones record on|off   keep what they send on the battery channel, to look into a model that shows nothing:
+omamobile-earphones record on|off   keep what they say about the battery, to look into a model that shows nothing (of
+                             every other message only its type and length):
                              ~/.local/state/omamobile/earphones-record.log, ends a day after the first message or at 20 MB
 """
 import errno
@@ -33,6 +34,8 @@ LOW, LOW_AGAIN = 20, 30          # one warning at 20 percent, the next only afte
 REFRESH = 600                    # seconds after which an unchanged live value gets a new time stamp
 KEEP = 24 * 3600                 # a part not heard for this long is dropped
 RETRY = (1, 3, 8, 20, 60)        # seconds before each new try to open the channel
+STEADY = 60                      # a channel open this long starts the row of tries anew
+TRIES = 12                       # then no more until they connect again
 NOTICE_GAP = 45                  # not two notices for the same earphones within this time
 RECORD = os.path.join(os.path.dirname(STATE), 'earphones-record.log')      # there = recording is on
 RECORD_TIME, RECORD_SIZE = 24 * 3600, 20 * 1000 * 1000
@@ -44,10 +47,11 @@ def log(msg):
 
 
 class Record:
-    """What the earphones send, for a look later. Only while the file exists; no address, no serial number."""
+    """What the earphones say about the battery, for a look later. Only while the file exists. Other messages can hold
+    names, serial numbers and addresses of other devices: of those only type and length (the protocols' notes)."""
 
     def __init__(self, path=RECORD, now=time.time):
-        self.path, self.now, self.ids = path, now, {}
+        self.path, self.now, self.ids, self.file, self.start = path, now, {}, None, None
 
     def add(self, address, what):
         try:
@@ -55,24 +59,21 @@ class Record:
         except OSError:
             return
         with os.fdopen(fd, 'r+') as f:
-            first = f.readline().split(' ', 1)[0]
-            t = self.now()
-            if first == 'end' or os.fstat(f.fileno()).st_size > RECORD_SIZE:
+            st, t = os.fstat(f.fileno()), int(self.now())
+            if self.file != (st.st_dev, st.st_ino) or not st.st_size:      # a new record, or this program started again
+                self.file = (st.st_dev, st.st_ino)
+                first = next((x.split() for x in f if x.split()[2:3] == ['<']), None)
+                self.start = int(first[0]) if first and first[0].isdigit() else None
+            if st.st_size > RECORD_SIZE or self.start is not None and t - self.start > RECORD_TIME:
                 return
-            if first and first.isdigit() and t - int(first) > RECORD_TIME:
-                return
+            if self.start is None and what.startswith('< '):
+                self.start = t
             who = self.ids.setdefault(address, 'ABCDEFGHIJ'[min(len(self.ids), 9)])
             for form in (address, address.replace(':', '_'), address.replace(':', '')):
                 what = what.replace(form, '<address>').replace(form.lower(), '<address>')
             raw = address.replace(':', '').lower()
             what = what.replace(''.join(raw[i:i + 2] for i in range(10, -1, -2)), '<address>')
             f.write('%d %s %s\n' % (t, who, what[:2100]))
-
-    def data(self, address, way, data):
-        if data[:4] == b'\x04\x00\x04\x00' and data[4:5] == b'\x1d':       # name and serial numbers of AirPods
-            self.add(address, '%s 040004001d (%d bytes left out)' % (way, len(data)))
-        else:
-            self.add(address, '%s %s' % (way, data.hex()))
 
 
 # --- the two protocols: bytes in, {part: (percent, charging)} out ---
@@ -85,9 +86,15 @@ class Apple:
     def open():
         return socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP), 0x1001
 
+    def __init__(self):
+        self.notes = []             # for the record
+
     def feed(self, data):
         """-> (batteries or None, bytes to answer)"""
-        if data[:6] != b'\x04\x00\x04\x00\x04\x00' or len(data) < 7:
+        battery = data[:6] == b'\x04\x00\x04\x00\x04\x00'
+        self.notes.append(data.hex() if battery else '%s (%d bytes)' % (
+            data[:6 if data[:4] == b'\x04\x00\x04\x00' else 2].hex(), len(data)))
+        if not battery or len(data) < 7:
             return None, b''
         got = {}
         for i in range(data[6]):
@@ -105,7 +112,7 @@ class Oppo:
     PARTS = {1: 'left', 2: 'right', 3: 'case'}
 
     def __init__(self):
-        self.buf = b''
+        self.buf, self.notes = b'', []
 
     @staticmethod
     def open():
@@ -139,13 +146,18 @@ class Oppo:
                     return
                 self.buf = self.buf[1:]
                 continue
-            if not 7 <= n <= 4096:
+            # The two bytes after the length are always 0. An AA that only looks like a start would else hold up
+            # everything behind it until its made-up length has come in
+            if not 7 <= n <= 4096 or any(self.buf[1 + used:3 + used]):
                 self.buf = self.buf[1:]
                 continue
             if len(self.buf) < 1 + used + n:
                 return
             body, self.buf = self.buf[1 + used:1 + used + n], self.buf[1 + used + n:]
-            yield int.from_bytes(body[2:4], 'little'), body[4], body[7:]
+            command, p = int.from_bytes(body[2:4], 'little'), body[7:]
+            battery = command == 0x8106 or command == 0x0204 and p[:1] == b'\x01'
+            self.notes.append('%04x %s' % (command, p.hex() if battery else '(%d bytes)' % len(p)))
+            yield command, body[4], p
 
     def pairs(self, p):
         got = {}
@@ -205,6 +217,12 @@ class Store:
             for p in d['parts']:
                 p['live'] = False
             self.away.add(address)
+        self.save()
+
+    def lost(self, address):
+        """Still connected, but nothing more will come: the values are only the last known ones"""
+        for p in self.device(address)['parts']:
+            p['live'] = False
         self.save()
 
     def heard(self, address, got):
@@ -294,14 +312,19 @@ class Channel:
         self.address, self.proto, self.store, self.glib = address, proto, store, glib
         self.sock, self.watch, self.timer, self.tries, self.closed = None, 0, 0, 0, False
         self.record, self.failed, self.on_fail = record or Record(), False, on_fail
+        self.opened = None
         self.later()
 
     def later(self):
         if self.closed:
             return
         wait = RETRY[min(self.tries, len(RETRY) - 1)]
-        if self.tries >= 12:
-            log('the earphones do not open their battery channel, no more tries')
+        if self.tries >= TRIES:
+            log('the battery channel does not stay open, no more tries')
+            self.failed = True
+            self.store.lost(self.address)
+            if self.on_fail:
+                self.on_fail()
             return
         self.tries += 1
         if self.tries == 5 and not self.failed:
@@ -332,6 +355,7 @@ class Channel:
         if r:
             self.drop('open: %s' % os.strerror(r))
             return False
+        self.opened = time.monotonic()
         # One after the other: they answer each before they take the next
         self.hello = list(self.p.HELLO)
         if not self.greet():
@@ -345,7 +369,7 @@ class Channel:
     def greet(self):
         """-> True while there is more to send"""
         m = self.hello.pop(0)
-        self.record.data(self.address, '>', m)
+        self.record.add(self.address, '> ' + m.hex())
         try:
             self.sock.send(m)
         except OSError as e:
@@ -369,21 +393,27 @@ class Channel:
             self.watch = 0
             self.drop(why)
             return False
-        self.record.data(self.address, '<', data)
         got, answer = self.p.feed(data)
+        for note in self.p.notes:
+            self.record.add(self.address, '< ' + note)
+        self.p.notes.clear()
         if answer:
             try:
                 self.sock.send(answer)
             except OSError:
                 pass
         if got is not None:
-            self.tries, self.failed = 0, False
+            self.failed = False
             self.store.heard(self.address, got)
         return True
 
     def drop(self, why):
         log('battery channel: %s' % why)
         self.record.add(self.address, 'channel: %s' % why)
+        # Not at the first message: a channel that closes after each one would be opened every second for ever
+        if self.opened is not None and time.monotonic() - self.opened >= STEADY:
+            self.tries = 0
+        self.opened = None
         self.release()
         self.later()
 
