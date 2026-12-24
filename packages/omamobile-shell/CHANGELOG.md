@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.44 (unreleased)
+
+- History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
+
 ## 0.2.185-1.43 (unreleased)
 
 - Going home and back into an app no longer holds everything up for about a third of a second.
