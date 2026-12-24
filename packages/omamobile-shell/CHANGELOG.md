@@ -2,6 +2,15 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.48 (unreleased)
+
+- Battery page: how many watts the phone takes. On top: idle, on average since the last charge, and now. Below: with the screen on, off or asleep, and for how long; a line over the days, where a tap shows that day and the release it ran; how long a full battery would last at the idle draw; the best and the worst idle hour. All of it measured at the battery, time on the cable left out; it says so when there isn't enough yet. It needs omamobile-battery-stats 0.6.
+- A green sign after the clock while an app uses the microphone or a camera, also over a fullscreen app and on the lock screen. A tap in the bar says which app.
+- Say "feedback" to the voice button on the home screen and Claude Code opens with your words and the feedback skill. In an app the words are typed as always, and a button offers it.
+- Sleep now, a quick settings tile (add it with Edit) and in the menu of the held power key, on phones whose package offers it (the OnePlus 7). It locks the phone and lets it sleep until you wake it. Calls, texts and alarms still come through. If it can't sleep, it says why. On the OnePlus 7 and 7T, Suspend is gone from the power menu: it skipped the phone's own checks.
+- With sleep switched on, a download or an alarm within two minutes keeps the phone awake.
+- An alarm lights the screen of a phone that was asleep.
+
 ## 0.2.185-1.45 (unreleased)
 
 - History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
