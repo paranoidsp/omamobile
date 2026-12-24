@@ -152,7 +152,9 @@ Item {
     printErrors: false
     onFileChanged: reload()
     onLoaded: root.loadText(text())
-    onLoadFailed: root.makeDefault(true)
+    // Gone while the shell runs (an editor swapping it, a move): the layout
+    // we have stays, and the next edit writes it.
+    onLoadFailed: if (!root.loaded) root.makeDefault(true)
   }
 
   function loadText(text) {
@@ -218,8 +220,14 @@ Item {
 
   Process {
     id: backupProc
-    command: ["cp", "-f", root.layoutPath, root.layoutPath + ".bad"]
-    onExited: { root.corrupt = false; root.lossy = false; root.flush() }
+    command: ["sh", "-c", "[ ! -e \"$1\" ] || { cp -p \"$1\" \"$1.bad.new\" && mv \"$1.bad.new\" \"$1.bad\"; }", "sh", root.layoutPath]
+    // No copy (a full disk), no save: that file is the only good one.
+    onExited: function(code) {
+      if (code !== 0) { root.flash("Couldn't save the home screen: no copy of the old one"); return }
+      root.corrupt = false
+      root.lossy = false
+      root.flush()
+    }
   }
 
   // The layout as it was before its first folder, kept once: a shell from

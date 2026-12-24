@@ -7,6 +7,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - App drawer: letters at the right edge. Touch one or slide along them, and the list jumps there. Only letters that have apps are shown, # is for the rest. They appear from 20 apps on, and not while you search.
 - Home screen: folders. Hold an app and drop it on the middle of another, in one movement. A tap opens the folder; in it, hold an app to move it or drag it out to the page, and tap the name to change it. With one app left, the folder is that app again. Each change can be undone for five seconds. On its side the phone opens folders but doesn't change them.
 - Home screen: before the first folder is saved, the layout is kept as `home.json.before-folders`. An older shell doesn't know folders and drops them from what it saves; the apps stay installed.
+- Home screen: with a full disk, a layout file this version can't read in full is no longer replaced without a copy. If the file disappears while the shell runs, the home screen keeps its layout instead of starting over with the default one.
 - `omamobile-home add-folder NAME APP...` adds a folder to the home screen and changes nothing else on it. `--google` makes one of the Google apps that are installed; with `--move` those standing on a page go into it, one Undo for all, and the layout is kept as `home.json.before-move` first.
 
 ## 0.2.185-1.53 (unreleased)

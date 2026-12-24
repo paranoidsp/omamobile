@@ -350,6 +350,7 @@ elif [[ $rc != 0 ]]; then
 else
   pass "folders on the home screen: an app dropped on another makes one, a tap opens it, apps move in, out and within, the last one left is an app again"
 fi
+ci_part home-storage bash test/home-storage || fail "home.json is never written over without a whole copy (test/home-storage)"
 # Home: Undo after a remove; sheets keep the focused field in view, with
 # their buttons pinned outside the Flickable.
 h=plugins/omamobile.home
