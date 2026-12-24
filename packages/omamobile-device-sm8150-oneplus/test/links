@@ -70,10 +70,10 @@ import http.server, socket, socketserver, threading, time
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def do_GET(self):
-        if self.path == '/slow':          # one line every 0.5 s for 60 s: a stream
+        if self.path == '/slow':          # one line every 0.5 s for 200 s: a stream
             self.send_response(200); self.send_header('Connection', 'close'); self.end_headers()
             try:
-                for i in range(120):
+                for i in range(400):
                     self.wfile.write(b'%d %s\n' % (i, self.client_address[0].encode())); self.wfile.flush(); time.sleep(.5)
             except OSError: pass
             self.close_connection = True; return
@@ -186,14 +186,14 @@ if how == 'mark': s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x80000)
 if how == 'address-late': s.setsockopt(socket.IPPROTO_IP, 24, 1)      # IP_BIND_ADDRESS_NO_PORT, as curl does
 if how.startswith('address'): s.bind(('100.70.0.2', 0))
 if how == 'interface': s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'cell0')
-s.settimeout(3); s.connect(('203.0.113.1', 443 if kind == 'udp' else 80)); s.settimeout(60)
+s.settimeout(3); s.connect(('203.0.113.1', 443 if kind == 'udp' else 80)); s.settimeout(200)
 if kind == 'tcp': s.sendall(b'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n')
 print(name, 'from', s.getsockname()[0], flush=True)
 try:
     while True:
         if kind == 'udp': s.send(b'x'); time.sleep(.5)
         if not s.recv(999): break
-except OSError as e: print(name, 'ended', type(e).__name__, flush=True)
+except ConnectionAbortedError: print(name, 'ended', flush=True)      # what ss -K leaves; not a timeout
 P
 ip rule add pref 5210 fwmark 0x80000/0xff0000 lookup main      # as Tailscale has it
 until_via $W 20 >/dev/null
@@ -204,7 +204,7 @@ for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp
   python3 -I "$t/keep.py" $w >>"$t/k" & k+=" $!"
 done
 # an app with a long download: it begins again when it is cut off
-(while :; do curl -s -N -m 60 http://203.0.113.1/slow >>"$t/d" 2>/dev/null || true; done) & k+=" $!"
+(while :; do curl -s -N -m 200 http://203.0.113.1/slow >>"$t/d" 2>/dev/null || true; done) & k+=" $!"
 sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "8 $C"
 ip -n net link set rwifi0 up; sleep 6
 check "nothing is ended before that" "$(grep -c ended "$t/k" || true) $(tail -1 "$t/d" | cut -d' ' -f2)" "0 $C"
