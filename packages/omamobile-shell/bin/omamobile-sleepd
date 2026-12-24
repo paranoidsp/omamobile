@@ -10,6 +10,10 @@
 #   omamobile-sleepd now      sleep as soon as allowed: the power key, after it
 #                             turned the screen off behind a secure lock
 #                             (omamobile-keys). Does nothing with the toggle off.
+#   omamobile-sleepd once     "Sleep now" (the quick-settings tile, the power menu): lock, screen off, and sleep until
+#                             someone wakes the phone by hand, whatever the toggle says. A notice says why when it
+#                             can't. `once-offered` says whether this phone offers it (its package ships
+#                             /usr/share/omamobile/sleep-now, only with a wake clock set before every sleep).
 #   omamobile-sleepd check    print what would stop sleep now; exit 0 if nothing
 #
 # The watcher asks for sleep with "systemctl suspend" (logind: its inhibitors
@@ -100,6 +104,11 @@ sys=${OMAMOBILE_SLEEP_SYSFS:-/sys}
 proc=${OMAMOBILE_SLEEP_PROCFS:-/proc}
 stay_awake=$HOME/.local/state/omarchy/indicators/stay-awake  # omarchy-toggle-idle
 unit=omamobile-sleepd.service
+# "Sleep now" holds: this file is there from the moment the phone is dark and locked until it is woken by hand
+# (omamobile-keys removes it) or unlocked. While it is there the watcher sleeps as with the toggle on, also again after
+# an alarm, a call or the wake clock, and Stay awake doesn't count. Gone after a restart.
+asked=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now
+offered=${OMAMOBILE_SLEEP_OFFERED:-/usr/share/omamobile/sleep-now}
 
 log() { echo "omamobile-sleepd: $*"; }
 
@@ -111,7 +120,7 @@ now() {
   if [[ -n ${OMAMOBILE_SLEEP_CLOCK:-} ]]; then read -r t <"$OMAMOBILE_SLEEP_CLOCK"; else printf -v t '%(%s)T' -1; fi
 }
 
-enabled() { omarchy-toggle-enabled omamobile-sleep; }
+enabled() { [[ -e $asked ]] || omarchy-toggle-enabled omamobile-sleep; }
 
 # As omamobile-keys: off when the backlight's bl_power says so, or when
 # Hyprland has the display powered off. Only a positive "off" counts.
@@ -136,6 +145,11 @@ dark() {
   [[ -n $panel ]] || return 1
   read -r v 2>/dev/null <"$sys/class/backlight/$panel/bl_power" || return 1
   [[ -n $v && $v != 0 ]]
+}
+
+# Only a clear "not locked": right after a resume the shell may not answer.
+unlocked() {
+  [[ $(omarchy-shell lock status 2>/dev/null) == *'"locked":false'* ]]
 }
 
 secure() {
@@ -255,7 +269,7 @@ refusal() {
   enabled || { echo "the omamobile-sleep toggle is off"; return 0; }
   screen_off || { echo "the screen is on"; return 0; }
   secure || { echo "the lock isn't secure"; return 0; }
-  [[ -e $stay_awake ]] && { echo "Stay awake is on"; return 0; }
+  [[ -e $stay_awake && ! -e $asked ]] && { echo "Stay awake is on"; return 0; }
   ssh_open && { echo "an SSH session is open"; return 0; }
   on_cable && { echo "the cable is in"; return 0; }
   who=$(blockers | head -n 1)
@@ -266,6 +280,30 @@ refusal() {
   who=$(alarm_due) && { echo "an alarm is due soon ($who)"; return 0; }
   ((net_rate > net_limit)) && { echo "a download or upload is running"; return 0; }
   return 1
+}
+
+# The same for "Sleep now", in words for a notice, and before the screen goes off.
+once_refusal() {
+  local who
+  [[ -e $offered ]] && compgen -G "$sys/class/rtc/rtc*/wakealarm" >/dev/null || { echo "This phone has no clock that can wake it."; return 0; }
+  systemctl --user --quiet is-active "$unit" 2>/dev/null || { echo "The sleep service isn't running. Restart the phone."; return 0; }
+  on_cable && { echo "The phone is charging. Pull the cable first."; return 0; }
+  ssh_open && { echo "Someone is connected to the phone over SSH."; return 0; }
+  while read -r who; do
+    case $who in
+      omamobile-heartbeat | '') ;; # over in a minute, the watcher waits for it
+      "Omamobile calls") echo "A call is running."; return 0 ;;
+      *) echo "$who is busy."; return 0 ;;
+    esac
+  done < <(blockers)
+  updating >/dev/null && { echo "An update is running."; return 0; }
+  [[ -n $(playing) ]] && { echo "Sound is playing."; return 0; }
+  alarm_due >/dev/null && { echo "An alarm rings in less than two minutes."; return 0; }
+  return 1
+}
+once_failed() {
+  log "sleep now: $1"
+  notify-send -a "Sleep now" -i weather-clear-night "The phone stays awake" "$1" 2>/dev/null
 }
 
 count() { local v=; read -r v 2>/dev/null <"$sys/power/suspend_stats/$1"; echo "${v:-0}"; }
@@ -392,6 +430,7 @@ want_now=0
 evt=0
 watch() {
   local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at= off_said=
+  local tries=0
   local last_pmic_keys pmic_keys pmic_key_woke last_radio radio
   local inhibitors refused_inh= last_ssh= audio= quiet_since=
   read_radio; last_radio=$radio
@@ -426,7 +465,7 @@ watch() {
     read_count success ok
     read_count fail fail
     if [[ $ok != "$last_ok" ]]; then
-      last_ok=$ok
+      last_ok=$ok tries=0
       woke=$(wake_reason)
       log "resumed, woken by $woke"
       # The press that woke the phone never reaches Hyprland's binds: the
@@ -448,6 +487,7 @@ watch() {
       # Qualcomm PMICs (pm8941/pm8150 PON, the OnePlus 7/7T) name the line
       # pm8941_pwrkey, a child IRQ of the SPMI arbiter, so pm_wakeup_irq is the key's own.
       if ((pmic_key_woke)) || [[ $woke =~ [[:space:]](KEY_POWER|Power|mtk-pmic-keys|pm8941_pwrkey)$ ]]; then
+        rm -f "$asked"
         if command -v omamobile-keys >/dev/null; then
           log "a power-key wake: lighting the lock screen"
           omamobile-keys wake >/dev/null 2>&1 &
@@ -474,6 +514,8 @@ watch() {
     # be powering off when it comes.
     if ((want_now)); then want_now=0 now_at=$t; fi
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
+    if [[ -e $asked ]] && unlocked; then rm -f "$asked"; log "unlocked: sleep now is over"; fi
+    [[ -e $asked ]] || tries=0
     if ! enabled || ! screen_off || ! secure; then
       off_since= said= requested=-1 audio= last_ssh=
       # The one silent refusal that costs a battery: the toggle is off while
@@ -516,6 +558,12 @@ watch() {
       elif ((requested < 0 || t - requested >= retry)); then
         said= audio=
         requested=$t
+        # Asked for by hand, and three tries didn't end in a sleep: say so instead of trying all night.
+        if [[ -e $asked ]] && ((++tries > 3)); then
+          rm -f "$asked"
+          once_failed "It couldn't go to sleep."
+          continue
+        fi
         request "$cause"
       fi
     fi
@@ -527,6 +575,25 @@ watch() {
 case "${1:-}" in
   "")
     watch
+    ;;
+  once-offered)
+    [[ -e $offered ]]
+    ;;
+  once)
+    if reason=$(once_refusal); then once_failed "$reason"; exit 1; fi
+    # Lock and screen off exactly as the power key does it; a phone that is dark already has had that press.
+    if ! screen_off; then omamobile-keys power-down; omamobile-keys power-up; fi
+    for _ in {1..20}; do
+      if screen_off && secure; then
+        : >"$asked" || exit 1
+        log "sleep now: until the phone is woken by hand"
+        systemctl --user kill --signal=USR1 --kill-whom=main "$unit"
+        exit 0
+      fi
+      sleep 0.3
+    done
+    once_failed "The screen didn't lock and turn off."
+    exit 1
     ;;
   now)
     enabled || exit 0
@@ -553,7 +620,7 @@ case "${1:-}" in
     echo "nothing stops sleep"
     ;;
   *)
-    echo "Usage: omamobile-sleepd [now|check]" >&2
+    echo "Usage: omamobile-sleepd [now|once|once-offered|check]" >&2
     exit 2
     ;;
 esac
