@@ -76,5 +76,5 @@ algorithms:
   - Agc:
   - Af:
       coarseSteps: 10
-      fineSteps: 40
+      fineSteps: 50
 ...
