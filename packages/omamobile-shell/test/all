@@ -120,9 +120,9 @@ for sc in 3 '8 \/ 3' 1.25; do
 done
 grep -c 'Quickshell.execDetached(BackModel.ESCAPE_ARGV)' "$b" >/dev/null || fail "back sends Escape through BackModel"
 grep -c 'WlrLayershell.namespace: win.overSheet ? "omamobile-back-over" : "omamobile-back"' "$b" >/dev/null || fail "back strips' namespace"
-grep -c 'mask: Region { item: strip }' "$b" >/dev/null || fail "only the edge strip takes touches"
+grep -c 'mask: Region { item: win.wanted ? strip : null }' "$b" >/dev/null || fail "only the edge strip takes touches"
 grep -c 'exclusionMode: ExclusionMode.Normal' "$b" >/dev/null || fail "back strips stay clear of the bar and the keyboard"
-grep -c 'visible: overSheet ? root.sheets.length > 0 : !root.saverOnScreen' "$b" >/dev/null || fail "back strips stay over a video, hide for the screensaver, and a second pair lies over a sheet"
+grep -c 'wanted: overSheet ? root.sheets.length > 0 : !root.saverOnScreen' "$b" >/dev/null || fail "back strips stay over a video, hide for the screensaver, and a second pair lies over a sheet"
 rc=0; out=$(bash test/back-strips 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the back strips under touch # SKIP no qmltestrunner"
@@ -401,6 +401,12 @@ grep -cF 'call omamobile.bar notificationsSeen' "$qs" >/dev/null || fail "the sh
 grep -cF 'function notificationsSeen(stamp: string): string' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar serves notificationsSeen"
 grep -cF '"/.local/state/omamobile/notifications-seen"' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar reads the shade's mark at start"
 grep -cF '"omarchy-shell", "shell", "summon", "omarchy.clipboard"' "$qs" >/dev/null || fail "the Clipboard tile opens Omarchy's clipboard history"
+# Its window stays mapped while it is closed: made anew at each opening, it
+# lost the first 100 ms of its slide. Closed, it takes no touch, and Back and
+# the long press know that it being there doesn't mean open.
+grep -cF 'visible: root.keepMapped || root.opened || root.reveal > 0' "$qs" >/dev/null || fail "quick settings' window stays mapped"
+grep -cF 'mask: Region { item: root.opened ? touchArea : null }' "$qs" >/dev/null || fail "closed quick settings takes no touch"
+grep -cF 'item.sheet = "omamobile-quicksettings"' "$qs" >/dev/null || fail "quick settings tells Back when it opens"
 # A swipe on a row forgets that one notification through the service's
 # forget call (omamobile-omarchy patch 0019), never by deleting its file
 # behind the service; the row's swipe is sideways only and off while the

@@ -276,8 +276,8 @@ TestCase {
     compare(names(), "", "under an app")
     o.fake.homeShown = true
     compare(names(), "home screen")
-    o.fake.layersOver = ({ "omamobile-quicksettings": 1 })
-    compare(names(), "", "quick settings is open over it")
+    o.fake.layersOver = ({ "omamobile-switcher": 1 })
+    compare(names(), "", "recent apps is open over it")
     o.fake.layersOver = ({})
     o.fake.backLevel = ""
     compare(names(), "", "at rest on its home page")
