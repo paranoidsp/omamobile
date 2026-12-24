@@ -820,27 +820,44 @@ function renameFolder(layout, folderId, name) {
 }
 
 // A folder of these apps on the first free cell from page `pageIndex` on.
-// One of that name is there already: it gets the apps it lacks. Nothing else
-// on the pages changes. result: { layout, status, added }, status "made",
-// "added", "same", "few" (fewer than two apps for a new one) or "full".
-function addFolder(layout, pageIndex, name, apps) {
+// One of that name is there already: it gets the apps it lacks. With `move`
+// the folder's apps that also stand on a page by themselves leave it, so
+// each is only in the folder; other folders and emptied pages stay. Nothing
+// else on the pages changes. result: { layout, status, added, moved },
+// status "made", "added", "same", "few" (fewer than two apps for a new one)
+// or "full"; moved counts the tiles taken off the pages.
+function addFolder(layout, pageIndex, name, apps, move) {
   var ids = folderAppIds(apps), title = folderName(name)
-  for (var p = 0; p < layout.pages.length; p++) {
-    for (var i = 0; i < layout.pages[p].items.length; i++) {
-      var item = layout.pages[p].items[i]
-      if (item.kind !== "folder" || item.name.toLowerCase() !== title.toLowerCase()) continue
-      var more = ids.filter(function(app) { return item.apps.indexOf(app) < 0 })
-      if (more.length === 0) return { layout: layout, status: "same", added: 0 }
-      var grown = copy(layout)
-      grown.pages[p].items[i].apps = item.apps.concat(more)
-      return { layout: grown, status: "added", added: more.length }
-    }
+  var none = function(status) { return { layout: layout, status: status, added: 0, moved: 0 } }
+  var out = copy(layout), folder = null, added = 0, moved = 0
+  out.pages.forEach(function(page) {
+    page.items.forEach(function(item) {
+      if (!folder && item.kind === "folder" && item.name.toLowerCase() === title.toLowerCase()) folder = item
+    })
+  })
+  var made = !folder
+  if (made && ids.length < 2) return none("few")
+  if (made) {
+    folder = { id: takeId(out, "f"), kind: "folder", name: title, apps: ids, x: -1, y: -1, w: 1, h: 1 }
+    added = ids.length
+  } else {
+    var more = ids.filter(function(app) { return folder.apps.indexOf(app) < 0 })
+    folder.apps = folder.apps.concat(more)
+    added = more.length
   }
-  if (ids.length < 2) return { layout: layout, status: "few", added: 0 }
-  var out = copy(layout)
-  out = placeOn(out, pageIndex, { id: takeId(out, "f"), kind: "folder", name: title, apps: ids, x: -1, y: -1, w: 1, h: 1 })
-  if (!out.placed) return { layout: layout, status: "full", added: 0 }
-  return { layout: out, status: "made", added: ids.length }
+  if (move) out.pages.forEach(function(page) {
+    page.items = page.items.filter(function(item) {
+      if (item.kind !== "app" || ids.indexOf(item.app) < 0) return true
+      moved += 1
+      return false
+    })
+  })
+  if (made) {
+    out = placeOn(out, pageIndex, folder)
+    if (!out.placed) return none("full")
+  }
+  if (!made && added === 0 && moved === 0) return none("same")
+  return { layout: out, status: made ? "made" : "added", added: added, moved: moved }
 }
 
 // The desktop ids of the apps wanted, in order. Each wanted entry is an id

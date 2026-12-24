@@ -224,12 +224,20 @@ Item {
 
   // The layout as it was before its first folder, kept once: a shell from
   // before folders drops them from what it saves. No copy, no save.
+  // Before add-folder takes apps off the pages, a copy of its own each time
+  // (home.json.before-move).
   property bool foldersKept: false
+  property bool keepBeforeMove: false
   Process {
     id: folderBackupProc
-    command: ["sh", "-c", "[ ! -e \"$1\" ] || [ -e \"$1.before-folders\" ] || { cp -p \"$1\" \"$1.before-folders.new\" && mv \"$1.before-folders.new\" \"$1.before-folders\"; }", "sh", root.layoutPath]
+    property bool forMove: false
+    command: ["sh", "-c", "[ ! -e \"$1\" ] || [ -e \"$1.before-folders\" ] || { cp -p \"$1\" \"$1.before-folders.new\" && mv \"$1.before-folders.new\" \"$1.before-folders\"; } || exit 1; [ -z \"$2\" ] || [ ! -e \"$1\" ] || { cp -p \"$1\" \"$1.before-move.new\" && mv \"$1.before-move.new\" \"$1.before-move\"; }", "sh", root.layoutPath, forMove ? "move" : ""]
     onExited: function(code) {
-      if (code === 0) { root.foldersKept = true; root.flush() }
+      if (code === 0) {
+        root.foldersKept = true
+        if (forMove) root.keepBeforeMove = false
+        root.flush()
+      }
       else root.flash("Couldn't save the home screen: no copy of the old one")
     }
   }
@@ -237,7 +245,10 @@ Item {
   function flush() {
     if (!loaded) return
     if (corrupt || lossy) { if (!backupProc.running) backupProc.running = true; return }
-    if (!foldersKept && HomeModel.hasFolders(layout)) { if (!folderBackupProc.running) folderBackupProc.running = true; return }
+    if (keepBeforeMove || (!foldersKept && HomeModel.hasFolders(layout))) {
+      if (!folderBackupProc.running) { folderBackupProc.forMove = keepBeforeMove; folderBackupProc.running = true }
+      return
+    }
     lastWritten = HomeModel.serialize(layout)
     store.path = layoutPath
     store.setText(lastWritten)
@@ -1209,6 +1220,7 @@ Item {
   // ["Google Keep","Keep"]]}'` (omamobile-home add-folder): one folder more
   // on the home page, or the apps it lacks into the one of that name; nothing
   // else changes. Apps by desktop id or name, a list being alternatives.
+  // With "move":true its apps leave the pages they stand on; one Undo.
   function addFolder(json) {
     var want = null
     try { want = JSON.parse(String(json || "")) } catch (e) { want = null }
@@ -1216,10 +1228,11 @@ Item {
     if (corrupt) return "unreadable"
     var entries = (DesktopEntries.applications.values || []).map(function(e) { return { id: String(e.id || ""), name: String(e.name || "") } })
     if (!loaded || entries.length === 0) return "wait"
-    var result = HomeModel.addFolder(layout, layout.home, want.name, HomeModel.resolveApps(want.apps, entries))
+    var result = HomeModel.addFolder(layout, layout.home, want.name, HomeModel.resolveApps(want.apps, entries), want.move === true)
+    if (result.moved > 0) keepBeforeMove = true
     if (result.status === "made" || result.status === "added")
       commitFolder(result.layout, result.status === "made" ? "New folder: " + HomeModel.folderName(want.name) : "Added to " + HomeModel.folderName(want.name))
-    return result.status + " " + result.added
+    return result.status + " " + result.added + (want.move === true ? " " + result.moved : "")
   }
 
   function resizeItem(id, w, h) {

@@ -870,6 +870,25 @@ test("order and name in a folder; uninstalled apps are hidden, not forgotten", (
   assert.deepStrictEqual(M.missingApps(l, ["x"]), ["y", "z"])
 })
 
+test("add-folder with move leaves no doubles and touches nothing else", () => {
+  const raw = pages([app("a1", "x", 0, 0), app("a2", "Gmail", 1, 0), folder("f8", "Mine", ["Gmail", "x"], 3, 3)], [app("a3", "Keep", 2, 2)], [app("a4", "z", 0, 0)])
+  const l = load(raw), text = M.serialize(l)
+  const r = M.addFolder(l, 0, "Google", ["Gmail", "Keep", "Maps"], true)
+  assert.deepStrictEqual([r.status, r.added, r.moved], ["made", 3, 2])
+  assert.deepStrictEqual(r.layout.pages[0].items.map(i => i.id), ["a1", "f8", "f20"], "the other folder keeps its app")
+  assert.deepStrictEqual([r.layout.pages[0].items[2].x, r.layout.pages[0].items[2].y], [1, 0], "the freed cell is used")
+  assert.deepStrictEqual([r.layout.pages.length, r.layout.pages[1].items.length], [3, 0], "an emptied page stays")
+  assert.deepStrictEqual(r.layout.pages[2], l.pages[2])
+  assert.strictEqual(M.serialize(l), text, "the old layout is untouched, for Undo")
+  assert.strictEqual(M.addFolder(r.layout, 0, "Google", ["Gmail", "Keep", "Maps"], true).status, "same")
+  // The folder is there already, and the apps still stand on the pages.
+  const plain = M.addFolder(l, 0, "Google", ["Gmail", "Keep", "Maps"]).layout
+  const later = M.addFolder(plain, 0, "Google", ["Gmail", "Keep", "Maps"], true)
+  assert.deepStrictEqual([later.status, later.added, later.moved], ["added", 0, 2])
+  const few = M.addFolder(l, 0, "Google", ["Gmail"], true)
+  assert.deepStrictEqual([few.status, few.moved, few.layout === l], ["few", 0, true], "no folder: nothing leaves its page")
+})
+
 test("a folder's name isn't repeated in it", () => {
   assert.strictEqual(M.nameInFolder("Google Calendar", "Google"), "Calendar")
   assert.strictEqual(M.nameInFolder("Gmail", "Google"), "Gmail")

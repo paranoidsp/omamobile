@@ -74,6 +74,7 @@ Item {
   property string openFolderId: ""
   property bool folderNaming: false
   property var folderPreview: null
+  property bool keepBeforeMove: false
   property int appsRevision: 0
   property bool wakeWaking: false
   property var installed: ["x", "y", "z", "k", "m"]

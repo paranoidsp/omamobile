@@ -89,13 +89,17 @@ STUB
 : >"$log"
 home add-folder --google >/dev/null || fail "add-folder --google"
 tail -1 "$log" | jq -e '.name == "Google" and (.apps | flatten | index("Gmail") and index("Google Keep"))' >/dev/null || fail "--google names Google's apps"
+tail -1 "$log" | jq -e 'has("move") | not' >/dev/null || fail "nothing moves unless asked"
+echo "made 7 2" >"$t/answer"
+[[ $(home add-folder --google --move) == "Folder made, 7 apps, 2 moved off the pages" ]] || fail "--move says what moved"
+tail -1 "$log" | jq -e '.move == true and .name == "Google" and (.apps | length) == 8' >/dev/null || fail "--move is asked for"
 echo "same 0" >"$t/answer"; home add-folder --google >/dev/null || fail "asked twice is no failure"
 for answer in "few 0" "full 0" wait unreadable ""; do
   echo "$answer" >"$t/answer"
   if home add-folder --google >/dev/null 2>&1; then fail "'$answer' is a failure"; fi
 done
 : >"$log"
-for args in "" "One" "--google x" "-x y"; do
+for args in "" "One" "--google x" "--google --move x" "--move" "-x y"; do
   # shellcheck disable=SC2086
   if home add-folder $args 2>/dev/null; then fail "add-folder $args is refused"; fi
 done

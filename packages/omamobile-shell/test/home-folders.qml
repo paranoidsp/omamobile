@@ -283,6 +283,17 @@ Item {
       compare(home.launched, ["x"], "a hold starts nothing")
     }
 
+    function test_the_command_moves_with_one_undo() {
+      lay([app("a1", "x", 0, 0), app("a2", "y", 1, 0)], [app("a3", "z", 0, 0)])
+      compare(home.addFolder(JSON.stringify({ name: "Google", apps: ["x", "z", "k"], move: true })), "made 3 2")
+      compare(home.keepBeforeMove, true, "the file is copied before it is saved")
+      compare(what(0, 0), "Google:xzk")
+      compare(home.layout.pages[1].items.length, 0)
+      home.undoRemove()
+      compare(what(0, 0), "x")
+      compare(home.layout.pages[1].items[0].app, "z")
+    }
+
     function test_the_command_adds_and_does_not_disturb() {
       lay([app("a1", "x", 0, 0)], [app("a2", "y", 0, 0)])
       compare(home.addFolder(JSON.stringify({ name: "Google", apps: ["App x", ["nope", "App z"], "App q"] })), "made 2")
