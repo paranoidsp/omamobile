@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.4.1 (unreleased)
+
+- The phone never goes to sleep without a wake clock of 75 minutes at most. If that can't be set, it stays awake.
+- While it charges through the cable, the phone stays awake.
+
 ## 0.4.0 (unreleased)
 
 - A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five). Mobile data carries on until the Wi-Fi works again. While Wi-Fi works, this uses no mobile data.

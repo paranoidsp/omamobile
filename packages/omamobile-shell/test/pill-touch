@@ -21,7 +21,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/launcher"
-cp "$plugin/"{LastApps.qml,LauncherModel.js} "$work/launcher/"
+cp "$plugin/"{LastApps.qml,AppFollow.qml,LauncherModel.js} "$work/launcher/"
 python3 -B - "$plugin/Launcher.qml" "$work/launcher/PillHarness.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
@@ -56,15 +56,14 @@ def window_content(namespace):
 
 strip_height = re.search(r"readonly property int stripHeight: (\w+)", src).group(1)
 
-# What each bottom window reserves, from its own visible, exclusionMode and
-# implicitHeight lines: visible and Auto, its height; otherwise nothing.
+# What each bottom window reserves: its exclusiveZone line, else nothing. The
+# dock ignores the zones, and both stay mapped while they are away.
 def zone(namespace):
     i = src.index('WlrLayershell.namespace: "%s"' % namespace)
     window = block(src.rindex("PanelWindow {", 0, i))
-    visible = re.search(r"^\s*visible: (.*)$", window, re.M).group(1)
-    height = re.search(r"^\s*implicitHeight: (.*)$", window, re.M).group(1)
-    auto = "exclusionMode: ExclusionMode.Auto" in window
-    return "(%s) ? %s : 0" % (visible, height if auto else "0")
+    zone = re.search(r"^\s*exclusiveZone: (.*)$", window, re.M)
+    assert zone or "exclusionMode: ExclusionMode.Ignore" in window, namespace
+    return zone.group(1) if zone else "0"
 def definition(name):
     return re.search(r"readonly property bool %s: (.*)$" % name, src, re.M).group(1)
 # Every bottom-anchored window in the launcher, by namespace: the tests
@@ -80,6 +79,8 @@ assert bottoms == ["omamobile-dock", "omamobile-home-strip"], bottoms
 content = window_content("omamobile-home-strip")
 out = """import QtQuick
 import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -112,6 +113,8 @@ Item {
   // Tests set voice settings through a stand-in with no methods.
   property var voice: null
   LastApps { id: lastApps; appOnScreen: root.appOnScreen }
+  property bool softwareRender: false
+  AppFollow { id: appFollow; objectName: "appFollow"; anchors.fill: parent }
   // What the dock's search pill reads, and its tap (the drawer opening,
   // recorded as a command so the tests can count it).
   readonly property bool hasAgent: false
@@ -172,8 +175,8 @@ Item {
 """ % ("root." + strip_height if not strip_height.isdigit() else strip_height,
        definition("stripShown"), definition("keyboardStripShown"), definition("dockShown"),
        zone("omamobile-dock"), zone("omamobile-home-strip"),
-       function("goHome"), function("showRecents"), function("keyboardCall"), function("tick") + "\n\n" + function("voiceHold") + "\n\n" + function("voiceCall"),
-       content.replace("root.oskOpen", "false"), window_content("omamobile-dock"), content.replace("root.oskOpen", "true"),
+       function("goHome"), function("showRecents"), function("keyboardCall"), function("tick") + "\n\n" + "  property double voiceHeldAt: 0\n\n" + function("voiceHold") + "\n\n" + function("voiceMoved") + "\n\n" + function("voiceCall"),
+       content.replace("root.oskOpen", "false"), (window_content("omamobile-dock").replace("visible: root.dockShown", "visible: true")), content.replace("root.oskOpen", "true"),
        component("SearchPill"), component("HomePill"), component("HomeSwipe"))
 open(sys.argv[2], "w").write(out)
 PY

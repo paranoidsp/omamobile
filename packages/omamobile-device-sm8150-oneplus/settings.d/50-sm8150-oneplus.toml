@@ -9,7 +9,7 @@ short = "heartbeat"
 glance = true
 page = "Power & Battery"
 section = "Sleep"
-summary = "A timed wake that keeps the phone reachable while asleep. lab: every 15 min, 60 s awake. carry: hourly, 30 s awake."
+summary = "A timed wake that keeps the phone reachable while asleep. lab: every 15 min, 60 s awake. carry: hourly, 30 s awake. off: nobody can reach it from outside while it sleeps."
 type = "enum"
 choices = ["lab", "carry", "off"]
 default = "carry"            # the lab profile sets "power.heartbeat" = "lab" in settings/profiles/lab.toml

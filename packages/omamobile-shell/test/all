@@ -205,11 +205,16 @@ def window(namespace):
 assert 'namespace: "omamobile-home-indicator"' not in src, "no second strip"
 strip, dock = window("omamobile-home-strip"), window("omamobile-dock")
 assert "WlrLayershell.layer: WlrLayer.Bottom" in strip, "strip on the Bottom layer"
-assert "exclusionMode: ExclusionMode.Auto" in strip, "strip reserves its height"
+assert "exclusiveZone: root.stripShown ? root.stripHeight : 0" in strip, "strip reserves its height while it shows"
 assert "implicitHeight: root.stripHeight" in strip
-assert "color: Commons.Color.bar.background" in strip, "bar-coloured"
+for w, flag, content in ((strip, "stripShown", "stripContent"), (dock, "dockShown", "dockContent")):
+    assert "mask: Region { item: root.%s ? %s : null }" % (flag, content) in w, "away, it takes no touch"
+    assert "id: %s\n        visible: root.%s\n" % (content, flag) in w, "away, it draws nothing"
+    # Made in an opaque colour a window has no alpha for life: away, a hole.
+    assert re.findall(r"^      color: (.*)$", w, re.M) == ['"transparent"'], "the window itself is always transparent"
+    assert "        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }\n" in w, "bar-coloured content"
 def vis(w):
-    v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1)
+    v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1).replace(" || !root.softwareRender", "")
     # A named condition on the launcher's root reads as its definition.
     m = re.fullmatch(r"root\.(\w+)", v.strip())
     if m:
@@ -239,6 +244,10 @@ grep -c 'omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-se
 grep -c 'exec omarchy-notification-send -t 12000 --transient ' "$l" >/dev/null || fail "the pill's hint times out and stays out of the history and off the lock screen"
 grep -c 'pillHintText: "Hold the pill to talk · double-tap for the keyboard"' "$l" >/dev/null || fail "the pill's hint's text"
 grep -c 'onStripShownChanged: stripShown ? hintDelay.restart() : hintDelay.stop()' "$l" >/dev/null || fail "the hint waits for the strip to stay"
+if command -v node >/dev/null; then
+  node test/slide-model.js >/dev/null || { node test/slide-model.js; fail "how far and how fast a swipe on the pill counts"; }
+  pass "how far and how fast a swipe on the pill counts"
+fi
 rc=0; out=$(bash test/pill-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the home pill under touch # SKIP no qmltestrunner"
@@ -247,7 +256,7 @@ elif [[ $rc != 0 ]]; then
 else
   pass "the home pill under touch: a double tap toggles the keyboard, a tap does nothing, swipes go home, the hide key, the reserved strip, the search pill, the hold for voice"
 fi
-grep -c '} else if (!recents && swipeY < -24) root.goHome()' "$l" >/dev/null || fail "a short swipe goes home"
+grep -c '} else if (!recents) appFollow.end(0, home, home ? root.goHome : null)' "$l" >/dev/null || fail "a short swipe goes home"
 grep -c 'if (recents || root.opened) return' "$l" >/dev/null || fail "over the drawer a swipe opens no recent apps"
 grep -c 'if (swipeY < -120) {' "$l" >/dev/null || fail "a long swipe opens recent apps"
 # Drawer: pull down to close, and a pull is not also a tap on an app.
@@ -372,8 +381,8 @@ grep -cF '"/.local/state/omarchy/notifications/history"' plugins/omamobile.bar/B
 # leftwards with every glyph and its first item ended under the camera cutout.
 [ "$(awk '/^        Row \{$/,/^        \}$/' plugins/omamobile.bar/Bar.qml | grep -c 'id: status')" = 1 ] || fail "the bar's right-hand row isn't where this test looks"
 [ "$(awk '/^        Row \{$/,/^        \}$/' plugins/omamobile.bar/Bar.qml | grep -c 'unreadNotifications')" = 0 ] || fail "the unread count is in the bar's right-hand row again (it ends under the camera cutout)"
-awk '/objectName: "unreadNotifications"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: callChipPill.visible ? callChipPill.right : clockText.right' >/dev/null || fail "the unread count follows the clock (or the call chip)"
-awk '/objectName: "recChip"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right' >/dev/null || fail "the recording chip follows the unread count (else both draw on one spot)"
+awk '/objectName: "unreadNotifications"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: callChipPill.visible ? callChipPill.right : useSign.right' >/dev/null || fail "the unread count follows the clock (or the call chip)"
+awk '/objectName: "recChip"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : useSign.right' >/dev/null || fail "the recording chip follows the unread count (else both draw on one spot)"
 grep -cF 'execDetached(["omamobile-screenrecord", "tidy"])' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar clears what a dead recording left"
 awk '/objectName: "recDot"/,/Rectangle/' plugins/omamobile.bar/Bar.qml | grep -cF 'mask: Region {}' >/dev/null || fail "the recording dot over a fullscreen window takes no touch"
 grep -cF 'active: root.recStarted > 0 && root.fullscreenOnScreen' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the recording dot shows over a fullscreen window only"
@@ -1237,12 +1246,15 @@ grep -c 'VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)' "$v" >/dev/nu
 grep -c 'margins { bottom: root.dockGap }' "$v" >/dev/null || fail "on the home screen the bar sits above the dock"
 [[ $(grep -c 'IdleInhibitor {' "$v") == 1 ]] || fail "the screen stays on while the bar listens"
 if grep -nE 'omamobile-voice-strip|omamobile-voice-agent-mic|component (AgentChip|StatusLine|ListeningStrip)' "$v"; then fail "no second voice surface"; fi
+awk '/function handleVox/,/^  }/' "$v" | grep -A3 'VoiceModel.startedLate(undoTimeout.running, mine, vox)' | grep -c 'VoiceModel.CANCEL_ARGV' >/dev/null &&
+  awk '/function cancel/,/^  }/' "$v" | grep -c 'if (early) undoTimeout.restart()' >/dev/null &&
+  grep -c 'running: root.busy || undoTimeout.running' "$v" >/dev/null || fail "a cancel while the recording is starting still ends it"
 grep -c 'VoiceLink.publish(root)' "$v" >/dev/null || fail "voice publishes itself for the voice key"
 cmp -s plugins/omamobile.voice/VoiceLink.js plugins/omamobile.launcher/DrawerLink.js && fail "VoiceLink.js is its own script"
 grep -c 'source: Qt.resolvedUrl("../omamobile.voice/VoiceLinkClient.qml")' "$l" >/dev/null || fail "the launcher loads the voice link"
 grep -c '"call", "shell", "call", "omamobile.voice", method, ""' "$l" >/dev/null || fail "voice calls fall back to the plugin's IPC"
 # The hold on the pill is the launcher's only way into voice: no buttons.
-grep -c 'return voiceCall("start")' "$l" >/dev/null || fail "the hold starts the voice bar"
+awk '/function voiceHold/,/^  }/' "$l" | grep -c 'voiceCall("start")' >/dev/null || fail "the hold starts the voice bar"
 if grep -nE 'askPress|askTap|dictate(Press|Tap)|agent(Press|Tap)|voiceSetting|component (MicKey|AgentMicKey|VoiceKey|KeyboardKey|HideKeyboardKey)|pillMic' "$l"; then
   fail "no other voice entry point or bottom-bar button in the launcher"
 fi
@@ -1253,6 +1265,8 @@ grep -c 'o.bind("XF86Dictate", "Keyboard: voice", voice("press"), { device = osk
 if grep -n 'XF86Assistant' hypr/phone.lua squeekboard/keyboards/*.yaml squeekboard/keyboards/*/*.yaml; then fail "no Ask key: Mic is the one"; fi
 # omamobile-voice: the one command for the tile, squeekboard and scripts.
 sh -n bin/omamobile-voice || fail "omamobile-voice parses"
+# The spoken word "feedback": the agent with the feedback skill, or the words kept.
+bash test/voice-feedback.sh || fail "omamobile-voice-feedback"
 grep -c 'toggle | start | done | cancel | snapshot)' bin/omamobile-voice >/dev/null || fail "omamobile-voice's actions"
 grep -c 'if \[ "$want" = on \]; then exec omamobile-voice start; else exec omamobile-voice done; fi' plugins/omamobile.quicksettings/tile-action.sh >/dev/null ||
   fail "the Dictation tile opens the voice bar"
@@ -1372,7 +1386,11 @@ fi
 if command -v node >/dev/null; then
   node test/status-model.js >/dev/null || { node test/status-model.js; fail "status bar model"; }
   node test/battery-state.js || fail "battery state bindings"
+  node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
+python3 -B test/camera-watch.py || fail "omamobile-camera-watch"
+grep -cF 'namespace = "^omamobile-in-use$" }, above_lock = 1' hypr/phone.lua >/dev/null || fail "the microphone and camera sign shows on the lock"
+if grep -n 'namespace = "[^"]*omamobile-in-use-card' hypr/phone.lua; then fail "the lock never shows which app it is"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-cell-watch || fail "omamobile-cell-watch parses"
 if command -v dbus-run-session >/dev/null; then
   if ! out=$(dbus-run-session -- python3 -B test/cell-watch.py 2>&1); then
@@ -1561,6 +1579,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 # The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+  node test/power-model.js >/dev/null || { node test/power-model.js; fail "the watts on the battery page"; }
   node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
   node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
 fi
@@ -1589,7 +1608,7 @@ tool = importlib.util.module_from_spec(spec)
 loader.exec_module(tool)
 if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
     sys.exit(0)
-lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView", "HistoryView")])
+lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView", "HistoryView", "PowerView")])
 noise = ("is not creatable", "QProcess::ExitStatus")
 bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
 for line in bad:

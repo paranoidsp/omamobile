@@ -83,6 +83,7 @@ run() {
     OMARCHY_PATH="${RUN_OMARCHY_PATH:-$t/omarchy}" OMAMOBILE_SDDM_CONF_D="$t/sddm" \
     OMAMOBILE_USER_UNITS="${RUN_USER_UNITS:-$t/no-user-units}" \
     OMAMOBILE_AUTO_SLEEP_DEFAULT="${RUN_AUTO_SLEEP:-$t/no-auto-sleep-default}" \
+    OMAMOBILE_WAKE_CLOCK="$pkg/version" \
     OMAMOBILE_PORTALS_CONF="$pkg/portal/hyprland-portals.conf" \
     bash bin/omamobile-setup-user "$@" >"$t/out" 2>&1 || { cat "$t/out"; fail "omamobile-setup-user runs"; }
 }
@@ -102,6 +103,10 @@ PY3
   fail "the Boot previous snapshot row runs omamobile-boot-previous, shown when it has a snapshot ($bp)"
 [[ $(grep -c '"system.boot-previous"' "$ext") == 1 ]] || fail "the Boot previous snapshot row is added once"
 pass "System > Boot previous snapshot"
+menu_row() { sed -n "s/^  \"$1\": \(.*\),\$/\1/p" "$ext" | jq -r '.when + "|" + .action'; }
+[[ $(menu_row system.sleep-now) == "omamobile-sleepd once-offered|omamobile-sleepd once" ]] || fail "System > Sleep now, where it is offered ($(menu_row system.sleep-now))"
+[[ $(menu_row system.suspend) == "! omamobile-sleepd once-offered && ! omarchy-toggle-enabled suspend-off && ! omarchy-sleep-disabled|systemctl suspend" ]] || fail "System > Suspend stays elsewhere ($(menu_row system.suspend))"
+pass "System > Sleep now"
 # Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
 when='grep -qsx Relogin=true '"$t"'/sddm/*.conf'

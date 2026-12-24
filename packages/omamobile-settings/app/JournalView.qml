@@ -31,6 +31,7 @@ Item {
         if (enrol.opened) { enrol.close(); return true }
         if (sheet.opened) { sheet.close(); return true }
         if (query !== "") { search.clear(); query = ""; return true }
+        if (stack.currentItem && stack.currentItem.inner === true) return stack.currentItem.back()
         if (stack.depth > 1) { stack.pop(); return true }
         return false
     }
@@ -49,6 +50,7 @@ Item {
                                     : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openPassword() { stack.push(passwordPage) }
+    function openKeyboardWords() { stack.push(keyboardWordsPage) }
     function openDeleteHistory() { stack.push(deleteHistoryPage) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
@@ -534,6 +536,23 @@ Item {
                         delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
                     SettingsItemDelegate {
+                        objectName: "keyboardWords"
+                        visible: cp.category === "System" && section.modelData === "Keyboard" && (store.revision, store.keyboardWords)
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, wordsBody.implicitHeight + 24)
+                        onClicked: root.openKeyboardWords()
+                        contentItem: RowLayout {
+                            id: wordsBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Short forms and hidden words"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("omw for On my way; words never to suggest"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
+                    }
+                    SettingsItemDelegate {
                         objectName: "deleteHistory"
                         visible: cp.category === "Power & Battery" && section.modelData === "Battery history" && (store.revision, store.historyDeletable)
                         Layout.fillWidth: true
@@ -554,6 +573,8 @@ Item {
             }
         }
     }
+
+    Component { id: keyboardWordsPage; KeyboardWordsPage {} }
 
     // ---- one setting -----------------------------------------------------------------------------------------------
     Component {
@@ -1168,6 +1189,7 @@ Item {
             else if (r === "recent") root.openRecent()
             else if (r === "apps") root.appsRequested()
             else if (r === "alarms") root.alarmsRequested()
+            else if (r === "keyboardwords") { root.openCategory("System", "Keyboard"); root.openKeyboardWords() }
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done

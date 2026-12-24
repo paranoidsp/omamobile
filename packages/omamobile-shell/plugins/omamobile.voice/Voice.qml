@@ -88,6 +88,9 @@ Item {
   // final words shown for a moment once they are delivered.
   property string partial: ""
   property string deliveredText: ""
+  // What the delivered words could also be ({ action, text }): offered as a
+  // button for a moment (VoiceModel.spokenAction).
+  property var offer: null
   readonly property var live: VoiceModel.liveLine(phase, partial, deliveredText)
 
   readonly property bool busy: phase === "starting" || phase === "listening" || phase === "transcribing"
@@ -394,8 +397,10 @@ Item {
   }
 
   function cancel() {
+    var early = phase === "starting" && mine
     if (busy && mine) Quickshell.execDetached(VoiceModel.CANCEL_ARGV)
     reset()
+    if (early) undoTimeout.restart()
     return "ok"
   }
 
@@ -408,6 +413,7 @@ Item {
 
   function listen(hold) {
     if (busy) return
+    undoTimeout.stop()
     dest = VoiceModel.contextDestination(appOnScreen, agentInFront)
     mine = true
     phase = "starting"
@@ -416,6 +422,7 @@ Item {
     transcript = ""
     partial = ""
     deliveredText = ""
+    offer = null
     deliveredTimer.stop()
     editor.text = ""
     pushToTalk = hold
@@ -441,6 +448,7 @@ Item {
     levels = []
     partial = ""
     deliveredText = ""
+    offer = null
     deliveredTimer.stop()
     startTimeout.stop()
     editor.focus = false
@@ -456,6 +464,10 @@ Item {
 
   function handleVox(text) {
     var vox = VoiceModel.voxState(text)
+    if (VoiceModel.startedLate(undoTimeout.running, mine, vox)) {
+      undoTimeout.stop()
+      Quickshell.execDetached(VoiceModel.CANCEL_ARGV)
+    }
     var was = phase
     var r = VoiceModel.step(phase, mine, vox)
     if (mine && VoiceModel.ticks(was, r.phase)) Quickshell.execDetached(VoiceModel.HAPTIC_ARGV)
@@ -491,6 +503,8 @@ Item {
     errorText = r.error
     if (r.argv) Quickshell.execDetached(r.argv)
     if (r.send) sendAsk(r.text)
+    if (r.run) runSpoken(r.run)
+    offer = r.offer || null
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
     // closes.
@@ -498,6 +512,18 @@ Item {
       deliveredText = r.text
       deliveredTimer.restart()
     }
+  }
+
+  // A spoken action: feedback opens the agent with the feedback skill.
+  function runSpoken(spoken) {
+    if (spoken && spoken.action === "feedback")
+      Util.execArgv(VoiceModel.feedbackArgv(LauncherModel.LAUNCH, spoken.text))
+  }
+
+  function takeOffer() {
+    var spoken = offer
+    reset()
+    runSpoken(spoken)
   }
 
   // Ask: the launcher's prompt (a terminal with the agent and the text as
@@ -539,7 +565,7 @@ Item {
   Timer {
     interval: 500
     repeat: true
-    running: root.busy
+    running: root.busy || undoTimeout.running
     onTriggered: stateFile.reload()
   }
 
@@ -555,6 +581,12 @@ Item {
     id: startTimeout
     interval: 4000
     onTriggered: if (root.phase === "starting") root.fail("Voxtype didn't start listening. Is voxtype.service running?")
+  }
+
+  // A recording cancelled while it was starting is watched for this long.
+  Timer {
+    id: undoTimeout
+    interval: startTimeout.interval
   }
 
   Timer {
@@ -605,7 +637,7 @@ Item {
 
   Timer {
     id: deliveredTimer
-    interval: VoiceModel.DELIVERED_MS
+    interval: root.offer ? VoiceModel.OFFER_MS : VoiceModel.DELIVERED_MS
     onTriggered: if (root.phase === "delivered") root.reset()
   }
 
@@ -864,6 +896,16 @@ Item {
           glyph: "󰍭"
           text: root.errorText
           urgent: true
+        }
+
+        // ---------- delivered, and it could be feedback too
+        SheetAction {
+          objectName: "sendAsFeedback"
+          width: parent.width
+          visible: root.phase === "delivered" && !!root.offer
+          label: "Send as feedback"
+          primary: true
+          onTapped: root.takeOffer()
         }
 
         // ---------- the buttons

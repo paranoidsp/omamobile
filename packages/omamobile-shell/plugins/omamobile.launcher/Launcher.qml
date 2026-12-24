@@ -462,11 +462,19 @@ Item {
       // bottom, the drawer's own search row taking the pill's place, and no
       // window changes size when the drawer opens or closes. The on-screen
       // keyboard covers it.
-      visible: root.dockShown
+      // Away, it stays mapped and empty (the strip too): making the one window
+      // and dropping the other held up the shell for 0.3 s at every way home
+      // and back, just as the finger let go. Unmapped for a software renderer,
+      // which pays for each layer on every repaint (see the drawer).
+      visible: root.dockShown || !root.softwareRender
+      mask: Region { item: root.dockShown ? dockContent : null }
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
       exclusionMode: ExclusionMode.Ignore
-      color: Commons.Color.bar.background
+      // Never the bar's colour here: a window made with an opaque colour has no
+      // alpha for as long as it lives, so once the dock was away it stayed an
+      // opaque hole over the strip (after every start with no app open).
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-dock"
       // Bottom, not Top: fullscreen windows (the screensaver, video) cover
       // it. On Top it was drawn over a fullscreen window when it re-mapped
@@ -476,7 +484,11 @@ Item {
       // Swipe up on the dock for recent apps (omamobile.switcher), as on
       // Android; a tap still opens the drawer.
       Item {
+        id: dockContent
+        visible: root.dockShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         DragHandler {
           target: null
@@ -489,7 +501,7 @@ Item {
             if (step > 0 && !ticked && lastApps.peek(step)) { ticked = true; root.tick() }
           }
           onActiveChanged: {
-            if (active) { swipeY = 0; step = 0; ticked = false }
+            if (active) { root.voiceMoved(); swipeY = 0; step = 0; ticked = false }
             // Sideways: the last app, as along the pill over an app.
             else if (step > 0) lastApps.go(step)
             // Through the CLI, like Omarchy's background does: a plugin may
@@ -659,7 +671,19 @@ Item {
   // feedback profile decides).
   function voiceHold() {
     root.tick()
-    return voiceCall("start")
+    var answer = voiceCall("start")
+    voiceHeldAt = answer === "busy" ? 0 : Date.now()
+    return answer
+  }
+
+  // A slow pull is still within the touch slop when the hold takes, and only
+  // then shows that it is a swipe: the voice bar goes again. Not once someone
+  // has been talking for a while with the finger down: a thumb drifts that
+  // far, and the words would be lost.
+  property double voiceHeldAt: 0
+  function voiceMoved() {
+    if (voiceHeldAt > 0 && Date.now() - voiceHeldAt < 1000) voiceCall("cancel")
+    voiceHeldAt = 0
   }
 
   function voiceCall(method) {
@@ -756,20 +780,27 @@ Item {
       screen: modelData
 
       // Never hidden for the keyboard: see the comment above.
-      visible: root.stripShown
+      visible: root.stripShown || !root.softwareRender
+      mask: Region { item: root.stripShown ? stripContent : null }
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.stripHeight
-      // Auto: it reserves its height, so windows (and the keyboard, while it
-      // is up) end above it.
-      exclusionMode: ExclusionMode.Auto
-      color: Commons.Color.bar.background
+      // It reserves its height, so windows (and the keyboard, while it is up)
+      // end above it; away, nothing.
+      exclusionMode: ExclusionMode.Normal
+      exclusiveZone: root.stripShown ? root.stripHeight : 0
+      // As the dock: transparent from the start, the colour is in the content.
+      color: "transparent"
       WlrLayershell.namespace: "omamobile-home-strip"
       // Bottom, under the keyboard's Top: see the comment above.
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
       Item {
+        id: stripContent
+        visible: root.stripShown
         anchors.fill: parent
+
+        Rectangle { anchors.fill: parent; color: Commons.Color.bar.background }
 
         HomePill {
           anchors.centerIn: parent
@@ -839,12 +870,26 @@ Item {
     // position is drawn on the next frame, never after an idle wake-up.
     FrameAnimation {
       id: drawerTicker
-      running: root.warm || root.fingerOnDrawer || settle.running
+      running: root.warm || root.fingerOnDrawer || settle.running || appFollow.shown
       property real since: 0
       onRunningChanged: {
         if (running) { since = root.clock(); return }
         if (root.fpsLog) console.log("omamobile-launcher: drawer", currentFrame, "frames in", Math.round(root.clock() - since), "ms")
       }
+    }
+
+    // The app under a swipe on the pill. In this window because it is mapped
+    // already and spans exactly the app's place, between the bar and the pill.
+    AppFollow {
+      id: appFollow
+      anchors.fill: parent
+      wallpaper: "file://" + (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/current/background"
+      backdrop: Commons.Color.bar.background
+      screenHeight: drawer.screen ? drawer.screen.height : height
+      // The keyboard, up, makes this window shorter, not the bar.
+      property real lastAbove: 0
+      above: root.oskOpen ? lastAbove : Math.max(0, screenHeight - height - root.stripHeight)
+      onAboveChanged: if (!root.oskOpen) lastAbove = above
     }
 
     Rectangle {
@@ -1222,6 +1267,7 @@ Item {
     TapHandler {
       id: pillTouch
       longPressThreshold: 0.45
+      onPressedChanged: if (pressed) root.voiceHeldAt = 0
       onTapped: pill.tapped()
       onLongPressed: pill.held()
     }
@@ -1268,6 +1314,8 @@ Item {
     // How far a slide has the pill out of its place, less with each px, and
     // hardly at all where there is no app to go to.
     property real pillX: 0
+    // When the finger landed.
+    property real landedAt: 0
     Behavior on pillX { enabled: !swipe.active; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
     function onOwnKey(x, y) {
@@ -1290,8 +1338,10 @@ Item {
     // Android's assistant gesture does. It fires only while the finger
     // hasn't moved past the drag threshold: a swipe takes the touch first
     // and cancels it, and a finger that moves after it fired is still a
-    // swipe (home or recent apps).
+    // swipe (home or recent apps), which takes the voice bar back
+    // (root.voiceMoved).
     TapHandler {
+      onPressedChanged: if (pressed) { swipeArea.landedAt = Date.now(); root.voiceHeldAt = 0 }
       id: doubleTap
       property bool lastOwn: false
       longPressThreshold: 0.45
@@ -1316,38 +1366,72 @@ Item {
       property int step: 0
       // One tick for each gesture, also when the finger goes back and forth.
       property bool ticked: false
+      property var samples: []
+      // The same for a slide, and whether there is an app that way.
+      property var slides: []
+      property bool canStep: false
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
+        samples = LauncherModel.addSample(samples, Date.now(), swipeY)
         var x = activeTranslation.x
         if (!recents && !root.opened && root.appOnScreen && Math.abs(x) > 1.5 * Math.abs(swipeY)) {
           hold.stop()
           var there = !!lastApps.peek(x > 0 ? 1 : -1)
-          step = there ? LauncherModel.slideStep(x, swipeY) : 0
+          canStep = there
+          slides = LauncherModel.addSample(slides, Date.now(), x)
+          step = there ? LauncherModel.slideStep(x, swipeY, 0, swipeArea.width) : 0
           if (step !== 0 && !ticked) { ticked = true; root.tick() }
+          appFollow.move(x, 0)
           swipeArea.pillX = (x > 0 ? 1 : -1) * (there ? 72 : 12) * (1 - Math.exp(-Math.abs(x) / 90))
           return
         }
         step = 0
+        canStep = false
         swipeArea.pillX = 0
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        appFollow.move(0, -swipeY)
+        // Far up is recent apps at once.
         if (swipeY < -120) {
           recents = true
           hold.stop()
           root.tick()
+          appFollow.leave()
           root.showRecents()
-        } else if (swipeY < -24) {
+          return
+        }
+        // A resting finger still moves a little: the wait starts over only
+        // once it has left the spot by 8 px.
+        if (swipeY > -LauncherModel.REST_FROM) hold.stop()
+        else if (!hold.running || Math.abs(swipeY - hold.from) > 8) {
+          hold.from = swipeY
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; step = 0; ticked = false; return }
+        if (active) {
+          root.voiceMoved()
+          swipeY = 0; recents = false; step = 0; ticked = false; canStep = false
+          // From where the finger landed: a quick flick is over within two
+          // moves of the drag, too few to tell its speed.
+          samples = [{ t: swipeArea.landedAt, pos: 0 }]
+          slides = samples
+          swipeArea.follow()
+          return
+        }
         hold.stop()
+        if (canStep && !recents) {
+          var x = slides[slides.length - 1].pos
+          step = LauncherModel.slideStep(x, swipeY, LauncherModel.speedOf(slides, Date.now()), swipeArea.width)
+          if (step !== 0 && !ticked) root.tick()
+        }
+        var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
         swipeArea.pillX = 0
         if (step !== 0) {
           console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
-          lastApps.go(step)
+          var way = step
+          appFollow.end(way, false, function() { lastApps.go(way) })
           return
         }
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
@@ -1361,7 +1445,7 @@ Item {
           // opens, as the dock's swipe does, and the keyboard goes.
           root.keyboardCall("hideKeyboard")
           root.expand()
-        } else if (!recents && swipeY < -24) root.goHome()
+        } else if (!recents) appFollow.end(0, home, home ? root.goHome : null)
       }
     }
 
@@ -1370,13 +1454,25 @@ Item {
     // meanwhile; 200 is still longer than a swipe home's slowest moment.
     Timer {
       id: hold
+      property real from: 0
       interval: 200
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
         root.tick()
+        appFollow.leave()
         root.showRecents()
       }
+    }
+
+    // The app's still, and those beside it, for a swipe that starts now. Not
+    // where a repaint takes long, nor with two apps on the screen: a still is
+    // of one window.
+    function follow() {
+      if (appFollow.finish()) return
+      var shared = root.softwareRender || root.opened || !root.appOnScreen || Hyprland.focusedWorkspace.toplevels.values.length !== 1
+      if (shared) appFollow.stop()
+      else appFollow.begin(ToplevelManager.activeToplevel, lastApps.peek(1), lastApps.peek(-1))
     }
   }
 

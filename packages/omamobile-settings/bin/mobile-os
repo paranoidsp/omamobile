@@ -764,6 +764,15 @@ def close_notification(p):
         return p.communicate()[0].strip()
 
 
+def drop_card(summary):
+    """The alarm is over: its card goes. The shell keeps one on screen, without its buttons, when its sender takes it down
+    or ends. An alarm of the same name that still rings shows its card again (wait_for_answer)."""
+    try:
+        run(["omarchy-shell", "notifications", "dismiss", summary], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def show_until_gone(argv, end, said=None):
     """Show a notification until it is closed, and return the button. When the shell restarts, notify-send waits on for an
     answer that can't come any more: another service than before means that it is gone."""
@@ -829,13 +838,13 @@ def ring(d, ident, label):
     # wake the screen so the notification is visible
     run(["busctl", "--user", "call", "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "SimulateUserActivity"], capture_output=True)
     fb = said = None
+    signal.signal(signal.SIGTERM, lambda *_: (stop_saying(os.getpid()), drop_card("Alarm: " + label), os._exit(0)))
     if answered():                               # left by an earlier alarm that had the same process number
         os.remove(answer_file(os.getpid()))
     end = time.monotonic() + 300
     if d.get("ring", "yes") != "no":
         if alarm_way() != "off":                 # one that stays off leaves the lock screen and the volume keys alone
             said = {"pid": os.getpid(), "id": ident, "label": label, "at": dt.datetime.now().strftime("%H:%M"), "end": time.time() + 300}
-            signal.signal(signal.SIGTERM, lambda *_: (stop_saying(os.getpid()), os._exit(0)))
             say_ringing(said)
         # omamobile-alarm-ring (omamobile-settings) follows Settings > Sound > Alarms and has the Alarms volume. Without
         # it feedbackd's own: fbcli ends at once when its input can be read, as a timer's /dev/null always can, so its
@@ -867,6 +876,7 @@ def ring(d, ident, label):
     if fb:
         fb.terminate()
         fb.wait()
+    drop_card("Alarm: " + label)
     inh.terminate()
     if said:
         stop_saying(os.getpid())

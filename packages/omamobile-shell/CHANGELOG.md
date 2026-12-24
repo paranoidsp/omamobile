@@ -8,6 +8,26 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
 - A swipe up from the bottom no longer closes the Wi-Fi or Bluetooth page while a password is typed or a device is being paired.
 
+## 0.2.185-1.49 (unreleased)
+
+- Battery page: how many watts the phone takes. On top: idle, on average since the last charge, and now. Below: with the screen on, off or asleep, and for how long; a line over the days, where a tap shows that day and the release it ran; how long a full battery would last at the idle draw; the best and the worst idle hour. All of it measured at the battery, time on the cable left out; it says so when there isn't enough yet. It needs omamobile-battery-stats 0.6.
+- A green sign after the clock while an app uses the microphone or a camera, also over a fullscreen app and on the lock screen. A tap in the bar says which app.
+- Say "feedback" to the voice button on the home screen and Claude Code opens with your words and the feedback skill. In an app the words are typed as always, and a button offers it.
+- Sleep now, a quick settings tile (add it with Edit) and in the menu of the held power key. It locks the phone and lets it sleep until you wake it; if it can't, it says why. There on the OnePlus 7; on the 7T it is off until you switch it on in Settings > Power & Battery (omamobile-settings 0.2.0-53). Where it is on, it takes the place of Suspend, which skips the phone's own checks.
+- With sleep switched on, a download or an alarm within two minutes keeps the phone awake.
+- An alarm lights the screen of a phone that was asleep.
+
+## 0.2.185-1.45 (unreleased)
+
+- History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
+- History: an app that is known under two names, such as Chromium, is one row. An average per day counts only the days that were recorded; before, it could be too low.
+
+## 0.2.185-1.42 (unreleased)
+
+- Going home and back into an app no longer holds everything up for about a third of a second.
+- The app follows your finger: it shrinks as you swipe up from the pill, and slides with the next app beside it as you slide sideways. Let go early and it springs back. A quick flick changes apps at once; a slow slide does so past two fifths of the screen, as on Android.
+- A slow, small pull on the pill or the search bar no longer leaves the microphone on: it counted as a hold and started voice input. Moving the finger right after takes it back.
+
 ## 0.2.185-1.37 (unreleased)
 
 - New tab in the system monitor: History. How long the screen was on, what the battery and the data went to, over a day, a week or a month, and by app. A tap on a bar shows that hour or day, a tap on an app opens its own page. Below: sleep, temperatures, signal and storage. It needs omamobile-battery-stats 0.5; screen time by app is counted from then on.

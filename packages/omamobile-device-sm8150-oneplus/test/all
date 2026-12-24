@@ -43,7 +43,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
-[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "the shared package leaves auto-sleep-default to the per-phone packages (the 7T's stays off: 2026-12-20)"
+[[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "sleep is off until the user turns it on"
 for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
@@ -79,6 +79,12 @@ pass "a Wi-Fi without internet is left for a saved one that has it"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"
 [[ $(readlink "$r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-heartbeat.timer") == ../omamobile-sm8150-heartbeat.timer ]] || fail "the heartbeat timer is enabled"
 grep -c -- "--mode=block" "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "the heartbeat holds a block inhibitor"
+bash test/arm-wake.sh >"$tmp/aw" 2>&1 || { cat "$tmp/aw" >&2; fail "no suspend without a wake (test/arm-wake.sh)"; }
+aw=$r/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf
+grep -c '^ExecStartPre=/usr/lib/omamobile/sm8150-oneplus/arm-wake arm$' "$aw" >/dev/null || fail "a failed arm-wake stops the suspend"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/arm-wake ]] || fail "arm-wake is where the drop-in looks for it"
+grep -c '^OMAMOBILE_SLEEP_CABLE=awake$' "$r/usr/lib/environment.d/50-omamobile-sm8150-sleep.conf" >/dev/null || fail "the cable keeps these phones awake"
+pass "every suspend has a wake armed, or doesn't happen; the cable keeps the phone awake"
 # heartbeat profiles write a drop-in and the hold
 hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"
 grep -c '^OnCalendar=\*:0/15$' "$hb/systemd/system/omamobile-sm8150-heartbeat.timer.d/50-profile.conf" >/dev/null || fail "heartbeat lab is every 15 min"

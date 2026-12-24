@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import "sysmon" as S
 import "sysmon/BatteryModel.js" as B
+import "sysmon/HistoryModel.js" as H
 
 // Offscreen review shots of the system monitor (test/sysmon-render): the real
 // Sysmon.qml at the phone's 480x1040 logical px and on its side at 1040x480,
@@ -67,8 +68,9 @@ ShellRoot {
     t[s.range || "day"] = s.timeline ? harness.job[s.timeline] : null
     sysmon.batteryRange = s.range || "day"
     sysmon.timelines = t
+    sysmon.power = s.power ? harness.job[s.power] : null
     var h = {}
-    h[s.range || "day"] = s.history ? harness.job[s.history] : null
+    h[s.range || "day"] = s.history ? H.parse(JSON.stringify(harness.job[s.history])) : null
     sysmon.historyRange = s.range || "day"
     sysmon.histories = h
     sysmon.tab = s.tab || "system"

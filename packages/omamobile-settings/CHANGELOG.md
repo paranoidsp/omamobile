@@ -2,6 +2,24 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-53 (unreleased)
+
+- New: Settings > Power & Battery > Sleep now button. It shows or hides the tile and the power menu entry. Off on the OnePlus 7T, where a sleep can still end in a restart.
+- What's new has the things to try in v1.2.9 and v1.3.0.
+- Sleep when the screen is off says in plain words what wakes the phone and what keeps it awake.
+
+## 0.2.0-50 (unreleased)
+
+- Short forms: what a short form stands for no longer gets a capital by itself (with keyboard 1.43.1-25).
+
+## 0.2.0-49 (unreleased)
+
+- Settings > System > Keyboard > Short forms and hidden words: add, change and delete your own short forms, and let a word you hid be suggested again. The row needs keyboard 1.43.1-24.
+
+## 0.2.0-48 (unreleased)
+
+- After Dismiss or Snooze on the lock screen, the alarm's notice no longer stays on top.
+
 ## 0.2.0-47 (unreleased)
 
 - Settings > Power & Battery > Battery history: Delete history. It asks first and says what goes, what stays, and that a copy on another computer isn't touched. The row needs omamobile-battery-stats 0.5.

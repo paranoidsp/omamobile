@@ -103,6 +103,8 @@ screensaver_up() {
 # display itself, because on tegu that wake reports ok without powering the
 # panel back on. The brightness is put back if it was saved as 0.
 wake_locked() {
+  # Woken by hand: "Sleep now" is over (omamobile-sleepd once).
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now"
   # The panel first: it takes about 270 ms to come on (measured on the
   # Pixel 7), and the lock's wake happens meanwhile. The lock's wake
   # restarts its blank timer, but on tegu it reports "ok" without powering
@@ -426,6 +428,8 @@ if [[ $android_power != 1 ]]; then
 serially() { "$@"; }
 
 wake_locked() {
+  # Woken by hand: "Sleep now" is over (omamobile-sleepd once).
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now"
   # The lock's wake restarts its blank timer, but on tegu it reports "ok"
   # without powering the panel back on, so always turn the display on too.
   omarchy-shell lock wake >/dev/null 2>&1
