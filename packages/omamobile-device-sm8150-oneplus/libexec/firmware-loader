@@ -162,6 +162,9 @@ link_dt_prefixes() {
 
 link_dt_prefixes
 
+# ln's own messages are dropped above (names already there are expected).
+[ -n "$(find "$TGT" -type l 2>/dev/null | head -n 1)" ] || log "WARNING: no firmware file was linked"
+
 if [ -w "$FW_PARAM" ]; then
 	printf '%s' "$TGT" > "$FW_PARAM"
 	log "firmware_class.path set to $TGT"
