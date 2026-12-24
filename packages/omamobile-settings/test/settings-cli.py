@@ -584,7 +584,7 @@ once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
 # --- the switch "Vibrate on key press" arrives on a phone whose journal says strength 0 (that was "off"): it stays off
-buzz = {k: v for k, v in tomllib.load(open(os.path.join(HERE, "..", "settings.d/10-omamobile-settings.toml"), "rb")).items() if k.startswith("haptics.keypress")}
+buzz = {k: v for k, v in tomllib.load(open(os.path.join(HERE, "..", "settings.d/10-omamobile-settings.toml"), "rb")).items() if k.startswith(("haptics.keypress", "haptics.touch"))}
 bfake = os.path.join(home, "haptics-fake")
 os.makedirs(bfake)
 open(os.path.join(bfake, "gsettings"), "w").write("#!/bin/sh\n[ $1 = set ] || echo \"'omamobile-settings'\"\n")
@@ -606,8 +606,8 @@ def buzz_schema(ids, enforce=True):
     open(os.path.join(schema, "35-buzz.toml"), "w").write(out)
 
 
-def keys():
-    return subprocess.run([sys.executable, HB, "get", "keys"], capture_output=True, text=True, env=dict(ENV, **H)).stdout.strip()
+def keys(what="keys"):
+    return subprocess.run([sys.executable, HB, "get", what], capture_output=True, text=True, env=dict(ENV, **H)).stdout.strip()
 
 
 STRENGTH, SWITCH = "haptics.keypress.strength", "haptics.keypress.enabled"
@@ -627,6 +627,19 @@ cli("set", SWITCH, "off", env=H, check=0)
 cli("set", STRENGTH, "60", env=H, check=0)
 cli("reapply", "--actor", "boot", env=H, check=0)
 ok(keys() == "off" and json.load(open(hstate))["keypress"] == 60, "switched off, the strength is kept", open(hstate).read())
+# "Touch vibration" arrives where the key press switch is off (its strength 60): off too, over two starts, then on its own
+open(hstate, "w").write('{"keypress": 60, "notification": 70, "keys": false}\n')
+buzz_schema([SWITCH, STRENGTH, "haptics.touch.enabled", "haptics.touch.strength"])
+for _ in range(2):
+    cli("reapply", "--actor", "boot", env=H, check=0)
+    ok([keys(k) for k in ("keys", "touch", "touch-strength")] == ["off", "off", "60"], "touch vibration starts as the key press switch was", open(hstate).read())
+cli("set", SWITCH, "on", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok((keys(), keys("touch")) == ("on", "off"), "and doesn't follow it afterwards", open(hstate).read())
+cli("set", "haptics.touch.enabled", "on", env=H, check=0)
+cli("set", SWITCH, "off", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok((keys(), keys("touch")) == ("off", "on"), "nor the other way round", open(hstate).read())
 os.unlink(os.path.join(schema, "35-buzz.toml"))
 open(os.path.join(schema, "10-test.toml"), "w").write(old10)
 # --- the keyboard's settings have a page of their own, also from a fragment that still says System > Keyboard

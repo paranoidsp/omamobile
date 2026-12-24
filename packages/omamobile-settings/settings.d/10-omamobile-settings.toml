@@ -183,7 +183,7 @@ type = "bool"
 default = true
 per_device = true
 apply = "live"
-summary = "A short buzz for every key. Also for Back, holding an icon and the lock pattern."
+summary = "A short buzz for every key of the on-screen keyboard. Back and holding an icon: Touch vibration, in Sound & Haptics."
 set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keys", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keys"]
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
@@ -226,6 +226,41 @@ set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification",
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification"]
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
 apply = "live"
+
+["haptics.touch.enabled"]
+title = "Touch vibration"
+page = "Sound & Haptics"
+section = "Vibration"
+order = 1001   # below the notification strength
+enforce = "once"   # an update takes over what "Vibrate on key press" was: the default must not go over it
+type = "bool"
+default = true
+per_device = true
+apply = "live"
+summary = "A short buzz for Back, holding an icon and the lock pattern. The keyboard has its own switch."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "touch", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "touch"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+
+["haptics.touch.strength"]
+title = "Touch strength"
+page = "Sound & Haptics"
+section = "Vibration"
+order = 1002
+needs = "haptics.touch.enabled"
+enforce = "once"
+type = "int"
+min = 0
+max = 100
+step = 5
+unit = "%"
+default = 40
+per_device = true
+apply = "live"
+summary = "How hard these touches buzz. 0 turns them off."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "touch-strength", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "touch-strength"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
 
 # ---- Power: Omarchy's idle toggle and omamobile-sleepd's flag ----
 ["power.stay_awake"]

@@ -7,6 +7,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Settings itself follows the font size, at once. Its text said so before, but only the size in the theme counted.
 - At a large font size nothing hangs over the edge any more: buttons go under each other, and a long value takes two lines.
 
+- Keyboard > Vibrate on key press is about the keyboard only. Back, holding an icon and the lock pattern have a switch and a strength of their own: Sound & Haptics > Touch vibration. It starts as the key press switch was, so nothing begins to buzz that was quiet. Needs keyboard 1.43.1-36.
+
 ## 0.2.0-60 (unreleased)
 
 - Keyboard is an entry of its own on the first page of Settings, with everything about it: vibration, height, one-handed, language, swiping, corrections, words and version. It was at the bottom of System.
