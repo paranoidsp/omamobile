@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-62 (unreleased)
+
+- While you tap minus or plus the page stands still; Settings takes the new size a moment after the last tap. The line below shows it at once.
+
 ## 0.2.0-61 (unreleased)
 
 - Settings itself follows the font size, at once. Its text said so before, but only the size in the theme counted.

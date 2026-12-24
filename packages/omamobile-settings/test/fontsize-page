@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Minus and plus on the Font size page, tapped in one place, offscreen
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - Font size page # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"; cp "$here/fontsize-page.qml" "$t/test/"
+# a singleton doesn't see the test's `backend`: its tokens are set by the test
+sed -i 's/^    readonly property var tokens: .*/    property var tokens: ({})/' "$t/app/SettingsStyle.qml"
+grep -q '^    property var tokens: ({})$' "$t/app/SettingsStyle.qml" || { echo "not ok - SettingsStyle.qml has no tokens line" >&2; exit 1; }
+"$runner" -input "$t/test/fontsize-page.qml"
