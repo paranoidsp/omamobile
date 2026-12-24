@@ -106,7 +106,7 @@ class Sim(unittest.TestCase):
         self.assertEqual(len(self.p.notices), 1)
         self.p.temp = 42.1; self.go(3600)
         self.assertFalse(self.p.input)
-        self.p.temp = 42.0; self.go(31)
+        self.p.temp = 42.0; self.go(45)                    # three readings, not one
         self.assertTrue(self.p.input)
         self.go(600)
         self.assertEqual(self.p.current, 500_000)         # not yet at full speed
@@ -121,8 +121,30 @@ class Sim(unittest.TestCase):
         self.assertFalse(self.p.input)
         self.p.temp = 1.9; self.go(300)
         self.assertFalse(self.p.input)
-        self.p.temp = 2.0; self.go(31)
+        self.p.temp = 2.0; self.go(45)
         self.assertTrue(self.p.input)
+
+    def test_one_low_reading_does_not_end_hot(self):
+        self.begin(temp=46); self.go(60)
+        for low in (30.0, 41.9):
+            self.p.temp = low
+            for _ in range(2): self.g.step(); self.assertFalse(self.p.input)
+            self.p.temp = 45.5; self.g.step()
+            self.assertEqual((self.g.mode, self.p.input), ('hot', False))
+
+    def test_wild_jumps(self):
+        self.begin(); self.go(60)
+        temps = [20.0, 30.0, 40.0]
+        def each(): self.p.temp = temps[self.p.n % 3]
+        self.go(200, each)
+        self.assertEqual((self.g.mode, self.p.current, len(self.p.notices)), ('failed', 500_000, 1))
+        self.p.temp = 30.0; self.go(100)
+        self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+
+    def test_a_jump_to_hot_or_cold_counts_at_once(self):
+        for temp in (46.0, -3.0):
+            self.begin(); self.go(60); self.p.temp = temp; self.g.step()
+            self.assertFalse(self.p.input)
 
     def test_warm_from_the_start(self):
         self.begin(temp=44); self.go(300)
@@ -320,8 +342,9 @@ class Sim(unittest.TestCase):
         self.assertIsNone(ch.judge(k(30), k(30), 3300, -2500, 0))
         self.assertIsNone(ch.fits(3850, 300, (3500, -1475)))      # the screen went off
         self.assertIsNone(ch.fits(3870, 1100, (3173, -2500)))     # a charger in the middle of a heavy load
-        self.assertTrue(ch.fits(3850, 300, (4400, 300)))          # the same load, half a volt less
-        self.assertTrue(ch.fits(3850, 300, (3300, 300)))
+        self.assertIsNone(ch.fits(3550, 300, (4200, 300)))        # a voltage of another moment than the current
+        self.assertTrue(ch.fits(3400, 300, (4300, 300)))          # nothing explains this
+        self.assertTrue(ch.fits(4300, 300, (3400, 300)))
         for i, bad in ((0, None), (0, 0), (0, 65535), (0, k(81)), (0, k(-21)), (1, k(36)), (1, None), (2, 0), (2, 65535),
                        (3, 9000), (4, 101), (4, 65535)):
             self.assertTrue(ch.judge(*ok[:i], bad, *ok[i + 1:]), (i, bad))
@@ -330,8 +353,11 @@ class Sim(unittest.TestCase):
 class Bus(ch.System):
     """The program's own reading, with a made-up gauge chip behind the bus."""
 
-    def __init__(self, p): self.p, self.bus, self.zone, self.before, self.chip = p, 0, None, None, {}
+    def __init__(self, p):
+        self.p, self.bus, self.zone, self.before, self.chip = p, 0, None, None, {}
+        self.same, self.charger = None, 'Charging'
     def now(self): return self.p.t
+    def read(self, supply, name): return self.charger if name == 'status' else None
     def word(self, reg): return self.chip[reg]
     def set(self, c, mv, ma, soc): self.chip = {0x02: round(c * 10) + 2731, 0x1e: round(c * 10) + 2731, 0x04: mv, 0x10: ma & 0xffff, 0x1c: soc}
 
@@ -367,7 +393,9 @@ class AfterEmpty(unittest.TestCase):
         load = [r.uniform(-1500, 300) for _ in range(400)]
         pairs = [(round(3800 + .22 * a + r.uniform(-40, 40)), round(a), round(3800 + .22 * b) * 1000) for a, b in zip(load, load[1:])]
         self.assertGreater(sum(abs(mv - uv / 1000) > 150 for mv, _, uv in pairs), 80)
-        def read(supply, name): raise AssertionError('%s/%s was read' % (supply, name))
+        def read(supply, name):
+            self.assertEqual((supply, name), ('pm8150b-charger', 'status'))
+            return 'Charging'
         self.bus.read = read
         self.p.lvl = 19
         self.bus.set(27.6, 3800, 0, 39)
@@ -389,9 +417,39 @@ class AfterEmpty(unittest.TestCase):
     def test_one_jump_is_nothing_and_then_it_is_the_new_normal(self):
         self.bus.set(30.0, 3610, 253, 30)
         Sim.restart(self); self.go(20)
-        self.bus.set(30.1, 4200, 253, 30)
+        self.bus.set(30.1, 4500, 253, 30)
         self.go(300, lambda: self.assertEqual(self.p.current, 1_500_000))
         self.assertEqual(self.p.notices, [])
+
+    def wobble(self):
+        self.bus.chip[0x04] = 3850 + int(self.p.t * 2) % 7  # a living chip's voltage moves by a few mV
+
+    def test_a_chip_that_hangs(self):
+        """It repeats its last five values, 30 C among them, while the battery gets hot, the level stands and the board is mild."""
+        for board in (37.0, None):
+            self.p.brd, self.p.lvl = board, 50
+            self.bus.set(30.0, 3850, 300, 50)
+            Sim.restart(self)
+            self.go(1200, self.wobble)
+            self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+            self.p.notices.clear()
+            self.go(290); self.assertEqual(self.g.mode, 'normal')
+            self.go(100)
+            self.assertEqual((self.g.mode, self.p.input, self.p.current, len(self.p.notices)), ('failed', True, 500_000, 1))
+            self.go(7200, lambda: self.assertEqual(self.p.current, 500_000))
+            self.go(60, self.wobble)                       # it lives again
+            self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+
+    def test_a_full_battery_at_rest_is_no_fault(self):
+        def tiny(): self.bus.chip[0x04] = 4337 + int(self.p.t / 240) % 2     # charging, and 1 mV more or less every 4 min
+        self.bus.set(30.0, 4337, 0, 100); self.p.lvl = 100
+        Sim.restart(self); self.go(4 * 3600, tiny)
+        self.assertEqual((self.g.mode, self.p.notices), ('normal', []))
+        self.bus.charger = 'Full'                          # and nothing moves at all
+        Sim.restart(self); self.go(4 * 3600)
+        self.assertEqual((self.g.mode, self.p.notices), ('normal', []))
+        self.bus.charger = 'Charging'; self.go(400)        # it charges again: now it counts
+        self.assertEqual(self.g.mode, 'failed')
 
     def test_a_chip_gone_mad(self):
         self.bus.set(30.0, 3610, 253, 30)
