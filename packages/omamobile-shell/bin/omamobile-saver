@@ -10,8 +10,8 @@
   omamobile-saver watch | thaw           omamobile-saver.service
 
 On, it sets the power-saver profile, a limit for the brightness, the dark theme and no animations. What was there before
-is on disk before each change, and off puts back only what is still as the saver left it. While the screen is off behind
-the lock, the service freezes apps (systemd's cgroup freezer) and thaws them when it lights. The rules for which apps
+is on disk before each change, and off puts back only what is still as the saver left it. Only with the setting "apps",
+off by default: while the screen is off behind the lock, the service freezes apps (systemd's cgroup freezer) and thaws them when it lights. The rules for which apps
 follow omamobile-dozed (Somnius, omamobile pull request 1025), with more left alone: anything unclear is not frozen.
 """
 import fcntl
@@ -27,12 +27,16 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
+# Omarchy's commands need both, and not everything that starts this has them (a service, ssh)
+os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+if "/usr/share/omarchy/bin" not in os.environ.get("PATH", "").split(":"):
+    os.environ["PATH"] = os.environ.get("PATH", "/usr/bin") + ":/usr/share/omarchy/bin"
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "omamobile")
 STATE, CONFIG, AUTOBRIGHT = STATE_DIR + "/saver.json", CONFIG_DIR + "/saver.json", CONFIG_DIR + "/autobrightness.conf"
 ROOT = os.environ.get("OMAMOBILE_SAVER_ROOT", "")          # tests: made-up /sys and /proc
 BACKENDS = os.environ.get("OMAMOBILE_SAVER_BACKENDS", "/usr/lib/omamobile-settings/backends")
-DEFAULTS = {"auto": True, "level": 20, "brightness": 40, "theme": True, "animations": True, "apps": True}
+DEFAULTS = {"auto": True, "level": 20, "brightness": 40, "theme": True, "animations": True, "apps": False}
 FULL = 80                   # on the cable, off again from here
 DARK_FIRST = float(os.environ.get("OMAMOBILE_SAVER_DARK", "60"))
 POLL = float(os.environ.get("OMAMOBILE_SAVER_POLL", "1"))
@@ -149,7 +153,7 @@ def turn_on(by):
         now = brightness()
         if not auto_brightness() and now is not None and now > s["brightness"]:
             apply(state, "brightness", [now, s["brightness"]], lambda: run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % s["brightness"]))
-    if s["animations"] and not run("omarchy-hyprland-animations-off")[0]:
+    if s["animations"] and not animations_off():
         apply(state, "animations", True, lambda: animations(False))
     if s["theme"] and run("omarchy-theme-color", "mode")[1].strip() == "light":
         apply(state, "theme", [theme(), ""], dark)
@@ -161,6 +165,11 @@ def turn_on(by):
 def dark():
     target = read(STATE_DIR + "/quicksettings/theme-dark") or read(STATE_DIR + "/theme-dark") or "tokyo-night"
     run("omarchy-theme-set", target, timeout=60)
+
+
+def animations_off():
+    # not omarchy-hyprland-animations-off: Omarchy 4.5 on the phones doesn't have it, and "missing" would read as "they are on"
+    return run("omarchy-hyprland-toggle-enabled", "no-animations")[0]
 
 
 def animations(on):
@@ -180,9 +189,9 @@ def back(key, was):
         if now is None:
             return False
         return abs(now - was[1]) > 1 or run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % was[0])[0]
-    elif key == "animations" and run("omarchy-hyprland-animations-off")[0]:
+    elif key == "animations" and animations_off():
         animations(True)
-        return not run("omarchy-hyprland-animations-off")[0]
+        return not animations_off()
     elif key == "theme" and was[0] and theme() == (was[1] or theme()) and theme() != was[0]:
         run("omarchy-theme-set", was[0], timeout=60)
         return theme() == was[0]

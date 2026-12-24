@@ -370,7 +370,7 @@ bool SettingsStore::keyboardWords() const {
     return QFileInfo::exists(qEnvironmentVariable("OMAMOBILE_KEYBOARD_WORDS", QStringLiteral("/usr/share/omamobile/keyboard-words")));
 }
 
-// The keyboard's changelog, from its own package (squeekboard-omamobile 1.43.1-32 has this file):
+// The keyboard's changelog, from its own package (squeekboard-omamobile 1.43.1-33 has this file):
 // "## version", then "- " lines and plain ones
 QVariantList SettingsStore::keyboardChanges() const {
     QFile f(qEnvironmentVariable("OMAMOBILE_KEYBOARD_CHANGES", QStringLiteral("/usr/share/omamobile/keyboard-changelog.md")));
@@ -387,6 +387,14 @@ QVariantList SettingsStore::keyboardChanges() const {
     }
     done();
     return all;
+}
+
+// The one that is installed: pacman keeps a folder NAME-VERSION for each package
+QString SettingsStore::keyboardVersion() const {
+    const QDir db(qEnvironmentVariable("OMAMOBILE_PACMAN_LOCAL", QStringLiteral("/var/lib/pacman/local")));
+    const QString name = QStringLiteral("squeekboard-omamobile-");
+    for (const auto &e : db.entryList({name + "[0-9]*"}, QDir::Dirs)) return e.mid(name.size());
+    return {};
 }
 
 // Not a setting: there is nothing to undo, so it leaves no entry in Recent changes.

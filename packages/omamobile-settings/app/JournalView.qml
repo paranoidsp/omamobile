@@ -566,7 +566,7 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 4
                                 SettingsLabel { text: qsTr("Version and changes"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
-                                SettingsLabel { text: (store.revision, store.keyboardChanges.length > 0) ? store.keyboardChanges[0].version : ""; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                                SettingsLabel { text: (store.revision, store.keyboardVersion); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
                             }
                             SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
                         }
@@ -594,7 +594,7 @@ Item {
     }
 
     Component { id: keyboardWordsPage; KeyboardWordsPage {} }
-    Component { id: keyboardVersionPage; KeyboardVersionPage { changes: store.keyboardChanges } }
+    Component { id: keyboardVersionPage; KeyboardVersionPage { changes: store.keyboardChanges; installed: store.keyboardVersion } }
 
     // ---- one setting -----------------------------------------------------------------------------------------------
     Component {
