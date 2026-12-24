@@ -71,18 +71,18 @@ case $1 in
   *) s=$(cat "$ST/nfc"); sleep 1; [ "$s" = on ] && echo nfc unblocked || echo nfc blocked ;;
 esac
 X
-# rotation lock: a sensor, the lock file and the service that turns the screen
+# auto-rotate: a sensor, the lock file and the service that turns the screen
 cat >"$h/bin/busctl" <<'X'
 #!/bin/sh
 case "$*" in *HasAccelerometer*) echo "b true" ;; *) exit 1 ;; esac
 X
 cat >"$h/bin/touch" <<'X'
 #!/bin/sh
-sleep "${SWITCH:-.1}"; : >"$1"; echo on >"$ST/rotation-lock"
+sleep "${SWITCH:-.1}"; : >"$1"; echo off >"$ST/rotation-lock"
 X
 cat >"$h/bin/systemctl" <<'X'
 #!/bin/sh
-case "$*" in *enable*) sleep "${SWITCH:-.1}"; echo off >"$ST/rotation-lock" ;; esac
+case "$*" in *enable*) sleep "${SWITCH:-.1}"; echo on >"$ST/rotation-lock" ;; esac
 X
 chmod +x "$h"/bin/*
 status=0

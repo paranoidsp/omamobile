@@ -1401,17 +1401,18 @@ Item {
     }
   }
 
-  // Rotation lock over omamobile-autorotate (omamobile-sensors): it rotates
-  // the screen while the sensor proxy has an accelerometer, unless
-  // ~/.local/state/omamobile/rotation-lock exists. Turning the lock off also
-  // enables the service, so auto-rotate stays on after a reboot.
+  // Auto-rotate over omamobile-autorotate: on, the screen turns with the
+  // phone; off, it stays upright and a small button at the edge offers the
+  // turn (omamobile.rotate). Off is the file
+  // ~/.local/state/omamobile/rotation-lock; the tile's id is from the time
+  // it was called Rotation lock, and stays for saved layouts.
   QtObject {
     id: rotationLock
 
     property bool available: false
     property bool enabled: false
-    readonly property string icon: "󰑵"
-    readonly property string status: !available ? "No sensor" : enabled ? "Locked" : "Auto-rotate"
+    readonly property string icon: enabled ? String.fromCodePoint(0xF0475) : String.fromCodePoint(0xF0478)
+    readonly property string status: !available ? "No sensor" : enabled ? "On" : "Upright"
 
     function refresh() {
       rotationRead.read()
@@ -1433,7 +1434,7 @@ Item {
         if (rotationRead.stale || rotationWrite.running) return
         var value = String(text || "").trim()
         rotationLock.available = value === "auto" || value === "locked"
-        rotationLock.enabled = value === "locked"
+        rotationLock.enabled = value === "auto"
       }
     }
   }
@@ -1443,7 +1444,7 @@ Item {
     tile: rotationLock
     reader: rotationRead
     switchCommand: function(on) {
-      return ["sh", "-c", on
+      return ["sh", "-c", !on
         ? "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""
         : "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
     }

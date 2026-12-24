@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Auto-rotate, a quick settings tile (it was Rotation lock and did nothing on our phones). On, the screen turns with the phone. Off, it stays upright; held on its side, the phone shows a small button at the edge that turns it once. The lock screen is always upright. It starts switched off, and needs omamobile-autorotate.
+
 ## 0.2.185-1.51 (unreleased)
 
 - Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.
