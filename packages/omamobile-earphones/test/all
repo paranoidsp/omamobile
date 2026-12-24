@@ -1,0 +1,5 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+python3 -W ignore -B test/earphones.py 2>&1
