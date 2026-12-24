@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.0-59 (unreleased)
 
 - System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-34).
+- Choosing a setting's standard value works the first time too, when the phone had something else from the keyboard's own menu or a tile. `omamobile-set list` shows what the phone has now.
 
 ## 0.2.0-58 (unreleased)
 

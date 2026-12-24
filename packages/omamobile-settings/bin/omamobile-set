@@ -960,6 +960,10 @@ def cmd_set(ctx, a, reset=False):
             return 0
         if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+        v = n.effective(sid)
+        if not reset and w.effective(sid) == v and live_elsewhere(s, v) != v:
+            apply_one(s, v)     # the default, recorded for the first time, while the phone has something else
+            once_note(ctx.schema, {sid: v})
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
                               actor, a.get("reason"))
@@ -1441,16 +1445,41 @@ def row(ctx, w, s, probe=False):
     return d
 
 
+def lives(ctx, ids):
+    """{id: what the phone has now} for the settings its own controls change too (a tile, the keyboard's menu):
+    there the journal only knows what Settings last wrote. No answer: not in it, and the journal's value is shown."""
+    ask = [s for s in (ctx.schema.get(i) for i in ids) if s and s.get("enforce") in (False, "once")
+           and not s.get("secret") and ("get" in s or "toggle" in s)]
+    got = {}
+    if not ask:
+        return {}
+    tiles = tempfile.mkdtemp(prefix="omamobile-set-list.")
+    pr = Prober(tiles)
+    ts = [threading.Thread(target=probe_one, args=(pr, s, "default", lambda d: got.update({d["id"]: d})), daemon=True) for s in ask]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(PROBE_S + 2)
+    shutil.rmtree(tiles, ignore_errors=True)
+    return {i: d["live"] for i, d in list(got.items()) if d.get("available") and "live" in d}
+
+
 def cmd_list(ctx, a):
     w = ctx.world()
     rows = [row(ctx, w, s, a.get("probe")) for _, s in sorted(ctx.schema.items())
             if not a.get("page") or s.get("page") == a["page"]]
+    now = lives(ctx, [r_["id"] for r_ in rows])
+    for r_ in rows:
+        if r_["id"] in now:
+            r_["live"] = now[r_["id"]]
     if a.get("json"):
         print(json.dumps({"phone": ctx.repo.phone, "profile": ctx.profile, "head": ctx.repo.tip(), "settings": rows},
                          indent=1))
     else:
         for r_ in rows:
-            print(f"{r_['id']:40} {fmt(r_['value']):>12}  {r_['layer'] or 'default':8} {r_.get('title', '')}")
+            v = r_.get("live", r_["value"])
+            note = f"  (changed outside Settings; recorded: {fmt(r_['value'])})" if v != r_["value"] else ""
+            print(f"{r_['id']:40} {fmt(v):>12}  {r_['layer'] or 'default':8} {r_.get('title', '')}{note}")
     return 0
 
 
@@ -1468,6 +1497,10 @@ def cmd_get(ctx, a):
     sid = a["pos"][0]
     s = need(ctx, sid)
     v = live_get(s) if a.get("live") else ctx.world().effective(sid)
+    if not a.get("live"):
+        now = lives(ctx, [sid]).get(sid, v)
+        if now != v:
+            print(f"omamobile-set: {sid} is {fmt(now)} on the phone now, changed outside Settings (--live)", file=sys.stderr)
     print(json.dumps({"id": sid, "value": v}) if a.get("json") else fmt(v))
     return 0
 

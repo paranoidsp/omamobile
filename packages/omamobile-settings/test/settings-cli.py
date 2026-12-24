@@ -539,8 +539,15 @@ cli("reapply", "--actor", "boot", check=0)
 ok(stored("accent") == "2", "the first start after the update keeps a change made outside Settings", stored("accent"))
 cli("reapply", "--actor", "boot", check=0)
 ok(stored("accent") == "2" and live_row()["live"] == 2, "it stays, and Settings shows it", str(live_row()))
+line = [x for x in cli("list").stdout.splitlines() if x.startswith("look.accent ")][0]
+ok(line.split()[1] == "2" and "recorded: 1" in line and "is 2 on the phone now" in cli("get", "look.accent").stderr,
+   "list shows what the phone has, as Settings does; get says so", line)
+jrow = {x["id"]: x for x in json.loads(cli("list", "--json").stdout)["settings"]}["look.accent"]
+ok(jrow["value"] == 1 and jrow["live"] == 2, "list --json has both", str(jrow))
 r = cli("set", "look.accent", "1", check=0)
 ok(stored("accent") == "1" and '"changed": true' in r.stdout, "choosing the recorded one in Settings applies it", r.stdout)
+line = [x for x in cli("list").stdout.splitlines() if x.startswith("look.accent ")][0]
+ok(line.split()[1] == "1" and "recorded" not in line, "the same in both places: nothing more to say", line)
 cli("set", "look.accent", "3", check=0)
 outside(4)
 cli("reapply", "--actor", "boot", check=0)
@@ -568,6 +575,17 @@ cli("set", "look.accent", "7", env=P, check=0)     # recorded only
 once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+# the default chosen in Settings, never recorded before, while the phone has something else (the keyboard's own menu)
+def row_schema(text):
+    open(os.path.join(schema, "33-row.toml"), "w").write(text)
+
+
+row_schema('["look.row"]\ntype = "int"\ndefault = 0\nenforce = "once"\nset = ["%s", "set", "row", "{value}"]\nget = ["%s", "get", "row"]\nget_path = "v"\n'
+           % ((os.path.join(fakebin, "fake-backend"),) * 2))
+open(os.path.join(fake, "row"), "w").write("1\n")
+cli("set", "look.row", "0", check=0)
+ok(stored("row") == "0", "the default chosen in Settings for the first time is applied, not only recorded", stored("row"))
+os.unlink(os.path.join(schema, "33-row.toml"))
 # --- confirm = "remote": asked about over ssh, from an agent or the command line, not from the Settings app (airplane mode)
 def plane(confirm):
     open(os.path.join(schema, "34-plane.toml"), "w").write(
