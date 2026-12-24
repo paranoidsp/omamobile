@@ -12,7 +12,8 @@ license=(MIT)
 # packages (built only when named); hexagonrpc carries the OnePlus
 # oppoVersion patch for the SLPI's board ids.
 depends=(bash systemd util-linux e2fsprogs python python-gobject bluez-utils brightnessctl
-         networkmanager curl modemmanager libqmi geoclue iio-sensor-proxy libssc
+         networkmanager iw curl modemmanager libqmi geoclue iio-sensor-proxy libssc
+         omamobile-autorotate
          rmtfs 'tqftpserv>=1.3' pd-mapper qrtr hexagonrpc qbootctl)
 optdepends=('alsa-utils: amixer for the device packages call audio'
             'omamobile-gnss>=0.2.13-1.1: Location (the modem GNSS over QMI LOC)')

@@ -6,6 +6,12 @@ if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobil
   exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
 fi
 set -euo pipefail
+part=
+parts=$(sed -nE 's/^[^#]*\bci_part ([a-z0-9-]+) .*/\1/p' "$0")
+case ${1:-} in
+  --parts) echo "$parts"; echo rest; exit 0 ;;
+  --part) part=${2:?} ;;
+esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 
@@ -24,6 +30,23 @@ if [ -n "$real_home" ] && [ "$(realpath -m -- "$HOME")" = "$(realpath -m -- "$re
   fail "HOME is a fixture, not the real home"
 fi
 pass() { printf 'ok - %s\n' "$1"; }
+
+# CI parts: its parallel jobs run each test marked `ci_part NAME` by itself (tests/ci-shards.py). Without arguments everything
+# runs here, in place. --parts names them and "rest"; --part NAME runs one, --part rest everything but them.
+ci_part() {
+  local n=$1; shift
+  if [ "$part" = rest ] && printf '%s\n' "$parts" | grep -cx -- "$n" >/dev/null; then echo "ok - # $n runs in a job of its own" >&8; else "$@"; fi
+}
+exec 8>&1
+if [ -n "$part" ] && [ "$part" != rest ]; then
+  # the command behind its mark, up to where the line goes on with what to do about its result
+  cmd=$(sed -nE "s/^[^#]*\\bci_part $part (.*)/\\1/p" "test/all" | sed -E 's/( [0-9]*>|\)| \|\||;).*//')
+  [ -n "$cmd" ] || { echo "not ok - no part $part" >&2; exit 1; }
+  rc=0; eval "$cmd" || rc=$?
+  if [ "$rc" = 77 ]; then echo "ok - $part # SKIP by its own word (exit 77)"; exit 0; fi
+  if [ "$rc" != 0 ]; then echo "not ok - $part (exit $rc)" >&2; exit 1; fi
+  echo "ok - $part"; exit 0
+fi
 
 for manifest in plugins/*/manifest.json; do
   python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m["id"].startswith("omamobile.")' "$manifest" \
@@ -248,7 +271,7 @@ if command -v node >/dev/null; then
   node test/slide-model.js >/dev/null || { node test/slide-model.js; fail "how far and how fast a swipe on the pill counts"; }
   pass "how far and how fast a swipe on the pill counts"
 fi
-rc=0; out=$(bash test/pill-touch 2>&1) || rc=$?
+rc=0; out=$(ci_part pill-touch bash test/pill-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the home pill under touch # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -303,7 +326,7 @@ grep -c 'Component.onCompleted: DrawerLink.publish(root)' "$l" >/dev/null || fai
 grep -c 'source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen reaches the drawer through the launcher's DrawerLinkClient.qml"
 grep -c '^import "DrawerLink.js" as DrawerLink$' plugins/omamobile.launcher/DrawerLinkClient.qml >/dev/null || fail "DrawerLinkClient.qml imports the launcher's DrawerLink.js"
 head -3 plugins/omamobile.launcher/DrawerLink.js | grep -c '^\.pragma library$' >/dev/null || fail "DrawerLink.js is one instance per engine (.pragma library)"
-rc=0; out=$(bash test/drawer-touch 2>&1) || rc=$?
+rc=0; out=$(ci_part drawer-touch bash test/drawer-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the drawer under touch # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -311,7 +334,7 @@ elif [[ $rc != 0 ]]; then
 else
   pass "the drawer under touch: the handle taps and drags, a pull or a flick closes, a scrolled grid scrolls first, the home screen's swipe opens it"
 fi
-rc=0; out=$(bash test/home-gestures 2>&1) || rc=$?
+rc=0; out=$(ci_part home-gestures bash test/home-gestures 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the home screen's swipes # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -413,7 +436,9 @@ grep -cF 'delegate: NotificationRow {' "$qs" >/dev/null && grep -cF 'swipeEnable
 grep -cE 'rm +(-f +)?.*notifications' "$qs" "$row" >/dev/null && fail "the shade deletes no notification files itself"
 grep -cF 'yAxis.enabled: false' "$row" >/dev/null || fail "a row swipes sideways only"
 grep -cF 'gesturePolicy: TapHandler.DragThreshold' "$row" >/dev/null || fail "a row taps with a DragThreshold TapHandler"
-grep -cE '^\s*MouseArea \{' "$row" >/dev/null && fail "no MouseArea on a row"
+# The row's small buttons (RowButton) have one; shade-touch swipes from there.
+sed '/^  component RowButton: Item {/,/^  }/d' "$row" | grep -cE '^\s*MouseArea \{' >/dev/null && fail "no MouseArea on a row outside its buttons"
+grep -cF 'component RowButton: Item {' "$row" >/dev/null || fail "the row's buttons are RowButton"
 grep -cF 'NotificationsModel.swipeOutcome(' "$row" >/dev/null || fail "a row decides its swipe by swipeOutcome"
 grep -cF "omamobile-omarchy>=" PKGBUILD >/dev/null || fail "omamobile-shell needs an omamobile-omarchy with forget"
 # Qt 6.12 refuses to load a file that redeclares an Item's FINAL anchor
@@ -447,7 +472,7 @@ for page in update/Update mobilenetwork/MobileNetwork sysmon/Sysmon; do
   grep -cF 'source: Qt.resolvedUrl("../omamobile.back/PageEdge.qml")' "plugins/omamobile.$page.qml" >/dev/null || fail "$page closes on a swipe up from the bottom edge"
 done
 grep -c 'value: root.opened && !apnField.activeFocus && !attachField.activeFocus }' plugins/omamobile.mobilenetwork/MobileNetwork.qml >/dev/null || fail "the edge is the keyboard's while an APN is typed"
-rc=0; out=$(bash test/page-edge 2>&1) || rc=$?
+rc=0; out=$(ci_part page-edge bash test/page-edge 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "a page's bottom edge # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -534,7 +559,7 @@ if command -v node >/dev/null; then
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
   node test/timer-model.js || fail "timer model"
-  bash test/wifi-share.sh || fail "sharing the Wi-Fi as a QR code (test/wifi-share.sh)"
+  ci_part wifi-share bash test/wifi-share.sh || fail "sharing the Wi-Fi as a QR code (test/wifi-share.sh)"
   bash test/timer-page || fail "the timer page by touch (test/timer-page)"
   bash test/tile-taps || fail "taps on tiles while their state is being read (test/tile-taps)"
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
@@ -936,7 +961,7 @@ if grep -nE 'repeat: true.*running: true|running: true.*repeat: true|loops: Anim
 fi
 grep -c 'bind("shown", Qt.binding(function() { return frame.shown }))' plugins/omamobile.home/UserWidgetCell.qml >/dev/null || fail "user widgets get shown"
 grep -c '`property bool shown` (optional)' widgets/WIDGETS.md >/dev/null || fail "WIDGETS.md documents shown"
-rc=0; out=$(bash test/owl-idle 2>&1) || rc=$?
+rc=0; out=$(ci_part owl-idle bash test/owl-idle 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "home widgets stop when nobody can see them # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -999,7 +1024,7 @@ pass "user widgets"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-launch || fail "omamobile-launch parses"
 python3 -B test/launch.py || fail "omamobile-launch"
 python3 -B test/bubble-helper.py || fail "omamobile-bubble (start the agent without focus, swap, confirm risky steps)"
-python3 -B test/bubble-route.py || fail "omamobile-bubble-route (bubble v2: classify fixtures, contacts never ambiguous, phone tools in dry run, feedback pinned to paranoidsp/mobile-os and scrubbed)"
+ci_part bubble-route python3 -B test/bubble-route.py || fail "omamobile-bubble-route (bubble v2: classify fixtures, contacts never ambiguous, phone tools in dry run, feedback pinned to paranoidsp/mobile-os and scrubbed)"
 # Nothing launches around it: not Omarchy's AppLibrary.launch, not Qt's
 # openUrlExternally (a link opened wherever the browser was), not a bare
 # gtk-launch or the agent prompt.
@@ -1062,7 +1087,7 @@ pass "the drawer on its side"
 sw=plugins/omamobile.switcher/Switcher.qml
 grep -c 'gesturePolicy: TapHandler.ReleaseWithinBounds' "$sw" >/dev/null || fail "the bottom actions grab their taps"
 grep -c 'console.log("omamobile-switcher: clear all, closing "' "$sw" >/dev/null || fail "Clear all says what it closes"
-rc=0; out=$(bash test/switcher-touch 2>&1) || rc=$?
+rc=0; out=$(ci_part switcher-touch bash test/switcher-touch 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "recent apps under touch # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -1129,7 +1154,7 @@ fi
 lp=plugins/omamobile.home/LongPressEdit.qml
 grep -c 'acceptedDevices: PointerDevice.TouchScreen' "$lp" >/dev/null || fail "the long-press TapHandler takes touch alone"
 grep -c 'LongPressEdit {' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen lays LongPressEdit over its pages"
-rc=0; out=$(bash test/home-mouse 2>&1) || rc=$?
+rc=0; out=$(ci_part home-mouse bash test/home-mouse 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "the home screen under a mouse and touch # SKIP no qmltestrunner"
 elif [[ $rc != 0 ]]; then
@@ -1269,6 +1294,7 @@ if grep -n 'XF86Assistant' hypr/phone.lua squeekboard/keyboards/*.yaml squeekboa
 sh -n bin/omamobile-voice || fail "omamobile-voice parses"
 # The spoken word "feedback": the agent with the feedback skill, or the words kept.
 bash test/voice-feedback.sh || fail "omamobile-voice-feedback"
+bash test/voice-once || fail "spoken words are delivered once (test/voice-once)"
 grep -c 'toggle | start | done | cancel | snapshot)' bin/omamobile-voice >/dev/null || fail "omamobile-voice's actions"
 grep -c 'if \[ "$want" = on \]; then exec omamobile-voice start; else exec omamobile-voice done; fi' plugins/omamobile.quicksettings/tile-action.sh >/dev/null ||
   fail "the Dictation tile opens the voice bar"
@@ -1297,7 +1323,7 @@ grep -c "jq -e '.powerVolumeUp == true'" bin/omamobile-keys >/dev/null || fail "
 # run only while the bar's own recording listens, stopped when it ends, its
 # words in the theme's muted colour between the meter and the buttons.
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-voice-preview || fail "omamobile-voice-preview parses"
-python3 -B test/voice-preview.py >/dev/null || { python3 -B test/voice-preview.py | grep -v '^ok'; fail "omamobile-voice-preview"; }
+ci_part voice-preview python3 -B test/voice-preview.py >/dev/null || { python3 -B test/voice-preview.py | grep -v '^ok'; fail "omamobile-voice-preview"; }
 grep -c 'running: VoiceModel.previewRuns(root.phase, root.mine, root.settings.livePreview)' "$v" >/dev/null || fail "the preview runs only while the bar listens"
 awk '/objectName: "liveText"/,/Accessible.name/' "$v" | grep -c 'color: root.live.final ? root.foreground : Commons.Color.muted' >/dev/null ||
   fail "the preview is in the theme's muted colour, the final words in the text colour"
@@ -1336,7 +1362,7 @@ if command -v node >/dev/null; then
   node test/share-model.js >/dev/null || fail "share sheet model"
 fi
 if command -v magick >/dev/null && command -v ffmpeg >/dev/null; then
-  if ! out=$(python3 -B test/share.py 2>&1); then
+  if ! out=$(ci_part share python3 -B test/share.py 2>&1); then
     grep -v '^ok' <<<"$out" >&2
     fail "omamobile-share"
   fi
@@ -1500,7 +1526,7 @@ pass "screenshot toast: Loupe, or Tensaku without the on-screen keyboard"
 
 bash -n bin/omamobile-setup-user || fail "omamobile-setup-user parses"
 python3 -B test/browser-setup.py || fail "browser defaults and geometry"
-bash test/setup-user.sh || fail "omamobile-setup-user against a scratch home"
+ci_part setup-user bash test/setup-user.sh || fail "omamobile-setup-user against a scratch home"
 bash -n bin/omamobile-osk-guard || fail "omamobile-osk-guard parses"
 # The widget crash guard counts a shell death inside the same boot as a
 # crash. A widget still "loading" from another boot (reboot, shutdown, dead
@@ -1587,6 +1613,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 # The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+  node test/rotate-model.js >/dev/null || { node test/rotate-model.js; fail "the turn button"; }
   node test/power-model.js >/dev/null || { node test/power-model.js; fail "the watts on the battery page"; }
   node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
   node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
@@ -1630,12 +1657,12 @@ if [[ -n ${OMAMOBILE_SYSMON_RENDER:-} ]]; then
 fi
 pass "System monitor"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
-bash test/sleepd.sh || fail "omamobile-sleepd"
+ci_part sleepd bash test/sleepd.sh || fail "omamobile-sleepd"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
 python3 -B test/doubletap.py >/dev/null || { python3 -B test/doubletap.py | grep -v '^ok'; fail "omamobile-doubletap"; }
 pass "omamobile-doubletap: double taps and the touchscreen by its capabilities"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-call-proximity || fail "omamobile-call-proximity parses"
-python3 -B test/call-proximity.py >/dev/null || { python3 -B test/call-proximity.py | grep -v '^ok'; fail "omamobile-call-proximity"; }
+ci_part call-proximity python3 -B test/call-proximity.py >/dev/null || { python3 -B test/call-proximity.py | grep -v '^ok'; fail "omamobile-call-proximity"; }
 if [[ -r /usr/share/omarchy/bin/omarchy-brightness-display ]]; then
   python3 -B test/call-ear-review.py >/dev/null || fail "omamobile-call-proximity: a panel that stays off although Hyprland says it is on"
 fi
@@ -1645,10 +1672,10 @@ if ! out=$(dbus-run-session -- python3 -B test/sms-code.py 2>&1); then
   fail "omamobile-sms-code"
 fi
 pass "omamobile-sms-code: which messages carry a code, the offer, its end, and nothing in the log"
-python3 -B test/wifi-login.py >/dev/null || { python3 -B test/wifi-login.py | grep -v '^ok'; fail "omamobile-wifi-login"; }
-python3 -B test/wifi-login-review.py >/dev/null || { python3 -B test/wifi-login-review.py | grep -v "^ok"; fail "omamobile-wifi-login: something stays off"; }
+ci_part wifi-login python3 -B test/wifi-login.py >/dev/null || { python3 -B test/wifi-login.py | grep -v '^ok'; fail "omamobile-wifi-login"; }
+ci_part wifi-login-review python3 -B test/wifi-login-review.py >/dev/null || { python3 -B test/wifi-login-review.py | grep -v "^ok"; fail "omamobile-wifi-login: something stays off"; }
 if command -v dbus-run-session >/dev/null && python3 -c 'import dbus, gi' 2>/dev/null; then
-  out=$(dbus-run-session -- python3 -B test/wifi-login-watch.py . 2>&1) || { grep -v "^ok" <<<"$out"; fail "omamobile-wifi-login: the running service"; }
+  out=$(ci_part wifi-login-watch dbus-run-session -- python3 -B test/wifi-login-watch.py . 2>&1) || { grep -v "^ok" <<<"$out"; fail "omamobile-wifi-login: the running service"; }
 fi
 pass "omamobile-wifi-login: mobile data and Tailscale's names come back after every kind of login"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-longpress-menu || fail "omamobile-longpress-menu parses"
@@ -1790,12 +1817,12 @@ grep -c 'Copyright (c) 2026 Simon Schubert and contributors' widgets/OWL.md >/de
 grep -c 'd355bdb2789f7bd1023d88b17f8a2898dc0ffa2b' widgets/OWL.md >/dev/null || fail "the OWL guide names its source commit"
 pass "install stages the package"
 
-env -u OMAMOBILE_POWER_KEY_ANDROID test/keys.sh || fail "omamobile-keys volume keys"
-OMAMOBILE_POWER_KEY_ANDROID=1 test/keys.sh || fail "omamobile-keys, with the power key as Android's"
+ci_part keys env -u OMAMOBILE_POWER_KEY_ANDROID test/keys.sh || fail "omamobile-keys volume keys"
+ci_part keys-android env OMAMOBILE_POWER_KEY_ANDROID=1 test/keys.sh || fail "omamobile-keys, with the power key as Android's"
 test/home-command.sh || fail "omamobile-home"
 test/reboot-command.sh || fail "omamobile-reboot"
 bash test/dnd-state.sh || fail "the Do Not Disturb read on Omarchy 4.5 and 4.0"
-bash test/screenrecord.sh || fail "omamobile-screenrecord modes, heat and cleanup"
+ci_part screenrecord bash test/screenrecord.sh || fail "omamobile-screenrecord modes, heat and cleanup"
 bash test/screenshot-tile.sh || fail "Quick Settings screenshot refuses dark panels"
 
 # Every surface on Back's list, and the order, in Qt.
@@ -1826,5 +1853,5 @@ elif [[ $rc != 0 ]]; then
 else
   pass "system clock wake refresh (Bar, QuickSettings, Home widgets, countdown)"
 fi
-env -u OMAMOBILE_POWER_KEY_ANDROID bash test/power-overlap.sh || fail "overlapping power-key presses"
+ci_part power-overlap env -u OMAMOBILE_POWER_KEY_ANDROID bash test/power-overlap.sh || fail "overlapping power-key presses"
 bash test/desktop-mode.sh || fail "desktop mode flag in phone.lua"

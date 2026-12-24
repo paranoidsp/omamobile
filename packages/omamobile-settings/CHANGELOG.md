@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-56 (unreleased)
+
+- Alarms follow only the sound mode: on ring and vibrate they ring out loud, on silent they stay off. Do not disturb never keeps them quiet; its row on the Alarms page is gone.
+- Do not disturb at night: it switches itself on and off at the times you choose, every night or only some. Off until you switch it on, under Sound & Haptics.
+- Do not disturb in Settings silences sound and vibration too, like the tile, and brings them back at once when you switch it off.
+- Auto-rotate in Display does the same as the tile in quick settings, and shows it is off when nothing turns the screen. If it can't start, it says so. Before, it could say on and do nothing.
+- What's new has the things to try in v1.3.4.
+
 ## 0.2.0-55 (unreleased)
 
 - What's new has the thing to try in v1.3.2.

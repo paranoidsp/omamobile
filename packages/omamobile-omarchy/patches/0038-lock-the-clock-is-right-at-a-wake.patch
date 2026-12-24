@@ -5,9 +5,11 @@
 # sleep until the rest of that minute had run, up to 60 s. Measured on a
 # Pixel 7 Pro: asleep 20 minutes, a minute-precision SystemClock first
 # ticked 18 s after the power key lit the lock, and held the old time until
-# then. The glance's clock is now off while the display is dark
-# (displayDark, from 0023) and on again at a wake; turned on, SystemClock
-# reads the time at once.
+# then. The lock's wake now turns the glance's clock off and on again, and
+# turned on, SystemClock reads the time at once. In between it keeps running,
+# dark or lit: it was off while the lock thought the display dark
+# (displayDark, from 0023), and stood still for good when the panel was lit
+# without the lock's wake (OP7, 2026-12-24: 15:01 shown at 15:31).
 #
 # The bar, the home clock widget and quick settings use SystemClock too and
 # are late the same way after an unlock; this patch is the lock only.
@@ -16,20 +18,31 @@
 diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
 --- i/shell/plugins/lock/LockGlance.qml
 +++ w/shell/plugins/lock/LockGlance.qml
-@@ -288,9 +288,16 @@
+@@ -288,10 +288,27 @@
      }
    }
  
 +  // Quickshell's clock waits for the next minute on a timer, and a sleep
 +  // stops that timer but not the time: after a wake it showed the time from
-+  // before the sleep until the rest of that minute had run, up to 60 s. So
-+  // it is off while the display is dark; turned back on at a wake, it reads
-+  // the time at once.
++  // before the sleep until the rest of that minute had run, up to 60 s. So a
++  // wake turns it off and on, which reads the time at once. It is never left
++  // off: the panel can be lit without the lock hearing of it.
    SystemClock {
      id: clock
 +    objectName: "lockGlanceClock"
      precision: SystemClock.Minutes
-+    enabled: !glance.lock || !glance.lock.displayDark
    }
++
++  function rereadClock() {
++    clock.enabled = false
++    clock.enabled = true
++  }
++
++  Connections {
++    target: glance.lock
++    function onWakeSerialChanged() { glance.rereadClock() }
++    function onDisplayDarkChanged() { if (!glance.lock.displayDark) glance.rereadClock() }
++  }
  
    // The player the media controls show; its position asked for only while
+   // the lock is lit.

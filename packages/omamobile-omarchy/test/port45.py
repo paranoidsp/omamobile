@@ -107,8 +107,9 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
        'real4.5: the lock passes its wake, blank and dark state to the lock view (0023)')
     glance = read(root, lock + 'LockGlance.qml')
     ok('objectName: "lockGlanceClock"' in glance
-       and 'enabled: !glance.lock || !glance.lock.displayDark' in glance,
-       'real4.5: the glance\'s clock is off while dark and on at a wake (0038)')
+       and 'function onWakeSerialChanged() { glance.rereadClock() }' in glance
+       and 'enabled: !glance.lock || !glance.lock.displayDark' not in glance,
+       'real4.5: the glance\'s clock runs while dark and reads the time at a wake (0038)')
     scrim = glance.find('objectName: "lockGlanceScrim"')
     ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
        and 'Qt.rgba(0, 0, 0, 0.55)' in glance,

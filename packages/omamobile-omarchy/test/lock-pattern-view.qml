@@ -375,6 +375,78 @@ Item {
       verify(/onFilmedChanged: if \(filmed\) .*"omamobile-screenrecord", "locked", String\(Date.now\(\)\)/.test(src), "it stops the recording itself")
     }
 
+    // Patch 0065. The keyboard says when it is open; whoever asked for it, it
+    // goes while the pattern, the pad or the glance is up, and never while
+    // the password field is.
+    function keyboardSays(open) {
+      var r = harness.view.resources
+      for (var i = 0; i < r.length; i++) {
+        if (r[i].objectName !== "lockKeyboardWatch") continue
+        verify(r[i].running, "the lock follows the keyboard")
+        compare(r[i].command, ["omamobile-osk-watch"])
+        r[i].stdout.read("visible " + open)
+        return
+      }
+      fail("no lockKeyboardWatch")
+    }
+    function keyboardAsks() {
+      var l = Quickshell.executed.filter(function(a) { return a.indexOf("SetVisible") >= 0 }).map(function(a) { return a[a.length - 1] })
+      Quickshell.executed = []
+      return l
+    }
+    function test_no_keyboard_over_the_pattern() {
+      settle()
+      keyboardAsks()
+      for (var i = 0; i < 3; i++) {
+        keyboardSays(true)
+        wait(50)
+        compare(keyboardAsks(), ["false"], "folded at once, each time it comes")
+        keyboardSays(false)
+        wait(600)
+        compare(keyboardAsks(), [], "and left alone when it is gone")
+      }
+      keyboardSays(true)
+      wait(1000)
+      verify(keyboardAsks().length >= 2, "asked again while it stays")
+      keyboardSays(false)
+      harness.view.wakeSerial += 1
+      settle()
+      keyboardAsks()
+      keyboardSays(true)
+      wait(50)
+      compare(keyboardAsks(), ["false"], "nor over the glance")
+      harness.view.inputEnabled = false
+      keyboardAsks()
+      wait(600)
+      compare(keyboardAsks(), [], "unlocked: the keyboard is none of its business")
+    }
+    function test_the_password_always_has_its_keyboard() {
+      writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
+      var ways = [function() { harness.view.patternUsePassword = true },
+                  function() { harness.view.patternState = "password"; harness.view.patternOffered = false }]
+      for (var i = 0; i < ways.length; i++) {
+        harness.view.patternUsePassword = false
+        harness.view.patternOffered = true
+        settle()
+        keyboardSays(true)
+        wait(50)
+        ways[i]()
+        keyboardAsks()
+        wait(600)
+        compare(keyboardAsks(), ["true"], "it is asked for, and no fold comes after")
+        keyboardSays(false)                                // the fold from before arrived late
+        wait(600)
+        compare(keyboardAsks(), ["true"], "asked for again")
+        keyboardSays(true)
+        wait(2100)
+        compare(keyboardAsks(), [], "an open one stays")
+        keyboardSays(false)
+        wait(600)
+        compare(keyboardAsks(), [], "put away by hand it stays away, until a tap")
+      }
+      writeFile(".local/state/omarchy/toggles/credential-password", "")
+    }
+
     function test_no_pattern_is_the_old_lock() {
       harness.view.patternOffered = false
       harness.view.patternState = "unset"

@@ -223,6 +223,8 @@ case $tile in
       *) case $cur in full) next=quiet ;; quiet) next=silent ;; *) next=full ;; esac ;;
     esac
     gsettings set org.sigxcpu.feedbackd profile "$next" || exit $?
+    # silent by hand while Do not disturb is on: silent stays when that ends, and alarms go by it
+    if [ "$next" = silent ] && [ -e "$state_dir/dnd-prev-profile" ]; then echo silent >"$state_dir/dnd-prev-profile"; fi
     omamobile-sound-osd "$next" >/dev/null 2>&1 || true
     exit 0
     ;;
@@ -241,10 +243,13 @@ case $tile in
       omamobile-sound-osd dnd >/dev/null 2>&1 || true
     else
       [ "$cur" = silent ] || { rm -f "$prev"; exit 0; }
+      # no memory: this silence is the alert slider's, not ours to end
+      [ -e "$prev" ] || exit 0
       back=$(head -n1 "$prev" 2>/dev/null)
       case $back in full | quiet | silent) ;; *) back=full ;; esac
+      # the memory goes last: an alarm due right now reads the profile, then the memory
+      [ "$back" = silent ] || gsettings set org.sigxcpu.feedbackd profile "$back" || exit $?
       rm -f "$prev"
-      [ "$back" = silent ] || gsettings set org.sigxcpu.feedbackd profile "$back"
     fi
     exit 0
     ;;

@@ -1,0 +1,74 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Patch 0065 end to end: Omarchy's notification service with the whole patch
+# series, on a private session bus, offscreen. A message whose toast has left
+# by itself stays open with its sender: an update shows it again in place of
+# the old entry, the pull-down list can answer it, and one its app takes back
+# leaves the history, also one that Do Not Disturb kept off the screen. An
+# answer to a sender that has ended isn't sent, and the message stays.
+#
+#   OMARCHY_PATCHED=<omarchy tree with patches/ applied> THEMES=<its themes> \
+#     dbus-run-session -- bash test/notifications-answer-later
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+src=${OMARCHY_PATCHED:?an omarchy tree with the patches applied}/shell
+themes=${THEMES:-/usr/share/omarchy/themes}
+[[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || { echo "run under dbus-run-session" >&2; exit 2; }
+t=$(mktemp -d)
+export XDG_RUNTIME_DIR=$t/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 HOME=$t/home
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.local/state/omarchy/current" "$t/shell"
+ln -sfn "$themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
+h=$t/shell
+for m in Commons Ui services; do cp -r "$src/$m" "$h/$m"; done
+cp -r "$src/plugins/notifications" "$h/notifications"
+# Offscreen has no layer shell: a plain window stands in for the toasts'.
+sed -i -E -e 's/^(\s*)PanelWindow \{/\1FloatingWindow {/' -e '/^\s*: \(takesKeyboard/d' \
+  -e '/^\s*(WlrLayershell\.|exclusionMode:|mask:|screen: modelData|anchors \{ top: true)/d' "$h/notifications/Service.qml"
+cp "$here/notifications-answer-later.qml" "$h/"
+timeout 60 quickshell -p "$h/notifications-answer-later.qml" >"$t/qs.log" 2>&1 & qs=$!
+for _ in $(seq 100); do busctl --user status org.freedesktop.Notifications >/dev/null 2>&1 && break; sleep 0.2; done
+call() { gdbus call --session -d org.freedesktop.Notifications -o /org/freedesktop/Notifications -m "org.freedesktop.Notifications.$1" "${@:2}" >/dev/null; }
+# An app that stays: it sends each line it reads as a message, until its input ends.
+coproc APP { python3 -u -c '
+import sys, gi
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+for line in sys.stdin:
+    old, who, text = line.rstrip("\n").split("|")
+    bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                  GLib.Variant("(susssasa{sv}i)", ("Messages", int(old), "", who, text, ["default", "Open", "inline-reply", "Reply"],
+                                                   {"resident": GLib.Variant("b", True)}, 0)), None, 0, 5000, None)
+'; }
+app=${APP[1]}
+trap '[[ $? == 0 ]] || tail -n 15 "$t/qs.log"' EXIT
+said() { for _ in $(seq 100); do grep -c "T $1" "$t/qs.log" >/dev/null && return; sleep 0.1; done; echo "# no '$1'"; tail -n 15 "$t/qs.log"; exit 1; }
+dbus-monitor --session "type='signal',interface='org.freedesktop.Notifications'" >"$t/signals" 2>/dev/null & mon=$!
+sleep 0.5
+msg() { echo "$1|$2|$3" >&"$app"; }
+msg 0 Ada 'Are we still on?'
+call Notify Updates 'uint32 0' '' 'Updates' '12 packages' "['default', 'Open']" '@a{sv} {}' 0
+said left
+msg 1 'Ada (2)' 'Are we still on? At six?'
+said answered
+msg 0 Bob 'Hello'
+said quiet
+call CloseNotification 'uint32 3'
+said taken
+msg 0 Cleo 'Dinner?'
+said open
+exec {app}>&-
+wait "$qs" || true
+sleep 0.3; kill "$mon" 2>/dev/null || true
+log=$(sed -nE 's/^.* T (.*)$/\1/p' "$t/qs.log")
+signals=$(grep -A2 -E "member=(NotificationReplied|NotificationClosed)" "$t/signals" | sed -nE 's/.*member=(\S+).*/\1/p; s/^\s*(uint32|string) (.*)$/\2/p' | paste -sd' ')
+want='left waiting=1 history=Updates,Ada client=true
+again history=Updates replies=true
+answered blank=false took=true again=false waiting=0 history=Updates
+quiet toasts=0 waiting=1 history=Updates,Bob
+taken waiting=0 history=Updates
+open replies=true
+ended took=false replies=false waiting=0 history=Updates,Cleo'
+wantsignals='NotificationClosed 2 1 NotificationReplied 1 "On my way" NotificationClosed 1 2 NotificationClosed 3 3 NotificationClosed 4 1'
+if [[ $log == "$want" && $signals == "$wantsignals" ]]; then echo "ok - a message can be answered after its toast has left (0065)"; rm -rf "$t"; exit 0; fi
+echo "not ok - a message can be answered after its toast has left (0065)"; diff <(echo "$want") <(echo "$log") || true
+echo "# signals: $signals"; grep -iE "error|warn" "$t/qs.log" | sed -n 1,8p; exit 1

@@ -42,7 +42,7 @@ cat >"$t/bin/gsettings" <<'F'
 case $1 in get) cat $FAKE_STATE/gfont 2>/dev/null || echo "'Adwaita Mono 13'" ;; set) echo "'$4'" >$FAKE_STATE/gfont ;; esac
 F
 chmod +x "$t/bin/"*
-export OMARCHY_BIN=$t/bin FAKE_STATE=$t/state HOME=$t/home OMARCHY_THEME_DIRS=$t/themes
+export OMAMOBILE_TILE_ACTION=/none OMARCHY_BIN=$t/bin FAKE_STATE=$t/state HOME=$t/home OMARCHY_THEME_DIRS=$t/themes
 echo tokyo-night >"$HOME/.local/state/omarchy/current/theme.name"
 b=$here/backends/omarchy.sh
 n=0

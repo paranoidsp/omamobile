@@ -25,7 +25,7 @@ printf '#!/bin/bash\n[[ $1 == list-users ]] && printf "   0 root no -\\n1000 own
 chmod +x "$t/bin/systemctl" "$t/bin/vercmp" "$t/bin/loginctl"
 fail() { echo "not ok - $1"; exit 1; }
 # run SOCKET_ENABLED [OLD_VERSION]: an upgrade to 0.2.11-1
-run() { : > "$t/calls"; SOCKET_ENABLED=$1 OLD=${2:-0.2.8-1} CALLS=$t/calls PATH=$t/bin:$PATH bash -c '. ./omamobile-gnss.install; post_upgrade 0.2.11-1 "$OLD"' >/dev/null; }
+run() { : > "$t/calls"; SOCKET_ENABLED=$1 OLD=${2:-0.2.8-1} CALLS=$t/calls OMAMOBILE_GNSS_QMI_LOC_CONF=$t/qmi-loc.conf PATH=$t/bin:$PATH bash -c '. ./omamobile-gnss.install; post_upgrade 0.2.11-1 "$OLD"' >/dev/null; }
 line() { grep -nxF -- "$1" "$t/calls" | sed -n 1p | cut -d: -f1; }
 
 [[ $("$t/bin/vercmp" 0.2.10-1 0.2.11) == -1 && $("$t/bin/vercmp" 0.2.11-1 0.2.11) == 0 && $("$t/bin/vercmp" 0.2.12-1 0.2.11) == 1 ]] ||
@@ -49,6 +49,11 @@ grep -cxF -- '--user -M owner@.host start omamobile-geoclue-agent.service' "$t/c
 run 1
 grep -c -- '-M root@' "$t/calls" >/dev/null && fail "the agent is never started for root"
 grep -cxF 'enable --now omamobile-gnss-lto.timer' "$t/calls" >/dev/null || fail "Location on: the orbit timer follows too"
+touch "$t/qmi-loc.conf"; run 1 0.2.13-1
+grep -cxF 'enable --now omamobile-gnss-lto.timer' "$t/calls" >/dev/null && fail "a Qualcomm phone gets no orbit timer"
+grep -cxF 'disable --now omamobile-gnss-lto.timer' "$t/calls" >/dev/null || fail "a Qualcomm phone: the timer an older package turned on goes off"
+grep -cxF -- '--global enable omamobile-geoclue-agent.service' "$t/calls" >/dev/null || fail "a Qualcomm phone keeps GeoClue's agent"
+rm "$t/qmi-loc.conf"
 run 0
 grep -c 'geoclue-agent\|lto.timer' "$t/calls" >/dev/null && fail "Location off (socket disabled): the upgrade enables nothing"
 echo "ok - the upgrade hook turns GeoClue's agent on with the Location switch, starts it in the running session, and leaves a switched-off phone alone"

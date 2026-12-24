@@ -1,0 +1,17 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.3.4"
+
+[[feature]]
+id = "notifications-by-app"
+text = "Notifications in the pull-down are grouped by app, and a message can be answered there."
+how = "Pull down from the top. Tap an app's newest notification to see the others, or Reply under a message."
+
+[[feature]]
+id = "dnd-schedule"
+text = "Do not disturb can switch itself on at night. Alarms ring all the same."
+how = "Settings > Sound & Haptics > Do not disturb at night, then choose the times."
+
+[[feature]]
+id = "auto-rotate"
+text = "The screen can turn with the phone, or offer a button when you hold it on its side."
+how = "Pull down from the top and tap Auto-rotate. With it off, turn the phone on its side and tap the small button at the edge."

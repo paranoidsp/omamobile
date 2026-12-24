@@ -121,15 +121,20 @@ else
   echo "stayawake=off"
 fi
 
-# dnd_alarms: what alarms do while Do not disturb is on, whoever switched it on (haptics.py alarm_in has the rule: the
-# alert slider's silent follows the row for silent). Read from Settings' file: a Python start per look is too much here.
-if have omamobile-alarm-ring; then
-  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile" row=alarms-dnd
-  if [ ! -e "$st/dnd-prev-profile" ] && have gsettings; then
-    case $(t gsettings get org.sigxcpu.feedbackd profile) in *silent*) row=alarms-silent ;; esac
-  fi
-  how=$(sed -n "s/.*\"$row\": *\"\([a-z]*\)\".*/\1/p" "$st/alarms.json" 2>/dev/null)
-  echo "dnd_alarms=${how:-off}"
+# dnd_alarms: what alarms do now, for the Do not disturb tile: that changes nothing for them, only the sound mode does
+# (haptics.py alarm_in has the rule). Read from Settings' file: a Python start per look is too much here.
+if have omamobile-alarm-ring && have gsettings; then
+  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
+  mode=$(t gsettings get org.sigxcpu.feedbackd profile)
+  case $mode in *silent*) [ ! -e "$st/dnd-prev-profile" ] || mode=$(head -n1 "$st/dnd-prev-profile") ;; esac
+  case $mode in
+    *quiet*) row=alarms-vibrate how=loud ;;
+    *silent*) row=alarms-silent how=off ;;
+    *) row= how=loud ;;
+  esac
+  set_to=
+  [ -z "$row" ] || set_to=$(sed -n "s/.*\"$row\": *\"\([a-z]*\)\".*/\1/p" "$st/alarms.json" 2>/dev/null)
+  echo "dnd_alarms=${set_to:-$how}"
 fi
 
 # sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"

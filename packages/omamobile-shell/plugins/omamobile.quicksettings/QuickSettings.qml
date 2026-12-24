@@ -138,6 +138,7 @@ Item {
   function close() {
     if (editing) finishEditing()
     confirmClear = false
+    openGroups = ({})
     opened = false
   }
 
@@ -1171,6 +1172,9 @@ Item {
   // shade has shown (omamobile.bar reads it at start and hears it by IPC).
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omamobile"
   property var notifications: []
+  // Folded by app; unfolded groups by their id, until the sheet closes.
+  property var openGroups: ({})
+  readonly property var notificationView: NotificationsModel.rows(notifications, openGroups)
   // The forget name of every notification the last read found.
   property var notificationFiles: []
   property double nowMs: Date.now()
@@ -1206,6 +1210,59 @@ Item {
       root.runForget()
     })
     return true
+  }
+
+  function toggleGroup(id) {
+    var next = Object.assign({}, openGroups)
+    if (next[id]) delete next[id]
+    else next[id] = true
+    Qt.callLater(function() { root.openGroups = next })   // the row asking is a delegate of this list
+  }
+
+  function forgetGroup(id) {
+    var found = NotificationsModel.groups(notifications).filter(function(g) { return g.id === id })
+    if (found.length) found[0].entries.forEach(function(e) { root.forgetNotification(e) })
+  }
+
+  // Omarchy's service itself (its ShadeLink.js, omamobile-omarchy patch
+  // 0065), for what must not go over the IPC: the text of a reply. Null on an
+  // Omarchy without it; the rows then have no Reply.
+  Loader {
+    id: noticeLink
+    source: "file://" + Quickshell.shellDir + "/plugins/notifications/ShadeLinkClient.qml"
+  }
+  readonly property var noticeService: noticeLink.item ? noticeLink.item.service : null
+
+  function answerable(entry) {
+    if (!noticeService || !entry) return false
+    // read so the row follows them
+    var waiting = noticeService.parked, revision = noticeService.refsRevision, known = noticeService.senders
+    return noticeService.canReply(entry.key)
+  }
+
+  function replyTo(entry) {
+    replyPanel.open(entry)
+    root.dismiss()
+  }
+
+  ReplyPanel {
+    id: replyPanel
+    foreground: root.foreground
+    send: function(key, text, done) {
+      if (root.noticeService) root.noticeService.replyFromList(key, text, done)
+      else done(false)
+    }
+  }
+
+  // Its place in Back's list is taken here: a file used by name, as the panel
+  // is, would get a list of its own that Back never reads (test/one-list.py).
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "reply"
+      item.handler = function() { if (!replyPanel.opened) return false; replyPanel.close(); return true }
+      item.active = Qt.binding(function() { return replyPanel.opened })
+    }
   }
 
   function runForget() {
@@ -1328,6 +1385,8 @@ Item {
     var argv = NotificationsModel.tapArgv(entry)
     if (!argv) return
     root.dismiss()
+    // A message still open with its sender opens its conversation.
+    if (noticeService && noticeService.openFromList(entry.key, function() { Quickshell.execDetached(argv) })) return
     Quickshell.execDetached(argv)
   }
 
@@ -1401,17 +1460,19 @@ Item {
     }
   }
 
-  // Rotation lock over omamobile-autorotate (omamobile-sensors): it rotates
-  // the screen while the sensor proxy has an accelerometer, unless
-  // ~/.local/state/omamobile/rotation-lock exists. Turning the lock off also
-  // enables the service, so auto-rotate stays on after a reboot.
+  // Auto-rotate over omamobile-autorotate: on, the screen turns with the
+  // phone; off, it stays upright and a small button at the edge offers the
+  // turn (omamobile.rotate). Off is the file
+  // ~/.local/state/omamobile/rotation-lock; the tile's id is from the time
+  // it was called Rotation lock, and stays for saved layouts.
   QtObject {
     id: rotationLock
 
+    property bool installed: true
     property bool available: false
     property bool enabled: false
-    readonly property string icon: "󰑵"
-    readonly property string status: !available ? "No sensor" : enabled ? "Locked" : "Auto-rotate"
+    readonly property string icon: enabled ? String.fromCodePoint(0xF0475) : String.fromCodePoint(0xF0478)
+    readonly property string status: !installed ? "Not installed" : !available ? "No sensor" : enabled ? "On" : "Upright"
 
     function refresh() {
       rotationRead.read()
@@ -1422,18 +1483,19 @@ Item {
 
   StateRead {
     id: rotationRead
-    // none: no accelerometer; locked: the lock file, or the service is off
+    // missing: nothing here can turn the screen; none: no accelerometer; locked: the lock file, or the service is off
     command: ["sh", "-c",
-      "busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true || { echo none; exit 0; }; "
-      + "[ -e \"$HOME/.local/state/omamobile/rotation-lock\" ] && { echo locked; exit 0; }; "
+      "command -v omamobile-autorotate >/dev/null || { echo missing; exit 0; }; busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true || { echo none; exit 0; }; "
+      + "[ -e \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock\" ] && { echo locked; exit 0; }; "
       + "systemctl --user is-active --quiet omamobile-autorotate.service && echo auto || echo locked"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         if (rotationRead.stale || rotationWrite.running) return
         var value = String(text || "").trim()
+        rotationLock.installed = value !== "missing"
         rotationLock.available = value === "auto" || value === "locked"
-        rotationLock.enabled = value === "locked"
+        rotationLock.enabled = value === "auto"
       }
     }
   }
@@ -1443,9 +1505,10 @@ Item {
     tile: rotationLock
     reader: rotationRead
     switchCommand: function(on) {
-      return ["sh", "-c", on
-        ? "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""
-        : "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
+      return ["sh", "-c", !on
+        ? "mkdir -p \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile\" && touch \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock\""
+        // Settings' input.sh does the same. autorotate-chosen: a first start must not switch it off again
+        : "d=\"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile\"; mkdir -p \"$d\" && touch \"$d/autorotate-chosen\" && systemctl --user enable --now omamobile-autorotate.service && rm -f \"$d/rotation-lock\""]
     }
   }
 
@@ -2449,10 +2512,13 @@ Item {
             spacing: Style.spacing.xs
 
             Repeater {
-              model: root.notifications
+              model: root.notificationView
               delegate: NotificationRow {
                 host: root
-                entry: modelData
+                entry: modelData.entry
+                more: modelData.more
+                last: modelData.last
+                group: modelData.group
                 width: shadeRows.width
                 swipeEnabled: !shadeList.moving
               }

@@ -22,7 +22,9 @@
 // 4.5) takes that key. parse() reads either layout: a line holding an array
 // is 4.5's, a line holding an object is one 4.0 file.
 
-var LIMIT = 10
+// How many notifications the shade lists. Omarchy 4.5 keeps the last day, up
+// to a hundred; those of one app are folded into one row (groups).
+var LIMIT = 60
 
 function str(value) {
   return value === undefined || value === null ? "" : String(value)
@@ -96,8 +98,44 @@ function storeEntry(value) {
     glyph: str(value.glyph),
     execArgv: str(value.execArgv),
     urgency: typeof value.urgency === "number" ? value.urgency : 1,
-    timestamp: timestamp
+    timestamp: timestamp,
+    group: str(value.groupKey)
   }
+}
+
+// The list by app, as Android has it: a group stands where its newest
+// notification does. Omarchy names the group (groupKey: the app, or the site
+// for a web app); without one, the app's name does, and a notification with
+// neither stands alone. Folded, a group shows its newest and how many more.
+function groups(entries) {
+  var out = [], at = {}
+  var list = entries || []
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i]
+    var id = e.group || (e.app ? "app:" + e.app.toLowerCase() : "one:" + e.key)
+    if (at[id] === undefined) {
+      at[id] = out.length
+      out.push({ id: id, app: e.app, entries: [] })
+    }
+    out[at[id]].entries.push(e)
+  }
+  return out
+}
+
+// The rows on screen: { entry, group, first, more }. `open` maps the id of an
+// unfolded group to true. `more` is how many a folded group hides.
+function rows(entries, open) {
+  var out = []
+  var list = groups(entries)
+  for (var i = 0; i < list.length; i++) {
+    var g = list[i], unfolded = !!(open && open[g.id])
+    var show = unfolded ? g.entries : g.entries.slice(0, 1)
+    for (var j = 0; j < show.length; j++)
+      out.push({ entry: show[j], group: g.id, app: g.app, first: j === 0, count: g.entries.length,
+                 more: j === show.length - 1 ? g.entries.length - show.length : 0,
+                 last: unfolded && g.entries.length > 1 && j === show.length - 1 })
+  }
+  return out
 }
 
 // The concatenation of every history and on-screen file (`awk 1` over both
@@ -215,6 +253,8 @@ if (typeof module !== "undefined") {
     storeEntry: storeEntry,
     parse: parse,
     shown: shown,
+    groups: groups,
+    rows: rows,
     without: without,
     swipeOutcome: swipeOutcome,
     newest: newest,

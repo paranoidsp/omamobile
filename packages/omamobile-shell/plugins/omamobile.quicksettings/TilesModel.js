@@ -31,7 +31,7 @@ var CATALOG = [
   { id: "dnd", label: "Do not disturb" },
   { id: "sound", label: "Sound mode" },
   { id: "torch", label: "Torch" },
-  { id: "rotation-lock", label: "Rotation lock" },
+  { id: "rotation-lock", label: "Auto-rotate" },
   { id: "location", label: "Location" },
   { id: "nfc", label: "NFC" },
   { id: "battery-saver", label: "Battery saver" },

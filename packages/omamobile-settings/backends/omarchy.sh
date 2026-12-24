@@ -5,7 +5,7 @@
 # exit 2. Booleans are on/off, as omamobile-set passes them.
 #   omarchy.sh get KEY          omarchy.sh set KEY VALUE         omarchy.sh choices KEY
 # Keys: nightlight dnd bluetooth wifi wifi_band theme font power_profile; choices scale
-# OMARCHY_BIN and OMARCHY_THEME_DIRS (tests): fake omarchy/omarchy-shell commands and theme dirs stand in.
+# OMARCHY_BIN, OMARCHY_THEME_DIRS and OMAMOBILE_TILE_ACTION (tests): fake omarchy/omarchy-shell commands and theme dirs stand in.
 set -euo pipefail
 [[ -z ${OMARCHY_BIN:-} ]] || PATH=$OMARCHY_BIN:$PATH
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}   # the session sets it; over ssh omarchy-shell needs it
@@ -29,7 +29,10 @@ case "$verb $key" in
     now=$(omarchy toggle nightlight --status | json_field enabled)
     [[ $now == "$value" ]] || q omarchy toggle nightlight ;;
   "get dnd") omarchy-shell notifications isDnd ;;
-  "set dnd") onoff "$value"; q omarchy-shell notifications setDnd "$value" ;;
+  "set dnd")   # and the ringer, by the quick settings tile's own script
+    onoff "$value"; q omarchy-shell notifications setDnd "$value"
+    tile=${OMAMOBILE_TILE_ACTION:-/usr/share/omamobile/shell/plugins/omamobile.quicksettings/tile-action.sh}
+    [[ ! -e $tile ]] || q sh "$tile" dnd "$value" || fail "the sound mode did not change" ;;
   "get bluetooth") if omarchy bluetooth power is-on >/dev/null 2>&1; then echo on; else echo off; fi ;;
   "set bluetooth") onoff "$value"; q omarchy bluetooth power "$value" ;;
   "get wifi") if wifi_nm; then [[ $(nmcli radio wifi) == enabled ]] && echo on || echo off; else omarchy network wifi status --json | json_field radio; fi ;;

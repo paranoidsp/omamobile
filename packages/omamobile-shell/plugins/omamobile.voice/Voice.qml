@@ -84,6 +84,9 @@ Item {
   property string transcript: ""
   property string errorText: ""
   property int readTries: 0
+  // The transcript is being read: once for each recording, or its words are
+  // delivered twice.
+  property bool reading: false
   // The live preview's words so far (omamobile-voice-preview), and the
   // final words shown for a moment once they are delivered.
   property string partial: ""
@@ -419,6 +422,7 @@ Item {
     dest = phase === "desk" ? "do" : VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
     if (dest === "do") desk.ready()
     mine = true
+    reading = false
     phase = "starting"
     chooserOpen = false
     errorText = ""
@@ -444,6 +448,7 @@ Item {
   function reset() {
     phase = "idle"
     mine = false
+    reading = false
     chooserOpen = false
     pendingStop = false
     pushToTalk = false
@@ -489,19 +494,23 @@ Item {
     }
     if (was === "listening" && r.phase !== "listening") spoke = elapsed
     phase = r.phase
-    if (r.read) {
+    // Voxtype's state is read again every half second, so idle comes more than once.
+    if (r.read && !reading) {
+      reading = true
       readTries = 0
       readTimer.restart()
     }
   }
 
   function applyTranscript(text) {
+    if (phase !== "transcribing") return
     var r = VoiceModel.afterRead(dest, text, settings.confirmSend)
     if (r.phase === "error" && readTries < 4) {
       readTries++
       readTimer.restart()
       return
     }
+    reading = false
     transcript = r.text
     editor.text = r.text
     errorText = r.error

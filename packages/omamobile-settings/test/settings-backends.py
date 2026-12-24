@@ -53,6 +53,8 @@ def problem(kind, argv):
         path = os.path.join(PKG, "backends", name)
         if not os.access(path, os.X_OK):
             return f"no backend script {name}"
+        if f'"$source_dir/backends/{name}"' not in text(os.path.join(PKG, "install")):
+            return f"the backend script {name} is not installed"
         if name == "root.sh":
             return None if argv[1] in ROOT_ACTIONS else f"the root helper has no action {argv[1]}"
         if name in ("omarchy.sh", "system.sh", "input.sh") and f'"{argv[1]} {argv[2]}")' not in text(path):
