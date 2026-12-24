@@ -3,7 +3,8 @@
 # Wi-Fi power save while the screen is dark, and while it is lit whenever nobody uses the network. Without it the modem processor,
 # which runs the Wi-Fi, never sleeps: about 0.17 W of the 0.85 W a dark phone takes, and more lit.
 # Power save costs time: 12 ms on each answer, and up to 0.2 s until something from outside gets through (it waits for the access point's
-# beacon). So lit it goes off with the first packets and on again after QUIET s with fewer than BUSY packets a second.
+# beacon). So lit it goes off with the first packets and on again after QUIET s with fewer than
+# SENT packets out and RECEIVED in a second. Mostly what goes out counts: a home network's broadcasts alone bring up to 24 a second.
 # Lit only on 5 GHz: on 2.4 GHz, which Bluetooth shares, power save made the connection stand still for seconds.
 # Not while something listens to the microphone: a call over Wi-Fi goes on in the dark at the ear.
 # The kernel tells nobody when it switches the panel, so this looks every 3 s, lit every second, in the shell itself (no new process);
@@ -13,17 +14,17 @@
 r=${OMB_ROOT:-}
 shopt -s nullglob
 
-BUSY=${OMB_BUSY:-6} QUIET=3 lit='' seen=0 quiet=0
+SENT=4 RECEIVED=40 QUIET=3 lit='' rx=0 tx=0 quiet=0
 
-look() { # -> quiet: seconds in a row with little traffic. One call a second
-  local w f v now=0
+look() { # -> quiet: seconds in a row in which nobody used the network. One call a second
+  local w v r0=$rx t0=$tx
+  rx=0 tx=0
   for w in "$r"/sys/class/net/*/wireless; do
-    for f in "${w%/wireless}"/statistics/{rx,tx}_packets; do
-      read -r v <"$f" && now=$((now + v))
-    done
+    w=${w%/wireless}/statistics
+    read -r v <"$w/rx_packets" && rx=$((rx + v))
+    read -r v <"$w/tx_packets" && tx=$((tx + v))
   done
-  if ((now - seen < BUSY && now >= seen)); then quiet=$((quiet + 1)); else quiet=0; fi
-  seen=$now
+  if ((tx - t0 < SENT && rx - r0 < RECEIVED && tx >= t0 && rx >= r0)); then quiet=$((quiet + 1)); else quiet=0; fi
 }
 
 on_5ghz() {
