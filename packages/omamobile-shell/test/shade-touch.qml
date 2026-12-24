@@ -20,6 +20,21 @@ Item {
     property var notifications: []
     property var opened: []
     property var forgotten: []
+    property var replied: []
+    property var openGroups: ({})
+    readonly property var view: NotificationsModel.rows(notifications, openGroups)
+    function answerable(entry) { return entry.app === "Messages" }
+    function replyTo(entry) { replied = replied.concat([entry.key]) }
+    function toggleGroup(id) {
+      var next = Object.assign({}, openGroups)
+      if (next[id]) delete next[id]; else next[id] = true
+      Qt.callLater(function() { sheet.openGroups = next })
+    }
+    function forgetGroup(id) {
+      NotificationsModel.groups(notifications).forEach(function(g) {
+        if (g.id === id) g.entries.forEach(function(e) { sheet.forgetNotification(e) })
+      })
+    }
     function openNotification(entry) { opened = opened.concat([entry.key]) }
     function forgetNotification(entry) {
       forgotten = forgotten.concat([entry.file])
@@ -46,10 +61,13 @@ Item {
 
       Repeater {
         id: repeater
-        model: sheet.notifications
+        model: sheet.view
         delegate: NotificationRow {
           host: sheet
-          entry: modelData
+          entry: modelData.entry
+          more: modelData.more
+          last: modelData.last
+          group: modelData.group
           width: rows.width
           swipeEnabled: !list.moving
         }
@@ -103,6 +121,41 @@ Item {
       compare(sheet.opened[0], row.entry.key)
       compare(sheet.forgotten.length, 0)
       compare(row.swipeOffset, 0)
+    }
+
+    function named(item, name) {
+      if (item.objectName === name) return item
+      for (var i = 0; i < item.children.length; i++) {
+        var found = named(item.children[i], name)
+        if (found) return found
+      }
+      return null
+    }
+
+    function tap(item) {
+      var p = item.mapToItem(top, item.width / 2, item.height / 2)
+      mouseClick(top, p.x, p.y)
+    }
+
+    function test_an_apps_messages_fold_unfold_answer_and_go_together() {
+      fill(1)
+      sheet.replied = []
+      sheet.notifications = NotificationsModel.parse([1, 2, 3].map(function(i) {
+        return JSON.stringify({ id: i, originalId: i, app: i === 2 ? "Maps" : "Messages", summary: "S" + i, body: "B", timestamp: 1760000000000 + i })
+      }).join("\n"))
+      tryCompare(repeater, "count", 2)
+      waitForRendering(list)
+      verify(!named(rowAt(1), "reply").visible, "only a message can be answered")
+      tap(named(rowAt(0), "reply"))
+      compare(sheet.replied.length, 1)
+      compare(sheet.opened.length, 0, "the button is not also a tap on the row")
+      tap(named(rowAt(0), "unfold"))
+      tryCompare(repeater, "count", 3)
+      waitForRendering(list)
+      tap(named(rowAt(1), "clearGroup"))
+      tryCompare(repeater, "count", 1)
+      compare(sheet.forgotten.length, 2)
+      sheet.openGroups = ({})
     }
 
     function test_a_swipe_takes_one_notification_away() {

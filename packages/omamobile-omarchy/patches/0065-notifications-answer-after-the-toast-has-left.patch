@@ -1,0 +1,291 @@
+# A message can be answered after its toast has left. Omarchy tells the sender
+# that a notification closed the moment its toast goes, so the phone's
+# pull-down list could show a text but not answer it. A notification that
+# asks for an inline reply (0015) now stays open with its sender when its
+# toast leaves by itself, or never showed because of Do Not Disturb: the
+# newest 30. It ends when it is answered, opened, dismissed or forgotten. One
+# its app takes back, say because the message was read there, leaves the
+# history too, and an update shows again in place of the old entry.
+#
+# An answer goes out as a signal, which nobody confirms, so to a sender that
+# has ended it would be lost. A small watcher (busctl monitor) notes which bus
+# name each notification came from, out of this service's own answers only,
+# never a message; before an answer is sent the bus is asked whether that name
+# is still there. If not, nothing is sent and the message stays in the list.
+#
+# The list (omamobile.quicksettings) calls the service directly, through
+# ShadeLink.js: over the IPC the text of a reply would stand on a command
+# line. Test: test/notifications-answer-later.
+#
+# Against Omarchy 4.5.0, after 0064.
+
+diff --git c/shell/plugins/notifications/Service.qml w/shell/plugins/notifications/Service.qml
+index ce9ca43..464c252 100644
+--- c/shell/plugins/notifications/Service.qml
++++ w/shell/plugins/notifications/Service.qml
+@@ -19,6 +19,7 @@ import "Layout.js" as Layout
+ import "Markup.js" as Markup
+ import "Delivery.js" as Delivery
+ import "Icons.js" as Icons
++import "ShadeLink.js" as ShadeLink
+ 
+ Item {
+   id: service
+@@ -602,7 +603,7 @@ Item {
+     var muted = Delivery.quietReason(row, doNotDisturb)
+     if (muted) {
+       if (!Delivery.isEphemeral(row)) storeRecord(row, muted)
+-      release(key)
++      if (rowIndexFor(key) >= 0 || Delivery.isEphemeral(row) || !park(key)) release(key)
+       // A replacement for a card already on screen leaves that card as it was;
+       // one still waiting to be shown is gone, and so is its saved row.
+       if (rowIndexFor(key) < 0) {
+@@ -821,7 +822,7 @@ Item {
+     var at = rowIndexFor(key)
+     if (!liveKeys[key]) return
+     releaseLive(key)
+-    release(key, reason)
++    if (reason !== "expired" || !park(key)) release(key, reason)
+     if (at >= 0) toasts.remove(at)
+     delete heights[key]
+     delete fresh[key]
+@@ -935,6 +936,165 @@ Item {
+     return true
+   }
+ 
++  // ------------------------------------------------------- answering later
++  //
++  // A message whose card has left by itself, or never showed because of Do Not
++  // Disturb, can still be answered from the pull-down list: its sender is not
++  // told that it closed until it is answered, forgotten or taken back. Only
++  // notifications that ask for a reply wait like this, the newest few.
++  //
++  // An answer is a signal, which nobody confirms: to a sender that has ended it
++  // would be lost. So the sender's own bus name is remembered, and asked for
++  // right before anything is sent.
++  readonly property int parkLimit: 30
++  property var parked: ({})
++  property var senders: ({})    // notification id -> the bus name that sent it
++
++  // Only this service's answers to "Notify" ({id, who asked}); no message and
++  // no text passes here.
++  Process {
++    id: senderWatch
++    running: true
++    command: ["busctl", "--user", "--json=short", "monitor",
++              "--match=type='method_return',sender='org.freedesktop.Notifications'"]
++    stdout: SplitParser { onRead: function(line) { service.noteSender(line) } }
++    onExited: senderWatchAgain.restart()
++  }
++  Timer {
++    id: senderWatchAgain
++    interval: 5000
++    onTriggered: senderWatch.running = true
++  }
++
++  function noteSender(line) {
++    try {
++      var m = JSON.parse(line)
++      if (m.payload.type !== "u" || !/^:[0-9.]+$/.test(m.destination)) return
++      var next = Object.assign({}, senders)
++      next[m.payload.data[0]] = m.destination
++      var ids = Object.keys(next)    // numbers, so the oldest are first
++      for (var i = 0; i < ids.length - 200; i++) delete next[ids[i]]
++      senders = next
++    } catch (e) {}
++  }
++
++  function senderOf(key) {
++    try {
++      var id = parked[key] ? parked[key].ref.id : liveKeys[key] ? liveKeys[key].originalId : 0
++      return senders[id] || ""
++    } catch (e) { return "" }
++  }
++
++  // then(true) when the sender is still there to hear an answer.
++  Component {
++    id: senderCheck
++    Process {
++      property var then: null
++      onExited: function(code) { var tell = then; destroy(); tell(code === 0) }
++    }
++  }
++  function askSender(key, then) {
++    var name = senderOf(key)
++    if (!name) { then(false); return }
++    senderCheck.createObject(service, { then: then }).exec(["sh", "-c",
++      '[ "$(timeout 3 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s "$1")" = "b true" ]', "sh", name])
++  }
++
++  function park(key) {
++    var ref = refs[key]
++    try { if (!ref || !ref.tracked || !ref.hasInlineReply) return false } catch (e) { return false }
++    delete refs[key]
++    refsRevision += 1
++    var entry = { ref: ref }
++    // Taken back by its sender (read in the app): it leaves the list too.
++    ref.closed.connect(function() {
++      if (service.parked[key] !== entry) return
++      service.unpark(key)
++      service.forgetNotification(key)
++    })
++    // An update is news: it shows again, in place of the old entry.
++    var queued = false
++    var again = function() {
++      if (queued || service.parked[key] !== entry) return
++      queued = true
++      Qt.callLater(function() {
++        if (service.parked[key] !== entry) return
++        service.unpark(key)
++        service.forgetNotification(key)
++        service.handleNotification(ref)
++      })
++    }
++    ref.summaryChanged.connect(again)
++    ref.bodyChanged.connect(again)
++    ref.hintsChanged.connect(again)
++    var next = Object.assign({}, parked)
++    next[key] = entry
++    parked = next
++    var keys = Object.keys(next)
++    for (var i = 0; i < keys.length - parkLimit; i++) letGo(keys[i], true)
++    return true
++  }
++
++  function unpark(key) {
++    var entry = parked[key]
++    if (!entry) return null
++    var next = Object.assign({}, parked)
++    delete next[key]
++    parked = next
++    return entry.ref
++  }
++
++  // Out of the waiting ones before the sender hears of it: its close signal
++  // can run at once.
++  function letGo(key, expired) {
++    var ref = unpark(key)
++    if (!ref) return
++    try { if (expired) ref.expire(); else ref.dismiss() } catch (e) {}
++  }
++
++  // For the pull-down list, by the key of a stored row.
++  function canReply(key) { return (!!parked[key] || !!replyPlaceholder(key, refsRevision)) && !!senderOf(key) }
++
++  // done(true) once the sender has it, done(false) when it wasn't sent.
++  function replyFromList(key, text, done) {
++    askSender(key, function(there) {
++      if (!there) service.letGo(key, true)    // no more Reply; the row stays
++      done(there && service.replyNow(key, text))
++    })
++  }
++
++  function replyNow(key, text) {
++    if (!parked[key]) return sendReply(key, text)
++    if (typeof text !== "string" || !text.trim() || text.length > 4096) return false
++    var ref = parked[key].ref
++    try {
++      if (!ref.tracked || !ref.hasInlineReply) return false
++      ref.sendInlineReply(text)
++    } catch (e) { return false }
++    letGo(key, false)
++    forgetNotification(key)
++    return true
++  }
++
++  // The sender's own click action, which opens the very conversation. False
++  // when there is none to ask for; otherwise() runs when its sender has ended.
++  function openFromList(key, otherwise) {
++    if (!parked[key] || !senderOf(key)) return false
++    var actions = parked[key].ref.actions || []
++    for (var i = 0; i < Math.min(actions.length, Security.MAX_ACTIONS); i++) {
++      if (String(actions[i].identifier) !== "default") continue
++      askSender(key, function(there) {
++        if (!there) { service.letGo(key, true); otherwise(); return }
++        if (!service.parked[key]) { otherwise(); return }
++        try { actions[i].invoke() } catch (e) { otherwise(); return }
++        service.letGo(key, false)
++        service.forgetNotification(key)
++      })
++      return true
++    }
++    return false
++  }
++
+   function invokeAction(key, identifier) {
+     if (typeof identifier !== "string" || identifier.length > Security.MAX_ACTION_ID) return
+     invokeSenderAction(key, identifier)
+@@ -1225,6 +1385,7 @@ Item {
+   function forgetNotification(name) {
+     var key = String(name || "")
+     if (!Store.KEY.test(key)) return "none"
++    letGo(key, false)
+     var exists = !!liveKeys[key] || !!Store.liveEntry(liveEntries, key)
+         || historyEntries.some(function(entry) { return entry.key === key })
+     if (!exists) return "ok"
+@@ -1372,9 +1533,15 @@ Item {
+     onExited: function(code) { service.storeReady = code === 0 }
+   }
+ 
+-  Component.onCompleted: storePrepare.running = true
++  Component.onCompleted: {
++    storePrepare.running = true
++    ShadeLink.publish(service)
++  }
+   // A reload or a clean exit inside the save delay still writes.
+-  Component.onDestruction: flushStore()
++  Component.onDestruction: {
++    ShadeLink.withdraw(service)
++    flushStore()
++  }
+ 
+   function restoreRows(rows, replay) {
+     // Restore is oldest first; history is newest first. Both insert at zero.
+diff --git c/shell/plugins/notifications/ShadeLink.js w/shell/plugins/notifications/ShadeLink.js
+new file mode 100644
+index 0000000..3ca6c03
+--- /dev/null
++++ w/shell/plugins/notifications/ShadeLink.js
+@@ -0,0 +1,26 @@
++// The notification service, for the phone's pull-down list
++// (omamobile.quicksettings). Text typed as a reply must not travel over the
++// shell's IPC, where it would stand on a command line, so the list calls the
++// service directly: a .pragma library script has one instance for every file
++// that imports it by the same URL, and the list loads ShadeLinkClient.qml
++// from beside it.
++.pragma library
++
++var service = null
++var watchers = []
++
++function tell() {
++  for (var i = 0; i < watchers.length; i++) {
++    try { watchers[i].fn(service) } catch (e) {}
++  }
++}
++
++function publish(item) { service = item; tell() }
++function withdraw(item) { if (service === item) { service = null; tell() } }
++function watch(owner, fn) {
++  watchers.push({ owner: owner, fn: fn })
++  try { fn(service) } catch (e) {}
++}
++function unwatch(owner) {
++  watchers = watchers.filter(function(w) { return w.owner !== owner })
++}
+diff --git c/shell/plugins/notifications/ShadeLinkClient.qml w/shell/plugins/notifications/ShadeLinkClient.qml
+new file mode 100644
+index 0000000..2a619d3
+--- /dev/null
++++ w/shell/plugins/notifications/ShadeLinkClient.qml
+@@ -0,0 +1,10 @@
++import QtQuick
++import "ShadeLink.js" as ShadeLink
++
++// The pull-down list's handle on the notification service (ShadeLink.js).
++Item {
++  id: client
++  property var service: null
++  Component.onCompleted: ShadeLink.watch(client, function(s) { client.service = s })
++  Component.onDestruction: ShadeLink.unwatch(client)
++}

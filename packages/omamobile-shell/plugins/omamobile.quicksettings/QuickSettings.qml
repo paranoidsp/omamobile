@@ -138,6 +138,7 @@ Item {
   function close() {
     if (editing) finishEditing()
     confirmClear = false
+    openGroups = ({})
     opened = false
   }
 
@@ -1171,6 +1172,9 @@ Item {
   // shade has shown (omamobile.bar reads it at start and hears it by IPC).
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omamobile"
   property var notifications: []
+  // Folded by app; unfolded groups by their id, until the sheet closes.
+  property var openGroups: ({})
+  readonly property var notificationView: NotificationsModel.rows(notifications, openGroups)
   // The forget name of every notification the last read found.
   property var notificationFiles: []
   property double nowMs: Date.now()
@@ -1206,6 +1210,48 @@ Item {
       root.runForget()
     })
     return true
+  }
+
+  function toggleGroup(id) {
+    var next = Object.assign({}, openGroups)
+    if (next[id]) delete next[id]
+    else next[id] = true
+    Qt.callLater(function() { root.openGroups = next })   // the row asking is a delegate of this list
+  }
+
+  function forgetGroup(id) {
+    var found = NotificationsModel.groups(notifications).filter(function(g) { return g.id === id })
+    if (found.length) found[0].entries.forEach(function(e) { root.forgetNotification(e) })
+  }
+
+  // Omarchy's service itself (its ShadeLink.js, omamobile-omarchy patch
+  // 0065), for what must not go over the IPC: the text of a reply. Null on an
+  // Omarchy without it; the rows then have no Reply.
+  Loader {
+    id: noticeLink
+    source: "file://" + Quickshell.shellDir + "/plugins/notifications/ShadeLinkClient.qml"
+  }
+  readonly property var noticeService: noticeLink.item ? noticeLink.item.service : null
+
+  function answerable(entry) {
+    if (!noticeService || !entry) return false
+    // read so the row follows them
+    var waiting = noticeService.parked, revision = noticeService.refsRevision, known = noticeService.senders
+    return noticeService.canReply(entry.key)
+  }
+
+  function replyTo(entry) {
+    replyPanel.open(entry)
+    root.dismiss()
+  }
+
+  ReplyPanel {
+    id: replyPanel
+    foreground: root.foreground
+    send: function(key, text, done) {
+      if (root.noticeService) root.noticeService.replyFromList(key, text, done)
+      else done(false)
+    }
   }
 
   function runForget() {
@@ -1328,6 +1374,8 @@ Item {
     var argv = NotificationsModel.tapArgv(entry)
     if (!argv) return
     root.dismiss()
+    // A message still open with its sender opens its conversation.
+    if (noticeService && noticeService.openFromList(entry.key, function() { Quickshell.execDetached(argv) })) return
     Quickshell.execDetached(argv)
   }
 
@@ -2449,10 +2497,13 @@ Item {
             spacing: Style.spacing.xs
 
             Repeater {
-              model: root.notifications
+              model: root.notificationView
               delegate: NotificationRow {
                 host: root
-                entry: modelData
+                entry: modelData.entry
+                more: modelData.more
+                last: modelData.last
+                group: modelData.group
                 width: shadeRows.width
                 swipeEnabled: !shadeList.moving
               }
