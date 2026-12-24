@@ -14,6 +14,8 @@
 #                             someone wakes the phone by hand, whatever the toggle says. A notice says why when it
 #                             can't. `once-offered` says whether this phone offers it (its package ships
 #                             /usr/share/omamobile/sleep-now, only with a wake clock set before every sleep).
+#   omamobile-sleepd offer [on|off]
+#                             whether "Sleep now" is there, or the user's choice (Settings)
 #   omamobile-sleepd check    print what would stop sleep now; exit 0 if nothing
 #
 # The watcher asks for sleep with "systemctl suspend" (logind: its inhibitors
@@ -109,6 +111,8 @@ unit=omamobile-sleepd.service
 # an alarm, a call or the wake clock, and Stay awake doesn't count. Gone after a restart.
 asked=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now
 offered=${OMAMOBILE_SLEEP_OFFERED:-/usr/share/omamobile/sleep-now}
+# The user's own choice, on or off (Settings: power.sleep_now); without one the phone's package decides.
+offer_choice=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/sleep-now
 # What sets the wake clock before every sleep: with an older device package it isn't there.
 wake_clock=${OMAMOBILE_WAKE_CLOCK:-/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf}
 
@@ -284,10 +288,17 @@ refusal() {
   return 1
 }
 
+# "Sleep now" is there: never without what sets the wake clock.
+is_offered() {
+  local v=
+  [[ -e $wake_clock ]] || return 1
+  { read -r v <"$offer_choice"; } 2>/dev/null
+  case $v in on) return 0 ;; off) return 1 ;; *) [[ -e $offered ]] ;; esac
+}
 # The same for "Sleep now", in words for a notice, and before the screen goes off.
 once_refusal() {
   local who
-  [[ -e $offered && -e $wake_clock ]] && compgen -G "$sys/class/rtc/rtc*/wakealarm" >/dev/null || { echo "This phone has no clock that can wake it."; return 0; }
+  is_offered && compgen -G "$sys/class/rtc/rtc*/wakealarm" >/dev/null || { echo "This phone has no clock that can wake it."; return 0; }
   systemctl --user --quiet is-active "$unit" 2>/dev/null || { echo "The sleep service isn't running. Restart the phone."; return 0; }
   on_cable && { echo "The phone is charging. Pull the cable first."; return 0; }
   ssh_open && { echo "Someone is connected to the phone over SSH."; return 0; }
@@ -579,7 +590,16 @@ case "${1:-}" in
     watch
     ;;
   once-offered)
-    [[ -e $offered && -e $wake_clock ]]
+    is_offered
+    ;;
+  offer)
+    case ${2:-} in
+      on | off) mkdir -p "${offer_choice%/*}" && echo "$2" >"$offer_choice.new" && mv "$offer_choice.new" "$offer_choice" || exit 1
+        # Switched off while it holds: over, too.
+        [[ $2 == on ]] || rm -f "$asked" ;;
+      "") if is_offered; then echo on; else echo off; fi ;;
+      *) echo "Usage: omamobile-sleepd offer [on|off]" >&2; exit 2 ;;
+    esac
     ;;
   once)
     if reason=$(once_refusal); then once_failed "$reason"; exit 1; fi
@@ -622,7 +642,7 @@ case "${1:-}" in
     echo "nothing stops sleep"
     ;;
   *)
-    echo "Usage: omamobile-sleepd [now|once|once-offered|check]" >&2
+    echo "Usage: omamobile-sleepd [now|once|once-offered|offer|check]" >&2
     exit 2
     ;;
 esac

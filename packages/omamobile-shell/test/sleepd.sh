@@ -387,6 +387,12 @@ rm "$t/timers"
 says "SSH" "Someone is connected" 'echo "0 0 a:22 b:5" >"$t/ssh"'
 says "no service" "The sleep service" 'rm "$t/active"'
 says "not offered" "This phone has no clock" 'rm "$t/offered"'; : >"$t/offered"
+rm "$t/offered"
+choice() { XDG_STATE_HOME=$t/state sleepd offer "$@"; }
+[[ $(choice) == off ]] || fail "offer: off without the package's file"
+choice on; [[ $(choice) == on ]] || fail "offer: the user's choice counts"
+rm "$t/wake.conf"; [[ $(choice) == off ]] || fail "offer: never without a wake clock"; : >"$t/wake.conf"
+: >"$t/offered"; choice off; [[ $(choice) == off ]] || fail "offer: off wins over the package"
 says "no clock" "This phone has no clock" 'rm "$t/sys/class/rtc/rtc0/wakealarm"'; : >"$t/sys/class/rtc/rtc0/wakealarm"
 says "nothing sets the clock" "This phone has no clock" 'rm "$t/wake.conf"'; : >"$t/wake.conf"
 says "no lock" "The screen didn.t lock" 'echo false >"$t/lock_ok"'

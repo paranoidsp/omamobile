@@ -828,7 +828,7 @@ Item {
     readonly property bool available: root.probedHas("sleep_now")
     readonly property bool enabled: false
     readonly property string icon: "󰒲"
-    readonly property string status: available ? "Until you wake it" : "Not on this phone"
+    readonly property string status: available ? "Until you wake it" : "Off in Settings"
     function toggle() {
       if (!available) return
       root.dismiss()

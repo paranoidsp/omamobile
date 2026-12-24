@@ -103,7 +103,9 @@ PY3
   fail "the Boot previous snapshot row runs omamobile-boot-previous, shown when it has a snapshot ($bp)"
 [[ $(grep -c '"system.boot-previous"' "$ext") == 1 ]] || fail "the Boot previous snapshot row is added once"
 pass "System > Boot previous snapshot"
-[[ $(grep -c '^  "system.suspend": .*"when":"omamobile-sleepd once-offered","action":"omamobile-sleepd once"' "$ext") == 1 ]] || fail "System > Suspend is Sleep now, once"
+menu_row() { sed -n "s/^  \"$1\": \(.*\),\$/\1/p" "$ext" | jq -r '.when + "|" + .action'; }
+[[ $(menu_row system.sleep-now) == "omamobile-sleepd once-offered|omamobile-sleepd once" ]] || fail "System > Sleep now, where it is offered ($(menu_row system.sleep-now))"
+[[ $(menu_row system.suspend) == "! omamobile-sleepd once-offered && ! omarchy-toggle-enabled suspend-off && ! omarchy-sleep-disabled|systemctl suspend" ]] || fail "System > Suspend stays elsewhere ($(menu_row system.suspend))"
 pass "System > Sleep now"
 # Logout: Omarchy's row, carried whole, shown only where SDDM logs in again
 ext=$H/.config/omarchy/extensions/omarchy-menu.jsonc
