@@ -33,10 +33,10 @@ test("parse skips torn lines, empty entries and the same notification read twice
   assert.deepStrictEqual(M.parse(undefined), [])
 })
 
-test("parse keeps Omarchy's ten, or the limit given", () => {
-  const raw = Array.from({ length: 14 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
+test("parse keeps LIMIT rows, or the limit given", () => {
+  const raw = Array.from({ length: M.LIMIT + 4 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
   assert.strictEqual(M.parse(raw).length, M.LIMIT)
-  assert.strictEqual(M.parse(raw)[0].timestamp, 113)
+  assert.strictEqual(M.parse(raw)[0].timestamp, 103 + M.LIMIT)
   assert.strictEqual(M.parse(raw, 3).length, 3)
 })
 
@@ -106,11 +106,11 @@ test("a forget that never happened lapses and the row comes back", () => {
   assert.strictEqual(M.shown(raw, { "1000-1": 0 }, 14000, 15000).entries.length, 0)
 })
 
-test("shown still shows ten after one is hidden", () => {
-  const raw = Array.from({ length: 11 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
-  const view = M.shown(raw, { "110-10": 1 }, 2)
+test("shown still shows LIMIT rows after one is hidden", () => {
+  const raw = Array.from({ length: M.LIMIT + 1 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
+  const view = M.shown(raw, { [(100 + M.LIMIT) + "-" + M.LIMIT]: 1 }, 2)
   assert.strictEqual(view.entries.length, M.LIMIT)
-  assert.strictEqual(view.entries[0].timestamp, 109)
+  assert.strictEqual(view.entries[0].timestamp, 99 + M.LIMIT)
   assert.strictEqual(M.shown("", undefined, 0).entries.length, 0)
 })
 
@@ -158,7 +158,7 @@ test("parse reads Omarchy 4.5's live.json and history.json, newest first", () =>
   assert.strictEqual(rows[0].timestamp, 1760000300500, "ts in seconds, as milliseconds")
   const [one] = M.parse(store45([], [closed45({})]))
   assert.deepStrictEqual(one, { key: "nmgx1a2b3", file: "nmgx1a2b3", app: "Signal", summary: "Ana", body: "See you soon & bye",
-                                glyph: "", execArgv: "[\"omarchy-launch-wifi\"]", urgency: 1, timestamp: 1760000000123 })
+                                glyph: "", execArgv: "[\"omarchy-launch-wifi\"]", urgency: 1, timestamp: 1760000000123, group: "app:signal" })
   assert.deepStrictEqual(M.tapArgv(one), ["omarchy-launch-wifi"])
 })
 
@@ -180,13 +180,14 @@ test("4.5: a row in both files shows once; rows without a usable key or text are
 })
 
 test("4.5: shown hides a swiped row until it is gone, and lists every key for Clear all", () => {
-  const history = Array.from({ length: 12 }, (_, i) => closed45({ key: "n" + i, ts: 1760000000 + i }))
-  let view = M.shown(store45([], history), { n11: 900 }, 1000)
+  const n = M.LIMIT + 2
+  const history = Array.from({ length: n }, (_, i) => closed45({ key: "n" + i, ts: 1760000000 + i }))
+  let view = M.shown(store45([], history), { ["n" + (n - 1)]: 900 }, 1000)
   assert.strictEqual(view.entries.length, M.LIMIT)
-  assert.strictEqual(view.entries[0].key, "n10")
-  assert.deepStrictEqual(view.hidden, { n11: 900 })
-  assert.strictEqual(view.files.length, 12, "every row read, not only the ten shown")
-  view = M.shown(store45([], history.slice(0, 11)), view.hidden, 1000)
+  assert.strictEqual(view.entries[0].key, "n" + (n - 2))
+  assert.deepStrictEqual(view.hidden, { ["n" + (n - 1)]: 900 })
+  assert.strictEqual(view.files.length, n, "every row read, not only those shown")
+  view = M.shown(store45([], history.slice(0, n - 1)), view.hidden, 1000)
   assert.deepStrictEqual(view.hidden, {})
 })
 
@@ -194,6 +195,20 @@ test("4.0: shown lists every file name for Clear all too", () => {
   const raw = Array.from({ length: 11 }, (_, i) => file({ timestamp: 100 + i, id: i })).join("\n")
   assert.strictEqual(M.shown(raw, {}, 0).files.length, 11)
   assert.strictEqual(M.shown(raw, {}, 0).files[0], "110-10.json")
+})
+
+test("rows folds an app's notifications under its newest, and unfolds them", () => {
+  const list = M.parse(store45([], [
+    closed45({ key: "a3", ts: 1760000009 }), closed45({ key: "w", app: "Weather", groupKey: "", ts: 1760000008 }),
+    closed45({ key: "a2", ts: 1760000007 }), closed45({ key: "x", app: "", groupKey: "", ts: 1760000006 }),
+    closed45({ key: "a1", ts: 1760000005 }), closed45({ key: "y", app: "", groupKey: "", ts: 1760000004 })]))
+  const folded = M.rows(list, {})
+  assert.deepStrictEqual(folded.map((r) => [r.entry.key, r.more, r.last]),
+                         [["a3", 2, false], ["w", 0, false], ["x", 0, false], ["y", 0, false]])
+  const open = M.rows(list, { [folded[0].group]: true })
+  assert.deepStrictEqual(open.map((r) => [r.entry.key, r.more, r.last]),
+                         [["a3", 0, false], ["a2", 0, false], ["a1", 0, true], ["w", 0, false], ["x", 0, false], ["y", 0, false]])
+  assert.deepStrictEqual(M.rows(undefined, undefined), [])
 })
 
 let failed = 0
