@@ -121,7 +121,9 @@ for _ in {1..50}; do nmcli -t general >/dev/null 2>&1 && break; sleep .2; done
 add() { nmcli con add type ethernet con-name "$1" ifname "$1" connection.autoconnect no ipv6.method disabled \
   ipv4.method manual ipv4.addresses "$2.2/24" ipv4.gateway "$2.1" ipv4.route-metric "$3" >/dev/null; }
 nmcli dev set wifi0 managed yes; nmcli dev set cell0 managed yes; [[ -z ${DBG:-} ]] || { nmcli dev; tail -30 "$t/nm.log"; }
-[[ -n ${OLD:-}${NOREJOIN:-} ]] || WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
+mkdir "$t/bin"      # counts how often the service looks at the connections: that is what costs
+printf '#!/bin/bash\n[[ "$*" != *--inet-sockopt* ]] || echo >>%s/looks\nexec %s "$@"\n' "$t" "$(command -v ss)" >"$t/bin/ss"; chmod 755 "$t/bin/ss"; : >"$t/looks"
+[[ -n ${OLD:-}${NOREJOIN:-} ]] || PATH=$t/bin:$PATH WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$PWD/dispatcher.d/60-omamobile-sm8150-links libexec/wifi-rejoin >"$t/rejoin.log" 2>&1 &
 add wifi0 192.168.50 600; add cell0 100.70.0 700
 nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null
 W=192.168.50.2 C=100.70.0.2
@@ -188,16 +190,29 @@ ip -n net rule del pref 1; until_via $W 20 >/dev/null
 say "2d. What began on mobile data in a 2 s loss ends once Wi-Fi was steady for ${STEADY:-10} s (shipped: 60); what chose mobile data itself stays"
 cat >"$t/keep.py" <<'P'
 # keep.py NAME tcp|udp [mark|address|interface]: a connection with a line every 0.5 s; writes "NAME ended" when it is ended
-import socket, sys, time
-name, kind, how = (sys.argv[1:] + [''])[:3]
+# handed: begins like any other; when the file go is there, another process has it. reuse: that then ends it, and another connection has its ports.
+# later: begins only then, with an even port of its own choice
+import os, socket, struct, sys, time
+name, kind, how, go = (sys.argv[1:] + [''] * 4)[:4]
+def wait():
+    while not os.path.exists(go): time.sleep(.1)
+if how == 'later': wait()
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if kind == 'udp' else socket.SOCK_STREAM)
 if how == 'mark': s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x80000)
 if how == 'address-late': s.setsockopt(socket.IPPROTO_IP, 24, 1)      # IP_BIND_ADDRESS_NO_PORT, as curl does
 if how.startswith('address'): s.bind(('100.70.0.2', 0))
+if how == 'later': s.bind(('100.70.0.2', 40404))
 if how == 'interface': s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'cell0')
 s.settimeout(3); s.connect(('203.0.113.1', {'udp': 443, 'tcp': 80, 'ssh': 22}[kind])); s.settimeout(200)
 if kind == 'tcp': s.sendall(b'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n')
 print(name, 'from', s.getsockname()[0], flush=True)
+if how == 'handed':
+    wait()
+    if os.fork(): os._exit(0)
+if how == 'reuse':
+    me = s.getsockname(); wait(); s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0)); s.close()
+    s = socket.socket(); s.bind(me); s.connect(('203.0.113.1', 80)); s.sendall(b'GET /slow HTTP/1.1\r\nHost: x\r\n\r\n')
+    print(name, 'again', flush=True)
 try:
     while True:
         if kind == 'udp': s.send(b'x'); time.sleep(.5)
@@ -207,22 +222,25 @@ P
 ip rule add pref 5210 fwmark 0x80000/0xff0000 lookup main      # as Tailscale has it
 until_via $W 20 >/dev/null
 python3 -I "$t/keep.py" early tcp address >"$t/k" & k=$!
+: >"$t/looks"
 ip -n net link set rwifi0 down; sleep 1
-for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp" "ssh ssh"; do
+for w in "bound-address tcp address" "bound-interface tcp interface" "marked tcp mark" "udp-interface udp interface" "bound-late tcp address-late" "plain tcp" "plain-udp udp" "ssh ssh" "handed tcp handed $t/go" "reuse tcp reuse $t/go" "later tcp later $t/go"; do
   # shellcheck disable=SC2086
   python3 -I "$t/keep.py" $w >>"$t/k" & k+=" $!"
 done
 # an app with a long download: it begins again when it is cut off
 (while :; do curl -s -N -m 200 http://203.0.113.1/slow >>"$t/d" 2>/dev/null || true; done) & k+=" $!"
-sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "9 $C"
+sleep 1; check "all of them began on mobile data" "$(grep -c "from $C" "$t/k") $(tail -1 "$t/d" | cut -d' ' -f2)" "11 $C"
 ip -n net link set rwifi0 up; sleep 6
 check "nothing is ended before that" "$(grep -c ended "$t/k" || true) $(tail -1 "$t/d" | cut -d' ' -f2)" "0 $C"
-sleep $((${STEADY:-10} + 5))
+touch "$t/go"; sleep $((${STEADY:-10} + 5))
+check "begun after the drop, or on ports used again" "$(grep -cE "^(later from $C|reuse again)" "$t/k")" 2
+check "the connections were looked at three times: before, after the drop, at the end" "$(wc -l <"$t/looks")" 3
 check "the download goes on over Wi-Fi" "$(tail -1 "$t/d" | cut -d' ' -f2)" $W
 check "ended: the plain ones, TCP and UDP, and no other" "$(sed -n 's/ ended.*//p' "$t/k" | sort | xargs)" "plain plain-udp"
 check "nothing of it stays" "$({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" 0
 # shellcheck disable=SC2086
-kill $k 2>/dev/null || true; ip rule del pref 5210
+kill $k 2>/dev/null || true; pkill -f "^python3 -I $t/keep.py" || true; ip rule del pref 5210
 say "2e. A VPN carries new connections: they stay in it while Wi-Fi is lost and when it comes back"
 vpn() { ip route get 8.8.8.8 | grep -o 'dev [^ ]*'; }
 ip link add vpn0 type dummy; ip addr add 10.9.0.2/32 dev vpn0; ip link set vpn0 up; ip route add default dev vpn0 table 51820
