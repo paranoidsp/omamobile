@@ -331,6 +331,78 @@ Item {
     }
   }
 
+  // A program uses the microphone or a camera (InUse.qml): a green sign after
+  // the clock, over everything: a fullscreen app and the lock screen too
+  // (hypr/phone.lua, above_lock 1). It takes no touch; in the bar a tap at its
+  // place opens a card with the programs' names, which the lock never shows.
+  InUse { id: inUse; callLine: root.callLine }
+  property real useX: 0
+  readonly property bool useBoth: inUse.microphone && inUse.camera
+  readonly property real useWidth: Style.space(useBoth ? 44 : 28)
+  property var useLines: []
+  Timer { id: useCardEnd; interval: 5000; onTriggered: root.useLines = [] }
+  Variants {
+    model: inUse.active ? Quickshell.screens : []
+    PanelWindow {
+      required property var modelData
+      objectName: "useWindow"
+      screen: modelData
+      anchors { top: true; left: true }
+      margins { top: Math.round((root.barSize - implicitHeight) / 2); left: Math.round(root.useX) }
+      implicitWidth: root.useWidth
+      implicitHeight: Math.round(root.barSize * 0.5)
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-in-use"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      mask: Region {}
+      Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: "#1e9e53"
+        Row {
+          anchors.centerIn: parent
+          spacing: Style.spacing.xs
+          Text { visible: inUse.microphone; textFormat: Text.PlainText; text: String.fromCodePoint(0xF036C); color: "white"; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+          Text { visible: inUse.camera; textFormat: Text.PlainText; text: String.fromCodePoint(0xF0100); color: "white"; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+        }
+      }
+    }
+  }
+  LazyLoader {
+    active: root.useLines.length > 0
+    PanelWindow {
+      objectName: "useCard"
+      anchors { top: true; left: true }
+      margins { top: root.barSize + Style.space(6); left: Style.space(8) }
+      implicitWidth: useText.implicitWidth + Style.spacing.xl * 2
+      implicitHeight: useText.implicitHeight + Style.spacing.xl * 2
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omamobile-in-use-card"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      Rectangle {
+        anchors.fill: parent
+        radius: Style.cornerRadius
+        color: root.background
+        border.width: 1
+        border.color: "#1e9e53"
+        Text {
+          id: useText
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: "In use now\n" + root.useLines.join("\n")
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.title
+        }
+        MouseArea { anchors.fill: parent; onClicked: root.useLines = [] }
+      }
+    }
+  }
+
   // Unread notifications: the files in Omarchy's notification history newer
   // than the newest one the quick-settings shade has shown. The history is
   // a directory of <timestamp>-<id>.json files (the notification service
@@ -569,6 +641,27 @@ Item {
           Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
         }
 
+        // Room for the microphone and camera sign, right after the clock so
+        // that no chip moves it; the sign itself is drawn by useWindow above,
+        // which takes no touch. A tap here says who it is.
+        Item {
+          id: useSign
+          objectName: "useSign"
+          anchors.left: clockText.right
+          anchors.leftMargin: inUse.active ? Style.spacing.lg : 0
+          anchors.verticalCenter: parent.verticalCenter
+          width: inUse.active ? root.useWidth : 0
+          height: parent.height
+          z: 2
+          Binding { target: root; property: "useX"; value: root.insetLeft + clockText.width + Style.spacing.lg }
+          MouseArea {
+            anchors.fill: parent
+            anchors.margins: -Style.space(4)
+            enabled: inUse.active
+            onClicked: { root.useLines = inUse.lines; useCardEnd.restart() }
+          }
+        }
+
         // The call in progress, beside the clock; a tap opens the Phone
         // app's in-call screen (the bar is never shown over the lock).
         Rectangle {
@@ -576,7 +669,7 @@ Item {
           objectName: "callChip"
           visible: root.callChip !== ""
           z: 2
-          anchors.left: clockText.right
+          anchors.left: useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           height: Math.round(root.barSize * 0.66)
@@ -613,7 +706,7 @@ Item {
           id: unreadPill
           objectName: "unreadNotifications"
           visible: root.showUnread && root.unread > 0
-          anchors.left: callChipPill.visible ? callChipPill.right : clockText.right
+          anchors.left: callChipPill.visible ? callChipPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           height: Math.max(18, Math.round(root.barSize * 0.45))
@@ -641,7 +734,7 @@ Item {
           objectName: "recChip"
           visible: root.recChip !== ""
           z: 2
-          anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right
+          anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           height: Math.round(root.barSize * 0.66)
@@ -671,7 +764,7 @@ Item {
           objectName: "timerChip"
           visible: root.timerChip !== ""
           z: 2
-          anchors.left: recChipPill.visible ? recChipPill.right : unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right
+          anchors.left: recChipPill.visible ? recChipPill.right : unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           height: Math.round(root.barSize * 0.66)
