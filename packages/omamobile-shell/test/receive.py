@@ -116,7 +116,7 @@ daemon = Daemon(t + "/tailscaled", Inbox)
 threading.Thread(target=daemon.serve_forever, daemon=True).start()
 script("omarchy-notification-send", "#!/usr/bin/python3\nimport json, sys\nopen(%r, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\nprint(41)\n" % (t + "/notes"))
 script("xdg-open", "#!/bin/sh\necho \"$1\" >> %s/opened\n" % t)
-script("wl-copy", "#!/bin/sh\ncat > %s/copied\n" % t)
+script("wl-copy", "#!/bin/sh\ncat > %s/copied\nsleep 8 &\n" % t)       # as the real one: something stays behind
 script("omamobile-share", "#!/bin/sh\necho \"$*\" >> %s/shared\ncat >> %s/shared\n" % (t, t))
 script("systemctl", "#!/bin/sh\necho \"$*\" >> %s/systemctl\n" % t)
 script("xdg-user-dir", "#!/bin/sh\necho $HOME\n")
@@ -231,6 +231,9 @@ with Pair() as p:
     rec.TOGETHER = 0
     put("notes.txt", b"small")
     ok(until(lambda: "copy-file" in lines("notes")[-1]) and content("notes.txt") == b"small", "a small text file is saved and can be copied")
+    began = time.time()
+    subprocess.run([sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../bin/omamobile-receive"), "copy-file", DOWN + "/notes.txt"], capture_output=True)
+    ok(time.time() - began < 4, "whoever waits for Copy's output isn't held up by wl-copy")
 
     # ---- half a file
     server["cut"] = 2

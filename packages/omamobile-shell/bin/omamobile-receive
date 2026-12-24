@@ -249,7 +249,8 @@ def received_text(tid):
 def copy(text):
     if not text:
         return 1
-    return subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode(), check=False).returncode
+    # wl-copy stays to serve the text: with our output in its hands whoever waits for that would wait as long
+    return subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode
 
 
 def copy_file(path):
