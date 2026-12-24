@@ -2,10 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.185-1.65 (unreleased)
+## 0.2.185-1.66 (unreleased)
 
 - Battery saver: apps no longer wait while the screen is off, unless you switch that on (Settings > Power & Battery > Battery saver). With it on, chat messages in web apps arrive late, only when the screen lights.
-- Battery saver: animations really go off with it, whoever starts it.
+- Battery saver: animations go off with it whoever starts it, and come back when it ends. Before, they could stay off for good; Settings > Display > Animations switches them on again.
 - Back closes the share sheet.
 - Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. What doesn't fit waits until there is room. Files are loaded on mobile data too.
 

@@ -153,7 +153,7 @@ def turn_on(by):
         now = brightness()
         if not auto_brightness() and now is not None and now > s["brightness"]:
             apply(state, "brightness", [now, s["brightness"]], lambda: run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % s["brightness"]))
-    if s["animations"] and not run("omarchy-hyprland-animations-off")[0]:
+    if s["animations"] and not animations_off():
         apply(state, "animations", True, lambda: animations(False))
     if s["theme"] and run("omarchy-theme-color", "mode")[1].strip() == "light":
         apply(state, "theme", [theme(), ""], dark)
@@ -165,6 +165,11 @@ def turn_on(by):
 def dark():
     target = read(STATE_DIR + "/quicksettings/theme-dark") or read(STATE_DIR + "/theme-dark") or "tokyo-night"
     run("omarchy-theme-set", target, timeout=60)
+
+
+def animations_off():
+    # not omarchy-hyprland-animations-off: Omarchy 4.5 on the phones doesn't have it, and "missing" would read as "they are on"
+    return run("omarchy-hyprland-toggle-enabled", "no-animations")[0]
 
 
 def animations(on):
@@ -184,9 +189,9 @@ def back(key, was):
         if now is None:
             return False
         return abs(now - was[1]) > 1 or run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % was[0])[0]
-    elif key == "animations" and run("omarchy-hyprland-animations-off")[0]:
+    elif key == "animations" and animations_off():
         animations(True)
-        return not run("omarchy-hyprland-animations-off")[0]
+        return not animations_off()
     elif key == "theme" and was[0] and theme() == (was[1] or theme()) and theme() != was[0]:
         run("omarchy-theme-set", was[0], timeout=60)
         return theme() == was[0]

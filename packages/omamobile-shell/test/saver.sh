@@ -20,9 +20,14 @@ cmd brightnessctl <<'X'
 #!/bin/sh
 for a; do case $a in *%) echo "${a%\%}" >"$F/bright" ;; -m) echo "p,backlight,1,$(cat "$F/bright")%,9" ;; esac; done
 X
+cmd omarchy-hyprland-toggle-enabled <<'X'
+#!/bin/sh
+[ "$1" = no-animations ] && [ -e "$F/noanim" ]
+X
+# newer than the phones' Omarchy: there it is missing, and the saver must not need it
 cmd omarchy-hyprland-animations-off <<'X'
 #!/bin/sh
-[ -e "$F/noanim" ]
+exit 127
 X
 cmd omarchy-hyprland-toggle <<'X'
 #!/bin/sh
