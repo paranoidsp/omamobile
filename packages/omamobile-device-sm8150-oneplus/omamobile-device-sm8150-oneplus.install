@@ -57,6 +57,11 @@ vacuum_journal() {
   journalctl --vacuum-size=2G >/dev/null 2>&1 || true
 }
 
+# The Wi-Fi <-> mobile data handover works from now on, also for what is connected already; nothing is cut off.
+start_handover() {
+  /usr/lib/omamobile/sm8150-oneplus/handover installed >/dev/null 2>&1 || true
+}
+
 post_install() {
   mask_rmtfs
   vacuum_journal
@@ -64,6 +69,7 @@ post_install() {
   systemd-sysusers >/dev/null 2>&1 || true
   tune_pacman_downloads
   add_mirror_fallbacks
+  start_handover
   echo "==> OnePlus SM8150: cellular is off; turn it on with"
   echo "    sudo omamobile-sm8150-cellular on [APN]   (needs /var/lib/mobile-os/efs-seed)"
 }
@@ -76,4 +82,5 @@ post_upgrade() {
   preset_user_units
   tune_pacman_downloads
   add_mirror_fallbacks
+  start_handover
 }

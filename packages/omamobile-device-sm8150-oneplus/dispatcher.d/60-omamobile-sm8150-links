@@ -16,7 +16,7 @@ prio=5300
 [[ -n $dev && $dev != */* && $dev != none ]] || exit 0
 # switched off (libexec/handover): it writes that file first, then waits for this lock and takes everything out
 exec 9>/run/omamobile-links.lock && flock -w 8 9
-[[ ! -e /etc/sysctl.d/60-omamobile-sm8150-net.conf ]] || exit 0
+[[ ! -e /etc/sysctl.d/60-omamobile-sm8150-net.conf && ! -e /run/omamobile-links.gone ]] || exit 0
 
 # the state file: line 1 the table, then one address or IPv6 prefix a line
 forget() { # interface [keep]: keep leaves its sockets open

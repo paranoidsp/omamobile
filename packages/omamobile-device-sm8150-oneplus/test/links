@@ -324,6 +324,7 @@ me='^[^ ]*python3 .*libexec/wifi-rejoin$'
 case $1 in
   stop) pkill -TERM -f "$me"; while pgrep -f "$me" >/dev/null; do sleep .1; done; libexec/wifi-rejoin clear ;;
   start) [[ -e /etc/sysctl.d/60-omamobile-sm8150-net.conf ]] || pgrep -f "$me" >/dev/null || setsid libexec/wifi-rejoin >>"$REJOIN_LOG" 2>&1 & sleep .5 ;;
+  restart) "$0" stop; "$0" start ;;
   is-active) pgrep -f "$me" >/dev/null ;;
 esac
 P
@@ -358,6 +359,20 @@ ip -n net link set rwifi0 up; until_via $W 30 >/dev/null; switch on; sleep 1
 ip -n net link set rwifi0 down; sleep 1; ip -n net link set rwifi0 up; cp "$t/off.conf" /etc/sysctl.d/60-omamobile-sm8150-net.conf; ip rule add from 100.70.0.9 priority 5300 lookup 7199
 switch off; check "off after an off that broke off, and a rule no file knows" "$(is_off)" "$OFF"
 switch on; sleep 1; check "on again" "$(all_of_it | diff "$t/on1" - && echo same)" same
+switch gone; check "in an image build it does nothing" "$(all_of_it | diff "$t/on1" - && echo same)" same; mkdir -p /run/systemd/system
+say "3d. Installed while Wi-Fi and mobile data are up already, and going back to an older package or removing it"
+carry() { stream "$t/w"; w=$!; curl -s -N -m 200 --interface $C http://203.0.113.1/slow >"$t/c" 2>/dev/null & c=$!; sleep 1.5; }
+alive() { echo "$(grows "$t/w") $(kill -0 $c 2>/dev/null && echo open || echo ended)"; }
+carry; switch gone
+check "removed: nothing is left, and nothing hangs" "$(is_off) $(alive) $(ls /etc/sysctl.d | wc -l)" "${OFF%false}true yes ended 0"
+nmcli -w 15 con up wifi0 >/dev/null; sleep 1; check "the script, still there until its file goes, adds nothing" "$(is_off)" "${OFF%false}true"
+kill $w 2>/dev/null || true; until_via $W 20 >/dev/null; carry; switch installed; sleep 1
+check "installed: it knows both links that are up" "$(all_of_it | diff "$t/on1" - && echo same)" same
+check "and cut nothing" "$(alive) $(grows "$t/c")" "yes open yes"
+switch gone; rm /run/omamobile-links.gone; kill $w $c 2>/dev/null || true; carry; REJOIN_LOG=$t/rejoin.log WIFI_REJOIN_DEVICES=wifi "$t/bin/systemctl" start x; sleep 2
+check "the service alone, started late, takes them in too" "$(ip rule | grep -c '^5300:') $(ls /run/omamobile-links | xargs) $(alive)" "2 cell0 wifi0 yes open"
+switch off; switch installed; check "an update leaves it off when it was off" "$(is_off)" "$OFF"
+kill $w $c 2>/dev/null || true; switch on; sleep 1; check "and on again" "$(all_of_it | diff "$t/on1" - && echo same)" same
 fi
 say "4. Nothing is left behind"
 nmcli con down wifi0 >/dev/null 2>&1 || true; nmcli con down cell0 >/dev/null; sleep 1
