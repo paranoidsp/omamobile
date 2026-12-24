@@ -161,6 +161,7 @@ Item {
     onLoaded: {
       item.name = "quick settings"
       item.handler = function() { return root.back() }
+      item.sheet = "omamobile-quicksettings"
       item.active = Qt.binding(function() { return root.opened })
     }
   }
@@ -1762,8 +1763,8 @@ Item {
 
   // ---------------------------------------------------------------- surface
 
-  // 0 = tucked above the screen, 1 = fully down. Driving the window's
-  // visibility from this lets the sheet finish sliding up before it unmaps.
+  // 0 = tucked above the screen, 1 = fully down. Where the window unmaps on
+  // closing, this lets the sheet finish sliding up first.
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { id: revealAnimation; duration: Style.duration(220); easing.type: Easing.OutCubic } }
 
@@ -1785,10 +1786,22 @@ Item {
   // Edit mode scrolls past this, so the sheet stays on screen.
   readonly property real editMaxHeight: Math.max(200, window.height - Style.gapsOut * 2 - root.pad * 4 - Math.max(44, Style.space(48)) - Style.space(40))
 
+  // Closed, the window stays mapped and empty, as the drawer's does
+  // (omamobile.launcher): Quickshell drops an unmapped layer window with all
+  // it had drawn, so every opening built the shaders, the glyphs and the
+  // buffers again and lost the first 100 ms of a 220 ms slide. Not while the
+  // shell is starting (it has enough to do), and not for a software renderer,
+  // which pays for each layer on every repaint.
+  readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
+  property bool keepMapped: false
+  Timer { interval: 5000; running: !root.softwareRender; onTriggered: root.keepMapped = true }
+
   PanelWindow {
     id: window
 
-    visible: root.opened || root.reveal > 0
+    visible: root.keepMapped || root.opened || root.reveal > 0
+    // Closed (or on its way up) it takes no touch.
+    mask: Region { item: root.opened ? touchArea : null }
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -1803,6 +1816,7 @@ Item {
     }
 
     MouseArea {
+      id: touchArea
       anchors.fill: parent
       onClicked: root.dismiss()
     }

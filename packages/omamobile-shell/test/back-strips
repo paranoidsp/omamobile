@@ -21,6 +21,7 @@ import QtQuick
 import QtTest
 import Quickshell
 import "BackModel.js" as BackModel
+import "BackLink.js" as BackLink
 Item {
   id: top
   width: 400; height: 800
@@ -37,7 +38,12 @@ Item {
     when: windowShown
     function windows(list) { hypr.focusedWorkspace = { toplevels: { values: list.map(function(o) { return { lastIpcObject: o } }) } }; back.hyprRevision++ }
     function hyprSays(what, ns) { hypr.rawEvent({ name: what, data: ns }) }
-    function init() { while (back.sheets.length) hyprSays("closelayer", back.sheets[0]); covered(false); windows([]); Quickshell.executed = [] }
+    // No masks here, so the second pair goes away as for a software renderer; with a GPU it stays, untouchable.
+    function initTestCase() {
+      verify(strip("omamobile-back-over-left").visible && !strip("omamobile-back-over-left").wanted)
+      Quickshell.envVars = { QT_QUICK_BACKEND: "software" }
+    }
+    function init() { while (back.mappedSheets.length) hyprSays("closelayer", back.mappedSheets[0]); BackLink.setSheet("omamobile-quicksettings", false); covered(false); windows([]); Quickshell.executed = [] }
     function strip(name) { var s = null; for (var i = 0; i < stage.children.length; i++) if (stage.children[i].objectName === name) s = stage.children[i]; verify(s, name); return s }
     // A sheet over the usual strips: the compositor gives them no touch.
     function covered(on) { strip("omamobile-back-left").enabled = strip("omamobile-back-right").enabled = !on }
@@ -54,8 +60,18 @@ Item {
       covered(true)
       swipe(false); compare(backs(), 0, "nothing over the sheet yet")
       hyprSays("openlayer", "omamobile-quicksettings")
+      swipe(false); compare(backs(), 0, "its window is there all the time: Hyprland's word says nothing")
+      hyprSays("openlayer", "omamobile-switcher")
       swipe(false); compare(backs(), 1); swipe(true); compare(backs(), 2)
-      hyprSays("closelayer", "omamobile-quicksettings"); verify(!strip("omamobile-back-over-left").visible)
+      hyprSays("closelayer", "omamobile-switcher"); verify(!strip("omamobile-back-over-left").visible)
+    }
+    // Quick settings says so itself.
+    function test_overASheetThatStaysMapped() {
+      covered(true)
+      BackLink.setSheet("omamobile-quicksettings", true); compare(back.sheets, ["omamobile-quicksettings"])
+      swipe(false); compare(backs(), 1); swipe(true); compare(backs(), 2)
+      hyprSays("openlayer", "omamobile-switcher"); BackLink.setSheet("omamobile-quicksettings", false); compare(back.sheets, ["omamobile-switcher"])
+      hyprSays("closelayer", "omamobile-switcher"); verify(!strip("omamobile-back-over-left").visible)
     }
     function test_overAVideo() {
       windows([{ fullscreen: 2, class: "chromium" }])
