@@ -75,7 +75,7 @@ def other_link(wifi):
             return dev, table(dev)
 
 
-def chosen_for(dev, names=True):
+def look_at(dev, names):
     """{cookie: (kind, from, to, programs)} of the connections from this link's addresses whose program didn't choose the link
     itself. The kernel gives a cookie to one connection only, so the same ports used again are another one. Without names: cheaper, and with those that NEVER leaves out."""
     out = {}
@@ -85,13 +85,16 @@ def chosen_for(dev, names=True):
         with open('/proc/sys/net/ipv4/ip_local_port_range') as f:
             low, high = map(int, f.read().split())
     except (OSError, ValueError):
-        return out
+        addresses = []
     if not addresses:
-        return out
+        yield
+        yield out
+        return
     # one call for all: with the names of programs it is slow (0.1 s on the phone)
-    p = subprocess.run(['ss', '-H', '-n', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ['-p'] * names + ' or '.join('src ' + a for a in addresses).split(),
-                       capture_output=True, text=True)
-    for line in p.stdout.splitlines():
+    p = subprocess.Popen(['ss', '-H', '-n', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ['-p'] * names + ' or '.join('src ' + a for a in addresses).split(),
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    yield
+    for line in p.communicate()[0].splitlines():
         f = line.split(None, 6)                 # tcp|udp, state, 2 queues, from, to, the rest
         if len(f) < 7 or '%' in f[4] or 'fwmark:' in f[6] or 'bind_addr_no_port' in f[6] or NEVER.search(f[6]):
             continue
@@ -103,7 +106,13 @@ def chosen_for(dev, names=True):
             ours = f[5].endswith(':443') and int(uid[1] if uid else 0) >= USERS
         if cookie and ours:
             out[cookie[1]] = (f[0], f[4], f[5], frozenset(re.findall(r'\("([^"]*)",pid=(\d+)', f[6])))
-    return out
+    yield out
+
+
+def chosen_for(dev, names=True):
+    look = look_at(dev, names)
+    next(look)                          # ss is running
+    return next(look)                   # its answer
 
 
 def messages(data):
@@ -256,6 +265,9 @@ class Rejoin:
 
     def lost(self, dev):
         other = table(dev) and other_link(dev)
+        if other:                       # first of all, and beside the rules: apps connect again at once, and that already counts
+            before = look_at(other[0], names=False)
+            next(before)
         # a VPN carries new connections: these rules come before most VPNs' and would lead around it
         now = (ip('-4', 'route', 'get', '192.0.2.1') or '').split()
         if not other or 'dev' not in now or now[now.index('dev') + 1] not in (dev, other[0]):
@@ -271,8 +283,7 @@ class Rejoin:
             ip(family, 'rule', 'add', 'pref', '5311', *way)
         if self.wifi is None:           # else: some still wait since the loss before
             self.ours = {}
-        # after the rules, so that these stay quick; what began in between counts as there before and is left alone
-        self.old = set(chosen_for(other[0])) - set(self.ours)
+        self.old = set(next(before)) - set(self.ours)
         self.target.look_up()
         self.wait_for(False)
 
