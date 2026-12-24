@@ -57,7 +57,7 @@ class Daemon(unittest.TestCase):
 
     def state(self, name='bluetooth'):
         d = json.loads(Path('%s/%s.json' % (self.d, name)).read_text())
-        self.ask = d.pop('ask', None)
+        self.ask, self.wide, self.phone = d.pop('ask', None), d.pop('wide', None), d.pop('phone', None)
         return d
 
     def on_phone(self):
@@ -84,6 +84,33 @@ class Daemon(unittest.TestCase):
         self.assertEqual((self.mixer[PRX], self.mixer[RX], self.mixer[TX]), ('0', '0', '0'))
         self.assertEqual(self.state(), {'want': False, 'on': False, 'failed': False})
         self.assertFalse(self.state('audio')['in_call'])
+
+    def test_16_khz_only_when_allowed(self):
+        self.a.route(); self.a.open()
+        self.assertIs(self.state() and self.wide, False)
+        self.a.close(); self.a.unroute()
+        with mock.patch.object(M, 'BLUETOOTH', 'wide'):
+            self.a.route(); self.a.open()
+            self.assertIs(self.state() and self.wide, True)
+            M.control_line(self.a, 'bluetooth-wide 1')
+            self.assertTrue(self.on_headset())
+            self.assertEqual((self.mixer[M.BT_RATE], self.events[-1]), ('16000', ('open', 1, 8000)))
+            M.control_line(self.a, 'mute 1')
+            self.assertEqual((self.mixer[M.BT_RATE], self.mixer[RX], self.mixer[PTX]), ('16000', '1', '1'))
+            self.a.close(); self.a.unroute(); self.a.route(); self.a.open()
+            M.control_line(self.a, 'bluetooth 1')                # the next headset is a plain one
+            self.assertEqual(self.mixer[M.BT_RATE], '8000')
+
+    def test_a_call_sent_to_the_phone_says_so(self):
+        self.a.route(); self.a.open(); self.a.set_bluetooth(True)
+        self.assertFalse(self.state() and self.phone)
+        self.a.choose_headset(False)
+        self.assertTrue(self.state() and self.phone)
+        self.a.choose_headset(True)
+        self.assertFalse(self.state() and self.phone)
+        self.link = False
+        self.a.check_bluetooth()                                 # out of range is not the user's choice
+        self.assertFalse(self.state() and self.phone)
 
     def test_echo_canceller_for_one_call(self):
         topo, cal = 'VoiceMMode1 TX Topology', Path(self.d, 'tx_cal')
@@ -387,7 +414,7 @@ def device(profile, profiles=(A2DP, {'index': 8, 'name': 'headset-head-unit', 'd
 class Session(unittest.TestCase):
     def setUp(self):
         self.t, self.cmds, self.told, self.want, self.on = 0.0, [], [], True, False
-        self.failed = False
+        self.failed = self.wide = False
         self.dump, self.link_after, self.autoswitch = [device(A2DP)], 2, 'true'
 
         def run(argv):
@@ -402,7 +429,7 @@ class Session(unittest.TestCase):
             self.told.append(line)
             self.on = len(self.told) > self.link_after
         self.l = B.Link(run=run, tell=tell, state=lambda: (self.want, self.on, self.failed),
-                        sleep=lambda s: setattr(self, 't', self.t + s), now=lambda: self.t)
+                        sleep=lambda s: setattr(self, 't', self.t + s), now=lambda: self.t, wide=lambda: self.wide)
         p = mock.patch.object(B, 'log'); p.start(); self.addCleanup(p.stop)
 
     def sets(self):
@@ -468,6 +495,44 @@ class Session(unittest.TestCase):
             did.clear()
             f.follow((want, on, failed), ask)
             self.assertEqual(did, expect, (want, on, failed, ask))
+
+    def test_msbc_when_allowed_and_there(self):
+        self.wide = True
+        self.assertTrue(self.l.begin())
+        self.assertEqual((self.sets()[0], set(self.told)), ('pw-cli set-param 60 Profile { index: 8, save: false }',
+                                                            {'bluetooth-wide 1'}))
+        self.l.end(); self.told.clear(); self.on = False
+        self.dump = [device(A2DP, [A2DP, CVSD])]
+        self.assertTrue(self.l.begin())
+        self.assertEqual(set(self.told), {'bluetooth 1'})
+
+    def test_a_headset_that_connects_during_the_call(self):
+        f = B.Follower(self.l)
+        self.dump = []
+        f.follow((True, False, False), 0)
+        f.look(False, False)
+        self.assertEqual(self.told, [])
+        self.dump = [device(A2DP)]
+        f.look(False, True)                                     # the user wants it on the phone
+        self.assertEqual(self.told, [])
+        f.look(False, False)
+        self.assertTrue(self.on and self.l.headset)
+        self.dump, self.on = [], False                          # out of range
+        self.cmds.clear(); f.look(False, False)
+        self.assertIsNone(self.l.headset)
+        self.assertIn('wpctl settings bluetooth.autoswitch-to-headset-profile true', self.cmds)
+        self.dump = [device(A2DP)]; self.told.clear()
+        f.look(False, False)
+        self.assertTrue(self.on)
+
+    def test_a_headset_that_failed_is_not_tried_again_by_itself(self):
+        self.link_after = 1000
+        f = B.Follower(self.l)
+        f.follow((True, False, False), 0)
+        self.told.clear()
+        for _ in range(5):
+            f.look(False, False)
+        self.assertEqual(self.told, [])
 
     def test_only_cvsd(self):
         self.assertEqual(B.find_headset([device(A2DP)])['call'], 7)
