@@ -10,6 +10,7 @@ import qs.Ui
 import "SysmonModel.js" as Model
 import "BatteryModel.js" as BatteryModel
 import "HistoryModel.js" as HistoryModel
+import "PowerModel.js" as PowerModel
 import "Readable.js" as Readable
 
 // The system monitor: Omarchy's btop, for a thumb. CPU load and frequency per
@@ -45,6 +46,8 @@ Item {
   // The battery history, one per range. Kept after closing, so the next open shows it at once.
   property var timelines: ({})
   property string batteryRange: "day"
+  // The watts at the top of that tab, whatever the range; kept as well.
+  property var power: null
   // Whether to ask for data use and wake-ups per app; older battery stats don't have them.
   property bool batteryPerApp: true
   readonly property alias batteryView: batteryLoader.item
@@ -131,6 +134,7 @@ Item {
   }
 
   function refreshBattery() {
+    powerProc.running = true
     if (batteryProc.running) return
     batteryProc.range = batteryRange
     batteryProc.command = BatteryModel.rangeArgv(batteryRange, batteryPerApp)
@@ -184,6 +188,13 @@ Item {
       // the other range was asked for meanwhile
       if (root.opened && root.tab === "battery" && root.batteryRange !== batteryProc.range) root.refreshBattery()
     }
+  }
+
+  Process {
+    id: powerProc
+    command: PowerModel.ARGV
+    stdout: StdioCollector { id: powerOut; waitForEnd: true }
+    onExited: root.power = PowerModel.parse(powerOut.text)
   }
 
   Process {
@@ -330,6 +341,7 @@ Item {
             sourceComponent: BatteryView {
               width: batteryFlick.width
               timeline: root.timelines[root.batteryRange] || null
+              power: root.power
               live: root.sample ? root.sample.battery : null
               range: root.batteryRange
               loading: batteryProc.running || root.timelines[root.batteryRange] === undefined

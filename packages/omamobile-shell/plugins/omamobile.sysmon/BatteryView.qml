@@ -22,6 +22,7 @@ Item {
   // The timeline (BatteryModel.parse), the live battery sample, and whether the first answer is still out.
   property var timeline: null
   property var live: null
+  property var power: null                // PowerModel.parse; null: battery stats before 0.6
   property bool loading: false
   property string range: "day"
   signal rangeAsked(string range)
@@ -130,6 +131,17 @@ Item {
         Label { width: parent.width; text: view.now.sub; color: view.faint; wrapMode: Text.Wrap }
         Label { width: parent.width; text: view.now.facts.join("  \u00b7  "); color: view.faint; elide: Text.ElideRight }
       }
+    }
+
+    // ---------- Watts
+    PowerView {
+      objectName: "power"
+      width: parent.width
+      visible: view.power !== null
+      power: view.power
+      live: view.live
+      tintIdle: view.cCpu
+      tintAverage: view.cScreen
     }
 
     // ---------- A day, a week, a month or a year

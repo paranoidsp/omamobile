@@ -68,6 +68,7 @@ ShellRoot {
     t[s.range || "day"] = s.timeline ? harness.job[s.timeline] : null
     sysmon.batteryRange = s.range || "day"
     sysmon.timelines = t
+    sysmon.power = s.power ? harness.job[s.power] : null
     var h = {}
     h[s.range || "day"] = s.history ? H.parse(JSON.stringify(harness.job[s.history])) : null
     sysmon.historyRange = s.range || "day"
