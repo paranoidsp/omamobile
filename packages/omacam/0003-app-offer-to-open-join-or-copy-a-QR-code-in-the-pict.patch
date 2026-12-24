@@ -1,0 +1,955 @@
+From eb2b6105b8ffc7bf66cbf3a74106899226e45f32 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Thu, 24 Dec 2026 13:41:50 +0530
+Subject: [PATCH] app: offer to open, join or copy a QR code in the picture
+
+In photo mode a preview frame is searched every 0.4 s, on a thread of its
+own, from a small brightness copy. A button shows what the code is: a link
+with the host it really opens, a phone number, mail address or place, a
+Wi-Fi network, or text. Nothing happens without a tap and the text is
+never logged. A switch in the settings turns it off.
+---
+ Cargo.lock                    |  80 +++++-
+ crates/omacam/Cargo.toml      |   2 +
+ crates/omacam/src/app.rs      | 169 ++++++++++++
+ crates/omacam/src/main.rs     |   1 +
+ crates/omacam/src/prefs.rs    |   8 +
+ crates/omacam/src/qr.rs       | 468 ++++++++++++++++++++++++++++++++++
+ crates/omacam/src/settings.rs |   4 +
+ 7 files changed, 731 insertions(+), 1 deletion(-)
+ create mode 100644 crates/omacam/src/qr.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 84439c8..2dad981 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -11,6 +11,12 @@ dependencies = [
+  "memchr",
+ ]
+ 
++[[package]]
++name = "allocator-api2"
++version = "0.2.22"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
++
+ [[package]]
+ name = "anstream"
+ version = "1.0.0"
+@@ -320,6 +326,12 @@ version = "0.1.14"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+ 
++[[package]]
++name = "foldhash"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
++
+ [[package]]
+ name = "futures-channel"
+ version = "0.3.34"
+@@ -388,6 +400,34 @@ dependencies = [
+  "slab",
+ ]
+ 
++[[package]]
++name = "g2gen"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c5a7e0eb46f83a20260b850117d204366674e85d3a908d90865c78df9a6b1dfc"
++dependencies = [
++ "g2poly",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "g2p"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "539e2644c030d3bf4cd208cb842d2ce2f80e82e6e8472390bcef83ceba0d80ad"
++dependencies = [
++ "g2gen",
++ "g2poly",
++]
++
++[[package]]
++name = "g2poly"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
++
+ [[package]]
+ name = "gcd"
+ version = "2.3.0"
+@@ -738,6 +778,17 @@ dependencies = [
+  "system-deps 9.0.0",
+ ]
+ 
++[[package]]
++name = "hashbrown"
++version = "0.16.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
++dependencies = [
++ "allocator-api2",
++ "equivalent",
++ "foldhash",
++]
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.17.1"
+@@ -757,7 +808,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+ dependencies = [
+  "equivalent",
+- "hashbrown",
++ "hashbrown 0.17.1",
+ ]
+ 
+ [[package]]
+@@ -888,6 +939,15 @@ version = "0.4.34"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+ 
++[[package]]
++name = "lru"
++version = "0.16.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
++dependencies = [
++ "hashbrown 0.16.1",
++]
++
+ [[package]]
+ name = "matchers"
+ version = "0.2.0"
+@@ -1014,7 +1074,9 @@ dependencies = [
+  "omacam-libcamera",
+  "omacam-merge",
+  "omacam-record",
++ "qrcode",
+  "rayon",
++ "rqrr",
+  "serde",
+  "toml 0.9.12+spec-1.1.0",
+  "tracing",
+@@ -1173,6 +1235,12 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "qrcode"
++version = "0.14.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
++
+ [[package]]
+ name = "quote"
+ version = "1.0.47"
+@@ -1231,6 +1299,16 @@ version = "0.8.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+ 
++[[package]]
++name = "rqrr"
++version = "0.10.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ffbe87d9e8db95652c25ded2418150e00b08c2fde09e23ec15896d2c470c6631"
++dependencies = [
++ "g2p",
++ "lru",
++]
++
+ [[package]]
+ name = "rustc-hash"
+ version = "1.1.0"
+diff --git a/crates/omacam/Cargo.toml b/crates/omacam/Cargo.toml
+index adb4762..b6dc9c7 100644
+--- a/crates/omacam/Cargo.toml
++++ b/crates/omacam/Cargo.toml
+@@ -32,6 +32,8 @@ serde.workspace = true
+ toml.workspace = true
+ rayon = "1"
+ libc = "0.2"
++rqrr = { version = "0.10", default-features = false }
+ 
+ [dev-dependencies]
+ kamadak-exif = "0.6"
++qrcode = { version = "0.14", default-features = false }
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index e633c32..e53546e 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -104,6 +104,11 @@ scale.ev-slider { color: #ffd54f; }
+   background: rgba(0,0,0,0.6); color: #ffd54f; font-weight: bold; font-size: 12px;
+   border-radius: 999px; padding: 4px 12px;
+ }
++.qr-chip {
++  min-height: 48px; padding: 0 18px; border-radius: 999px;
++  background: var(--accent-bg-color); color: var(--accent-fg-color); font-weight: bold;
++  box-shadow: none;
++}
+ .fps-toggle {
+   min-height: 32px; min-width: 52px; padding: 0 8px; border-radius: 999px;
+   background: rgba(0,0,0,0.45); color: white; font-weight: bold; font-size: 12px;
+@@ -120,6 +125,10 @@ window.turn-180 .turnable, window.turn-180 toast { transform: rotate(180deg); }
+ 
+ "#;
+ 
++/// How often a preview frame is searched for a QR code.
++const QR_EVERY: Duration = Duration::from_millis(400);
++/// How long the button for a QR code stays after the code was last seen.
++const QR_SHOWN: Duration = Duration::from_secs(4);
+ /// How long the EV slider stays after a tap or a drag.
+ const EV_SHOWN: Duration = Duration::from_secs(4);
+ /// How long the slider and the zoom readout stay after the last change.
+@@ -241,6 +250,13 @@ struct App {
+     picture_bottom: gtk::Box,
+     lock_chip: gtk::Label,
+     low_light_chip: gtk::Box,
++    /// The button for the QR code in the picture, the code, and when it
++    /// was last seen.
++    qr_chip: gtk::Button,
++    qr_code: RefCell<Option<(crate::qr::Code, Instant)>>,
++    /// When a frame was last searched, and whether that still runs.
++    qr_searched: Cell<Option<Instant>>,
++    qr_busy: Cell<bool>,
+     fps_toggle: gtk::ToggleButton,
+     setting_fps: Cell<bool>,
+     /// Photo: HDR bursts on or off.
+@@ -589,6 +605,11 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     picture_bottom.set_halign(gtk::Align::Fill);
+     picture_bottom.set_margin_bottom(8);
+     lens_label.set_halign(gtk::Align::Center);
++    let qr_chip = gtk::Button::new();
++    qr_chip.add_css_class("qr-chip");
++    qr_chip.set_halign(gtk::Align::Center);
++    qr_chip.set_visible(false);
++    picture_bottom.append(&qr_chip);
+     picture_bottom.append(&slider_revealer);
+     picture_bottom.append(&lens_label);
+     overlay.add_overlay(&picture_bottom);
+@@ -754,6 +775,10 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         picture_bottom: picture_bottom.clone(),
+         lock_chip,
+         low_light_chip,
++        qr_chip,
++        qr_code: RefCell::new(None),
++        qr_searched: Cell::new(None),
++        qr_busy: Cell::new(false),
+         fps_toggle: fps_toggle.clone(),
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
+@@ -1345,6 +1370,7 @@ impl App {
+                 frame.stride,
+             ));
+         }
++        self.search_code(&frame);
+         let format = (
+             frame.size.width,
+             frame.size.height,
+@@ -1374,6 +1400,138 @@ impl App {
+         }
+     }
+ 
++    /// Now and then, look for a QR code in the frame about to be shown.
++    fn search_code(self: &Rc<Self>, frame: &Frame) {
++        let photo = self.controller.borrow().as_ref().is_some_and(|c| {
++            let v = c.view();
++            v.mode == omacam_core::controller::Mode::Photo && !v.capturing && !v.switching
++        });
++        let wanted = photo
++            && self.settings.borrow().qr_codes
++            && !self.mode_night.is_active()
++            && self.merging.get().is_none()
++            && self.countdown_left.get() == 0;
++        if !wanted {
++            self.clear_code();
++            return;
++        }
++        let soon = |t: Instant| t.elapsed() < QR_EVERY;
++        if self.qr_busy.get() || self.qr_searched.get().is_some_and(soon) {
++            return;
++        }
++        self.qr_searched.set(Some(Instant::now()));
++        let Some(luma) = crate::qr::luma(frame) else {
++            return;
++        };
++        self.qr_busy.set(true);
++        let a = Rc::downgrade(self);
++        glib::spawn_future_local(async move {
++            let text = gio::spawn_blocking(move || crate::qr::read(&luma)).await;
++            let Some(a) = a.upgrade() else { return };
++            a.qr_busy.set(false);
++            if let Ok(Some(text)) = text {
++                a.show_code(crate::qr::Code::parse(&text));
++            }
++        });
++    }
++
++    fn show_code(&self, code: crate::qr::Code) {
++        let same = matches!(&*self.qr_code.borrow(), Some((c, _)) if *c == code);
++        if !same {
++            let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
++            content.append(&gtk::Image::from_icon_name(code.icon()));
++            let label = gtk::Label::new(Some(&code.label()));
++            // Cut at the start: the end of a host name says whose it is.
++            label.set_ellipsize(if matches!(code, crate::qr::Code::Link { .. }) {
++                gtk::pango::EllipsizeMode::Start
++            } else {
++                gtk::pango::EllipsizeMode::End
++            });
++            content.append(&label);
++            self.qr_chip.set_child(Some(&content));
++            tracing::info!("QR code in the picture");
++        }
++        self.qr_chip.set_visible(true);
++        *self.qr_code.borrow_mut() = Some((code, Instant::now()));
++    }
++
++    fn clear_code(&self) {
++        if self.qr_code.borrow_mut().take().is_some() {
++            self.qr_chip.set_visible(false);
++        }
++    }
++
++    /// The button for the code was tapped: open it, join it or copy it.
++    fn use_code(self: &Rc<Self>) {
++        use crate::qr::Code;
++        let Some((code, _)) = self.qr_code.borrow().clone() else {
++            return;
++        };
++        self.clear_code();
++        let (uri, copy) = match code {
++            Code::Text(text) => return self.copy(&text, "Copied"),
++            Code::Wifi(wifi) => return self.join_wifi(wifi),
++            Code::Link { uri, .. } => (uri, "Nothing to open it with: link copied"),
++            Code::Open { uri, .. } => (uri, "Nothing to open it with: copied"),
++        };
++        let a = self.clone();
++        glib::spawn_future_local(async move {
++            let ctx = WidgetExt::display(&a.window).app_launch_context();
++            if gio::AppInfo::launch_default_for_uri_future(&uri, Some(&ctx))
++                .await
++                .is_err()
++            {
++                a.copy(&uri, copy);
++            }
++        });
++    }
++
++    fn copy(&self, text: &str, message: &str) {
++        WidgetExt::display(&self.window).clipboard().set_text(text);
++        self.toasts.add_toast(adw::Toast::new(message));
++    }
++
++    fn join_wifi(self: &Rc<Self>, wifi: crate::qr::Wifi) {
++        let Some(settings) = wifi.settings() else {
++            self.copy(
++                &wifi.password,
++                "Password copied: join in the Wi-Fi settings",
++            );
++            return;
++        };
++        let a = self.clone();
++        glib::spawn_future_local(async move {
++            let none = glib::variant::ObjectPath::try_from("/").expect("a path");
++            let args =
++                glib::Variant::tuple_from_iter([settings, none.to_variant(), none.to_variant()]);
++            let joined = match gio::bus_get_future(gio::BusType::System).await {
++                Ok(bus) => {
++                    bus.call_future(
++                        Some("org.freedesktop.NetworkManager"),
++                        "/org/freedesktop/NetworkManager",
++                        "org.freedesktop.NetworkManager",
++                        "AddAndActivateConnection",
++                        Some(&args),
++                        None,
++                        gio::DBusCallFlags::NONE,
++                        10_000,
++                    )
++                    .await
++                }
++                Err(e) => Err(e),
++            };
++            match joined {
++                Ok(_) => a
++                    .toasts
++                    .add_toast(adw::Toast::new(&format!("Joining {}", wifi.ssid))),
++                Err(e) => {
++                    tracing::warn!(error = %e, "Wi-Fi from a QR code");
++                    a.copy(&wifi.password, "Couldn't join: password copied");
++                }
++            }
++        });
++    }
++
+     /// Before a stream stops: keep the frame on screen as a memory copy,
+     /// so the camera's dmabuf goes back before its buffers are freed.
+     fn freeze_in_memory(&self) {
+@@ -2002,6 +2160,13 @@ impl App {
+         });
+         self.viewfinder.add_controller(tap);
+ 
++        let a = Rc::downgrade(self);
++        self.qr_chip.connect_clicked(move |_| {
++            if let Some(a) = a.upgrade() {
++                a.use_code();
++            }
++        });
++
+         // Long press: AE/AF lock.
+         let press = gtk::GestureLongPress::new();
+         let a = Rc::downgrade(self);
+@@ -2161,6 +2326,10 @@ impl App {
+             self.close_button.set_visible(true);
+             self.status_box.set_can_target(true);
+         }
++        let gone = |(_, seen): &(crate::qr::Code, Instant)| seen.elapsed() > QR_SHOWN;
++        if self.qr_code.borrow().as_ref().is_some_and(gone) {
++            self.clear_code();
++        }
+         if let Some(out) = self.with_controller(|c| c.tick(Instant::now())) {
+             let focus = self.controller.borrow().as_ref().is_some_and(|c| {
+                 c.view().focus.is_some() || self.viewfinder.decor().ring.is_some()
+diff --git a/crates/omacam/src/main.rs b/crates/omacam/src/main.rs
+index a5e539c..31e6938 100644
+--- a/crates/omacam/src/main.rs
++++ b/crates/omacam/src/main.rs
+@@ -7,6 +7,7 @@ mod location;
+ mod photo;
+ mod prefs;
+ mod pro;
++mod qr;
+ mod script;
+ mod sensors;
+ mod settings;
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index 67943ea..8c46f90 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -177,6 +177,14 @@ pub fn dialog(
+         &on_change,
+         |s, v| s.mirror_front = v,
+     ));
++    taking.add(&switch(
++        "QR codes",
++        "Offer to open, join or copy a code in the picture",
++        s.qr_codes,
++        &state,
++        &on_change,
++        |s, v| s.qr_codes = v,
++    ));
+     photo.add(&taking);
+ 
+     let saving = adw::PreferencesGroup::builder().title("Saving").build();
+diff --git a/crates/omacam/src/qr.rs b/crates/omacam/src/qr.rs
+new file mode 100644
+index 0000000..6b5da21
+--- /dev/null
++++ b/crates/omacam/src/qr.rs
+@@ -0,0 +1,468 @@
++//! QR codes in the viewfinder: read one from a preview frame, and say what
++//! it is, so the app can offer to open, join or copy it. Nothing happens
++//! without a tap, and a code's text is never logged (it can hold a
++//! password).
++
++use std::os::fd::RawFd;
++
++use gtk::glib;
++use gtk::glib::prelude::*;
++use gtk4 as gtk;
++use omacam_core::backend::{Frame, FrameData};
++
++/// The longer side of the picture the reader gets, at most.
++const READ_SIZE: u32 = 1000;
++
++/// A small brightness picture.
++#[derive(Debug, Clone)]
++pub struct Luma {
++    pub width: usize,
++    pub height: usize,
++    pub data: Vec<u8>,
++}
++
++/// What a code says.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Code {
++    /// A web page, with its host in ASCII, so a look-alike name shows.
++    Link {
++        uri: String,
++        host: String,
++    },
++    /// Something another app opens: a phone number, a mail, a place.
++    Open {
++        uri: String,
++        label: String,
++    },
++    Wifi(Wifi),
++    Text(String),
++}
++
++#[derive(Clone, PartialEq, Eq)]
++pub struct Wifi {
++    pub ssid: String,
++    pub password: String,
++    pub security: Security,
++    pub hidden: bool,
++}
++
++impl std::fmt::Debug for Wifi {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("Wifi")
++            .field("security", &self.security)
++            .finish_non_exhaustive()
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Security {
++    Open,
++    Wpa,
++    Sae,
++    /// WEP or a company network: not joined from here.
++    Other,
++}
++
++impl Code {
++    pub fn parse(text: &str) -> Code {
++        let text = text.trim();
++        let scheme = text.split(':').next().unwrap_or("").to_ascii_lowercase();
++        let other = |name: &str| {
++            let rest = text.split_once(':').map_or("", |(_, r)| r);
++            let shown = rest.split('?').next().unwrap_or("").trim_matches('/');
++            Code::Open {
++                uri: text.to_string(),
++                label: format!("{name} {shown}"),
++            }
++        };
++        match scheme.as_str() {
++            "http" | "https" => match web_host(text) {
++                Some(host) => Code::Link {
++                    uri: text.to_string(),
++                    host,
++                },
++                None => Code::Text(text.to_string()),
++            },
++            "wifi" => parse_wifi(text).map_or_else(|| Code::Text(text.to_string()), Code::Wifi),
++            "tel" => other("Call"),
++            "mailto" => other("Mail to"),
++            "geo" => other("Show on the map:"),
++            _ => Code::Text(text.to_string()),
++        }
++    }
++
++    /// The words on the button.
++    pub fn label(&self) -> String {
++        match self {
++            Code::Link { host, .. } => format!("Open {host}"),
++            Code::Open { label, .. } => one_line(label),
++            Code::Wifi(w) => format!("Join {}", one_line(&w.ssid)),
++            Code::Text(t) => format!("Copy \u{201c}{}\u{201d}", one_line(t)),
++        }
++    }
++
++    pub fn icon(&self) -> &'static str {
++        match self {
++            Code::Link { .. } | Code::Open { .. } => "web-browser-symbolic",
++            Code::Wifi(_) => "network-wireless-symbolic",
++            Code::Text(_) => "edit-copy-symbolic",
++        }
++    }
++}
++
++/// The host a browser goes to, or None when it and we could read the link
++/// differently (`https://evil.test\@bank.example/`): that is only text.
++fn web_host(uri: &str) -> Option<String> {
++    let odd = |c: char| c == '\\' || c.is_whitespace() || c.is_control();
++    let authority = uri.split_once("://")?.1.split(['/', '?', '#']).next()?;
++    if uri.contains(odd) || authority.contains('@') {
++        return None;
++    }
++    let parsed = glib::Uri::parse(uri, glib::UriFlags::NONE).ok()?;
++    let host = parsed.host().filter(|h| !h.is_empty())?;
++    let ascii = if host.is_ascii() {
++        host.to_string()
++    } else {
++        glib::hostname_to_ascii(&host)?.to_string()
++    };
++    ascii
++        .chars()
++        .all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c))
++        .then_some(ascii)
++}
++
++/// Without line breaks and control or direction characters, cut to a
++/// length the button can show.
++fn one_line(text: &str) -> String {
++    let clean: String = text
++        .chars()
++        .map(|c| if c.is_whitespace() { ' ' } else { c })
++        .filter(|c| {
++            !c.is_control()
++                && !matches!(*c as u32, 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
++        })
++        .collect();
++    let mut short: String = clean.chars().take(40).collect();
++    if clean.chars().count() > 40 {
++        short.push('\u{2026}');
++    }
++    short
++}
++
++/// `WIFI:T:WPA;S:name;P:password;H:true;;`, with `\` before a special
++/// character in a value.
++fn parse_wifi(text: &str) -> Option<Wifi> {
++    let mut fields: Vec<(String, String)> = Vec::new();
++    let mut key: Option<String> = None;
++    let mut word = String::new();
++    let mut chars = text.get(5..)?.chars();
++    while let Some(c) = chars.next() {
++        match c {
++            '\\' => word.extend(chars.next()),
++            ':' if key.is_none() => key = Some(std::mem::take(&mut word)),
++            ';' => {
++                let value = std::mem::take(&mut word);
++                fields.extend(key.take().map(|k| (k, value)));
++            }
++            c => word.push(c),
++        }
++    }
++    fields.extend(key.map(|k| (k, word)));
++    let field = |k: &str| {
++        fields
++            .iter()
++            .find(|(name, _)| name.eq_ignore_ascii_case(k))
++            .map(|(_, value)| value.clone())
++    };
++    let ssid = field("S").filter(|s| !s.is_empty())?;
++    let password = field("P").unwrap_or_default();
++    let security = match field("T").unwrap_or_default().to_ascii_uppercase().as_str() {
++        "" | "NOPASS" if password.is_empty() => Security::Open,
++        "" | "WPA" | "WPA2" | "WPA/WPA2" => Security::Wpa,
++        "SAE" | "WPA3" => Security::Sae,
++        _ => Security::Other,
++    };
++    Some(Wifi {
++        ssid,
++        password,
++        security,
++        hidden: field("H").is_some_and(|h| h.eq_ignore_ascii_case("true")),
++    })
++}
++
++impl Wifi {
++    /// NetworkManager's settings for this network, or None when it isn't a
++    /// kind to join from here.
++    pub fn settings(&self) -> Option<glib::Variant> {
++        let map = |entries: Vec<(&str, glib::Variant)>| {
++            let d = glib::VariantDict::new(None);
++            for (k, v) in entries {
++                d.insert_value(k, &v);
++            }
++            d.end()
++        };
++        let mut groups = vec![
++            (
++                "connection",
++                map(vec![
++                    ("id", self.ssid.to_variant()),
++                    ("type", "802-11-wireless".to_variant()),
++                ]),
++            ),
++            (
++                "802-11-wireless",
++                map(vec![
++                    ("ssid", self.ssid.as_bytes().to_variant()),
++                    ("hidden", self.hidden.to_variant()),
++                ]),
++            ),
++        ];
++        let key = match self.security {
++            Security::Open => None,
++            Security::Wpa => Some("wpa-psk"),
++            Security::Sae => Some("sae"),
++            Security::Other => return None,
++        };
++        if let Some(key) = key {
++            groups.push((
++                "802-11-wireless-security",
++                map(vec![
++                    ("key-mgmt", key.to_variant()),
++                    ("psk", self.password.to_variant()),
++                ]),
++            ));
++        }
++        let entries: Vec<glib::Variant> = groups
++            .into_iter()
++            .map(|(k, v)| glib::Variant::from_dict_entry(&k.to_variant(), &v))
++            .collect();
++        let ty = glib::VariantTy::new("{sa{sv}}").ok()?;
++        Some(glib::Variant::array_from_iter_with_type(ty, entries))
++    }
++}
++
++/// A small brightness picture of a frame.
++pub fn luma(frame: &Frame) -> Option<Luma> {
++    let bpp = frame.layout.bytes_per_pixel() as usize;
++    let (w, h) = (frame.size.width, frame.size.height);
++    match &frame.data {
++        FrameData::Dmabuf { fd, offset, .. } => {
++            let map = Mapped::new(*fd, *offset as usize, frame.stride as usize * h as usize)?;
++            shrink(map.bytes(), w, h, frame.stride, bpp)
++        }
++        data => shrink(data.bytes()?, w, h, frame.stride, bpp),
++    }
++}
++
++/// Every nth pixel's green, which is close to the brightness.
++fn shrink(px: &[u8], w: u32, h: u32, stride: u32, bpp: usize) -> Option<Luma> {
++    let step = w.max(h).div_ceil(READ_SIZE).max(1) as usize;
++    let (width, height) = (w as usize / step, h as usize / step);
++    let mut data = Vec::with_capacity(width * height);
++    for y in 0..height {
++        let start = y * step * stride as usize;
++        let row = px.get(start..start + w as usize * bpp)?;
++        data.extend(row.chunks_exact(bpp * step).take(width).map(|p| p[1]));
++    }
++    (data.len() == width * height && width > 0).then_some(Luma {
++        width,
++        height,
++        data,
++    })
++}
++
++/// The code nearest the middle of the picture. Slow (tens of milliseconds
++/// on a phone): not for the main thread.
++pub fn read(l: &Luma) -> Option<String> {
++    let mut img = rqrr::PreparedImage::prepare_from_greyscale(l.width, l.height, |x, y| {
++        l.data[y * l.width + x]
++    });
++    let middle = (l.width as i64, l.height as i64);
++    let mut grids = img.detect_grids();
++    grids.sort_by_key(|g| {
++        let (x, y) = g
++            .bounds
++            .iter()
++            .fold((0, 0), |a, p| (a.0 + p.x as i64, a.1 + p.y as i64));
++        (x / 2 - middle.0).pow(2) + (y / 2 - middle.1).pow(2)
++    });
++    grids
++        .iter()
++        .find_map(|g| g.decode().ok())
++        .map(|(_, text)| text)
++        .filter(|t| !t.trim().is_empty())
++}
++
++/// A camera buffer mapped for reading.
++struct Mapped {
++    addr: *mut libc::c_void,
++    len: usize,
++    offset: usize,
++    fd: RawFd,
++}
++
++/// `DMA_BUF_IOCTL_SYNC`, and its flags for reading.
++const DMA_BUF_SYNC: libc::Ioctl = 0x4008_6200;
++const SYNC_READ_START: u64 = 1;
++const SYNC_READ_END: u64 = 1 | 4;
++
++impl Mapped {
++    fn new(fd: RawFd, offset: usize, len: usize) -> Option<Mapped> {
++        let len = len.checked_add(offset)?;
++        // SAFETY: the frame that lends the descriptor outlives this call;
++        // lseek on a dmabuf only tells its size.
++        let size = unsafe { libc::lseek(fd, 0, libc::SEEK_END) };
++        if size < 0 || (size as usize) < len {
++            return None;
++        }
++        // SAFETY: a new read-only mapping, inside the buffer's size.
++        let addr = unsafe {
++            libc::mmap(
++                std::ptr::null_mut(),
++                len,
++                libc::PROT_READ,
++                libc::MAP_SHARED,
++                fd,
++                0,
++            )
++        };
++        if addr == libc::MAP_FAILED {
++            return None;
++        }
++        let map = Mapped {
++            addr,
++            len,
++            offset,
++            fd,
++        };
++        map.sync(SYNC_READ_START);
++        Some(map)
++    }
++
++    fn sync(&self, flags: u64) {
++        // SAFETY: the ioctl reads one u64, which lives through the call.
++        unsafe { libc::ioctl(self.fd, DMA_BUF_SYNC, &flags) };
++    }
++
++    fn bytes(&self) -> &[u8] {
++        // SAFETY: mapped for `len` bytes until this is dropped; the camera
++        // doesn't write a buffer it has lent.
++        let all = unsafe { std::slice::from_raw_parts(self.addr as *const u8, self.len) };
++        &all[self.offset..]
++    }
++}
++
++impl Drop for Mapped {
++    fn drop(&mut self) {
++        self.sync(SYNC_READ_END);
++        // SAFETY: the mapping made in `new`, unmapped once.
++        unsafe { libc::munmap(self.addr, self.len) };
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A 4-byte-per-pixel frame with `text` as a code, `module` pixels per
++    /// module, on light gray.
++    fn picture(text: &str, module: u32, size: (u32, u32)) -> (Vec<u8>, u32) {
++        let code = qrcode::QrCode::new(text).unwrap();
++        let n = code.width() as u32;
++        let colors = code.to_colors();
++        let stride = size.0 * 4 + 64;
++        let mut px = vec![200u8; (stride * size.1) as usize];
++        let (x0, y0) = ((size.0 - n * module) / 2, (size.1 - n * module) / 2);
++        for y in 0..n * module {
++            for x in 0..n * module {
++                if colors[((y / module) * n + x / module) as usize] == qrcode::Color::Dark {
++                    let i = ((y0 + y) * stride + (x0 + x) * 4) as usize;
++                    px[i..i + 3].fill(30);
++                }
++            }
++        }
++        (px, stride)
++    }
++
++    #[test]
++    fn reads_a_code_from_a_preview_frame() {
++        let text = "https://example.org/a/rather/long/path?with=a&query=1234567890";
++        let (px, stride) = picture(text, 10, (1984, 1488));
++        let l = shrink(&px, 1984, 1488, stride, 4).unwrap();
++        assert_eq!((l.width, l.height), (992, 744));
++        assert_eq!(read(&l).as_deref(), Some(text));
++    }
++
++    #[test]
++    fn nothing_in_a_plain_picture() {
++        let l = shrink(&vec![128; 640 * 480 * 4], 640, 480, 640 * 4, 4).unwrap();
++        assert_eq!(read(&l), None);
++        assert!(shrink(&[0; 100], 640, 480, 2560, 4).is_none());
++    }
++
++    #[test]
++    fn a_link_shows_the_host_it_really_opens() {
++        let label = |s: &str| Code::parse(s).label();
++        assert_eq!(label("https://example.org/x"), "Open example.org");
++        assert_eq!(label("HTTPS://EXAMPLE.ORG"), "Open EXAMPLE.ORG");
++        assert_eq!(label("https://example.org:8443/a@b"), "Open example.org");
++        assert!(label("https://b\u{0430}nk.example/").starts_with("Open xn--"));
++        // Links that browsers and GLib read differently, or that dress up
++        // the host, are only text.
++        for s in [
++            r"https://evil.test\@bank.example/",
++            "https://bank.example@evil.test/",
++            "https://bank.example\t.evil.test/",
++            "https://bank.example/ x",
++            "https://",
++            "https:evil.test",
++            "https:///evil.test/",
++        ] {
++            assert!(matches!(Code::parse(s), Code::Text(_)), "{s}");
++        }
++    }
++
++    #[test]
++    fn only_known_schemes_open() {
++        assert!(matches!(Code::parse("tel:+31201234567"), Code::Open { .. }));
++        assert_eq!(Code::parse("tel:+312").label(), "Call +312");
++        for s in [
++            "file:///etc/passwd",
++            "javascript:alert(1)",
++            "otpauth://totp/x",
++        ] {
++            assert!(matches!(Code::parse(s), Code::Text(_)), "{s}");
++        }
++        assert_eq!(
++            Code::parse("a\nb\u{202e}c").label(),
++            "Copy \u{201c}a bc\u{201d}"
++        );
++    }
++
++    #[test]
++    fn wifi() {
++        let Code::Wifi(w) = Code::parse(r"WIFI:T:WPA;S:My\;Net\:1;P:pa\\ss:w;H:true;;") else {
++            panic!()
++        };
++        assert_eq!(
++            (w.ssid.as_str(), w.password.as_str()),
++            ("My;Net:1", r"pa\ss:w")
++        );
++        assert!(w.hidden && w.security == Security::Wpa);
++        assert!(!format!("{w:?}").contains("ss:w"), "no password in the log");
++        let s = w.settings().unwrap();
++        assert_eq!(s.type_().as_str(), "a{sa{sv}}");
++        assert_eq!(s.n_children(), 3);
++
++        let Code::Wifi(w) = Code::parse("WIFI:S:Cafe;;") else {
++            panic!()
++        };
++        assert_eq!(w.security, Security::Open);
++        assert_eq!(w.settings().unwrap().n_children(), 2);
++        let Code::Wifi(w) = Code::parse("WIFI:T:WEP;S:Old;P:12345;;") else {
++            panic!()
++        };
++        assert!(w.settings().is_none());
++        assert!(matches!(Code::parse("WIFI:T:WPA;;"), Code::Text(_)));
++    }
++}
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index eec8ccc..a2bcae0 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -205,6 +205,8 @@ pub struct Settings {
+     /// Volume keys take a photo while the camera has focus.
+     pub volume_shutter: bool,
+     pub tap_to_focus: bool,
++    /// Offer to open, join or copy a QR code in the picture (photo mode).
++    pub qr_codes: bool,
+     pub debug_overlay: bool,
+     pub video_resolution: VideoResolution,
+     /// Keep the Pro panel's manual values across launches (off: every
+@@ -235,6 +237,7 @@ impl Default for Settings {
+             save_dir: None,
+             volume_shutter: true,
+             tap_to_focus: true,
++            qr_codes: true,
+             debug_overlay: false,
+             video_resolution: VideoResolution::FullHd,
+             keep_pro: false,
+@@ -368,6 +371,7 @@ mod tests {
+             save_dir: Some("/tmp/x".into()),
+             volume_shutter: false,
+             tap_to_focus: false,
++            qr_codes: false,
+             debug_overlay: true,
+             video_resolution: VideoResolution::Hd,
+             keep_pro: true,
+-- 
+2.56.1
+

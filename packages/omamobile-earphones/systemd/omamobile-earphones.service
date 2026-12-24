@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Battery of wireless earphones, left, right and case (bin/omamobile-earphones),
+# for every user's graphical session.
+[Unit]
+Description=Omamobile earphone batteries
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-earphones
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

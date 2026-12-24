@@ -113,6 +113,14 @@ Item {
     source: Qt.resolvedUrl("AgentUsage.qml")
   }
 
+  // The batteries around the phone, while the layout has that widget.
+  readonly property var batteries: batteriesLoader.item
+  Loader {
+    id: batteriesLoader
+    active: root.layout.pages.some(function(p) { return p.items.some(function(i) { return i.type === "batteries" }) })
+    source: Qt.resolvedUrl("Batteries.qml")
+  }
+
   // ---------------------------------------------------------------- storage
 
   readonly property string configDir: Quickshell.env("HOME") + "/.config/omamobile"

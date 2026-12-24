@@ -2,11 +2,23 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.185-1.60 (unreleased)
+## 0.2.185-1.61 (unreleased)
 
 - A new phone gets the right screen scale on Omarchy 4.6 too, whose settings file no longer has a line for it.
 - Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
 - A swipe up from the bottom no longer closes the Wi-Fi or Bluetooth page while a password is typed or a device is being paired.
+
+## 0.2.185-1.51 (unreleased)
+
+- Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.
+- Bluetooth panel: AirPods, OnePlus and OPPO earphones show left, right and case (with omamobile-earphones 0.1.0). Not tried with real earphones yet.
+- Sleep now: if the phone can't sleep, the reason shows with Do not disturb on too.
+
+## 0.2.185-1.50 (unreleased)
+
+- Battery page: below the idle number stands how long a full battery lasts, idle and at your average (with battery recorder 0.6.1).
+- Battery page: each part in the list says whether its number is measured, our estimate or the maker's figure.
+- If you say "feedback" and the phone is locked before the words are ready, Claude Code no longer opens behind the lock. The words are kept, and a notice says so.
 
 ## 0.2.185-1.49 (unreleased)
 

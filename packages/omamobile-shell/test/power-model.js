@@ -24,5 +24,10 @@ assert(l.idle.concat(l.avg).every(d => d.x >= 0 && d.x <= 1 && d.y > 0 && d.y <=
 assert.deepStrictEqual([M.dayAt(l, 0), M.dayAt(l, 1)], [0, l.days.length - 1])
 assert(/idle 0\.\d\d W, average \d\.\d\d W {2}\u00b7 {2}v1\.2\.8 to v1\.2\.9$/.test(M.dayText(l, -1, p.generated, when)))
 assert.strictEqual(M.line({ days: [p.days[0]] }).idle[0].x, 1)       // one day: a point at the right
-assert.strictEqual(M.facts(p, when, clock).length, 3)
+assert.strictEqual(M.facts(p, when, clock).length, 2)
+assert.strictEqual(M.lasts(p), "A full battery lasts about 36 h idle, 16 h at the average")
+assert.deepStrictEqual([M.lasts(null), M.lasts(none), M.lasts({ idle: { lasts_h: 9 }, since: {} })], ["", "", ""])        // 0.6.0: its idle was use
+const busy = JSON.parse(JSON.stringify(p)); busy.since.off = { W: null, s: 0 }; busy.idle = null
+assert.strictEqual(M.states(busy, span)[1][2], "only for moments")
+assert.strictEqual(M.lasts(busy), "A full battery lasts about 16 h at the average")
 console.log("ok - watts on the Battery tab")

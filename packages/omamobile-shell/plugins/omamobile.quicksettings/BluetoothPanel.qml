@@ -179,7 +179,8 @@ Item {
     for (var i = 0; i < list.length; i++) {
       var device = list[i]
       if (!device) continue
-      var row = BluetoothModel.deviceRow(device, extras[String(device.address).toUpperCase()])
+      var address = String(device.address).toUpperCase()
+      var row = BluetoothModel.deviceRow(device, Object.assign({}, extras[address], { parts: earphones[address] || "" }))
       if (row) rows.push(row)
     }
     return rows
@@ -191,6 +192,17 @@ Item {
     var next = BluetoothModel.listEntries(BluetoothModel.buildLists(currentRows()), showUnnamed, enabled)
     if (JSON.stringify(next) !== JSON.stringify(entries)) entries = next
     checkAction()
+  }
+
+  // Left, right and case of earphones, from omamobile-earphones.
+  property var earphones: ({})
+  FileView {
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omamobile/bluetooth-batteries.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { root.earphones = BluetoothModel.earphoneParts(text()); root.syncRows(false) }
+    onLoadFailed: root.earphones = ({})
   }
 
   // RSSI, battery and names change without touching `values`.

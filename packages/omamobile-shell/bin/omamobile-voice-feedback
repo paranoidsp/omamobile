@@ -6,7 +6,7 @@
 # skill shows the text before it files anything. The voice bar runs this when
 # the word "feedback" was said (VoiceModel.spokenAction).
 # When another agent is the default, or Claude Code isn't installed or signed
-# in, nothing opens: the words are kept in the skill's own folder and a
+# in, or the phone is locked, nothing opens: the words are kept in the skill's own folder and a
 # notice says so.
 set -uo pipefail
 text=${1:-}
@@ -39,6 +39,8 @@ signed_in() {
     "${home:-$HOME/.claude}/.credentials.json" >/dev/null 2>&1
 }
 
+# A recording begun before the lock can end behind it: no session there.
+[[ $(omarchy-shell lock isLocked 2>/dev/null) != true ]] || keep "The phone was locked."
 [[ $(omarchy-default-agent 2>/dev/null) == claude ]] || keep "It opens with Claude Code, which isn't your default agent."
 command -v claude >/dev/null || keep "Claude Code isn't installed."
 signed_in || keep "Claude Code isn't signed in."

@@ -26,7 +26,7 @@ function top(p, live, when) {
   var cable = !!(live && live.plugged)
   var i = p.idle, s = p.since
   return [
-    ["Idle", watts(i && i.W, 2), !i ? NONE : i.of === "since" ? (s.running ? "screen off" : "screen off, last time on battery") : "screen off, " + when(i.t0, p.generated).toLowerCase()],
+    ["Idle", watts(i && i.W, 2), !i ? NONE : i.of === "since" ? (s.running ? "screen off" : "screen off, last time on battery") : "screen off, " + when(i.t0, p.generated).replace(/^[TY](?=oday|esterday)/, function(c) { return c.toLowerCase() })],
     ["Average", watts(s && s.W, 1), !s || !known(s.W) ? NONE : s.running ? "since the last charge" : "the last time on battery"],
     ["Now", cable ? "-" : watts(now, 1), cable ? "on the cable" : known(now) ? "" : "not known"]
   ]
@@ -36,9 +36,11 @@ function top(p, live, when) {
 function states(p, span) {
   var s = p && p.since
   if (!s) return []
+  var between = s.mix && s.mix.s > 0        // time in which the screen went on or off is neither
   return [["Screen on", "on"], ["Off, awake", "off"], ["Asleep", "sleep"]].map(function(x) {
     var y = s[x[1]]
-    return [x[0], y.s > 0 ? watts(y.W, 2) : "-", y.s > 0 ? span(y.s) + (known(y.W) ? "" : ", too little to say") : "not at all"]
+    return [x[0], y.s > 0 ? watts(y.W, 2) : "-", y.s > 0 ? span(y.s) + (known(y.W) ? "" : ", too little to say")
+      : x[1] === "off" && between ? "only for moments" : "not at all"]
   })
 }
 
@@ -73,16 +75,22 @@ function dayText(l, i, now, when) {
     + (r.length ? "  \u00b7  v" + r[0] + (r.length > 1 ? " to v" + r[r.length - 1] : "") : "")
 }
 
+// How long a full battery is, for the numbers on top. Battery stats before 0.6.1 took use for idle: no hours from them.
+function lasts(p) {
+  var i = p && p.idle && p.idle.lasts_h, a = p && p.since && p.since.lasts_h
+  if (!a) return ""
+  return "A full battery lasts about " + (i ? hours(i) + " idle, " : "") + hours(a) + " at the average"
+}
+
 function hours(h) { return h < 48 ? Math.round(h) + " h" : (h / 24).toFixed(1) + " days" }
 
 function facts(p, when, clock) {
   if (!p) return []
   var out = [], hour = function(name, x) { if (x) out.push([name, watts(x.W, 2) + "  \u00b7  " + when(x.t0, p.generated) + " " + clock(x.t0)]) }
-  if (p.idle && p.idle.lasts_h) out.push(["100% would last at the idle draw", hours(p.idle.lasts_h)])
   hour("Best idle hour", p.best)
   hour("Worst idle hour", p.worst)
   return out
 }
 
 if (typeof module !== "undefined") module.exports = { ARGV: ARGV, parse: parse, watts: watts, top: top, states: states, line: line,
-  dayAt: dayAt, dayText: dayText, hours: hours, facts: facts }
+  dayAt: dayAt, dayText: dayText, lasts: lasts, hours: hours, facts: facts }

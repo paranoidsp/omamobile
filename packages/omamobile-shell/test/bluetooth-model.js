@@ -68,6 +68,18 @@ test("address-only devices are unnamed; a rename counts as a name", () => {
   assert.strictEqual(M.deviceRow(null, null), null)
 })
 
+test("earphones show left, right and case", () => {
+  const part = (part, percent, live, charging) => ({ part, percent, live, charging, at: 1 })
+  const file = JSON.stringify({ schema: 1, devices: [
+    { id: "02:00:00:00:00:01", parts: [part("left", 80, true, false), part("right", 75, true, true), part("case", 50, false, false)] },
+    { id: "02:00:00:00:00:02", parts: [part("main", 60, true, false)] }] })
+  const parts = M.earphoneParts(file)
+  assert.deepStrictEqual(parts, { "02:00:00:00:00:01": "L 80% · R 75% charging" })
+  const row = M.deviceRow(dev("02:00:00:00:00:01", { connected: true, paired: true, batteryAvailable: true, battery: 0.7 }),
+                          { parts: parts["02:00:00:00:00:01"] })
+  assert.strictEqual(M.rowStatus(row, "", ""), "Connected · L 80% · R 75% charging")
+  for (const bad of ["", "{", "{}", "null"]) assert.deepStrictEqual(M.earphoneParts(bad), {})
+})
 test("battery is a whole percentage, or -1", () => {
   assert.strictEqual(M.deviceRow(dev("AA:BB:CC:DD:EE:04", { batteryAvailable: true, battery: 0.736 }), null).battery, 74)
   assert.strictEqual(M.deviceRow(dev("AA:BB:CC:DD:EE:05", { battery: 0.5 }), null).battery, -1)

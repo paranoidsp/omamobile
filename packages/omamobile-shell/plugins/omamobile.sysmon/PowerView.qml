@@ -41,6 +41,14 @@ Column {
     }
   }
 
+  Label {
+    objectName: "powerLasts"
+    width: parent.width
+    visible: text !== ""
+    wrapMode: Text.Wrap
+    text: Model.lasts(view.power)
+  }
+
   Row {
     id: small
     objectName: "powerStates"

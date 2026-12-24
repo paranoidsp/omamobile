@@ -1,0 +1,38 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The batteries widget in a real quickshell, offscreen, over a made-up file of
+# the Bluetooth battery helper that appears and changes while it runs.
+# SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell=${OMAMOBILE_OMARCHY_SHELL:-/usr/share/omarchy/shell}
+command -v quickshell >/dev/null && [[ -d $shell/Commons ]] || { echo "skip - batteries: no quickshell or Omarchy shell"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/q" "$t/home/.local/state/omamobile" "$t/home/.local/state/omarchy/current"; mkdir -m 700 "$t/run"
+cp -r "$shell/Commons" "$t/q/"; cp -r "$here/../plugins/omamobile.home" "$t/q/home"; cp "$here/batteries.qml" "$t/q/shell.qml"
+[[ -z ${OMAMOBILE_THEME:-} ]] || ln -s "$OMAMOBILE_THEME" "$t/home/.local/state/omarchy/current/theme"
+# As on the phone (Qt 6.12's QtQuick Color shadows a bare `Color.`).
+find "$t/q/Commons" -name '*.qml' -exec sed -i -E 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g; 0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' {} +
+file=$t/home/.local/state/omamobile/bluetooth-batteries.json
+put() { # left right case case-is-live
+  local now; now=$(date +%s)
+  printf '{"schema":1,"devices":[{"id":"02:00:00:00:00:01","name":"Sample Buds","kind":"earbuds","connected":true,"parts":[{"part":"left","percent":%s,"charging":false,"live":true,"at":%s},{"part":"right","percent":%s,"charging":false,"live":true,"at":%s},{"part":"case","percent":%s,"charging":true,"live":%s,"at":%s}]}]}' \
+    "$1" "$now" "$2" "$now" "$3" "$4" "$((now - $5))" >"$file.new"
+  mv "$file.new" "$file"
+}
+fail() { echo "not ok - batteries: $1" >&2; cat "$t/log" >&2; exit 1; }
+: >"$t/log"
+PATH=$PATH HOME=$t/home XDG_STATE_HOME= XDG_RUNTIME_DIR=$t/run DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  timeout 60 quickshell -n -p "$t/q" > >(while IFS= read -r l; do
+    printf '%s\n' "$l"
+    [[ $l != *"WRITE 1"* ]] || put 80 12 55 true 0
+    [[ $l != *"WRITE 2"* ]] || put 79 11 55 false 7300
+  done >"$t/log") 2>&1 || fail "it did not run"
+sleep .2
+got=$(sed -n 's/^.*MARK //p' "$t/log" | sed 's/\x1b\[[0-9;]*m//g' | paste -sd,)
+want="alone This phone:64,buds This phone:64|Left:80|Right:12!|Case:55,gone This phone:64|Left:79|Right:11!|2 h ago:55o"
+want+=",mouse This phone:64|Left:79|Right:11!|Sample mouse:70|2 h ago:55o,left This phone:64|Left:79|Right:11!|2 h ago:55o|just now:70o"
+[[ $got == "$want" ]] || fail "shown: $got"
+! grep -E "TypeError|ReferenceError|is not a type|Unable to assign|Cannot (read|assign)" "$t/log" || fail "errors"
+echo "ok - the batteries widget follows the helper's file and BlueZ"

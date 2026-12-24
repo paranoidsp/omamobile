@@ -53,6 +53,10 @@ var PART = {
 // Awake but idle and asleep are one thing to a reader.
 var MERGE = { cpu_awake: "idle", suspend: "idle" }
 
+// Where the number behind a part comes from: the recorder's "basis"; a part it doesn't name goes by the maker's table.
+var BASIS = { measured: "measured", published: "published figure", estimate: "our estimate" }
+function basisOf(t, id) { return !t.basis ? "" : BASIS[t.basis[id]] || "maker's figure" }
+
 var APP = {
   "wayland-wm@hyprland.desktop": "Window drawing (Hyprland)", "omarchy-shell": "Phone interface",
   "kernel": "Linux kernel", "kernel (irq, exited)": "Kernel and very short tasks",
@@ -330,7 +334,8 @@ function summary(t, from, to, lookup) {
     for (k = 0; b.p && k < b.p.length; k++) {
       x = b.p[k]
       id = MERGE[t.parts[x[0]]] || t.parts[x[0]]
-      if (!parts[id]) parts[id] = { id: id, mAh: 0, secs: 0 }
+      if (!parts[id]) parts[id] = { id: id, mAh: 0, secs: 0, of: {} }
+      parts[id].of[t.parts[x[0]]] = (parts[id].of[t.parts[x[0]]] || 0) + x[1]
       parts[id].mAh += x[1]
       parts[id].secs += x[2]
     }
@@ -363,8 +368,8 @@ function summary(t, from, to, lookup) {
   s.unexplained = Math.max(0, s.used - est)
   var share = function(m) { return cap ? m * 100 / cap * f : 0 }
   for (id in parts) {
-    var d = PART[id] || [id, "other"]
-    s.parts.push({ id: id, name: d[0], tone: d[1], use: share(parts[id].mAh), secs: parts[id].secs, mAh: parts[id].mAh * f })
+    var d = PART[id] || [id, "other"], mostly = Object.keys(parts[id].of).sort(function(p, q) { return parts[id].of[q] - parts[id].of[p] })
+    s.parts.push({ basis: basisOf(t, mostly[0]), id: id, name: d[0], tone: d[1], use: share(parts[id].mAh), secs: parts[id].secs, mAh: parts[id].mAh * f })
   }
   s.parts.sort(function(p, q) { return q.use - p.use })
   if (s.unexplained > 0.5)
@@ -662,7 +667,8 @@ function partDetail(p, s) {
   case "cell": return "Signal and mobile data. Weak signal costs more than is counted here."
   case "wifi": return "Being connected, plus traffic."
   case "idle": return "Awake with nothing to do, and asleep for " + span(s.sleepS) + "."
-  case "unexplained": return "The battery lost this much more than the model can place. The model uses the maker's figures for each part; our kernel and drivers can use more."
+    + (p.basis === "measured" ? " Time recorded before the measurement still counts with the maker's figure." : "")
+  case "unexplained": return "The battery lost this much more than the model can place. Most parts go by the maker's figures; our kernel and drivers can use more."
   }
   return p.secs > 0 ? "On for " + span(p.secs) + "." : ""
 }

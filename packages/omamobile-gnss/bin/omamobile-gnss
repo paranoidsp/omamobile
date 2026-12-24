@@ -28,10 +28,18 @@ STACK=omamobile-gnss.service
 FORCE=omamobile-gnss-force.service
 AGENT=omamobile-geoclue-agent.service
 LTO_TIMER=omamobile-gnss-lto.timer
-LTO_FILE=/var/lib/omamobile-vendor/gnss/data/vendor/gps/lto2.dat
-ROOT=/usr/lib/omamobile-vendor/gnss/root
+# The OMAMOBILE_GNSS_ROOT, _LTO_FILE and _REGULATORS overrides are for the
+# tests, so they never read the machine they run on
+LTO_FILE=${OMAMOBILE_GNSS_LTO_FILE:-/var/lib/omamobile-vendor/gnss/data/vendor/gps/lto2.dat}
+REGULATORS=${OMAMOBILE_GNSS_REGULATORS:-/sys/class/regulator}
+ROOT=${OMAMOBILE_GNSS_ROOT:-/usr/lib/omamobile-vendor/gnss/root}
 # the Pixel 9a's image (gnss-slsi): no Broadcom orbit predictions there
-[[ ! -d $ROOT && -d /usr/lib/omamobile-vendor/gnss-slsi/root ]] && ROOT=/usr/lib/omamobile-vendor/gnss-slsi/root
+[[ -z ${OMAMOBILE_GNSS_ROOT:-} && ! -d $ROOT && -d /usr/lib/omamobile-vendor/gnss-slsi/root ]] && ROOT=/usr/lib/omamobile-vendor/gnss-slsi/root
+# a Qualcomm phone: the modem's GNSS over QMI LOC, no vendor files
+# (omamobile-gnss-qmi-loc; the device package ships this file)
+QMI_LOC_CONF=${OMAMOBILE_GNSS_QMI_LOC_CONF:-/usr/share/omamobile/gnss/qmi-loc.conf}
+SETTINGS_OFF=${OMAMOBILE_GNSS_SETTINGS_OFF:-/etc/geoclue/conf.d/99-omamobile-settings-location.conf}
+qmi_loc() { [[ -f $QMI_LOC_CONF ]]; }
 
 usage() {
   sed -n '3,17s/^# \{0,1\}//p' "$0" >&2
@@ -51,6 +59,13 @@ as_root() { # $1 action
 
 state() { systemctl "$1" "$2" 2>/dev/null || true; }
 
+# GeoClue (2.8) refuses every client of a user whose agent has gone and
+# registered again while the service kept running ("Geolocation disabled for
+# UID 1000"), so after the switch restarted the agent no app got a position
+# until geoclue itself restarted. It is D-Bus activated: stopping it here
+# lets the agent's start bring up a fresh one that takes its registration.
+fresh_geoclue() { systemctl stop geoclue.service 2>/dev/null || true; }
+
 # The chip's power: the GNSS rails (world-readable, unlike debugfs). No
 # vdd_gnss_core regulator means sec_acpm isn't loaded, so the rails are off.
 # On the Pixel 9a and 10a (gnss-slsi) the receiver is a core in the modem,
@@ -58,11 +73,16 @@ state() { systemctl "$1" "$2" 2>/dev/null || true; }
 # chroot) is up, which needs the CP online.
 powered() {
   local r
+  # a Qualcomm modem's engine runs while its LOC session does
+  if qmi_loc; then
+    [[ $(state is-active $STACK) == active ]] && echo yes || echo no
+    return
+  fi
   if [[ $ROOT == */gnss-slsi/root ]]; then
     pgrep -x gnssd >/dev/null 2>&1 && echo modem || echo no
     return
   fi
-  for r in /sys/class/regulator/regulator.*; do
+  for r in "$REGULATORS"/regulator.*; do
     [[ $(cat "$r/name" 2>/dev/null) == vdd_gnss_core ]] || continue
     [[ $(cat "$r/state" 2>/dev/null) == enabled ]] && echo yes || echo no
     return
@@ -94,29 +114,40 @@ status() {
   lto=$(lto_age)
   if [[ ${1:-} == --json ]]; then
     printf '{"location":"%s","running":"%s","forced":"%s","powered":"%s","agent":"%s","lto_age_hours":"%s","installed":%s}\n' \
-      "$location" "$running" "$forced" "$powered" "$agent" "$lto" "$([[ -d $ROOT ]] && echo true || echo false)"
+      "$location" "$running" "$forced" "$powered" "$agent" "$lto" "$([[ -d $ROOT ]] || qmi_loc && echo true || echo false)"
   else
     echo "location: $location"
     echo "receiver running: $running$([[ $forced == yes ]] && echo " (forced)")"
-    echo "chip powered: $powered"
+    if qmi_loc; then
+      echo "modem GNSS session: $powered"
+    else
+      echo "chip powered: $powered"
+    fi
     echo "GeoClue agent: $agent"
-    case $lto in
-      none|unknown) echo "orbit predictions (LTO): $lto" ;;
-      *) echo "orbit predictions (LTO): ${lto} h old" ;;
-    esac
-    [[ -d $ROOT ]] || echo "vendor files: missing ($ROOT; tools/extract-vendor-chroot -p gnss, or -p gnss-slsi -d tegu or -d stallion)"
+    if ! qmi_loc; then
+      case $lto in
+        none|unknown) echo "orbit predictions (LTO): $lto" ;;
+        *) echo "orbit predictions (LTO): ${lto} h old" ;;
+      esac
+    fi
+    [[ -d $ROOT ]] || qmi_loc || echo "vendor files: missing ($ROOT; tools/extract-vendor-chroot -p gnss, or -p gnss-slsi -d tegu or -d stallion)"
   fi
 }
 
 case ${1:-} in
   on)
     as_root on
+    # the Settings app's own Location switch, from before this package was
+    # installed: its file turns every GeoClue source off and is read last
+    rm -f "$SETTINGS_OFF"
+    fresh_geoclue
     systemctl enable --now "$SOCKET"
-    [[ $ROOT == */gnss/root ]] && systemctl enable --now "$LTO_TIMER"
+    [[ $ROOT == */gnss/root ]] && ! qmi_loc && systemctl enable --now "$LTO_TIMER"
     systemctl --global enable "$AGENT"
     ;;
   off)
     as_root off
+    fresh_geoclue
     systemctl stop "$FORCE" "$BRIDGE" "$STACK" 2>/dev/null || true
     systemctl disable --now "$SOCKET" "$LTO_TIMER"
     systemctl --global disable "$AGENT"

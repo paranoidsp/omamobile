@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-55 (unreleased)
+
+- What's new has the thing to try in v1.3.2.
+
+## 0.2.0-54 (unreleased)
+
+- What's new has the thing to try in v1.3.1.
+
 ## 0.2.0-53 (unreleased)
 
 - New: Settings > Power & Battery > Sleep now button. It shows or hides the tile and the power menu entry. Off on the OnePlus 7T, where a sleep can still end in a restart.

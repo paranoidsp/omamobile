@@ -1,0 +1,7 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.3.1"
+
+[[feature]]
+id = "battery-hours"
+text = "The Battery page says how long a full battery lasts, and its idle number is right now."
+how = "Open the system monitor, tab Battery, and look below the idle number. The list of parts says which numbers are measured."
