@@ -36,6 +36,15 @@ class Protocols(unittest.TestCase):
         self.assertTrue(p.feed(f(0x0500, 9))[1].startswith(bytes.fromhex('aa0c0000008509')))
         self.assertEqual(p.feed(f(0x8106, 4, b'\x02'))[0], None)
 
+    def test_a_false_start_holds_nothing_up(self):
+        f = E.Oppo.frame
+        p = E.Oppo()                                  # AA inside other bytes, "length" 1000, then a real message
+        good = f(0x8106, 4, bytes.fromhex('00010150'))
+        self.assertEqual(p.feed(b'\xaa\xe8\x07\x11\x22' + good)[0], {'left': (80, False)})
+        self.assertIsNone(E.Oppo().feed(b'\xaa\x0b\x00\x01' + good[4:])[0])
+        p = E.Oppo(); got = [p.feed(bytes([b]))[0] for b in good]
+        self.assertEqual(got[-1], {'left': (80, False)})
+
     def test_which(self):
         self.assertIs(E.protocol([E.APPLE_UUID.upper()]), E.Apple)
         self.assertIs(E.protocol([E.OPPO_UUID]), E.Oppo)
@@ -78,6 +87,11 @@ class Known(unittest.TestCase):
         self.s.connected(ONE, None, False); self.t += 60
         self.s.connected(ONE, None, True); self.s.heard(ONE, {'left': (79, False)})
         self.assertEqual(len(self.said), 3)
+
+    def test_no_more_messages(self):
+        self.s.connected(ONE, 'Buds', True); self.s.heard(ONE, {'left': (80, False)}); self.s.lost(ONE)
+        d = self.file()[0]
+        self.assertEqual((d['connected'], d['parts'][0]['live'], d['parts'][0]['percent']), (True, False, 80))
 
     def test_low_once(self):
         self.s.connected(ONE, 'Buds', True)
@@ -155,14 +169,64 @@ class Recorder(unittest.TestCase):
         r = E.Record(path, lambda: t[0])
         r.add(ONE, 'x'); self.assertFalse(os.path.exists(path))
         open(path, 'w').close()
-        r.add(ONE, 'dev ' + ONE); r.data(ONE, '<', bytes.fromhex('0400040004000100' + '020000000001'))
-        r.data(TWO, '<', bytes.fromhex('ff020000000002')); r.data(TWO, '<', bytes.fromhex('ff010000000002ff')); r.data(ONE, '<', bytes.fromhex('040004001d00') + b'SERIAL')
+        r.add(ONE, 'dev ' + ONE); r.add(TWO, '< ff020000000002')
         text = open(path).read()
         self.assertIn('1000 A dev <address>', text); self.assertIn('1000 B < ff<address>\n', text)
-        for bad in (ONE, '020000000001', '020000000002', b'SERIAL'.hex()):
-            self.assertNotIn(bad, text)
-        size = len(text); t[0] += E.RECORD_TIME + 1; r.add(ONE, 'late')
+
+    def test_other_messages_only_by_type_and_length(self):
+        secret = b'SERIAL'
+        a = E.Apple()
+        battery = bytes.fromhex('04000400040001' + '0401630101')
+        for m in (battery, bytes.fromhex('040004001d00') + secret, bytes.fromhex('040004002e00') + secret, b'\x01\x00' + secret):
+            a.feed(m)
+        self.assertEqual(a.notes, [battery.hex(), '040004001d00 (12 bytes)', '040004002e00 (12 bytes)', '0100 (8 bytes)'])
+        o, f = E.Oppo(), E.Oppo.frame
+        o.feed(f(0x8106, 4, bytes.fromhex('00010150')) + f(0x0204, 5, bytes.fromhex('01010150')) + f(0x0204, 6, b'\x09' + secret)
+               + f(0x8105, 7, secret))
+        self.assertEqual(o.notes, ['8106 00010150', '0204 01010150', '0204 (7 bytes)', '8105 (6 bytes)'])
+
+    def test_the_day_starts_at_the_first_message(self):
+        path, t = tempfile.mkdtemp() + '/r', [1000]
+        open(path, 'w').close()
+        r = E.Record(path, lambda: t[0])
+        r.add(ONE, 'connected=True'); t[0] += 3 * E.RECORD_TIME
+        r.add(ONE, '< 01'); t[0] += E.RECORD_TIME - 5; r.add(ONE, '< 02')
+        r = E.Record(path, lambda: t[0]); r.add(ONE, '< 03')            # the service started again
+        self.assertEqual(open(path).read().count('<'), 3)
+        size = os.path.getsize(path); t[0] += 6; r.add(ONE, '< 04'); E.Record(path, lambda: t[0]).add(ONE, 'late')
         self.assertEqual(os.path.getsize(path), size)
+        open(path, 'w').close(); r.add(ONE, '< 05')                    # switched on again
+        self.assertIn('< 05', open(path).read())
+
+
+class Tries(unittest.TestCase):
+    """A channel that closes: real Channel, made-up clock and no sockets"""
+
+    def run_it(self, open_for, message):
+        t, waits, lost, failed = [0.0], [], [], []
+        glib = type('G', (), {'timeout_add': lambda self, ms, f: waits.append(ms // 1000) or 1, 'source_remove': lambda self, i: None})()
+        store = type('S', (), {'heard': lambda self, a, got: None, 'lost': lambda self, a: lost.append(a)})()
+        real, E.time.monotonic = E.time.monotonic, lambda: t[0]
+        try:
+            c = E.Channel(ONE, E.Oppo, store, glib, E.Record('/nonexistent/r'), lambda: failed.append(1))
+            for _ in range(20):
+                if lost:
+                    break
+                c.p, c.opened = E.Oppo(), t[0]
+                c.sock = type('K', (), {'recv': lambda self, n: message, 'close': lambda self: None})()
+                c.read(); t[0] += open_for; c.drop('closed')
+        finally:
+            E.time.monotonic = real
+        return waits, lost, failed
+
+    def test_closing_after_each_message_ends(self):
+        waits, lost, failed = self.run_it(2, E.Oppo.frame(0x8106, 4, bytes.fromhex('00010150')))
+        self.assertEqual((waits[:5], len(waits), lost), ([1, 3, 8, 20, 60], E.TRIES, [ONE]))
+        self.assertTrue(failed)
+
+    def test_a_minute_open_starts_anew(self):
+        waits, lost, _ = self.run_it(61, E.Oppo.frame(0x8106, 4, bytes.fromhex('00010150')))
+        self.assertEqual((set(waits), lost), ({1}, []))
 
 
 class Wire(unittest.TestCase):
