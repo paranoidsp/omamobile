@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# omamobile-voice [toggle|start|done|cancel|settings|snapshot]: the voice
+# omamobile-voice [toggle|start|done|cancel|settings|searches|snapshot]: the voice
 # bar (omamobile.voice) for anything outside the shell: the Dictation tile
 # in quick settings, squeekboard's dictation key (a Hyprland bind on
 # XF86Dictate), scripts. Every way in opens the same bar.
@@ -9,6 +9,7 @@
 #   done      stop listening; the words go where the bar says
 #   cancel    stop and throw the words away
 #   settings  the voice settings: speech model, Power + Volume Up
+#   searches  what the voice agent looked up in the background
 #   snapshot  the bar's state, as JSON
 set -u
 action=${1:-toggle}
@@ -19,11 +20,14 @@ case $action in
   settings)
     exec omarchy-shell shell summon omamobile.voice '{"page":"settings"}'
     ;;
+  searches)
+    exec omarchy-shell shell summon omamobile.voice '{"page":"searches"}'
+    ;;
   -h | --help)
-    sed -n '3,12s/^# \{0,1\}//p' "$0"
+    sed -n '3,13s/^# \{0,1\}//p' "$0"
     ;;
   *)
-    echo "usage: omamobile-voice [toggle|start|done|cancel|settings|snapshot]" >&2
+    echo "usage: omamobile-voice [toggle|start|done|cancel|settings|searches|snapshot]" >&2
     exit 2
     ;;
 esac

@@ -11,6 +11,7 @@ import Quickshell.Io
 Item {
   id: link
   property bool on: false
+  property bool jobs: false   // searches in the background
   signal event(var message)
   signal lost()
 
@@ -18,7 +19,8 @@ Item {
   property int tries: 0
 
   function ready() { hand({ ready: true }) }
-  function say(words) { hand({ say: words }) }
+  // job: the search these words are a follow-up to.
+  function say(words, job) { hand(job ? { say: words, job: job } : { say: words }) }
   function hand(message) {
     stopGuard.stop()
     waiting += JSON.stringify(message) + "\n"
@@ -90,7 +92,7 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: { try { link.on = JSON.parse(text()).on === true } catch (e) { link.on = false } }
-    onLoadFailed: link.on = false
+    onLoaded: { try { var c = JSON.parse(text()); link.on = c.on === true; link.jobs = link.on && c.jobs === true } catch (e) { link.on = link.jobs = false } }
+    onLoadFailed: link.on = link.jobs = false
   }
 }

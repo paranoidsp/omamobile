@@ -87,6 +87,10 @@ Item {
   // The transcript is being read: once for each recording, or its words are
   // delivered twice.
   property bool reading: false
+  // The search (omamobile-voice-jobs) the next words are a follow-up to.
+  property string jobTarget: ""
+  // What the sheet shows: settings | searches
+  property string page: "settings"
   // The live preview's words so far (omamobile-voice-preview), and the
   // final words shown for a moment once they are delivered.
   property string partial: ""
@@ -288,7 +292,15 @@ Item {
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(payloadJson || "{}") || ({}) } catch (e) { payload = ({}) }
+    if (payload.page === "searches") {
+      page = "searches"
+      opened = true
+      settingsOpen = false
+      jobsFile.reload()
+      return
+    }
     if (payload.page === "settings") {
+      page = "settings"
       opened = true
       settingsOpen = true
       refreshModels()
@@ -449,6 +461,7 @@ Item {
     phase = "idle"
     mine = false
     reading = false
+    jobTarget = ""
     chooserOpen = false
     pendingStop = false
     pushToTalk = false
@@ -520,7 +533,8 @@ Item {
     offer = r.offer || null
     if (r.say) {
       deskView = { status: "working", text: "“" + r.say + "”", id: 0 }
-      desk.say(r.say)
+      desk.say(r.say, jobTarget)
+      jobTarget = ""
     }
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
@@ -556,6 +570,25 @@ Item {
   }
   // A question that comes up under a finger isn't answered by it.
   Timer { id: yesGuard; interval: 700 }
+
+  // The searches in the background, as omamobile-voice-jobs keeps them. The
+  // page only shows them, as plain text: a web page may have had a hand in them.
+  property var searches: []
+  FileView {
+    id: jobsFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omamobile/voice-jobs/jobs.json"
+    printErrors: false
+    onLoaded: root.searches = VoiceModel.searchRows(text(), Date.now())
+    onLoadFailed: root.searches = []
+  }
+  Timer { interval: 2000; repeat: true; running: root.opened && root.page === "searches"; onTriggered: jobsFile.reload() }
+  function askMore(id) {
+    dismissSettings()
+    reset()
+    listen(false)
+    dest = "do"
+    jobTarget = id
+  }
 
   // A spoken action: feedback opens the agent with the feedback skill.
   function runSpoken(spoken) {
@@ -1133,7 +1166,7 @@ Item {
             anchors.right: settingsClose.left
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: "Voice"
+            text: root.page === "searches" ? "Searches" : "Voice"
             color: root.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.title
@@ -1160,6 +1193,7 @@ Item {
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.bottom: parent.bottom
+          visible: root.page === "settings"
           contentHeight: settingsColumn.implicitHeight
           clip: true
           boundsBehavior: Flickable.StopAtBounds
@@ -1236,6 +1270,83 @@ Item {
             SettingRow { objectName: "setting-powerVolumeUp"; title: "Power + Volume Up"; note: "hold both to talk; not on the lock screen"; checked: root.settings.powerVolumeUp === true; onToggled: root.setSetting("powerVolumeUp", !checked) }
             SettingRow { objectName: "setting-livePreview"; title: "Show words as you speak"; note: "a rough draft from the Fast model while you talk; your speech model writes the final text. Uses more battery while listening"; checked: root.settings.livePreview !== false; onToggled: root.setSetting("livePreview", !checked) }
             SettingRow { objectName: "setting-confirmSend"; title: "Check before asking the agent"; note: "off: on the home screen, what you say goes to the agent as soon as it is text"; checked: root.settings.confirmSend === true; onToggled: root.setSetting("confirmSend", !checked) }
+            SheetAction { objectName: "openSearches"; width: parent.width; visible: desk.jobs || root.searches.length > 0; label: "Searches in the background"; onTapped: root.open('{"page":"searches"}') }
+          }
+        }
+
+        Flickable {
+          id: searchFlick
+          objectName: "voiceSearches"
+          anchors.top: headerRow.bottom
+          anchors.topMargin: Style.spacing.lg
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          visible: root.page === "searches"
+          contentHeight: searchColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          Column {
+            id: searchColumn
+            width: searchFlick.width
+            spacing: Style.spacing.lg
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.searches.length ? "From the web, by Claude: check what matters." : desk.jobs ? "Nothing yet. Say \u201cfind out\u201d and what you want to know." : "Searches in the background are off."
+              color: root.foreground
+              opacity: 0.8
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+
+            Repeater {
+              model: root.searches
+              delegate: Column {
+                id: searchItem
+                required property var modelData
+                width: searchColumn.width
+                spacing: Style.spacing.lg
+
+                SectionLabel { text: searchItem.modelData.when }
+                Repeater {
+                  model: searchItem.modelData.lines
+                  delegate: Text {
+                    required property var modelData
+                    width: searchItem.width
+                    textFormat: Text.PlainText
+                    text: modelData.text
+                    color: modelData.bad ? Commons.Color.urgent : root.foreground
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.body
+                    font.bold: modelData.question
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Row {
+                  width: parent.width
+                  spacing: Style.spacing.lg
+                  SheetAction {
+                    objectName: "searchMore"
+                    width: (parent.width - parent.spacing) / 2
+                    visible: searchItem.modelData.running || desk.jobs
+                    enabled: searchItem.modelData.running || searchItem.modelData.live
+                    label: searchItem.modelData.running ? "Stop" : searchItem.modelData.live ? "Ask more" : "Ended"
+                    onTapped: searchItem.modelData.running ? desk.hand({ jobStop: searchItem.modelData.id }) : root.askMore(searchItem.modelData.id)
+                  }
+                  SheetAction {
+                    objectName: "searchForget"
+                    width: (parent.width - parent.spacing) / 2
+                    visible: desk.on && !searchItem.modelData.running
+                    label: "Delete"
+                    onTapped: desk.hand({ jobForget: searchItem.modelData.id })
+                  }
+                }
+              }
+            }
           }
         }
       }

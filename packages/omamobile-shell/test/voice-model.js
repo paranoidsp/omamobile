@@ -285,6 +285,19 @@ test("feedback: opens from the home screen, is only offered where words are type
   assert.ok(M.OFFER_MS >= 4000 && M.OFFER_MS <= 10000)
 })
 
+test("the searches' page: questions and answers in order, a follow-up only within the hour", () => {
+  const now = 2e12, job = (o) => Object.assign({ id: "a", at: 1e9, used: now / 1000 - 60, status: "done", turns: [{ q: "how high", a: "<b>9</b> m" }] }, o)
+  const rows = (o) => M.searchRows(JSON.stringify([job(o)]), now)[0]
+  assert.strictEqual(rows({}).live, true)
+  assert.deepStrictEqual(rows({}).lines.map((l) => l.text), ["how high", "<b>9</b> m"])
+  assert.strictEqual(rows({ used: now / 1000 - 3601 }).live, false)
+  assert.strictEqual(rows({ used: now / 1000 + 60 }).live, false)
+  assert.strictEqual(rows({ status: "error" }).live, false)
+  assert.strictEqual(rows({ status: "error" }).lines[1].bad, true)
+  assert.strictEqual(rows({ status: "running", turns: [{ q: "x", a: "" }] }).lines[1].text, "Searching\u2026")
+  for (const bad of ["", "{", "{}", "[null, 1]"]) assert.deepStrictEqual(M.searchRows(bad, now), [])
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try {

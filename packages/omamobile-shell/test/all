@@ -1332,6 +1332,7 @@ grep -c 'voxtype record start' bin/omamobile-voice-preview >/dev/null && fail "t
 # The voice agent (docs: bin/omamobile-voice-agent): off by default. A sentence no
 # local rule knows goes to Claude after a tap, or at once with "withoutAsking".
 python3 -B test/voice-agent.py >/dev/null || { python3 -B test/voice-agent.py | grep -v '^ok'; fail "the voice agent's desk"; }
+python3 -B test/voice-jobs.py >/dev/null || { python3 -B test/voice-jobs.py | grep -v '^ok'; fail "searches in the background"; }
 if grep -c '^WantedBy' systemd/user/omamobile-voice-agent.service >/dev/null; then fail "the voice agent's service is never enabled"; fi
 if grep -rn 'voice-agent' bin/omamobile-setup-user omamobile-shell.install; then fail "no install step switches the voice agent on"; fi
 pass "voice agent: off by default, taps for calls and texts, locked phone, stop"

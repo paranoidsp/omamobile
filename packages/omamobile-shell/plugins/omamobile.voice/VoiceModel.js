@@ -233,6 +233,30 @@ function deskStep(was, e) {
   }
 }
 
+// The page's rows from omamobile-voice-jobs' file: newest first, each with its
+// questions and answers. live: a follow-up may still go to the same session
+// (an hour from its last use; the desk decides, this only draws the button).
+var SEARCH_KEEP_MS = 60 * 60 * 1000
+function searchRows(text, now) {
+  var list = []
+  try { list = JSON.parse(text) } catch (e) { return [] }
+  if (!Array.isArray(list)) return []
+  return list.filter(function(j) { return j && Array.isArray(j.turns) }).map(function(j) {
+    var lines = []
+    j.turns.forEach(function(t, i) {
+      lines.push({ text: String(t.q || ""), question: true, bad: false })
+      var last = i === j.turns.length - 1
+      var a = String(t.a || (last && j.status === "running" ? "Searching\u2026" : ""))
+      if (a) lines.push({ text: a, question: false, bad: last && j.status === "error" })
+    })
+    var age = now - Number(j.used) * 1000
+    var d = new Date(Number(j.at) * 1000)
+    function two(n) { return (n < 10 ? "0" : "") + n }
+    return { id: String(j.id), running: j.status === "running", live: j.status === "done" && age >= 0 && age < SEARCH_KEEP_MS,
+             when: two(d.getDate()) + "." + two(d.getMonth() + 1) + ". " + two(d.getHours()) + ":" + two(d.getMinutes()), lines: lines }
+  })
+}
+
 // An answer stays this long, then the bar closes; questions and errors stay.
 var DESK_SHOWN_MS = 8000
 
@@ -573,7 +597,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     VOXTYPE: VOXTYPE, MAX_SECONDS: MAX_SECONDS, DURATIONS: DURATIONS, TRANSCRIPT_NAME: TRANSCRIPT_NAME, HOLD_MS: HOLD_MS,
     LEVEL_BARS: LEVEL_BARS, STOP_ARGV: STOP_ARGV, CANCEL_ARGV: CANCEL_ARGV, NOTHING_HEARD: NOTHING_HEARD,
-    startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step, startedLate: startedLate,
+    searchRows: searchRows, startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step, startedLate: startedLate,
     cleanTranscript: cleanTranscript, releaseStops: releaseStops,
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,

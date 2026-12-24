@@ -16,12 +16,15 @@ the route's own checks, and it, not the session, asks for the tap: with the real
 Two sockets in $XDG_RUNTIME_DIR/omamobile-voice-agent/ (0700), one JSON object a line:
   front   the bar or `say`. In: {"say": words} {"answer": id, "yes": bool} {"stop": true} {"state": true}
               {"ready": true}: the owner is about to speak, so the session may start (it asks Claude nothing yet)
+              {"say": words, "job": id}: a follow-up to that search; {"jobStop": id} {"jobForget": id}
           Out: {"event": "doing"|"text"|"confirm"|"done"|"error"|"state", ...}
   tools   the session's tools. In: {"tool": name, "args": {}}. A tap can't be given here.
 
 ~/.config/omamobile/voice-agent.json: {"on": true} switches it on; "model", "idleMinutes", "perDay".
 A sentence no rule knows leaves the phone only after a tap on "Ask Claude?". "withoutAsking": true drops that tap:
 then every such sentence goes to Claude at once. "allowCloud": false in bubble.json keeps them all on the phone.
+"jobs": true lets "find out ..." or "research ..." run in the background after a tap (omamobile-voice-jobs): another
+Claude Code with a web search and nothing else. Its answer goes to the bar's page and a notice, never to the session here.
 """
 import datetime
 import importlib.machinery
@@ -62,8 +65,11 @@ New words may cut your answer off: they are a correction or the next wish, go on
 
 def route():
     """omamobile-bubble-route as a module: its rules, its checks, its actions."""
-    path = os.environ.get("OMAMOBILE_BUBBLE_ROUTE") or os.path.join(HERE, "omamobile-bubble-route")
-    loader = importlib.machinery.SourceFileLoader("omamobile_bubble_route", path)
+    return module(os.environ.get("OMAMOBILE_BUBBLE_ROUTE") or os.path.join(HERE, "omamobile-bubble-route"))
+
+
+def module(path):
+    loader = importlib.machinery.SourceFileLoader(os.path.basename(path).replace("-", "_"), path)
     sys.dont_write_bytecode = True
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(mod)
@@ -311,6 +317,8 @@ class Desk:
         self.waited = 0.0
         self.day, self.asked = None, 0
         self.count()
+        self.jobs = module(os.path.join(HERE, "omamobile-voice-jobs")).Jobs(
+            config, self.cloud_off, lambda: os.environ.get("OMAMOBILE_VOICE_AGENT_CLAUDE") or self.route.claude_bin())
 
     def count(self, more=0):
         """Today's sentences to Claude, kept in a file: the desk ends when idle and must not start again from 0."""
@@ -335,10 +343,13 @@ class Desk:
                 pass
         return self.asked
 
+    def cloud_off(self):
+        return "Asking Claude is switched off on this phone." if self.route.config().get("allowCloud") is False else None
+
     def no_cloud(self):
         """Why nothing may go to Claude now, or None."""
-        if self.route.config().get("allowCloud") is False:
-            return "Asking Claude is switched off on this phone."
+        if self.cloud_off():
+            return self.cloud_off()
         if self.count() >= number(config().get("perDay"), PER_DAY, 0, 1000):
             return "That was the last question to Claude for today."
         return None
@@ -402,7 +413,7 @@ class Desk:
         return False, "It didn't work: " + (res.get("err") or res.get("error") or "no reason given")
 
     # the owner's words
-    def say(self, words):
+    def say(self, words, job=None):
         words = str(words or "").strip()[:MAX_WORDS]
         if not words:
             return
@@ -411,6 +422,14 @@ class Desk:
         if re.fullmatch(r"(stop|cancel|never ?mind)[.! ]*", words, re.I):
             return self.stop()
         is_locked = locked()
+        search = self.jobs.meant(words, job)
+        if search and (job is not None or search[0] == "stop" or self.route.local_intent(words) is None):
+            if is_locked:
+                return self.tell("error", text="Unlock the phone for that.", by="rules")
+            with self.asking:
+                return self.search(me, *search)
+        if job is not None:
+            return self.tell("error", text="Searches in the background are switched off.", by="rules")
         p = self.route.plan_local(words)
         if p.get("category") == "phone":
             if not p.get("ok"):
@@ -427,6 +446,23 @@ class Desk:
             return self.tell("error", text="Unlock the phone for that.", by="rules")
         with self.asking:
             self.ask(words, me)
+
+    def search(self, me, what, question, job):
+        """A search in the background: a tap for each, follow-ups too. Its answer never comes through here."""
+        if what == "stop":
+            return self.tell("done", text="Search stopped." if self.jobs.stop() else "No search is at work.", by="rules")
+        no = self.jobs.why_not(question, job)
+        if no:
+            return self.tell("error", text=no, by="rules")
+        stops = self.stops
+        with self.doing:
+            yes = self.need_tap("%s with Claude, in the background: \u201c%s\u201d?" % ("Ask on" if job else "Search the web", question))
+        if stops != self.stops or me != self.heard_last:
+            return
+        if not yes or locked():
+            return self.tell("error", text="Not done." if not yes else "Unlock the phone for that.", by="rules")
+        no = self.jobs.start(question, job)
+        self.tell("error" if no else "done", text=no or "Searching. A notice comes when it's ready.", by="rules")
 
     def ready(self):
         """The owner holds the button: have the session up by the time the words are there."""
@@ -516,8 +552,9 @@ class Desk:
         since = time.monotonic()
         while True:
             time.sleep(10)
+            self.jobs.tidy()
             minutes = number(config().get("idleMinutes"), IDLE_MINUTES, 0.1, 120)
-            if self.session.running() or self.fronts:
+            if self.session.running() or self.fronts or self.jobs.running:
                 since = time.monotonic()
             elif time.monotonic() - since > minutes * 60:
                 return
@@ -568,9 +605,15 @@ def serve():
             desk.fronts.append(out)
         for m in lines(conn):
             if "say" in m:
-                threading.Thread(target=desk.say, args=(m["say"],), daemon=True).start()
+                threading.Thread(target=desk.say, args=(m["say"], m.get("job")), daemon=True).start()
             elif "answer" in m:
                 desk.answer(m["answer"], m.get("yes"))
+            elif "jobStop" in m or "jobForget" in m:
+                jid = m.get("jobStop") or m.get("jobForget")
+                if "jobForget" in m:
+                    desk.jobs.forget(jid)
+                elif jid == desk.jobs.running:
+                    desk.jobs.stop()
             elif m.get("ready"):
                 threading.Thread(target=desk.ready, daemon=True).start()
             elif m.get("stop"):
@@ -599,6 +642,7 @@ def serve():
         pass
     finally:
         desk.session.stop()
+        desk.jobs.stop("Stopped: the voice agent ended.")
     return 0
 
 
