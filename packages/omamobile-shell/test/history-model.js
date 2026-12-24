@@ -33,5 +33,16 @@ assert.deepStrictEqual(k.by.wakes, [100, null])
 assert.deepStrictEqual(M.rows(M.people(k, name), "wakes", 0, k).map(r => r.id), ["b", "a"])
 assert.deepStrictEqual(M.bars(k, "wakes").list.map(b => b.a), [100, 0])
 assert.deepStrictEqual(k.apps[0].by.wakes, [30, null])
+// the average is over the days it was recorded on, not over all of the phone's
+const d = M.parse(JSON.stringify({ schema: "omamobile-history/1", range: "week", slots: [[0, 1], [1, 2], [2, 3], [3, 4]], by: { rec: [1, 1, 1, 1], screen: [600, 600, 600, 600], mAh: [1, 1, 1, 1],
+  wifi: [null, null, 4000, 2000], mobile: [null, null, 0, 0] }, apps: [{ name: "a", kind: "app", sum: {}, by: { wakes: [null, null, 300, 100], screen: [null, 120, null, 60], wifi: [null, null, 4000, null] } }] }))
+assert.deepStrictEqual(["screen", "data", "wakes"].map(m => { const x = M.head(d, m, -1); return x.big + ", " + x.sub }),
+  ["10 min, a day on average, 40 min in 4 days", "3.0 MB, a day on average, 6.0 MB in 2 days", "200, a day, 400 in 2 days"])
+assert.deepStrictEqual(["screen", "data"].map(m => { const x = M.head(d, m, -1, d.apps[0].by); return x.big + ", " + x.sub }),
+  ["1 min, a day on average, 3 min in 3 days", "2.0 MB, a day on average, 4.0 MB in 2 days"])
+// two recorded names that read the same are one app, and the answer itself stays as it was
+const twice = M.people(k, id => id === "c" ? "c" : "Browser")
+assert.deepStrictEqual(twice.map(p => [p.id, p.name, p.by.wakes]), [["a", "Browser", [100, null]], ["c", "c", undefined]])
+assert.deepStrictEqual(k.apps[0].by.wakes, [30, null])
 assert.deepStrictEqual([M.span(30), M.span(3660), M.bytes(2500), M.bytes(1.2e6)], ["1 min", "1 h 1 min", "2.5 MB", "1.2 GB"])
 console.log("ok - history model")
