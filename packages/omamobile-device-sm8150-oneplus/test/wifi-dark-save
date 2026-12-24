@@ -1,0 +1,45 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# wifi-dark-save against a made-up /sys and /proc, with an iw that only remembers.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+t=$(mktemp -d); pid=''
+trap '[[ -z $pid ]] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
+fail() { echo "not ok - $1" >&2; exit 1; }
+mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/wireless,proc/asound/card0/pcm1c/sub0}
+echo off >"$t/wlan0"; echo off >"$t/ap0"
+cat >"$t/bin/iw" <<'I'
+#!/bin/bash
+d=$(dirname "$0")/..
+case "$3 ${4:-}" in
+  "info ") [[ $2 == ap0 ]] && echo "	type AP" || echo "	type managed" ;;
+  "get power_save") echo "Power save: $(<"$d/$2")" ;;
+  "set power_save") echo "$5" >"$d/$2" ;;
+esac
+I
+chmod +x "$t/bin/iw"
+export OMB_ROOT=$t PATH=$t/bin:$PATH
+bl=$t/sys/class/backlight/p/bl_power mic=$t/proc/asound/card0/pcm1c/sub0/status
+is() { # what backlight microphone
+  echo "$2" >"$bl"; echo "$3" >"$mic"
+  libexec/wifi-dark-save once
+  [[ $(<"$t/wlan0") == "$4" && $(<"$t/ap0") == off ]] || fail "$1 (wlan0 $(<"$t/wlan0"), ap0 $(<"$t/ap0"))"
+}
+is "lit: off" 0 closed off
+is "dark: on, a hotspot left alone" 4 closed on
+is "a call in the dark: off" 4 "state: RUNNING" off
+touch "$t/etc/omamobile/no-wifi-dark-save"
+is "switched off by the file" 4 closed off
+rm "$t/etc/omamobile/no-wifi-dark-save"
+libexec/wifi-dark-save & pid=$!
+for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
+[[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"
+echo 0 >"$bl"
+for _ in {1..80}; do [[ $(<"$t/wlan0") == off ]] && break; sleep 0.1; done
+[[ $(<"$t/wlan0") == off ]] || fail "off within a few seconds of the screen"
+echo 4 >"$bl"
+for _ in {1..80}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
+kill "$pid"; wait "$pid" || fail "it ends cleanly"
+pid=''
+[[ $(<"$t/wlan0") == off ]] || fail "off again when it ends"
+echo "ok - Wi-Fi power save only while the screen is dark"

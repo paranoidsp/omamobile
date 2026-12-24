@@ -2,6 +2,8 @@
 [Unit]
 Description=Wi-Fi power save while the screen is dark
 After=NetworkManager.service
+# The OnePlus 7 only, for now: the 7T gets it once it was looked at there.
+ConditionFirmware=device-tree-compatible(oneplus,guacamoleb)
 
 [Service]
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save
