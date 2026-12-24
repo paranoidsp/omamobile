@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- App drawer: letters at the right edge. Touch one or slide along them, and the list jumps there. Only letters that have apps are shown, # is for the rest. They appear from 20 apps on, and not while you search.
+
 ## 0.2.185-1.53 (unreleased)
 
 - Notifications in the pull-down are grouped by app: the newest on top, a tap shows the others, "Clear these" takes them all. The list keeps a day.

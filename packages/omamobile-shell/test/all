@@ -1608,6 +1608,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
   node test/rotate-model.js >/dev/null || { node test/rotate-model.js; fail "the turn button"; }
+  node test/letters-model.js >/dev/null || { node test/letters-model.js; fail "the drawer's letters"; }
   node test/power-model.js >/dev/null || { node test/power-model.js; fail "the watts on the battery page"; }
   node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
   node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
