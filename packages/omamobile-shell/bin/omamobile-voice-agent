@@ -104,7 +104,8 @@ def tool_specs(r):
     ids = sorted(r.SETTINGS)
     return [
         spec("set_setting", "Change one phone setting. Switches take true or false, levels a number in percent "
-             "(brightness 5 to 100), sound.mode ring, vibrate or silent. The hotspot waits for the owner's tap.",
+             "(brightness 5 to 100), sound.mode ring, vibrate or silent. The hotspot, and turning Wi-Fi, Bluetooth or "
+             "mobile data off, wait for the owner's tap.",
              id={"type": "string", "enum": ids}, value=S),
         spec("get_setting", "Read one phone setting.", id={"type": "string", "enum": ids}),
         spec("volume", "One step louder or quieter.", way={"type": "string", "enum": ["up", "down"]}),
