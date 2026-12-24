@@ -9,7 +9,12 @@ post_upgrade() {
   # 0.2.0 added the orbit download timer to the Location switch: follow
   # the switch's current state
   if systemctl is-enabled -q omamobile-gnss-nmea.socket 2>/dev/null; then
-    systemctl enable --now omamobile-gnss-lto.timer 2>/dev/null || true
+    # a Qualcomm phone uses no orbit file; 0.2.13-1.2 turned the timer on there
+    if [ -f "${OMAMOBILE_GNSS_QMI_LOC_CONF:-/usr/share/omamobile/gnss/qmi-loc.conf}" ]; then
+      systemctl disable --now omamobile-gnss-lto.timer 2>/dev/null || true
+    else
+      systemctl enable --now omamobile-gnss-lto.timer 2>/dev/null || true
+    fi
     # 0.2.9: a phone set up before it has the socket on and GeoClue's agent
     # off (the setup step enabled only the socket), so Location read "on"
     # and no app got a position: the agent follows the switch too
