@@ -58,38 +58,44 @@ def touched(ref, names):
         return names
     pk = {f.split("/")[1] for f in files}
     every = {f.split("/")[1] for f in glob.glob("packages/*/")}
-    # packages that name a changed one, in their PKGBUILD or their tests, and the ones that name those
-    text = {}
-    for p in every:
-        text[p] = "\n".join(open(f, errors="replace").read() for f in [f"packages/{p}/PKGBUILD", *glob.glob(f"packages/{p}/test/**", recursive=True)]
-                            if os.path.isfile(f))
-    word = lambda n: re.compile(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])")
+    # What uses a changed package directly: its PKGBUILD names it, or a test of it has it in a path. Not what uses those
+    # in turn: nearly every package hangs together that way. The full run, on main and ci/*, stays the gate.
+    word = "|".join(re.escape(p) for p in sorted(pk))
+    named = re.compile(rf"(?<![\w-])(?:{word})(?![\w-])")
+    inpath = re.compile(rf"/(?:{word})(?![\w-])")
+    read = lambda f: open(f, errors="replace").read() if os.path.isfile(f) else ""
     grown = set(pk)
-    new = set(pk)
-    while new:
-        new = {p for p in every - grown if any(word(n).search(text[p]) for n in new)}
-        grown |= new
+    for p in {f.split("/")[1] for f in glob.glob("packages/*/")} - pk:
+        if named.search(read(f"packages/{p}/PKGBUILD")) or any(inpath.search(read(f)) for f in glob.glob(f"packages/{p}/test/**", recursive=True)):
+            grown.add(p)
+    sec = seconds()
     keep = []
     for n in names:
         if n.startswith("packages/"):
             if n.split("/")[1].split(":")[0] in grown:
                 keep.append(n)
-        elif os.path.isfile(n) and "packages" in open(n, errors="replace").read():  # a repository test that reads packages/
-            keep.append(n)
         elif n == "scripts-parse":
             keep.append(n)
+        # a repository test that names a changed package, and the quick ones that read packages/ at all
+        elif named.search(read(n)) or ("packages" in read(n) and sec.get(n, DEFAULT) <= 15):
+            keep.append(n)
     return keep
+
+
+def seconds():
+    sec = {}
+    for l in open("tests/ci-times.tsv"):
+        if l.strip() and not l.startswith("#"):
+            k, v = l.split("\t")[:2]
+            sec[k] = float(v)
+    return sec
 
 
 def plan(n, since=None):
     names = list(units())
     if since:
         names = touched(since, names)
-    sec = {}
-    for l in open("tests/ci-times.tsv"):
-        if l.strip() and not l.startswith("#"):
-            k, v = l.split("\t")[:2]
-            sec[k] = float(v)
+    sec = seconds()
     n = min(n, len(names))
     load, jobs = [0.0] * n, [[] for _ in range(n)]
     for t in sorted(names, key=lambda t: (-sec.get(t, DEFAULT), t)):

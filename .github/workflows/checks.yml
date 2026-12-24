@@ -108,7 +108,8 @@ jobs:
 
   # The one to wait for: green only if every test ran once and passed
   tests:
-    name: Tests (tests/all, every package)
+    # The name a release waits for means everything ran. A quick run has a name of its own, so it can't pass for that.
+    name: ${{ startsWith(github.ref, 'refs/heads/ci-quick/') && 'Quick tests (only what the branch touches)' || 'Tests (tests/all, every package)' }}
     needs: [plan, shard]
     if: always()
     runs-on: ubuntu-24.04
