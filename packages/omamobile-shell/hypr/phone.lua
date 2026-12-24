@@ -200,6 +200,10 @@ hl.layer_rule({ match = { namespace = "^osk$" }, above_lock = 2 })
 -- reachable while it's locked. The card offers call actions only.
 hl.layer_rule({ match = { namespace = "^omamobile-call(-top)?$" }, above_lock = 2 })
 
+-- The microphone and camera sign (omamobile.bar) above the lock as well, no
+-- touches (1). Its card with the programs' names stays below.
+hl.layer_rule({ match = { namespace = "^omamobile-in-use$" }, above_lock = 1, no_anim = true })
+
 -- The on-screen keyboard's own keys (squeekboard/keyboards/: the action row
 -- Mic, Paste, Emoji and Hide, and the globe). squeekboard can't run a command, so
 -- each key sends an XF86 keysym and these binds act on it. squeekboard puts

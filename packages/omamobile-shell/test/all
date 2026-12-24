@@ -381,8 +381,8 @@ grep -cF '"/.local/state/omarchy/notifications/history"' plugins/omamobile.bar/B
 # leftwards with every glyph and its first item ended under the camera cutout.
 [ "$(awk '/^        Row \{$/,/^        \}$/' plugins/omamobile.bar/Bar.qml | grep -c 'id: status')" = 1 ] || fail "the bar's right-hand row isn't where this test looks"
 [ "$(awk '/^        Row \{$/,/^        \}$/' plugins/omamobile.bar/Bar.qml | grep -c 'unreadNotifications')" = 0 ] || fail "the unread count is in the bar's right-hand row again (it ends under the camera cutout)"
-awk '/objectName: "unreadNotifications"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: callChipPill.visible ? callChipPill.right : clockText.right' >/dev/null || fail "the unread count follows the clock (or the call chip)"
-awk '/objectName: "recChip"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : clockText.right' >/dev/null || fail "the recording chip follows the unread count (else both draw on one spot)"
+awk '/objectName: "unreadNotifications"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: callChipPill.visible ? callChipPill.right : useSign.right' >/dev/null || fail "the unread count follows the clock (or the call chip)"
+awk '/objectName: "recChip"/,/radius:/' plugins/omamobile.bar/Bar.qml | grep -cF 'anchors.left: unreadPill.visible ? unreadPill.right : callChipPill.visible ? callChipPill.right : useSign.right' >/dev/null || fail "the recording chip follows the unread count (else both draw on one spot)"
 grep -cF 'execDetached(["omamobile-screenrecord", "tidy"])' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar clears what a dead recording left"
 awk '/objectName: "recDot"/,/Rectangle/' plugins/omamobile.bar/Bar.qml | grep -cF 'mask: Region {}' >/dev/null || fail "the recording dot over a fullscreen window takes no touch"
 grep -cF 'active: root.recStarted > 0 && root.fullscreenOnScreen' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the recording dot shows over a fullscreen window only"
@@ -1384,7 +1384,11 @@ fi
 if command -v node >/dev/null; then
   node test/status-model.js >/dev/null || { node test/status-model.js; fail "status bar model"; }
   node test/battery-state.js || fail "battery state bindings"
+  node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
+python3 -B test/camera-watch.py || fail "omamobile-camera-watch"
+grep -cF 'namespace = "^omamobile-in-use$" }, above_lock = 1' hypr/phone.lua >/dev/null || fail "the microphone and camera sign shows on the lock"
+if grep -n 'namespace = "[^"]*omamobile-in-use-card' hypr/phone.lua; then fail "the lock never shows which app it is"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-cell-watch || fail "omamobile-cell-watch parses"
 if command -v dbus-run-session >/dev/null; then
   if ! out=$(dbus-run-session -- python3 -B test/cell-watch.py 2>&1); then
