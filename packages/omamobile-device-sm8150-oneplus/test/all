@@ -224,8 +224,9 @@ if PATH=$tmp/bin:$PATH libexec/modem-start >"$tmp/out" 2>&1; then fail "modem-st
 grep -c "must be masked" "$tmp/out" >/dev/null || fail "modem-start says why it refused"
 pass "modem-start refuses unless rmtfs.service is masked"
 
-# Location: omamobile-gnss's Qualcomm path, off until its switch is on, and the modem's lock is left alone
-[[ $(grep -v '^#' gnss/qmi-loc.conf) == ENGINE_UNLOCK=0 ]] || fail "qmi-loc.conf never clears the modem's lock"
+# Location: omamobile-gnss's Qualcomm path, off until its switch is on; the lock is cleared in memory only
+[[ $(grep -v '^#' gnss/qmi-loc.conf) == ENGINE_UNLOCK=1 ]] || fail "qmi-loc.conf clears Android's location lock"
+grep -cx 'ExecStart=/usr/bin/rmtfs -r .*-o /var/lib/rmtfs' vendor/systemd/system/omamobile-sm8150-rmtfs.service >/dev/null || fail "rmtfs keeps the modem's writes in memory (the lock above needs it)"
 grep -c 'nmea-socket' geoclue/92-omamobile-sm8150-oneplus.conf >/dev/null && fail "omamobile-gnss's own socket must win"
 grep -A1 -xF '[modem-gps]' geoclue/92-omamobile-sm8150-oneplus.conf | grep -cxF 'enable=false' >/dev/null || fail "GeoClue's modem source is off"
 [[ -z $(find vendor -iname '*gnss*') ]] || fail "no GNSS unit starts at boot"
