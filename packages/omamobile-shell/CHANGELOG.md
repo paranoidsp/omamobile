@@ -8,6 +8,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Timers by voice: set one, stop it, ask what is left. It is the one timer of quick settings, so a new one takes the place of the running one.
 - "Directions to ..." opens the place in Maps, after a tap.
 - Turning Wi-Fi, mobile data or Bluetooth off by voice waits for a tap.
+- Searches in the background by voice, off by default: each one needs a tap, reads the web and nothing else, stops after ten minutes, at most ten a day.
 
 ## 0.2.185-1.53 (unreleased)
 
