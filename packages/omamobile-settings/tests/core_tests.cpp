@@ -428,6 +428,15 @@ private slots:
         QCOMPARE(backend.themeTokens()["font.body"].toInt(),19);
         QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
         QCOMPARE(backend.page(),page);
+        // the person's own shell.toml, where the font size is set, goes over the theme's, also when it appears later
+        const auto own=QDir::homePath()+"/.config/omarchy";
+        QVERIFY(QDir().mkpath(own));
+        backend.reloadTheme();
+        QVERIFY(save(own+"/shell.toml","[font]\nbase-size = 15\n"));
+        QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.25);
+        QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
+        QVERIFY(QFile::remove(own+"/shell.toml"));
+        QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.5);
     }
     void neutralPreviewAndUnknownValues() {
         DeviceInfoController info(true);
