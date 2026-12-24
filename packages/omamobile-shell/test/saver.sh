@@ -105,6 +105,14 @@ fresh; before=$(now); "$S" on; is true || fail "on"
 # what the user changed meanwhile stays
 "$S" on; echo 25 >"$F/bright"; echo performance >"$F/profile"; settheme nord; "$S" off
 [[ $(now) == "performance 25 moving nord on=0 bias=3" ]] || fail "the user's own changes stay: $(now)"
+# the update comes while shell 1.64's saver is on: its note says animations were on, so the end brings them back
+old='{"on": true, "by": "level", "since": 1766602140, "before": {"profile": "balanced", "cap": true, "animations": true}, "seen": [true, "x"]}'
+fresh; settheme nord; before=$(now); mkdir -p "$XDG_STATE_HOME/omamobile"; echo "$old" >"$XDG_STATE_HOME/omamobile/saver.json"
+echo power-saver >"$F/profile"; : >"$F/noanim"; echo "max=40" >>"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
+"$S" off; [[ $(now) == "$before" ]] || fail "1.64's animations come back: $(now)"
+# without that note nobody knows who switched them off: they stay as they are
+fresh; : >"$F/noanim"; mkdir -p "$XDG_STATE_HOME/omamobile"; echo '{"on": false, "before": {}}' >"$XDG_STATE_HOME/omamobile/saver.json"
+"$S" level 90 off; "$S" off; [[ -e $F/noanim ]] || fail "animations the saver has no note of stay off"
 # already dark, already still, already dim: nothing of the user's is touched when it ends
 fresh; settheme nord; : >"$F/noanim"; echo 20 >"$F/bright"; before=$(now); "$S" on; "$S" off
 [[ $(now) == "$before" ]] || fail "what was already so stays so: $(now)"
