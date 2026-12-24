@@ -1,0 +1,39 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The real Photos app offscreen, over made-up pictures in a throwaway home:
+# the grid, a tap, a swipe, selecting, delete and undo by touch, upright and
+# on its side; saves a picture of each step.
+#   bash test/photos-look OUTDIR      (needs quickshell, imagemagick, ffmpeg)
+set -euo pipefail
+out=$(realpath -m "${1:?Usage: photos-look OUTDIR}")
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+command -v quickshell >/dev/null || { echo "skip - photos-look: no quickshell"; exit 0; }
+w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT
+mkdir -p "$out" "$w/xdg" "$w/bin" "$w/home/Pictures/Camera" "$w/home/Videos" "$w/home/.local/state/omarchy/current"
+chmod 700 "$w/xdg"
+export HOME=$w/home XDG_RUNTIME_DIR=$w/xdg QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 TZ=UTC
+unset XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_PICTURES_DIR XDG_VIDEOS_DIR
+[[ -d /usr/share/omarchy/themes/tokyo-night ]] && ln -s /usr/share/omarchy/themes/tokyo-night "$HOME/.local/state/omarchy/current/theme"
+i=0
+for day in 20261224 20261224 20261223 20261220 20261218 20261211 20261202 20261130 20261121 20261112 20260630; do
+  i=$((i + 1))
+  size=1200x900; [[ $((i % 3)) == 0 ]] && size=900x1200
+  magick -size "$size" "gradient:hsl($((i * 33)),70%,60%)-hsl($((i * 33 + 60)),60%,25%)" -fill white -pointsize 300 -gravity center -annotate 0 "$i" "$HOME/Pictures/Camera/IMG_${day}_1530$((10 + i)).jpg"
+done
+cp "$HOME/Pictures/Camera/IMG_20261202_153017.jpg" "$HOME/Pictures/Camera/odd #1 100%? '20261201.jpg"
+echo "not a picture" >"$HOME/Pictures/Camera/20261129.jpg"
+ffmpeg -v error -f lavfi -i testsrc=s=640x360:d=1 "$HOME/Videos/VID_20261219_101112.mp4"
+printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done >>%q\n' "$w/shared" >"$w/bin/omamobile-share"
+printf '#!/bin/sh\necho home >>%q\n' "$w/home-asked" >"$w/bin/omamobile-home"
+ln -s "$here/../bin/omamobile-photos" "$w/bin/omamobile-photos"
+chmod +x "$w/bin/omamobile-share" "$w/bin/omamobile-home"
+cp -r "$here/../photos" "$w/app"
+cp "$here/photos-look.qml" "$w/app/look.qml"
+PATH=$w/bin:$PATH OUT=$out timeout 90 quickshell -p "$w/app/look.qml" >"$w/log" 2>&1 || true
+sed -i 's/\x1b\[[0-9;]*m//g' "$w/log"
+grep -oE '(GOOD|BAD) .*' "$w/log" || true
+status=0
+if grep -E 'TypeError|ReferenceError|is not a type|Cannot|BAD ' "$w/log" >&2 || ! grep -q DONE "$w/log"; then status=1; tail -20 "$w/log" >&2; fi
+[[ $(wc -l <"$w/shared" 2>/dev/null) == 2 ]] || { echo "BAD two pictures shared: $(cat "$w/shared")"; status=1; }
+[[ -e $w/home-asked ]] || { echo "BAD back at the grid goes home"; status=1; }
+[[ $status == 0 ]] && echo "ok - Photos: grid, one picture, swipe, select, share, delete, undo, back" || { echo "not ok - photos-look"; exit 1; }

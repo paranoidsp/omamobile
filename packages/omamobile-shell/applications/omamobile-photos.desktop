@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+[Desktop Entry]
+Type=Application
+Name=Photos
+Comment=All pictures and films on the phone, by month
+Exec=omamobile-photos
+TryExec=quickshell
+Icon=multimedia-photo-viewer
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=org.omamobile.Photos
+Keywords=gallery;pictures;camera;screenshots;video;film;

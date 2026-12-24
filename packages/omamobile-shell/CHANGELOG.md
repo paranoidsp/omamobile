@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Photos, a new app: every picture and film on the phone, by month. A tap opens one, a swipe shows the next, a pinch or a double tap comes closer. A long press selects several. Share opens the phone's share sheet; Delete moves to the trash, with Undo.
+
 ## 0.2.185-1.51 (unreleased)
 
 - Batteries, a widget for the home screen: the phone's battery and that of connected Bluetooth devices.

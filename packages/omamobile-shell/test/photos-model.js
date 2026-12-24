@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+const fs = require("fs"), path = require("path"), assert = require("assert")
+process.env.TZ = "UTC"
+const src = fs.readFileSync(path.join(__dirname, "../photos/PhotosModel.js"), "utf8").replace(".pragma library", "")
+const M = new Function(src + "; return { parse, rows, whenLabel, monthLabel, trashedText, url, without, color }")()
+const t = (s) => Date.parse(s + "Z") / 1000, now = t("2026-12-24T16:00:00")
+const pics = ["2026-12-24T15:30:00", "2026-12-01T00:00:00", "2026-11-30T23:59:00", "2025-12-05T10:00:00"].map((s, i) => ({ path: "/" + i, time: t(s) }))
+assert.deepStrictEqual(M.rows(pics, 3, now).map(r => r.title || r.items), ["December", [0, 1], "November", [2], "December 2025", [3]])
+assert.deepStrictEqual(M.rows([0, 1, 2, 3].map(i => ({ path: "/" + i, time: now })), 3, now).map(r => r.items), [[], [0, 1, 2], [3]])
+assert.strictEqual(M.whenLabel(pics[0].time, now), "Today, 15:30")
+assert.strictEqual(M.whenLabel(t("2026-12-23T23:59:00"), now), "Yesterday, 23:59")
+assert.strictEqual(M.whenLabel(pics[3].time, now), "Friday, 5 December 2025, 10:00")
+assert.strictEqual(M.url("/a b/#1?%.jpg"), "file:///a%20b/%231%3F%25.jpg")
+assert.deepStrictEqual(M.parse("broken"), [])
+assert.strictEqual(M.trashedText(1, 0), "Moved to the trash")
+assert.strictEqual(M.trashedText(0, 1), "It could not be deleted")
+assert.strictEqual(M.color('accent = "#12ab34"', "accent", "x"), "#12ab34")
+console.log("ok - Photos model")

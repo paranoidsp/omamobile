@@ -1,0 +1,243 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Photos: every picture and film on the phone, by month, by touch.
+
+  omamobile-photos              opens the app (one window; a second call shows it)
+  omamobile-photos list         the pictures, newest first, as JSON (what the app reads)
+  omamobile-photos thumbs       small pictures: a path per line in, {"path", "thumb"} out
+  omamobile-photos trash PATH...      into the trash; prints {"trashed": [...], "failed": [...]}
+  omamobile-photos restore NAME...    back from the trash, by the names it printed
+
+Looks in the Pictures and Videos folders and in DCIM, not in hidden folders.
+Small pictures are kept in ~/.cache/omamobile-photos. Nothing leaves the phone.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+HOME = os.path.expanduser('~')
+APP = os.environ.get('OMAMOBILE_PHOTOS_APP') or '/usr/share/omamobile/shell/photos'
+CACHE = os.path.join(os.environ.get('XDG_CACHE_HOME') or HOME + '/.cache', 'omamobile-photos')
+TRASH = os.path.join(os.environ.get('XDG_DATA_HOME') or HOME + '/.local/share', 'Trash')
+PICTURES = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.avif', '.bmp'}
+FILMS = {'.mp4', '.mkv', '.webm', '.mov', '.m4v', '.3gp'}
+SMALL = 400     # px of the short side: a third of the screen's width
+# 20261224_153012, 2026-12-24-15-30-12, IMG_20261224...: when it was taken, whatever copied it since
+STAMP = re.compile(r'(?<!\d)(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_. T]*([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?(?!\d)')
+
+
+def user_dir(key, default):
+    """XDG user directory, from the environment or user-dirs.dirs."""
+    if os.environ.get(key):
+        return os.environ[key]
+    conf = os.path.join(os.environ.get('XDG_CONFIG_HOME') or HOME + '/.config', 'user-dirs.dirs')
+    try:
+        with open(conf) as f:
+            for line in f:
+                m = re.match(r'\s*%s="(.*)"' % key, line)
+                if m:
+                    return m.group(1).replace('$HOME', HOME)
+    except OSError:
+        pass
+    return os.path.join(HOME, default)
+
+
+def taken(name, mtime):
+    m = STAMP.search(name)
+    if m:
+        try:
+            return datetime.datetime(*(int(g or 0) for g in m.groups())).timestamp()
+        except ValueError:
+            pass
+    return mtime
+
+
+def pictures():
+    roots, seen, out = [], set(), []
+    for d in (user_dir('XDG_PICTURES_DIR', 'Pictures'), user_dir('XDG_VIDEOS_DIR', 'Videos'), HOME + '/DCIM'):
+        d = os.path.realpath(d)
+        # a user-dirs entry that names the home folder itself would list everything
+        if d != os.path.realpath(HOME) and d not in roots:
+            roots.append(d)
+    for root in roots:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith('.')]
+            for name in files:
+                ext = os.path.splitext(name)[1].lower()
+                p = os.path.join(folder, name)
+                if name.startswith('.') or ext not in PICTURES | FILMS or p in seen:
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if not st.st_size:
+                    continue
+                seen.add(p)
+                out.append({'path': p, 'film': ext in FILMS, 'time': int(taken(name, st.st_mtime)), 'mtime': int(st.st_mtime)})
+    out.sort(key=lambda e: (-e['time'], e['path']))
+    return out
+
+
+def small_name(path, st):
+    return os.path.join(CACHE, hashlib.sha256(('%s\0%d\0%d' % (path, st.st_mtime_ns, st.st_size)).encode('utf-8', 'surrogateescape')).hexdigest()[:32] + '.jpg')
+
+
+def small(path):
+    """The small picture's path, made if it isn't there; '' when it can't be."""
+    try:
+        out = small_name(path, os.stat(path))
+        if os.path.exists(out):
+            return out
+        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        new = '%s.%d.new.jpg' % (out[:-4], os.getpid())
+        if os.path.splitext(path)[1].lower() in FILMS:
+            cmd = ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', 'file:' + path, '-frames:v', '1',
+                   '-vf', "scale='if(gt(iw,ih),-2,%d)':'if(gt(iw,ih),%d,-2)'" % (SMALL, SMALL), new]
+        else:
+            # jpeg:size lets libjpeg skip most of a camera picture
+            cmd = ['magick', '-define', 'jpeg:size=%dx%d' % (SMALL * 2, SMALL * 2), path + '[0]', '-auto-orient',
+                   '-thumbnail', '%dx%d^>' % (SMALL, SMALL), '-background', 'black', '-flatten', '-quality', '80', new]
+        subprocess.run(cmd, check=True, timeout=30, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.replace(new, out)
+        return out
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def thumbs():
+    """Newest question first: what was scrolled past can wait. Two at a time."""
+    import threading
+    todo, more, said = [], threading.Condition(), threading.Lock()
+    ended = [False]
+
+    def work():
+        while True:
+            with more:
+                while not todo and not ended[0]:
+                    more.wait()
+                if not todo:
+                    return
+                p = todo.pop()
+            line = json.dumps({'path': p, 'thumb': small(p)})
+            with said:
+                print(line, flush=True)
+    ts = [threading.Thread(target=work) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for line in sys.stdin:
+        p = line.rstrip('\n')
+        with more:
+            if p in todo:
+                todo.remove(p)
+            todo.append(p)
+            more.notify()
+    with more:
+        ended[0] = True
+        more.notify_all()
+
+
+def sweep():
+    """Small pictures whose picture is gone or has changed."""
+    keep = set()
+    for e in pictures():
+        try:
+            keep.add(small_name(e['path'], os.stat(e['path'])))
+        except OSError:
+            pass
+    try:
+        for n in os.listdir(CACHE):
+            if os.path.join(CACHE, n) not in keep:
+                os.unlink(os.path.join(CACHE, n))
+    except OSError:
+        pass
+
+
+def trash(paths):
+    """The desktop's own trash (freedesktop.org), so the file manager shows it too."""
+    done, failed = [], []
+    files, info = TRASH + '/files', TRASH + '/info'
+    for d in (files, info):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    known = {e['path'] for e in pictures()}
+    for p in paths:
+        if p not in known:              # only what the app shows
+            failed.append(p)
+            continue
+        stem, ext = os.path.splitext(os.path.basename(p))
+        n = 1
+        while True:
+            name = stem + ('' if n == 1 else '.%d' % n) + ext
+            try:
+                fd = os.open('%s/%s.trashinfo' % (info, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                n += 1
+                continue
+            if os.path.lexists(files + '/' + name):
+                os.close(fd)
+                os.unlink('%s/%s.trashinfo' % (info, name))
+                n += 1
+                continue
+            break
+        try:
+            with os.fdopen(fd, 'w') as f:
+                f.write('[Trash Info]\nPath=%s\nDeletionDate=%s\n' % (urllib.parse.quote(os.fsencode(p)), datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')))
+            os.rename(p, files + '/' + name)    # a card or another disk: fails, and the picture stays
+            done.append({'path': p, 'name': name})
+        except OSError:
+            os.unlink('%s/%s.trashinfo' % (info, name))
+            failed.append(p)
+    return {'trashed': done, 'failed': failed}
+
+
+def restore(names):
+    done, failed = [], []
+    for name in names:
+        try:
+            if '/' in name:
+                raise OSError
+            i = '%s/info/%s.trashinfo' % (TRASH, name)
+            with open(i) as f:
+                p = next(line[5:].strip() for line in f if line.startswith('Path='))
+            p = os.fsdecode(urllib.parse.unquote_to_bytes(p))
+            if not p.startswith('/') or os.path.lexists(p):
+                raise OSError
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            os.rename('%s/files/%s' % (TRASH, name), p)
+            os.unlink(i)
+            done.append(p)
+        except (OSError, StopIteration):
+            failed.append(name)
+    return {'restored': done, 'failed': failed}
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        # One window: an app that runs already is asked to show itself.
+        if subprocess.run(['quickshell', 'ipc', '-p', APP, 'call', 'photos', 'show'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return
+        os.environ['QS_APP_ID'] = 'org.omamobile.Photos'
+        os.execvp('quickshell', ['quickshell', '-p', APP])
+    elif a == ['list']:
+        json.dump({'pictures': pictures()}, sys.stdout)
+        sys.stdout.flush()
+    elif a == ['thumbs']:
+        thumbs()
+    elif a == ['sweep']:
+        sweep()
+    elif a[0] == 'trash' and a[1:]:
+        print(json.dumps(trash(a[1:])))
+    elif a[0] == 'restore' and a[1:]:
+        print(json.dumps(restore(a[1:])))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main()

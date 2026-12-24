@@ -10,7 +10,7 @@ for program in bin/*; do
 done
 while IFS= read -r -d '' file; do
   install -Dm644 "$file" "$destination/usr/share/omamobile/shell/$file"
-done < <(find plugins profile hypr branding -type f -print0)
+done < <(find plugins profile hypr branding photos -type f -print0)
 # Your own home-screen widgets: the contract, the template Create copies,
 # and examples to copy (never loaded from here).
 install -Dm644 widgets/WIDGETS.md "$destination/usr/share/omamobile/shell/WIDGETS.md"
@@ -100,6 +100,7 @@ install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/appl
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"
 install -Dm644 applications/omamobile-share.desktop "$destination/usr/share/applications/omamobile-share.desktop"
 install -Dm644 applications/omamobile-update.desktop "$destination/usr/share/applications/omamobile-update.desktop"
+install -Dm644 applications/omamobile-photos.desktop "$destination/usr/share/applications/omamobile-photos.desktop"
 install -Dm644 applications/omamobile-sysmon.desktop "$destination/usr/share/applications/omamobile-sysmon.desktop"
 install -Dm644 applications/omamobile-battery.desktop "$destination/usr/share/applications/omamobile-battery.desktop"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-shell/LICENSE"

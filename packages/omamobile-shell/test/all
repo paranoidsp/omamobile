@@ -1623,6 +1623,9 @@ if [[ -n ${OMAMOBILE_SYSMON_RENDER:-} ]]; then
   bash test/sysmon-render "$OMAMOBILE_SYSMON_RENDER" >/dev/null || fail "system monitor render"
 fi
 pass "System monitor"
+python3 -B test/photos.py || fail "omamobile-photos"
+node test/photos-model.js || fail "Photos model"
+photos_out=$(mktemp -d); bash test/photos-look "$photos_out" | tail -1 || fail "Photos by touch"; rm -rf -- "$photos_out"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 bash test/sleepd.sh || fail "omamobile-sleepd"
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-doubletap || fail "omamobile-doubletap parses"
