@@ -53,7 +53,13 @@ cat >"$t/bus.conf" <<'C'
 C
 dbus-daemon --config-file="$t/bus.conf" --nofork --nopidfile &
 for _ in {1..50}; do [[ -S /run/dbus/system_bus_socket ]] && break; sleep .1; done
-NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm.log" 2>&1 &
+# the rest of the handover ships in the same package: routing per link, dead links skipped (test/links)
+if [[ -x /usr/lib/nm-dispatcher ]]; then
+  mount -t tmpfs t /usr/lib/NetworkManager/dispatcher.d; install -m755 dispatcher.d/60-omamobile-sm8150-links /usr/lib/NetworkManager/dispatcher.d/
+  /usr/lib/systemd/systemd-sysctl "$PWD/vendor/sysctl.d/60-omamobile-sm8150-net.conf"
+  DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket /usr/lib/nm-dispatcher --persist >/dev/null 2>&1 &
+fi
+NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm.log" 2>&1 & nmd=$!
 for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
 nmcli device set wifi0 managed yes
 for n in home other; do
@@ -97,7 +103,7 @@ echo "ok - wifi-no-internet follows the real NetworkManager"
 ip link add cell0 type veth peer name r1 netns net; ip -n net addr add 100.70.0.1/24 dev r1; ip -n net link set r1 up
 sed -i '/^interval=/d;/^timeout=/d' /etc/NetworkManager/NetworkManager.conf; mkdir -p "$t/conf"
 cp vendor/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf "$t/lib/"
-kill %3; wait %3 2>/dev/null || true
+kill "$nmd"; wait "$nmd" 2>/dev/null || true
 NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm2.log" 2>&1 & 
 for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
 nmcli device set wifi0 managed yes; nmcli device set cell0 managed yes
@@ -114,7 +120,9 @@ w.main()
 P
 via() { ip route get 203.0.113.1 | grep -o 'dev [a-z0-9]*'; }
 until_via() { for ((i = 0; i < $2; i++)); do [[ $(via) == "dev $1" ]] && return; sleep 1; done; echo "not ok - $me: not on $1 after $2 s"; cat "$t/svc.log"; nmcli dev show | grep -E 'DEVICE|IP4-CONN'; exit 1; } >&2
-until_via wifi0 15; sleep 3; : >/run/seen; sleep 14
+until_via wifi0 15; sleep 3
+[[ ! -x /usr/lib/nm-dispatcher || $(ip rule show priority 5300 | wc -l) == 2 ]] || { echo "not ok - $me: each link has its own routing rule: $(ip rule | xargs)" >&2; exit 1; }
+: >/run/seen; sleep 14
 [[ $(grep -c 192.168.50.2 /run/seen) -ge 2 && $(grep -c 100.70.0.2 /run/seen) == 0 ]] || { echo "not ok - $me: while Wi-Fi works it is asked, mobile data isn't: $(sort /run/seen | uniq -c | xargs)" >&2; exit 1; }
 ip -n net route add blackhole 192.168.50.2/32; until_via cell0 35
 ip -n net route del blackhole 192.168.50.2/32; until_via wifi0 35
