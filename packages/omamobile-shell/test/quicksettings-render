@@ -171,4 +171,24 @@ for name, g in geo.items():
 sys.exit(0 if ok else 1)
 PY
 done
+
+# The person's font size, smallest to largest, on a narrower phone (450 px): no tile's name is cut, on any page or while editing.
+for size in 9 15 18; do
+  mkdir -p "$home/.config/omarchy"; printf '[font]\nbase-size = %s\n' "$size" > "$home/.config/omarchy/shell.toml"
+  python3 - "$out" "$size" > "$h/job-font.json" <<'PY'
+import json, sys
+out, size = sys.argv[1:]
+print(json.dumps({"shots": [{"name": n, "png": "%s/quicksettings-font%s-%s.png" % (out, size, n), "w": w, "h": h, "expanded": n != "edit", "edit": n == "edit"}
+                            for n, w, h in (("upright", 450, 975), ("lying", 975, 450), ("edit", 450, 975))]}))
+PY
+  HOME=$home QT_SCALE_FACTOR=2 QS_JOB="$h/job-font.json" timeout 120 quickshell -p "$h/quicksettings-render.qml" > "$h/log-font" 2>&1 || true
+  python3 - "$h/log-font" "$size" <<'PY' || status=1
+import json, re, sys
+shots = re.findall(r"geometry (\S+) \S+ (\{.*\})", open(sys.argv[1]).read())
+bad = [(n, c) for n, g in shots for c in json.loads(g)["cut"] if c.startswith("tileName")]
+good = len(shots) == 3 and not bad
+print("%s - font size %s: every tile's name is whole%s" % ("ok" if good else "not ok", sys.argv[2], "" if good else ": %d shots, %s" % (len(shots), bad)))
+sys.exit(0 if good else 1)
+PY
+done
 exit $status

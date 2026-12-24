@@ -734,7 +734,7 @@
 +          Text {
 +            objectName: "lockGlanceQuiet"
 +            width: parent.width
-+            visible: glance.cards.length === 0
++            visible: glance.cards.length === 0 && cardsArea.height >= implicitHeight
 +            horizontalAlignment: Text.AlignHCenter
 +            textFormat: Text.PlainText
 +            text: "No new notifications"

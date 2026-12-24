@@ -194,7 +194,7 @@ Item {
                 opacity: row.known ? 1 : .5
                 color: row.changed ? root.accent : root.muted
                 font.pixelSize: SettingsStyle.fontPx(15); horizontalAlignment: Text.AlignRight
-                Layout.maximumWidth: row.width * .38; elide: Text.ElideRight
+                Layout.maximumWidth: row.width * .38; elide: Text.ElideRight; wrapMode: Text.WordWrap; maximumLineCount: 2
             }
             SettingsSwitch {
                 visible: row.toggle && !row.words
@@ -733,11 +733,11 @@ Item {
                             onClicked: stepper.to((Math.floor(stepper.size / stepper.step) + 1) * stepper.step)
                         }
                     }
-                    // a line at the size it will have: the font size counts in pixels, the terminal's in points
+                    // a line at the size it will have: as this app's own text, which is 15 at a font size of 12; the terminal's counts in points
                     SettingsLabel {
                         visible: dp.s.preview === "text" || dp.s.preview === "terminal"
                         text: dp.s.preview === "terminal" ? "~ $ ls -l notes.txt" : qsTr("This is how text will look.")
-                        font.pixelSize: Math.max(1, Math.round(stepper.size * (dp.s.preview === "terminal" ? 4 / 3 : 1)) || 12)
+                        font.pixelSize: Math.max(1, Math.round(stepper.size * (dp.s.preview === "terminal" ? 4 / 3 : 15 / 12)) || 12)
                         color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
                     }
                 }
@@ -782,7 +782,7 @@ Item {
                     SettingsLabel { text: qsTr("Key"); color: root.muted }
                     SettingsLabel { text: dp.settingId; color: root.fg; font.family: "monospace"; Layout.fillWidth: true; elide: Text.ElideMiddle }
                 }
-                RowLayout {
+                Flow {      // under each other when a large font size needs the room
                     Layout.fillWidth: true; spacing: 8
                     SettingsButton { visible: dp.s.layer !== "default" && !dp.locked; text: qsTr("Reset to default"); onClicked: store.reset(dp.settingId) }
                     SettingsButton { visible: dp.hist.length > 0 && !dp.locked; text: qsTr("Undo last change"); onClicked: store.undo(dp.settingId) }
@@ -839,8 +839,10 @@ Item {
                             SettingsLabel { text: store.when(modelData.at); color: root.fg; font.weight: Font.DemiBold }
                             Chip { text: root.actorLabel(modelData.actor); tone: modelData.actor === "ui" ? root.accent : root.muted; solid: modelData.actor === "ui" }
                             Chip { visible: !!(modelData.reverts || modelData.rollback_to); text: modelData.rollback_to ? qsTr("rollback") : qsTr("undo") }
-                            Item { Layout.fillWidth: true }
-                            SettingsLabel { text: modelData.commit.slice(0, 7); color: root.muted; font.family: "monospace"; font.pixelSize: SettingsStyle.fontPx(12) }
+                            SettingsLabel {
+                                text: modelData.commit.slice(0, 7); color: root.muted; font.family: "monospace"; font.pixelSize: SettingsStyle.fontPx(12)
+                                Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight
+                            }
                         }
                         Repeater {
                             model: modelData.changes.slice(0, 4)
@@ -856,7 +858,7 @@ Item {
                             visible: modelData.reason && modelData.reason !== "(none)"
                             text: "“" + modelData.reason + "”"; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; wrapMode: Text.Wrap
                         }
-                        RowLayout {
+                        Flow {
                             Layout.fillWidth: true; spacing: 8
                             SettingsButton { text: qsTr("Undo"); flat: true; onClicked: root.revertEntry(modelData) }
                             SettingsButton { visible: index > 0; text: qsTr("Roll back to here"); flat: true; onClicked: store.rollbackTo(modelData.commit) }

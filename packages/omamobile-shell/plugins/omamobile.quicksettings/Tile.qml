@@ -43,7 +43,8 @@ BorderSurface {
 
   readonly property real _dim: available ? 1 : 0.45
   readonly property bool _pressed: touch.pressed && available
-  readonly property int _chevronWidth: details ? Math.max(44, Style.space(48)) : 0
+  // A thumb's width, whatever the font size: more would come off the name.
+  readonly property int _chevronWidth: details ? Math.max(44, Math.min(52, Style.space(48))) : 0
   readonly property var _activeSpec: Border.flat(accent, Math.max(1, Style.selectedBorderWidth || Style.normalBorderWidth))
 
   color: _pressed ? Style.pressedFillFor(foreground, accent)
@@ -56,36 +57,42 @@ BorderSurface {
   Text {
     id: glyph
     anchors.left: parent.left
-    anchors.leftMargin: root.borderLeft + Style.spacing.xxl
+    anchors.leftMargin: root.borderLeft + (root._tight ? 8 : Style.spacing.xxl)
     anchors.verticalCenter: parent.verticalCenter
-    width: Style.font.display
+    width: root._tight ? Math.min(Style.font.display, 28) : Style.font.display
     horizontalAlignment: Text.AlignHCenter
     textFormat: Text.PlainText
     text: root.icon
     color: root.active ? root.accent : root.foreground
     opacity: root._dim
     font.family: Style.font.family
-    font.pixelSize: Style.font.display
+    font.pixelSize: root._tight ? Math.min(Style.font.display, 28) : Style.font.display
   }
+
+  // A name too wide for the tile at a large font size first gets the room of
+  // the margins, and a smaller glyph.
+  readonly property bool _tight: _labelRoom < name.wants
+  readonly property real _labelRoom: width - Style.font.display - borderLeft - Style.spacing.xxl - Style.spacing.xl - _textRight
+  readonly property real _textRight: borderRight + Style.spacing.lg + _chevronWidth
 
   Column {
     anchors.left: glyph.right
-    anchors.leftMargin: Style.spacing.xl
+    anchors.leftMargin: root._tight ? 10 : Style.spacing.xl
     anchors.right: parent.right
-    anchors.rightMargin: root.borderRight + Style.spacing.lg + root._chevronWidth
+    anchors.rightMargin: root._tight ? root.borderRight + 4 + root._chevronWidth : root._textRight
     anchors.verticalCenter: parent.verticalCenter
     spacing: Style.spacing.xxs
 
-    Text {
+    FitText {
+      id: name
+      objectName: "tileName"
       width: parent.width
-      textFormat: Text.PlainText
       text: root.label
+      size: Readable.px(Style.font.subtitle)
       color: root.foreground
       opacity: root._dim
-      font.family: Style.font.family
-      font.pixelSize: Style.font.subtitle
       font.bold: true
-      elide: Text.ElideRight
+      lineHeight: 0.95
     }
 
     // Dimmed once (by colour) and never by the tile: on an unavailable tile

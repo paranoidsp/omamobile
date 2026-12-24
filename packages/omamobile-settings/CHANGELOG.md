@@ -4,6 +4,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-61 (unreleased)
 
+- Settings itself follows the font size, at once. Its text said so before, but only the size in the theme counted.
+- At a large font size nothing hangs over the edge any more: buttons go under each other, and a long value takes two lines.
 - Coming back to Settings from another app costs a tenth of the processor time it did, and less memory. The values shown stay as they were until the new ones are read; one that takes over a second is marked.
 
 ## 0.2.0-60 (unreleased)

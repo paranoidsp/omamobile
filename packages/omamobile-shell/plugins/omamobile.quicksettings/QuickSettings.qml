@@ -1983,18 +1983,19 @@ Item {
             width: parent.width
             height: visible ? doneButton.height : 0
 
-            Text {
+            FitText {
               anchors.left: parent.left
+              anchors.right: editButtons.left
+              anchors.rightMargin: Style.spacing.sm
               anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
               text: "Edit tiles"
+              size: Style.font.title
               color: root.foreground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.title
               font.bold: true
             }
 
             Row {
+              id: editButtons
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.spacing.lg
@@ -2529,18 +2530,16 @@ Item {
           width: parent.width
           height: clearButton.touchSize
 
-          Text {
+          FitText {
             anchors.left: parent.left
             anchors.right: clearButton.left
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
             text: NotificationsModel.title(root.notifications.length)
+            size: Style.font.subtitle
+            maximumLineCount: 1
             color: root.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.subtitle
             font.bold: true
-            elide: Text.ElideRight
           }
 
           SheetButton {

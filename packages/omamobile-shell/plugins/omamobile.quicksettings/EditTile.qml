@@ -34,7 +34,7 @@ BorderSurface {
 
   Column {
     anchors.centerIn: parent
-    width: parent.width - Style.spacing.lg * 2
+    width: parent.width - Style.spacing.sm * 2
     spacing: Style.spacing.xxs
 
     Text {
@@ -47,15 +47,14 @@ BorderSurface {
       font.pixelSize: Style.font.iconLarge
     }
 
-    Text {
+    FitText {
+      objectName: "tileName"
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
-      textFormat: Text.PlainText
       text: root.label
+      size: Readable.px(Style.font.caption)
       color: root.foreground
-      font.family: Style.font.family
-      font.pixelSize: Readable.px(Style.font.caption)
-      elide: Text.ElideRight
+      lineHeight: 0.9
     }
   }
 
