@@ -10,10 +10,9 @@
   notification  0-100  the buzz for notifications and messages; 0 = none
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
-  alarms-vibrate, alarms-silent, alarms-dnd   loud | vibrate | off   what alarms do in those two modes, and while Do not
-                disturb is on (not the alert slider's silent, which switches it on too); get answers in JSON with a
-                note for "off". In ring mode they always ring. omamobile-alarm-ring asks `haptics.py alarm`, which
-                prints the one that counts now
+  alarms-vibrate, alarms-silent   loud | vibrate | off   what alarms do in those two modes; get answers in JSON with a note
+                for "off". In ring mode they always ring. Do not disturb never counts. omamobile-alarm-ring asks
+                `haptics.py alarm`, which prints the one that counts now
 
 keypress and notification are a custom feedbackd theme, "omamobile-settings", in
 $XDG_CONFIG_HOME/feedbackd/themes, with the device's own theme (the DT's first compatible, e.g. oneplus,hotdogb) as its
@@ -30,7 +29,7 @@ import sys
 SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "notification": 70}
-ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off", "alarms-dnd": "off"}
+ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 KEY_EVENTS = ("key-pressed", "button-pressed")
@@ -90,35 +89,28 @@ def alarms():
         return dict(ALARMS)
 
 
-def dnd():
-    """Is Do not disturb on: True, False, or None when the shell doesn't say."""
-    exe = os.path.join(FAKE, "omarchy-shell") if FAKE else "/usr/bin/omarchy-shell"
-    try:
-        r = subprocess.run([exe, "notifications", "isDnd"], capture_output=True, text=True, timeout=3,
-                           env=dict({"OMARCHY_PATH": "/usr/share/omarchy"}, **os.environ))
-        return {"on": True, "off": False}.get(r.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+def alarm_mode():
+    """The sound mode alarms go by: ring, vibrate or silent, as the alert slider, Settings or the Sound tile set it.
+    Do not disturb in the shade silences feedbackd too, but remembers the mode it found: that one counts then."""
+    mode = get("profile")
+    if mode == "silent":
+        try:
+            with open(DND_TILE) as f:
+                was = f.readline().strip()
+        except OSError:
+            return mode
+        return next((k for k, v in PROFILES.items() if v == was), "ring")
+    return mode
 
 
 def alarm_in(mode=None):
-    """What an alarm does in this mode (ring, vibrate, silent, dnd), or as the phone is now; the louder one in doubt."""
-    a = alarms()
-    if mode:
-        return a.get("alarms-" + mode, "loud")
-    quiet = dnd()
-    try:
-        mode = get("profile")
-    except (Fail, OSError, subprocess.TimeoutExpired):
-        return a["alarms-dnd"] if quiet else "loud"
-    now = a.get("alarms-" + mode, "loud")
-    # The alert slider's lowest position is silent, and switches Do not disturb on with it: the row for silent counts.
-    # The shade's tile silences the phone too, but remembers the mode it found, and the slider clears that.
-    if quiet and (mode != "silent" or os.path.exists(DND_TILE)):
-        return a["alarms-dnd"]
-    if quiet:
-        return now
-    return now if quiet is False else min(now, a["alarms-dnd"], key=ALARM_CHOICES.index)
+    """What an alarm does in this mode, or as the phone is now ("dnd" from an older shell means the same); loud in doubt."""
+    if mode in (None, "dnd"):
+        try:
+            mode = alarm_mode()
+        except (Fail, OSError, subprocess.TimeoutExpired):
+            return "loud"
+    return alarms().get("alarms-" + mode, "loud")
 
 
 def parent_theme():
@@ -217,7 +209,7 @@ def get(key):
         return next((k for k, v in PROFILES.items() if v == p), p)
     if key in ALARMS:
         v = alarms()[key]
-        return json.dumps({"value": v, "note": "Alarms won't wake you then." if key == "alarms-dnd" and v == "off" else "Alarms won't wake you in this mode." if v == "off" else ""})
+        return json.dumps({"value": v, "note": "Alarms won't wake you in this mode." if v == "off" else ""})
     raise Fail("no setting " + key)
 
 
@@ -236,6 +228,8 @@ def set_(key, value):
         if value not in PROFILES:
             raise Fail("ring, vibrate or silent")
         gsettings("set", SCHEMA, "profile", PROFILES[value])
+        if value == "silent" and os.path.exists(DND_TILE):          # chosen by hand while Do not disturb is on
+            write_atomic(DND_TILE, "silent\n")
     elif key in ALARMS:
         if value not in ALARM_CHOICES:
             raise Fail("loud, vibrate or off")
