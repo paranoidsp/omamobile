@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Wi-Fi power save while the screen is dark
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save
+Restart=on-failure
+RestartSec=30

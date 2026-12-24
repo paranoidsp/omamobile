@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Wi-Fi power save while the screen is dark, off while it is lit. Without it the modem processor, which runs the Wi-Fi, never
+# sleeps: about 0.17 W of the 0.85 W a dark phone takes. Lit it stays off, because answers then come late by a tenth of a second or more.
+# Not while something listens to the microphone: a call over Wi-Fi goes on in the dark at the ear.
+# The kernel tells nobody when it switches the panel, so this looks every 3 s, in the shell itself (no new process); Wi-Fi's own state
+# is asked for at a change and once a minute, since a new connection starts without power save.
+# Off for good: touch /etc/omamobile/no-wifi-dark-save      Off when it ends: power save goes off again
+r=${OMB_ROOT:-}
+shopt -s nullglob
+
+want() { # -> on or off
+  local v f
+  want=off
+  [[ -e $r/etc/omamobile/no-wifi-dark-save ]] && return
+  for f in "$r"/sys/class/backlight/*/bl_power; do
+    read -r v <"$f" && [[ $v != 0 ]] && want=on
+  done
+  [[ $want == on ]] || return
+  for f in "$r"/proc/asound/card*/pcm*c/sub*/status; do
+    read -r v <"$f" && [[ $v == "state: RUNNING" ]] && want=off
+  done
+}
+
+set_all() { # on or off
+  local w d
+  for w in "$r"/sys/class/net/*/wireless; do
+    d=${w%/wireless}
+    d=${d##*/}
+    [[ $(iw dev "$d" info 2>/dev/null) == *"type managed"* ]] || continue
+    [[ $(iw dev "$d" get power_save 2>/dev/null) == *": $1" ]] || iw dev "$d" set power_save "$1"
+  done
+}
+
+if [[ ${1:-} == once ]]; then
+  want
+  set_all "$want"
+  exit 0
+fi
+trap 'set_all off; exit 0' TERM INT
+exec {never}<> <(:) # nothing ever comes from it: a sleep without a process
+last='' n=0
+while :; do
+  want
+  if [[ $want != "$last" ]] || ((n >= 20)); then
+    set_all "$want"
+    last=$want n=0
+  fi
+  read -r -t 3 -u "$never" _
+  n=$((n + 1))
+done
