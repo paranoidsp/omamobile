@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-earphones
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile: battery of wireless earphones, left, right and case (AirPods, OnePlus and OPPO buds)"
+arch=(any)
+url="https://github.com/omamobile/omamobile"
+license=(MIT)
+depends=(python python-gobject bluez libnotify systemd)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  install -Dm755 "$startdir/bin/omamobile-earphones" "$pkgdir/usr/bin/omamobile-earphones"
+  install -Dm644 "$startdir/systemd/omamobile-earphones.service" "$pkgdir/usr/lib/systemd/user/omamobile-earphones.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../omamobile-earphones.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-earphones.service"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
