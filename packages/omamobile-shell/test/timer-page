@@ -17,7 +17,7 @@ for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/d
 cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/omamobile.bar" "$plugins/omamobile.back" "$h/"
 for f in "$h"/quicksettings/*.qml; do
   grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
-  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
 done
 sed -i "s/^  TimerPanel {\$/  TimerPanel { anchors.fill: parent/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
 cp "$here/timer-page.qml" "$h/"

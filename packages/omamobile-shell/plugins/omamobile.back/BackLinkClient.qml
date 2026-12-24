@@ -26,6 +26,11 @@ Item {
   property var handler: null
   property string tier: "surface"
   property string name: ""
+  // The layer namespace of a full-screen sheet whose window stays mapped while
+  // it is closed: Hyprland can't tell Back that it opened, so `sheetOpen` does.
+  // Set it once the window is on the screen: the strips have to come after it.
+  property string sheet: ""
+  property bool sheetOpen: false
   // Whether it is on the list now, for the tests.
   property bool registered: false
 
@@ -41,11 +46,17 @@ Item {
       BackLink.unregister(client)
       client.registered = false
     }
+    if (client.sheet) BackLink.setSheet(client.sheet, client.sheetOpen)
   }
 
   onActiveChanged: sync()
   onHandlerChanged: sync()
   onTierChanged: sync()
   onNameChanged: sync()
-  Component.onDestruction: BackLink.unregister(client)
+  onSheetChanged: sync()
+  onSheetOpenChanged: sync()
+  Component.onDestruction: {
+    BackLink.unregister(client)
+    if (client.sheet) BackLink.setSheet(client.sheet, false)
+  }
 }
