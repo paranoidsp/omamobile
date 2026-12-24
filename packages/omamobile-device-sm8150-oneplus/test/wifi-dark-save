@@ -31,6 +31,12 @@ is "a call in the dark: off" 4 "state: RUNNING" off
 touch "$t/etc/omamobile/no-wifi-dark-save"
 is "switched off by the file" 4 closed off
 rm "$t/etc/omamobile/no-wifi-dark-save"
+nm=$t/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf; mkdir -p "${nm%/*}"
+printf '[connection]\nwifi.powersave=2\n' >"$nm"
+is "switched off in Settings" 4 closed off
+printf '[connection]\nwifi.powersave=3\n' >"$nm"
+is "switched on in Settings" 0 closed on
+rm "$nm"
 libexec/wifi-dark-save & pid=$!
 for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
 [[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"

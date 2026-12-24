@@ -5,6 +5,7 @@
 # Not while something listens to the microphone: a call over Wi-Fi goes on in the dark at the ear.
 # The kernel tells nobody when it switches the panel, so this looks every 3 s, in the shell itself (no new process); Wi-Fi's own state
 # is asked for at a change and once a minute, since a new connection starts without power save.
+# The switch "Wi-Fi power saving" in Settings wins, both ways, once it was used.
 # Off for good: touch /etc/omamobile/no-wifi-dark-save      Off when it ends: power save goes off again
 r=${OMB_ROOT:-}
 shopt -s nullglob
@@ -13,6 +14,12 @@ want() { # -> on or off
   local v f
   want=off
   [[ -e $r/etc/omamobile/no-wifi-dark-save ]] && return
+  f=$r/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf # the switch in Settings, once someone used it
+  if [[ -r $f ]]; then
+    v=$(<"$f")
+    [[ $v == *wifi.powersave=3* ]] && want=on
+    return
+  fi
   for f in "$r"/sys/class/backlight/*/bl_power; do
     read -r v <"$f" && [[ $v != 0 ]] && want=on
   done
