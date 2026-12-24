@@ -231,6 +231,8 @@ void SettingsStore::readStream() {
                 m_returned = false;
                 // a row that is not being read now may have changed too: its own page reads it when it opens
                 m_verified.intersect(m_asked);
+                // the reader itself took longer than the quiet second: nothing was asked yet when that ended
+                if (!m_quiet) { m_verified.subtract(m_asked); changedNow(); }
                 // what changes without the journal's head: a change waiting to be kept, and the pattern
                 if (!m_pending.isEmpty() || !QDir(QFileInfo(m_cacheFile).absolutePath() + "/pending").isEmpty()) fetchPending();
                 if (m_scope == "category:Lock & Security") fetchPattern();
