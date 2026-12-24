@@ -356,6 +356,64 @@ reset; sleepd now >"$t/out"
 [[ $(suspends) == 1 ]] || fail "now with no watcher sleeps itself"
 reset; echo false >"$t/secure"; sleepd now >"$t/out"
 [[ $(suspends) == 0 ]] || fail "now with no watcher still checks the lock"
+
+# "Sleep now": the toggle is off all along. It says why it can't, locks as the power key does, and holds until woken by hand.
+mkdir -p "$t/run" "$t/sys/class/rtc/rtc0"; : >"$t/sys/class/rtc/rtc0/wakealarm"; : >"$t/offered"
+export XDG_RUNTIME_DIR=$t/run OMAMOBILE_SLEEP_OFFERED=$t/offered
+fake systemctl '[[ $* == *timers* || $* == *WakeSystem* ]] || echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"
+case "$*" in
+  suspend) echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"
+    cat "$T/wake_irq" >"$T/sys/power/pm_wakeup_irq"; echo $(( $(cat "$T/clock") + 600 )) >"$T/clock" ;;
+  "--user --quiet is-active omamobile-sleepd.service") [[ -f $T/active ]] ;;
+  "--user list-timers"*) cat "$T/timers" 2>/dev/null ;;
+  "--user show -p WakeSystem --value -- wakes.timer") echo yes ;;
+esac'
+fake notify-send 'echo "notify $*" >>"$T/log"'
+fake omamobile-keys 'echo "omamobile-keys $* at $(cat "$T/clock")" >>"$T/log"
+case $1 in power-up) echo 4 >"$T/sys/class/backlight/panel/bl_power"; echo false >"$T/dpms"; cp "$T/lock_ok" "$T/secure" ;; wake) rm -f "$T/run/omamobile-sleep-now" ;; esac'
+lit() { reset; rm -f "$t/toggle" "$t/run/omamobile-sleep-now"; touch "$t/active"; echo true >"$t/lock_ok"; echo false >"$t/secure"
+  echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"; }
+says() { # NAME WORDS SETUP
+  lit; eval "$3"; sleepd once >"$t/out" 2>&1 && fail "sleep now, $1: it refuses"
+  grep -c "notify .*The phone stays awake $2" "$t/log" >/dev/null || fail "sleep now, $1: says why"
+  [[ ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now, $1: not asked for"
+  [[ $1 == "no lock" ]] || ! grep -c omamobile-keys "$t/log" >/dev/null || fail "sleep now, $1: the screen stays on"
+}
+says "a call" "A call is running" 'echo "[\"sleep\",\"Omamobile calls\",\"x\",\"block\",0,77]" >"$t/inhibitors"'
+says "music" "Sound is playing" 'printf "50\ta\tPipeWire\ts16le\tRUNNING\n" >"$t/sinks"'
+says "an update" "An update is running" 'echo pacman >"$t/comms"'
+says "an alarm" "An alarm rings" 'timer 1100 wakes.timer'
+rm "$t/timers"
+says "SSH" "Someone is connected" 'echo "0 0 a:22 b:5" >"$t/ssh"'
+says "no service" "The sleep service" 'rm "$t/active"'
+says "not offered" "This phone has no clock" 'rm "$t/offered"'; : >"$t/offered"
+says "no clock" "This phone has no clock" 'rm "$t/sys/class/rtc/rtc0/wakealarm"'; : >"$t/sys/class/rtc/rtc0/wakealarm"
+says "no lock" "The screen didn.t lock" 'echo false >"$t/lock_ok"'
+lit; echo '["sleep","omamobile-heartbeat","x","block",0,77]' >"$t/inhibitors"; mkdir -p "$t/home/.local/state/omarchy/indicators"
+touch "$t/home/.local/state/omarchy/indicators/stay-awake"
+sleepd once >"$t/out" 2>&1 || fail "sleep now: neither the heartbeat nor Stay awake refuses it"
+[[ -e $t/run/omamobile-sleep-now && $(suspends) == 0 ]] || fail "sleep now: the watcher sleeps, not the tile"
+: >"$t/inhibitors"; echo 1000 >"$t/clock"; echo 145 >"$t/wake_irq"; watch 2000
+(($(suspends) >= 3)) || fail "sleep now: back to sleep after each clock wake, toggle off, Stay awake on ($(suspends))"
+grep -c 'omamobile-keys wake' "$t/log" >/dev/null && fail "sleep now: a clock wake leaves the screen dark"
+: >"$t/log"; echo 0 >"$t/sys/power/suspend_stats/success"; echo 1000 >"$t/clock"; echo 111 >"$t/wake_irq"; watch 2000
+[[ $(suspends) == 1 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: over once the power key woke it ($(suspends))"
+# Unlocked some other way (a finger, after an alarm): over as well.
+reset; rm "$t/toggle"; : >"$t/run/omamobile-sleep-now"
+fake omarchy-shell '[[ "$*" == "lock status" ]] && echo "{\"locked\":false,\"secure\":false}"; true'
+watch 100; [[ $(suspends) == 0 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: over once unlocked"
+fake omarchy-shell '[[ "$*" == "lock status" ]] && echo "{\"locked\":true,\"secure\":true}"; true'
+# No wake clock could be set, so systemd doesn't suspend: it gives up after three tries and says so.
+reset; rm "$t/toggle"; : >"$t/run/omamobile-sleep-now"
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"'
+watch 400; [[ $(suspends) == 3 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: gives up after three failed tries ($(suspends))"
+grep -c "notify .*It couldn.t go to sleep" "$t/log" >/dev/null || fail "sleep now: says that it gave up"
+unset XDG_RUNTIME_DIR OMAMOBILE_SLEEP_OFFERED
+fake omarchy-shell '[[ "$*" == "lock status" ]] && echo x >>"$T/lockcalls" && printf "{\"locked\":true,\"secure\":%s}\n" "$(cat "$T/secure")"
+[[ "$*" == "lock dark" ]] && echo "omarchy-shell lock dark at $(cat "$T/clock")" >>"$T/log"
+true'
+fake omamobile-keys 'echo "omamobile-keys $* at $(cat "$T/clock")" >>"$T/log"'
+echo "ok - sleepd: sleep now says why it can't, sleeps again after a clock wake, and is over once woken by hand"
 echo "ok - sleepd: now (the power key) sleeps within seconds through the watcher, lets a download end, and does nothing with the toggle off"
 
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"

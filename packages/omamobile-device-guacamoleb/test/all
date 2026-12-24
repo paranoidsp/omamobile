@@ -73,7 +73,7 @@ for f in usr/share/omamobile/sm8150-oneplus/device.env "usr/share/feedbackd/them
          usr/lib/systemd/logind.conf.d/10-omamobile-power-key.conf "usr/lib/modules-load.d/omamobile-$c-audio.conf" \
          "usr/lib/udev/rules.d/72-omamobile-$c-alert-slider.rules" "usr/lib/udev/rules.d/90-omamobile-$c-audio.rules" \
          "usr/share/alsa/ucm2/OnePlus/$c/HiFi.conf" etc/pacman.d/omamobile-mirrorlist \
-         "usr/share/licenses/omamobile-device-$c/LICENSE" "usr/share/omamobile/device-$c/version"; do
+         "usr/share/licenses/omamobile-device-$c/LICENSE" "usr/share/omamobile/device-$c/version" usr/share/omamobile/sleep-now; do
   [[ -f $r/$f ]] || fail "install stages $f"
 done
 grep -c '^snd-soc-tfa98xx$' "$r/usr/lib/modules-load.d/omamobile-$c-audio.conf" >/dev/null || fail "the TFA9894 driver loads"
