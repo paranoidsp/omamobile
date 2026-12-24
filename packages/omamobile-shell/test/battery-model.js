@@ -265,6 +265,18 @@ test("the hours of one app add up to its row; days and months over longer times"
   assert.strictEqual(M.series({ from: back, to: back + 25 * 3600, buckets: [] }, back, back + 25 * 3600, "n", 0).steps.length, 25)
 })
 
+test("a part says where its number comes from", () => {
+  const t = JSON.parse(require("fs").readFileSync(__dirname + "/fixtures/battery-apps.json", "utf8")), of = () => {
+    const out = {}
+    M.summary(t, t.from, t.to).parts.forEach(p => { out[p.id] = p.basis })
+    return out
+  }
+  assert.ok(Object.values(of()).every(b => !b))                     // battery stats before 0.6 don't say
+  t.basis = { cpu_awake: "measured", gpu: "estimate" }
+  const b = of()
+  assert.deepStrictEqual([b.idle, b.gpu, b.screen, b.unexplained], ["measured", "our estimate", "maker's figure", undefined])
+})
+
 test("older battery stats are asked without what they don't know", () => {
   assert.ok(M.rangeArgv("day", true).includes("--use") && !M.rangeArgv("day", false).includes("--use"))
 })
