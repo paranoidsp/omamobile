@@ -57,8 +57,9 @@ ln -sfn ../omamobile-setup-user.service "$destination/usr/lib/systemd/user/graph
 # The on-screen keyboard's safety net, for every user's graphical session.
 # started and stopped by omamobile-saver itself, so no .wants link
 install -Dm644 systemd/user/omamobile-saver.service "$destination/usr/lib/systemd/user/omamobile-saver.service"
-# The search index and the manual pages' index wait while the power-saver profile is on
-for unit in plocate-updatedb man-db; do
+# Indexing and automatic updates (the timers' services; an update started by hand is another way) wait while the power-saver
+# profile is on. A drop-in for a unit that isn't installed does nothing.
+for unit in plocate-updatedb man-db omamobile-sm8150-small-updates omamobile-sm8150-release-updates; do
   install -Dm644 systemd/not-in-saver.conf "$destination/usr/lib/systemd/system/$unit.service.d/omamobile-saver.conf"
 done
 install -Dm644 systemd/user/omamobile-osk-guard.service "$destination/usr/lib/systemd/user/omamobile-osk-guard.service"

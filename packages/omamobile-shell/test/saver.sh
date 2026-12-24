@@ -112,6 +112,14 @@ rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $
 "$S" off; ! "$S" setting set level 90 2>/dev/null && ! "$S" setting set nothing on 2>/dev/null || fail "nonsense is refused"
 echo "ok - on by itself at a level, off when charged, and a no is a no"
 
+# what the timers' services ask first
+ask=$(sed -n "s/^ExecCondition=\/bin\/sh -c '\(.*\)'$/\1/p" "$here/systemd/not-in-saver.conf"); [[ -n $ask ]] || fail "the condition"
+grep -qxF "ExecCondition=/bin/sh -c '$ask'" "$here/systemd/user/omamobile-weather.service" || fail "the weather asks the same"
+echo balanced >"$F/profile"; sh -c "$ask" || fail "updates run without the saver"
+echo power-saver >"$F/profile"; ! sh -c "$ask" || fail "updates and indexing wait with it"
+mv "$t/bin/powerprofilesctl" "$t/bin/away"; PATH=$t/bin sh=1 /bin/sh -c "$ask" || fail "no answer: they run"; mv "$t/bin/away" "$t/bin/powerprofilesctl"
+echo "ok - indexing, updates and the weather wait while the saver is on"
+
 pid=100
 unit() { # NAME SLICE COMM...
   local u=$1 c; mkdir -p "$F/units/$u" "$r/sys/fs/cgroup/$u"; echo "$2" >"$F/units/$u/slice"; echo running >"$F/units/$u/state"; : >"$r/sys/fs/cgroup/$u/cgroup.procs"
