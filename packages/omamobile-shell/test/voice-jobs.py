@@ -76,6 +76,12 @@ def ended(pid):
         return True
 
 
+def alive(group):
+    """Who of a process group still runs. A dead one nobody has waited for (a CI container's first process doesn't) isn't one."""
+    out = subprocess.run(["ps", "-e", "-o", "pgid=,stat=,args="], capture_output=True, text=True, check=True).stdout
+    return [x for x in out.splitlines() if x.split()[0] == str(group) and x.split()[1][0] != "Z"]
+
+
 def settle(limit=12):
     until = time.time() + limit
     while time.time() < until:
@@ -170,7 +176,7 @@ try:
     c, e = f.ask("find out more"); check("one at a time", c is None and "still at work" in e["text"], e)
     f.ask("set brightness to 40"); check("the phone's own work goes on beside it", "brightness 40" in text(LOG), text(LOG))
     e = f.ask("stop the search")[1]; j = settle(); check("it can be stopped, with all it started", e["text"] == "Search stopped." and ended(s["pid"]) and j["turns"][-1]["a"] == "Stopped."
-          and not subprocess.run(["pgrep", "-g", str(s["pid"])], capture_output=True).stdout, (e, j))
+          and not alive(s["pid"]), (e, j))
     slow(); f.send(jobStop=jobs()[0]["id"]); j = settle(); check("from its page too", j["turns"][-1]["a"] == "Stopped.", j)
     slow(); conf(jobs=False); j = settle(); check("switched off meanwhile: it ends", "switched off" in j["turns"][-1]["a"] and ended(starts()[-1]["pid"]), j); conf()
     slow(); put(W + "/bubble.json", {"allowCloud": False}); j = settle()
