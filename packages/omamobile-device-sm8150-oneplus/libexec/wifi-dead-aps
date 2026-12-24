@@ -8,10 +8,15 @@ This reads the kernel's Wi-Fi lines. An access point that timed out 3 times and 
 network's bssid_ignore list in wpa_supplicant, for an hour. The list only stops moves while connected: with no link for
 5 s it is emptied, because such an access point may accept the phone once it is the only one left.
 Scanning and moving to better access points stay as they are. Nothing is written to disk or logged by name.
+
+The other way round: some routers refuse the first two tries on 2.4 GHz (status 33) to push a phone to 5 GHz, and take the
+third within seconds. wpa_supplicant tries once and then leaves that access point alone for up to half an hour, however weak
+5 GHz is. So after such a refusal, back on a weak link, it is asked again every 3 s, 3 times at most, then not for 10 min.
 """
 import errno, os, re, select, subprocess, time
 
 TIMEOUTS, KEEP, NO_LINK = 3, 3600, 5
+REFUSED, AGAIN, TRIES, REST, WEAK, BETTER = 33, 3, 3, 600, -75, 10    # dBm and dB
 MAC = '((?:[0-9a-f]{2}:){5}[0-9a-f]{2})'
 LINE = re.compile(r'(wl\w+): (?:(?:association|authentication) with %s timed out|RX (?:Re)?[Aa]ssocResp from %s .*status=(\d+)'
                   r'|(associated$)|(disconnect from AP|deauthenticat|disassociated from|Connection to AP))' % (MAC, MAC))
@@ -22,9 +27,15 @@ def log(text):
     print('wifi-dead-aps: ' + text, flush=True)
 
 
+DENIED = re.compile(r'(wl\w+): %s denied authentication \(status (\d+)\)' % MAC)
+
+
 class Aps:
-    def __init__(self, tell):
+    def __init__(self, tell, roam=lambda dev, ap: False):
         self.tell = tell                # tell(interface, set of BSSIDs): sets wpa_supplicant's list
+        self.roam = roam                # roam(interface, BSSID): asks it to move there; False: not worth it or not possible
+        self.asked = {}                 # BSSID: [tries so far, time of the first refusal]
+        self.again = None               # (BSSID, time to ask it again)
         self.failed = {}                # BSSID: times of timeouts
         self.good = set()
         self.dev, self.linked, self.down_since, self.told = None, True, None, None
@@ -35,6 +46,11 @@ class Aps:
         return {ap for ap, t in self.failed.items() if len(t) >= TIMEOUTS and ap not in self.good}
 
     def line(self, text, now):
+        m = DENIED.search(text)
+        if m:
+            if int(m[3]) == REFUSED:
+                self.refused(m[1], m[2], now)
+            return
         m = LINE.search(text)
         if not m:
             return
@@ -44,16 +60,44 @@ class Aps:
         elif answered and status == '0':
             self.good.add(answered)
             self.failed.pop(answered, None)
+            if self.again and self.again[0] == answered:
+                self.again = None
+                self.asked.pop(answered, None)
         elif associated:
             self.linked, self.down_since = True, None
             self.told = None            # NetworkManager may have made a new network object
         elif down:
             self.linked = False
+            if 'by local choice' in text:       # Wi-Fi off or another network picked
+                self.again = None
             if self.down_since is None:
                 self.down_since = now
 
+    def refused(self, dev, ap, now):
+        tries, since = self.asked.get(ap, (0, now))
+        if now - since >= REST:
+            tries, since = 0, now
+        self.dev, self.asked[ap] = dev, (tries, since)
+        self.again = (ap, now + AGAIN) if tries < TRIES else None
+
+    def ask_again(self, now):
+        """seconds until it's time, or None"""
+        if not self.again or not self.linked:   # without a link wpa_supplicant tries by itself
+            return None
+        ap, due = self.again
+        if now < due:
+            return due - now
+        self.again = None
+        if self.roam(self.dev, ap):
+            self.asked[ap] = (self.asked[ap][0] + 1, self.asked[ap][1])
+        return None
+
     def tick(self, now):
         """seconds until it has to look again, or None"""
+        waits = [w for w in (self.ask_again(now), self.ignore(now)) if w is not None]
+        return min(waits) if waits else None
+
+    def ignore(self, now):
         if self.dev is None:
             return None
         if self.linked:
@@ -69,6 +113,10 @@ class Aps:
         return 600 if want else None
 
 
+def path(text):
+    return (re.findall(r'"(/[^"]*)"', text) or [''])[0]
+
+
 class Wpa:
     def __init__(self):
         self.network = {}
@@ -80,9 +128,31 @@ class Wpa:
         except (OSError, subprocess.TimeoutExpired):
             return ''
 
+    def iface(self, dev):
+        return path(self.bus('call', WPA, '/fi/w1/wpa_supplicant1', WPA, 'GetInterface', 's', dev))
+
+    def roam(self, dev, ap):
+        iface = self.iface(dev)
+        if not iface:
+            return False
+        get = lambda obj, name: self.bus('get-property', WPA, obj, WPA + '.BSS', name).strip()
+        now = path(self.bus('get-property', WPA, iface, WPA + '.Interface', 'CurrentBSS'))
+        want = 'ay 6 ' + ' '.join(str(int(x, 16)) for x in ap.split(':'))
+        there = [b for b in re.findall(r'"(/[^"]*)"', self.bus('get-property', WPA, iface, WPA + '.Interface', 'BSSs')) if get(b, 'BSSID') == want]
+        if '/BSSs/' not in now or not there or get(now, 'SSID') != get(there[0], 'SSID'):
+            return False
+        try:
+            here, better = int(get(now, 'Signal').split()[1]), int(get(there[0], 'Signal').split()[1])
+        except (IndexError, ValueError):
+            return False
+        if here > WEAK or better < here + BETTER:
+            return False
+        log('refused by a stronger access point (%d dBm, now %d): asking again' % (better, here))
+        self.bus('call', WPA, iface, WPA + '.Interface', 'Roam', 's', ap)
+        return True
+
     def __call__(self, dev, aps):
-        path = lambda text: (re.findall(r'"(/[^"]*)"', text) or [''])[0]
-        iface = path(self.bus('call', WPA, '/fi/w1/wpa_supplicant1', WPA, 'GetInterface', 's', dev))
+        iface = self.iface(dev)
         net = path(self.bus('get-property', WPA, iface, WPA + '.Interface', 'CurrentNetwork')) if iface else ''
         if '/Networks/' in net:
             self.network[dev] = net
@@ -95,7 +165,8 @@ class Wpa:
 def main():
     fd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
     os.lseek(fd, 0, os.SEEK_END)
-    aps = Aps(Wpa())
+    wpa = Wpa()
+    aps = Aps(wpa, wpa.roam)
     while True:
         select.select([fd], [], [], aps.tick(time.monotonic()))
         while True:

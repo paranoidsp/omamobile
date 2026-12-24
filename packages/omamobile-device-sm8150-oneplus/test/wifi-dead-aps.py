@@ -86,6 +86,48 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.said, [])
 
 
+class Refused(unittest.TestCase):
+    def setUp(self):
+        self.asked, self.worth = [], True
+        self.a = A.Aps(lambda dev, aps: None, lambda dev, ap: self.worth and not self.asked.append(ap))
+
+    def refuse(self, now, status=33):
+        for x in ('disconnect from AP %s for new auth to %s' % (B5, B2), '%s denied authentication (status %d)' % (B2, status),
+                  'RX AssocResp from %s (capab=0x411 status=0 aid=2)' % B5, 'associated'):
+            self.a.line('wlan0: ' + x, now)
+        return self.a.tick(now)
+
+    def test_asked_again_after_3_s_until_it_lets_us_in(self):
+        self.assertEqual(self.refuse(0), A.AGAIN)
+        self.a.tick(3); self.refuse(4); self.a.tick(7)
+        self.assertEqual(self.asked, [B2, B2])
+        self.a.line('wlan0: RX AssocResp from %s (capab=0x411 status=0 aid=2)' % B2, 8)
+        self.a.line('wlan0: associated', 8)
+        self.assertIsNone(self.a.tick(60))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_three_times_then_rest(self):
+        for t in range(0, 60, 5):
+            self.refuse(t); self.a.tick(t + 3)
+        self.assertEqual(len(self.asked), A.TRIES)
+        self.refuse(A.REST + 1); self.a.tick(A.REST + 4)
+        self.assertEqual(len(self.asked), A.TRIES + 1)
+
+    def test_not_for_other_refusals_or_a_good_link(self):
+        self.refuse(0, status=1); self.a.tick(10)
+        self.worth = False
+        self.refuse(20); self.a.tick(23)
+        self.assertEqual(self.asked, [])
+
+    def test_not_after_switching_by_hand_or_without_a_link(self):
+        self.refuse(0)
+        self.a.line('wlan0: deauthenticating from %s by local choice (Reason: 3=DEAUTH_LEAVING)' % B5, 1)
+        self.a.line('wlan0: associated', 2); self.a.tick(9)
+        self.refuse(20)
+        self.a.line('wlan0: Connection to AP %s lost' % B5, 21); self.a.tick(24)
+        self.assertEqual(self.asked, [])
+
+
 BUS = '''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig><type>system</type><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
 <policy context="default"><allow user="*"/><allow own="*"/><allow send_type="method_call"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>'''

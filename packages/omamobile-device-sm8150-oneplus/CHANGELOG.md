@@ -7,6 +7,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 - The phone never goes to sleep without a wake clock of 75 minutes at most. If that can't be set, it stays awake.
 - While it charges through the cable, the phone stays awake.
+- Some Wi-Fi routers turn a phone away from 2.4 GHz at first. On a weak 5 GHz link the phone now asks again after a few seconds, instead of staying there for up to half an hour.
 
 ## 0.4.0 (unreleased)
 
