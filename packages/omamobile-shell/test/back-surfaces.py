@@ -31,6 +31,7 @@ EXPECT = {
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
     "omamobile.launcher/Launcher.qml": ["app list"],
     "omamobile.quicksettings/QuickSettings.qml": ["quick settings"],
+    "omamobile.quicksettings/ReplyPanel.qml": ["reply"],
     "omamobile.switcher/Switcher.qml": ["recent apps"],
     "omamobile.share/Share.qml": ["share sheet"],
     "omamobile.home/Home.qml": ["home screen"],
@@ -98,6 +99,7 @@ FAKES = '''
     property var layersOver: ({})
     property var calls: []
     function note(n) { calls = calls.concat([n]) }
+    function close() { note("close"); opened = false }
     function hideKeyboard() { note("hideKeyboard"); oskOpen = false }
     function closeLanguages() { note("closeLanguages"); languagesOpen = false }
     function back() { note("back"); opened = false; screenOpen = false; return true }
@@ -150,6 +152,7 @@ TestCase {
   Component { id: vres; SurfVoiceResult {} }
   Component { id: list; SurfAppList {} }
   Component { id: quick; SurfQuickSettings {} }
+  Component { id: reply; SurfReply {} }
   Component { id: recents; SurfRecentApps {} }
   Component { id: share; SurfShareSheet {} }
   Component { id: home; SurfHomeScreen {} }
@@ -182,6 +185,17 @@ TestCase {
   function test_voiceResult() { alone(make(vres), "voice result", function(o) { o.fake.phase = "result" }, "reset") }
   function test_appList() { alone(make(list), "app list", function(o) { o.fake.opened = true }, "back") }
   function test_quickSettings() { alone(make(quick), "quick settings", function(o) { o.fake.opened = true }, "back") }
+  function test_reply() { alone(make(reply), "reply", function(o) { o.fake.opened = true }, "close") }
+  // Answering a message: Back puts the keyboard away, then closes the panel.
+  function test_keyboardOverTheReply() {
+    var p = make(reply), keys = make(kb)
+    p.fake.opened = true
+    keys.fake.oskOpen = true
+    compare(back(), "keyboard")
+    verify(p.fake.opened)
+    compare(back(), "reply")
+    compare(sent(), 0)
+  }
   function test_recentApps() { alone(make(recents), "recent apps", function(o) { o.fake.opened = true }, "back") }
   function test_shareSheet() {
     var o = make(share)
