@@ -58,6 +58,12 @@ cmd busctl <<'X'
 #!/bin/sh
 case "$*" in *ListInhibitors*) cat "$F/inhibitors" ;; *InUse*) cat "$F/inuse" ;; esac
 X
+cmd systemd-inhibit <<'X'
+#!/bin/sh
+[ ! -e "$F/deaf" ] || exit 1
+echo "Monitoring signals"; exec timeout 90 tail -n 0 -f "$F/logind"
+X
+: >"$F/logind"
 # units: one folder each under $F/units with slice, group, state
 cmd systemctl <<'X'
 #!/bin/bash
@@ -173,6 +179,11 @@ hold "the microphone" 'sed -i s/SUSPENDED/RUNNING/ "$F/sources"' 'sed -i s/RUNNI
 hold "navigation" ': >"$F/geoclue"; echo "b true" >"$F/inuse"' 'echo "b false" >"$F/inuse"'
 hold "the cable" 'echo 1 >"$cable"' 'echo 0 >"$cable"'
 hold "Stay awake" ': >"$awake/stay-awake"' 'mv "$awake/stay-awake" "$awake/was"'
+# without the warning nothing is frozen; with it apps run before the phone ends
+hold "nothing would warn of the end" ': >"$F/deaf"' 'rm -f "${F:?}/deaf"'
+echo "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)" >>"$F/logind"; sleep .5; [[ $(frozen) == "$want" ]] || fail "sleep is not the end"
+echo "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForShutdown (true,)" >>"$F/logind"
+for _ in {1..10}; do [[ -n $(frozen) ]] || break; sleep .1; done; [[ -z $(frozen) ]] || fail "the phone ends: apps run first"; all "$want" "a restart that was called off"
 # sound that starts while apps are frozen lets them go
 sed -i s/SUSPENDED/RUNNING/ "$F/sinks"; all "" "sound while frozen"; sed -i s/RUNNING/SUSPENDED/ "$F/sinks"; all "$want" "and again"
 kill $W; wait $W 2>/dev/null || true; all "" "the service is stopped"

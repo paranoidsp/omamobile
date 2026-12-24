@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import re
+import select
 import signal
 import socket
 import subprocess
@@ -422,9 +423,57 @@ def alive(word=b"WATCHDOG=1"):
                 pass
 
 
+class Ending:
+    """Hears that the phone is about to switch off or restart, and holds that up for the thaw (at most 5 s, logind's limit):
+    a frozen app is never asked to end, so it would save nothing. Runs only while apps are frozen."""
+    def __init__(self):
+        self.child = None
+
+    def start(self):
+        """True: it listens."""
+        if self.child is None or self.child.poll() is not None:
+            self.stop()
+            try:
+                self.child = subprocess.Popen(
+                    ["systemd-inhibit", "--what=shutdown", "--mode=delay", "--who=Battery saver", "--why=Apps run again before they end",
+                     "gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                return False
+            # its first line says that it is there
+            return bool(select.select([self.child.stdout], [], [], 5)[0]) and bool(os.read(self.child.stdout.fileno(), 4096))
+        return True
+
+    def stop(self):
+        if self.child is not None:
+            try:
+                os.killpg(self.child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            self.child.wait()
+            self.child.stdout.close()
+            self.child = None
+
+    def wait(self, seconds):
+        """Sleep that long. True: the phone is about to end."""
+        if self.child is None:
+            time.sleep(seconds)
+            return False
+        if not select.select([self.child.stdout], [], [], seconds)[0]:
+            return False
+        said = os.read(self.child.stdout.fileno(), 65536)
+        if not said:                    # it ended: nothing would warn us
+            self.stop()
+            return True
+        return b"PrepareForShutdown (true" in said
+
+
 def watch():
+    ending = Ending()
+
     def end(*_):
         thaw_surely()
+        ending.stop()
         sys.exit(0)
     signal.signal(signal.SIGTERM, end)
     signal.signal(signal.SIGINT, end)
@@ -439,6 +488,7 @@ def watch():
             if frozen_at is not None and thaw_all():
                 print("omamobile-saver: the screen is on, apps run", flush=True)
                 frozen_at = None
+                ending.stop()
             dark_since = asked = None
         else:
             dark_since = dark_since if dark_since is not None else now
@@ -447,6 +497,9 @@ def watch():
                 why = refusal()
                 if why and why != "the screen is on" and frozen_at is not None and thaw_all():
                     frozen_at = None
+                    ending.stop()
+                if not why and not ending.start():
+                    why = "it would not hear that the phone ends"
                 if why and why != said:
                     print("omamobile-saver: apps run, " + why, flush=True)
                 said = why
@@ -457,7 +510,10 @@ def watch():
                         continue
         alive()
         # Lit, nothing hurries: apps are frozen a minute after dark at the earliest
-        time.sleep(POLL if frozen_at is not None else 10 * POLL)
+        if ending.wait(POLL if frozen_at is not None else 10 * POLL):
+            print("omamobile-saver: the phone ends, apps run", flush=True)
+            frozen_at, asked = None if thaw_surely() else frozen_at, time.monotonic()
+            ending.stop()
 
 
 def lock():
