@@ -41,6 +41,7 @@
   <file>SettingsTextField.qml</file>
   <file>SettingsLabel.qml</file>
   <file>SettingsItemDelegate.qml</file>
+  <file>SettingsBusy.qml</file>
   <file>SettingsScrollBar.qml</file>
   <file>qmldir</file>
 </qresource>

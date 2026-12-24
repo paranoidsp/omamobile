@@ -131,6 +131,7 @@ private:
     void streamEnded();
     void afterBuild();
     void fetchPending();
+    void fetchPattern();
     void changedNow();
     bool derive();
     void loadCache();
@@ -154,6 +155,7 @@ private:
     bool m_stale = false;       // the rows are the last run's: not even the journal's values are read yet
     bool m_begun = false;
     bool m_full = true;         // the next build line is followed by history, pending changes, profiles and pattern
+    bool m_returned = false;    // the window came back: the next build line is followed by less than that
     bool m_ownChange = false;   // the next build differs because of our own change, which was read back
     bool m_checking = false;
     int m_revision = 0;

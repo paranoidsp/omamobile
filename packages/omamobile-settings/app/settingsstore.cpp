@@ -99,7 +99,9 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
             // the quick settings may have switched anything meanwhile: no row counts as known until it is read again
             m_verified.clear();
             changedNow();
-            refresh();
+            // only the page on screen: this runs after every look at the quick settings or another app
+            m_returned = true;
+            startStream();
         });
     m_flush.setSingleShot(true);
     m_flush.setInterval(40);   // answers that come together are drawn together
@@ -210,9 +212,16 @@ void SettingsStore::readStream() {
         const auto line = QJsonDocument::fromJson(m_stream->readLine()).object();
         const auto type = line.value("type").toString();
         if (type == "build") {
+            const auto head = m_head, profile = m_profile;
             loadBuild(line);
             settingsTiming("journal values");
-            if (m_full) { m_full = false; afterBuild(); }
+            if (m_full || head != m_head || profile != m_profile) { m_full = m_returned = false; afterBuild(); }
+            else if (m_returned) {
+                m_returned = false;
+                // what changes without the journal's head: a change waiting to be kept, and the pattern
+                if (!m_pending.isEmpty() || !QDir(QFileInfo(m_cacheFile).absolutePath() + "/pending").isEmpty()) fetchPending();
+                if (m_scope == "category:Lock & Security") fetchPattern();
+            }
         } else if (type == "live") {
             loadLive(line);
         } else if (type == "choices") {
@@ -259,6 +268,10 @@ void SettingsStore::afterBuild() {
         if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
     });
     fetchPending();
+    fetchPattern();
+}
+
+void SettingsStore::fetchPattern() {
     run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
         const auto line = QString::fromUtf8(o).trimmed().section('\n', 0, 0);
         m_patternState = c == 127 ? QString() : (line.isEmpty() ? QStringLiteral("unset") : line);

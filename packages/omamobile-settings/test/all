@@ -63,6 +63,7 @@ python3 "$source_dir/test/alarms-review.py"
 python3 "$source_dir/test/kbdwords-backend.py"
 "$source_dir/test/kbdwords-page"
 "$source_dir/test/kbdversion-page"
+"$source_dir/test/busy-sign"
 "$source_dir/test/version.sh"
 "$source_dir/test/user-preset.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure

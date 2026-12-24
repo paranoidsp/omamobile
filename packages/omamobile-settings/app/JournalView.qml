@@ -223,7 +223,7 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            BusyIndicator { running: store.busy; visible: running; implicitWidth: 28; implicitHeight: 28 }
+            SettingsBusy { running: store.busy; visible: running; implicitWidth: 28; implicitHeight: 28 }
         }
         // a risky change waits to be kept
         Repeater {
@@ -616,7 +616,7 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     SettingsLabel { text: qsTr("Now"); color: root.muted; Layout.fillWidth: true }
-                    BusyIndicator { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
+                    SettingsBusy { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
                     SettingsLabel {
                         // follows the bar while it moves; the value being saved after that
                         text: slider.visible && slider.pressed ? store.display(slider.value, dp.settingId) : root.valueText(dp.s)
@@ -1040,7 +1040,7 @@ Item {
                         text: pw.shown ? qsTr("Hide") : qsTr("Show"); onClicked: pw.shown = !pw.shown
                     }
                     Item { Layout.fillWidth: true }
-                    BusyIndicator { visible: pw.working; running: visible; implicitWidth: 28; implicitHeight: 28 }
+                    SettingsBusy { visible: pw.working; running: visible; implicitWidth: 28; implicitHeight: 28 }
                     SettingsButton {
                         objectName: "submitPassword"
                         Layout.preferredHeight: 52
@@ -1140,7 +1140,7 @@ Item {
                                 SettingsLabel { text: modelData.n; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
                                 SettingsLabel { text: modelData.d; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true }
                             }
-                            BusyIndicator { running: store.switchingTo === modelData.n; visible: running; implicitWidth: 24; implicitHeight: 24 }
+                            SettingsBusy { running: store.switchingTo === modelData.n; visible: running; implicitWidth: 24; implicitHeight: 24 }
                             SettingsLabel {
                                 text: store.switchingTo === modelData.n ? qsTr("switching…") : store.profile === modelData.n ? qsTr("active") : qsTr("switch ›")
                                 color: store.profile === modelData.n || store.switchingTo === modelData.n ? root.accent : root.muted
@@ -1229,7 +1229,7 @@ Item {
                     SettingsButton { text: qsTr("Cancel"); flat: true; enabled: enrol.step < 2; onClicked: enrol.close() }
                     Item { Layout.fillWidth: true }
                     SettingsButton { visible: enrol.step === 1; text: qsTr("Start over"); onClicked: { enrol.step = 0; enrol.first = ""; enrolPad.clear() } }
-                    BusyIndicator { visible: enrol.step === 2; running: visible; implicitWidth: 28; implicitHeight: 28 }
+                    SettingsBusy { visible: enrol.step === 2; running: visible; implicitWidth: 28; implicitHeight: 28 }
                 }
             }
         }

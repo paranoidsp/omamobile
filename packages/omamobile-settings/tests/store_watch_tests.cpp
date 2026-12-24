@@ -92,6 +92,44 @@ private slots:
         }
         qputenv("OMAMOBILE_PROFILE_TOOL", "/nonexistent");
     }
+    // Coming back to the window (from the quick settings, another app, the lock screen) reads the page on screen and
+    // nothing else. It used to start every reader again, history and profiles included, on each return: most of the
+    // 2 min 55 s of processor time the app took in half an hour on a phone (settings-return-rereads).
+    void returningReadsOnlyThePage() {
+        const auto calls = m_dir.path() + "/calls", wrap = m_dir.path() + "/set-count.sh";
+        QFile f(wrap);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral("#!/bin/sh\necho \"$1\" >>'%1'\nexec '%2' \"$@\"\n").arg(calls, QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8());
+        f.close();
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        const auto cli = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        const auto seen = [&calls] { QFile c(calls); return c.open(QIODevice::ReadOnly) ? QString::fromUtf8(c.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); };
+        const auto awayAndBack = [] { emit qApp->applicationStateChanged(Qt::ApplicationInactive); emit qApp->applicationStateChanged(Qt::ApplicationActive); };
+        qputenv("OMAMOBILE_SETTINGS_CLI", wrap.toUtf8());
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(seen().contains("history"), 5000);
+            QFile::remove(calls);
+            awayAndBack();
+            QVERIFY(store.busy());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QCOMPARE(seen(), QStringList{"build"});
+            // a change waiting to be kept shows its banner on the way back, though the journal's head did not move
+            QFile::remove(calls);
+            QDir().mkpath(m_dir.path() + "/state/pending");
+            QFile w(m_dir.path() + "/state/pending/x.json");
+            QVERIFY(w.open(QIODevice::WriteOnly));
+            w.write("{}"); w.close();
+            awayAndBack();
+            QTRY_VERIFY_WITH_TIMEOUT(seen().contains("pending"), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+            QVERIFY(!seen().contains("history"));
+            w.remove();
+        }
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
     // A risky change that is not kept goes back without a commit, so nothing moves the branch head: the banner has
     // to look again after its deadline (OP7 2026-12-22: "Going back to On..."
     // stayed 10 s to over a minute after Wi-Fi was back on).
