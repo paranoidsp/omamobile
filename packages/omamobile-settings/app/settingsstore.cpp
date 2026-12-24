@@ -24,7 +24,7 @@ namespace {
 // know joins System. Recent changes, Profiles and Advanced are views, not schema pages.
 struct Category { const char *name, *icon, *blurb; };
 const Category kCategories[] = {
-    {"Display", "display", "Brightness, night light, theme and font"},
+    {"Display", "display", "Font size, brightness, night light, theme"},
     {"Sound & Haptics", "sound", "Sound mode, vibration, do not disturb"},
     {"Power & Battery", "battery", "Charging, sleep and the wake heartbeat"},
     {"Connectivity", "network", "Wi-Fi, mobile data, hotspot, Bluetooth"},
@@ -587,13 +587,13 @@ QVariantList SettingsStore::settingsIn(const QString &category) const {
 
 QVariantList SettingsStore::search(const QString &query) const {
     QVariantList out;
-    const auto q = query.trimmed();
-    if (q.isEmpty()) return out;
+    const auto words = query.simplified().split(' ', Qt::SkipEmptyParts);   // every word, in any order
+    if (words.isEmpty()) return out;
     for (const auto &v : m_settings) {
         const auto s = v.toMap();
         const auto hay = QStringList{s.value("id").toString(), s.value("title").toString(), s.value("summary").toString(),
-                                     s.value("page").toString(), s.value("section").toString()}.join(' ');
-        if (hay.contains(q, Qt::CaseInsensitive)) out.append(s);
+                                     s.value("page").toString(), s.value("section").toString(), s.value("keywords").toString()}.join(' ');
+        if (std::all_of(words.begin(), words.end(), [&hay](const QString &w) { return hay.contains(w, Qt::CaseInsensitive); })) out.append(s);
     }
     return out;
 }

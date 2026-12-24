@@ -53,6 +53,7 @@ glance = true
 page = "Display"
 section = "Screen"
 order = 20
+keywords = "zoom bigger smaller"
 summary = "Size of everything on screen. Asks you to keep it, and goes back by itself if you don't."
 type = "float"
 min = 1.0
@@ -68,22 +69,55 @@ apply = "live"
 per_device = true
 
 # ---- Accessibility: accessibility.sh (Omarchy's own commands underneath) ----
+# "once": the font size also changes in Omarchy's own menu, and a restart keeps that
 ["accessibility.text_size"]
-title = "Text size"
+enforce = "once"
+title = "Font size"
 page = "Display"
-section = "Text and motion"
-order = 40
-type = "enum"
-choices = ["12", "14", "16", "18"]
-default = "12"
+section = "Text"
+order = 1
+summary = "Home, bar, lock screen, Settings and most apps. Chromium, web apps and Novels keep their own size. An open terminal shows it when opened again."
+keywords = "font text size letters zoom bigger larger smaller terminal"
+type = "int"
+min = 9
+max = 20         # what Omarchy's command takes; its own menu goes there too
+step_max = 18    # but plus stops here: at 20 the names of the Wi-Fi and Bluetooth tiles don't fit on a phone any more
+step = 1
+default = 12
+widget = "stepper"
+preview = "text"
 set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "text", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
 get_path = "text.size"
 
+["accessibility.terminal_size"]
+enforce = false   # foot.ini is the truth, also when it was written by hand: never put "same" over it at a start
+title = "Terminal font size"
+page = "Display"
+section = "Text"
+order = 2
+summary = "The terminal can have its own size. New windows take it; one that is open keeps its size."
+keywords = "font text size letters zoom bigger larger smaller terminal foot"
+type = "string"   # "same", or points; a size written in foot.ini by hand (12.25) is a valid value too
+pattern = "same|[1-9][0-9]?(\\.[0-9]?[1-9])?"
+min = 7
+max = 20
+step = 0.5
+unit = "pt"
+default = "same"
+labels = { same = "Same as font size" }
+widget = "stepper"
+preview = "terminal"
+set = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "set", "terminal", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "get"]
+get_path = "terminal.size"
+note_path = "terminal.note"
+requires = ["/usr/lib/omamobile-settings/backends/accessibility.sh", "has", "terminal"]
+
 ["accessibility.animations"]
 title = "Animations"
 page = "Display"
-section = "Text and motion"
+section = "Motion"
 order = 50
 summary = "Window animations, blur and shadows"
 type = "bool"

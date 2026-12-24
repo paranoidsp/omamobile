@@ -680,11 +680,64 @@ Item {
                         }
                     }
                 }
-                RowLayout {
+                // minus and plus. Several taps in a row are one change: it is saved half a second after the last one.
+                // A text value can also be "same" (as another setting): a button of its own, and the steps start from
+                // the size it stands for.
+                ColumnLayout {
+                    id: stepper
                     visible: dp.s.widget === "stepper"; Layout.fillWidth: true; spacing: 12
-                    SettingsButton { text: "−"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) - (dp.s.step || 1)) }
-                    SettingsLabel { text: root.valueText(dp.s); color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
-                    SettingsButton { text: "+"; enabled: dp.known && !dp.locked; onClicked: store.set(dp.settingId, Number(dp.s.value) + (dp.s.step || 1)) }
+                    readonly property bool canSame: dp.s.default === "same"
+                    readonly property real followed: canSame ? Math.floor(Number((store.revision, store.setting("accessibility.text_size")).value || 12) * .75 + .5) : 0   // what omarchy-display-text-size gives the terminal
+                    property var next: null   // tapped, not saved yet
+                    readonly property var shown: next !== null ? next : dp.s.value
+                    readonly property real size: shown === "same" ? followed : Number(shown)
+                    readonly property real step: dp.s.step || 1
+                    readonly property var most: dp.s.step_max !== undefined ? dp.s.step_max : dp.s.max
+                    readonly property bool ready: dp.known && !dp.locked
+                    function to(v) {
+                        if (dp.s.min !== undefined) v = Math.max(dp.s.min, v)
+                        if (most !== undefined) v = Math.min(most, v)
+                        next = canSame ? String(v) : v
+                        settle.restart()
+                    }
+                    function save() {
+                        settle.stop()
+                        const v = next
+                        next = null
+                        if (v !== null && String(v) !== String(dp.s.value)) store.set(dp.settingId, v)
+                    }
+                    Timer { id: settle; interval: 500; onTriggered: if (dp.s.saving === true) restart(); else stepper.save() }
+                    Component.onDestruction: save()
+                    SettingsButton {
+                        visible: stepper.canSame; Layout.fillWidth: true
+                        text: store.display("same", dp.settingId); highlighted: stepper.shown === "same"; enabled: stepper.ready
+                        onClicked: if (!highlighted) { stepper.next = "same"; settle.restart() }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 12
+                        // a size between two steps (written by hand) goes to the next one
+                        SettingsButton {
+                            text: "−"; Accessible.name: qsTr("Smaller"); Layout.preferredWidth: 72
+                            enabled: stepper.ready && !(stepper.size <= dp.s.min)
+                            onClicked: stepper.to((Math.ceil(stepper.size / stepper.step) - 1) * stepper.step)
+                        }
+                        SettingsLabel {
+                            text: !dp.known ? root.valueText(dp.s) : store.display(stepper.canSame ? String(stepper.size) : stepper.size, dp.settingId)
+                            color: root.fg; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
+                        }
+                        SettingsButton {
+                            text: "+"; Accessible.name: qsTr("Larger"); Layout.preferredWidth: 72
+                            enabled: stepper.ready && !(stepper.size >= stepper.most)
+                            onClicked: stepper.to((Math.floor(stepper.size / stepper.step) + 1) * stepper.step)
+                        }
+                    }
+                    // a line at the size it will have: the font size counts in pixels, the terminal's in points
+                    SettingsLabel {
+                        visible: dp.s.preview === "text" || dp.s.preview === "terminal"
+                        text: dp.s.preview === "terminal" ? "~ $ ls -l notes.txt" : qsTr("This is how text will look.")
+                        font.pixelSize: Math.max(1, Math.round(stepper.size * (dp.s.preview === "terminal" ? 4 / 3 : 1)) || 12)
+                        color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
                 }
                 RowLayout {
                     visible: dp.s.widget === "text"; Layout.fillWidth: true

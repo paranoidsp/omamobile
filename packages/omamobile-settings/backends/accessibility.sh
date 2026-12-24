@@ -1,14 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Accessibility settings for the Settings app. Prints one line of JSON. Both controls drive Omarchy's own commands, so
-# Settings is never a second writer:
-#   accessibility.sh get                 {"text":{"available":true,"size":12,"sizes":[12,14,16,18]},
+# Accessibility settings for the Settings app. Prints one line of JSON. Font size and animations drive Omarchy's own
+# commands; the terminal's own size, which Omarchy has no command for, is written here:
+#   accessibility.sh get                 {"text":{"available":true,"size":12,"min":9,"max":20},
+#                                         "terminal":{"available":true,"size":"same","note":"9 pt now"},
 #                                         "animations":{"available":true,"on":true},
 #                                         "longpress":{"available":true,"on":false}}
-#   accessibility.sh set text N          N is 12 (the default), 14, 16 or 18. omarchy-display-text-size N, or `reset`
-#                                        for 12: the Omarchy shell's font base-size (~/.config/omarchy/shell.toml
+#   accessibility.sh set text N          The font size, a whole number from 9 to 20 (the range Omarchy's command takes; 12
+#                                        is the default). omarchy-display-text-size N, or `reset` for 12: the Omarchy shell's font base-size (~/.config/omarchy/shell.toml
 #                                        [font]), GNOME/GTK's text-scaling-factor and the terminals' font size, together.
-#                                        The answer is read back from shell.toml.
+#                                        The answer is read back from shell.toml. A terminal (foot) with its own size
+#                                        keeps it: its foot.ini is put back as it was.
+#   accessibility.sh set terminal same|N The terminal's (foot's) font size: `same` follows the font size as Omarchy's
+#                                        command does (size x 9/12, rounded), N is an own size of 7 to 20 pt. Changes only
+#                                        the number after :size= in the font lines of ~/.config/foot/foot.ini. foot reads
+#                                        the file when it starts, so windows that are open keep their size.
+#                                        A size that isn't what the font size gives counts as an own one, whoever wrote it
+#                                        there. An own size that happens to be the same number is remembered in
+#                                        $XDG_STATE_HOME/omamobile-settings/terminal-size.
+#   accessibility.sh has terminal        Ends with 0 when the terminal's size can be set here, else 1. Prints nothing.
 #   accessibility.sh set animations on|off
 #                                        Omarchy's no-animations Hyprland flag (omarchy-hyprland-toggle, the same file
 #                                        `omarchy toggle animations` writes; on = animations, so the flag is the
@@ -24,26 +34,30 @@
 #                                        is installed and wlrctl, which sends the click, is on PATH. The answer is read
 #                                        back from the file.
 # A control whose Omarchy command is missing reads {"available":false}. A set that does not read back as asked
-# answers with the value read and an "error". Only what is named above is read back: the GTK factor and the terminal
-# sizes are Omarchy's command's own business and are not checked here. Every command runs under `timeout`.
+# answers with the value read and an "error". Only what is named above is read back: the GTK factor is
+# Omarchy's command's own business and is not checked here. Every command runs under `timeout`.
 # The environment may hold stand-ins for hyprctl, omarchy-hyprland-toggle and omarchy-display-text-size first on PATH
 # (tests); HOME is where the files are read.
 set -euo pipefail
 set +x
 verb=${1:-}; key=${2:-}; value=${3:-}
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
-sizes=(12 14 16 18)
+usage="usage: get | set text N | set terminal same|N | set animations on|off | set longpress on|off"
 case $verb in
-  get) [[ $# -eq 1 ]] || fail "usage: get | set text N | set animations on|off | set longpress on|off" ;;
+  has) [[ $# -eq 2 && $key == terminal ]] || fail "$usage" ;;
+  get) [[ $# -eq 1 ]] || fail "$usage" ;;
   set)
-    [[ $# -eq 3 ]] || fail "usage: get | set text N | set animations on|off | set longpress on|off"
+    [[ $# -eq 3 ]] || fail "$usage"
     case $key in
-      text) [[ " ${sizes[*]} " == *" $value "* ]] || fail "text size must be 12, 14, 16 or 18" ;;
+      text) [[ $value =~ ^(9|1[0-9]|20)$ ]] || fail "font size must be a whole number from 9 to 20" ;;
+      terminal)
+        [[ $value == same || $value =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] && { [[ $value == same ]] ||
+          awk -v v="$value" 'BEGIN { exit !(v >= 7 && v <= 20) }'; } || fail "terminal size must be same, or 7 to 20" ;;
       animations) [[ $value == on || $value == off ]] || fail "animations must be on or off" ;;
       longpress) [[ $value == on || $value == off ]] || fail "longpress must be on or off" ;;
-      *) fail "usage: get | set text N | set animations on|off | set longpress on|off" ;;
+      *) fail "$usage" ;;
     esac ;;
-  *) fail "usage: get | set text N | set animations on|off | set longpress on|off" ;;
+  *) fail "$usage" ;;
 esac
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 
@@ -84,6 +98,44 @@ text_size() {
   echo -1
 }
 
+footini=$HOME/.config/foot/foot.ini
+termfile=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile-settings/terminal-size
+num() { awk -v v="$1" 'BEGIN { v = sprintf("%.2f", v); sub(/\.?0+$/, "", v); print v }'; }   # 12.50 -> 12.5, 9.0 -> 9
+# what foot starts with: the first :size= of its font= line (foot reads the last such line); nothing if there is none
+foot_size() {
+  local v
+  [[ -f $footini ]] || return 0
+  v=$(awk '
+    /^[[:space:]]*\[/ { other = ($0 !~ /^[[:space:]]*\[main\]/); next }
+    !other && /^[[:space:]]*font[[:space:]]*=/ {
+      v = ""; if (match($0, /:size=[0-9]+(\.[0-9]+)?/)) v = substr($0, RSTART + 6, RLENGTH - 6)
+    }
+    END { print v }' "$footini" 2>/dev/null || true)
+  [[ -n $v ]] && num "$v"
+  return 0
+}
+# the terminal size Omarchy's command gives the font size that is set now
+same_size() { local t; t=$(text_size); ((t > 0)) || t=12; echo $(((t * 9 * 2 + 12) / 24)); }
+# the own size, or `same`
+term_size() {
+  local now mark=''
+  now=$(foot_size)
+  [[ -f $termfile ]] && read -r mark < "$termfile" || true
+  if [[ $now == "$(same_size)" && $mark != "$now" ]]; then echo same; else echo "$now"; fi
+}
+# put a new text in foot.ini in one step (through a symlink, to the file itself), so no terminal starts on half of it
+foot_put() {
+  local f t
+  f=$(readlink -f -- "$footini") && t=$(mktemp "$f.XXXXXX") || return 1
+  if cat > "$t" && [[ -s $t ]] && chmod --reference="$f" "$t" && mv -f -- "$t" "$f"; then return 0; fi
+  rm -f -- "$t"; return 1
+}
+foot_write() {
+  local new
+  new=$(sed -E "/^[[:space:]]*font(-bold|-italic|-bold-italic)?[[:space:]]*=/s/(:size=)[0-9]+(\.[0-9]+)?/\1$1/g" "$footini" && echo .) || return 1
+  printf '%s' "${new%.}" | foot_put
+}
+
 # true or false: the running Hyprland's animations:enabled, else the flag file (the config Hyprland loads next).
 # With `live` it reads only Hyprland and prints nothing when Hyprland does not answer.
 animations_on() {
@@ -97,19 +149,49 @@ animations_on() {
 }
 
 text_json() {
-  if have omarchy-display-text-size; then printf '{"available":true,"size":%s,"sizes":[12,14,16,18]}' "$(text_size)"
+  if have omarchy-display-text-size; then printf '{"available":true,"size":%s,"min":9,"max":20}' "$(text_size)"
   else printf '{"available":false}'; fi
 }
+term_json() {
+  local now size
+  now=$(foot_size)
+  if [[ -z $now ]] || ! have omarchy-display-text-size; then printf '{"available":false}'; return; fi
+  size=$(term_size)
+  printf '{"available":true,"size":"%s","note":"%s"}' "$size" "$([[ $size == same ]] && echo "$now pt now")"
+}
 
+if [[ $verb == has ]]; then have omarchy-display-text-size && [[ -n $(foot_size) ]]; exit; fi
 err=''; anim=''
 if [[ $verb == set && $key == text ]]; then
   have omarchy-display-text-size || fail "Omarchy's text size command is not installed"
   if [[ $value == 12 ]]; then arg=reset; else arg=$value; fi
-  # the read-back decides: the command can end non-zero after doing its work (its last step nudges open terminals)
-  rc=0; timeout 12 omarchy-display-text-size "$arg" >/dev/null 2>&1 || rc=$?
-  if [[ $(text_size) != "$value" ]]; then
-    if ((rc != 0)); then err="the text size command failed"; else err="the text size did not change"; fi
+  # a terminal with its own size keeps its file; Omarchy's "restart foot" notice would be wrong then, so it finds a
+  # stand-in for the notice's command
+  own=''; path=$PATH; quiet=''
+  if [[ -n $(foot_size) && $(term_size) != same ]]; then
+    own=$(cat -- "$footini" && echo .)
+    quiet=$(mktemp -d) && printf '#!/bin/sh\n' > "$quiet/omarchy-notification-send" && chmod +x "$quiet/omarchy-notification-send" && path=$quiet:$PATH
   fi
+  # the read-back decides: the command can end non-zero after doing its work (its last step nudges open terminals)
+  rc=0; PATH=$path timeout 12 omarchy-display-text-size "$arg" >/dev/null 2>&1 || rc=$?
+  [[ -z $quiet ]] || rm -rf -- "$quiet"
+  if [[ -n $own ]]; then
+    printf '%s' "${own%.}" | foot_put || err="the terminal's own size could not be put back"
+    # its number may be the very one the new font size gives: remember that it is an own one
+    { mkdir -p "${termfile%/*}" && foot_size > "$termfile"; } || true
+  fi
+  if [[ $(text_size) != "$value" ]]; then
+    if ((rc != 0)); then err="the font size command failed"; else err="the font size did not change"; fi
+  fi
+elif [[ $verb == set && $key == terminal ]]; then
+  [[ -n $(foot_size) ]] || fail "foot.ini has no font size to change"
+  if [[ $value == same ]]; then
+    foot_write "$(same_size)" && rm -f -- "$termfile" || err="the terminal size could not be saved"
+  else
+    value=$(num "$value")
+    { mkdir -p "${termfile%/*}" && foot_write "$value" && echo "$value" > "$termfile"; } || err="the terminal size could not be saved"
+  fi
+  [[ -n $err || $(term_size) == "$value" ]] || err="the terminal size did not change"
 elif [[ $verb == set && $key == longpress ]]; then
   lp_available || fail "the long-press menu or wlrctl is not installed"
   if [[ $value == on ]]; then
@@ -161,7 +243,7 @@ lp_json() {
 }
 [[ -n ${nolive:-} ]] && err="no running Hyprland answered; saved for its next start"
 if [[ -n $err ]]; then
-  printf '{"text":%s,"animations":%s,"longpress":%s,"error":"%s"}\n' "$(text_json)" "$(anim_json)" "$(lp_json)" "$err"
+  printf '{"text":%s,"terminal":%s,"animations":%s,"longpress":%s,"error":"%s"}\n' "$(text_json)" "$(term_json)" "$(anim_json)" "$(lp_json)" "$err"
 else
-  printf '{"text":%s,"animations":%s,"longpress":%s}\n' "$(text_json)" "$(anim_json)" "$(lp_json)"
+  printf '{"text":%s,"terminal":%s,"animations":%s,"longpress":%s}\n' "$(text_json)" "$(term_json)" "$(anim_json)" "$(lp_json)"
 fi
