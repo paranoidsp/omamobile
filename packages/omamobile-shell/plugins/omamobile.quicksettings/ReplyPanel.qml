@@ -61,15 +61,6 @@ Item {
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
-  Loader {
-    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
-    onLoaded: {
-      item.name = "reply"
-      item.handler = function() { if (!root.opened) return false; root.close(); return true }
-      item.active = Qt.binding(function() { return root.opened })
-    }
-  }
-
   PanelWindow {
     visible: root.opened || root.reveal > 0
     anchors { top: true; bottom: true; left: true; right: true }

@@ -1257,6 +1257,17 @@ Item {
     }
   }
 
+  // Its place in Back's list is taken here: a file used by name, as the panel
+  // is, would get a list of its own that Back never reads (test/one-list.py).
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "reply"
+      item.handler = function() { if (!replyPanel.opened) return false; replyPanel.close(); return true }
+      item.active = Qt.binding(function() { return replyPanel.opened })
+    }
+  }
+
   function runForget() {
     if (forgetProc.running || forgetQueue.length === 0) return
     forgetProc.command = ["sh", "-c",
