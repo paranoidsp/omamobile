@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "actionrunner.h"
+#include "outlive.h"
 #include <QDir>
 #include <QHash>
 #include <QJsonDocument>
@@ -41,6 +42,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
 }
 } // namespace
 
+ActionRunner::~ActionRunner() { Outlive::release(this); }
+
 // finished() is always emitted from the event loop, never before run() has returned its id.
 void ActionRunner::post(const QString &tool, const QVariantMap &result, int id) {
     QMetaObject::invokeMethod(this, [this, tool, result, id] { emit finished(tool, result, id); }, Qt::QueuedConnection);
@@ -62,10 +65,11 @@ int ActionRunner::run(const QString &tool, const QStringList &args, const QStrin
     p->setProcessEnvironment(env);
     p->setProgram("/usr/bin/bash");
     p->setArguments(QStringList{m_dir + "/" + tool + ".sh"} + args);
+    if (!Outlive::asksOnly(args)) Outlive::prepare(p);
     const qsizetype maxOutput = lim.maxOutput;
     connect(p, &QProcess::finished, this, [this, p, tool, id, maxOutput](int code, QProcess::ExitStatus st) {
-        const auto raw = p->readAllStandardOutput().left(maxOutput);
-        p->readAllStandardError();
+        const auto raw = Outlive::read(p).left(maxOutput);
+        if (!p->property("outlive").toBool()) p->readAllStandardError();
         auto obj = QJsonDocument::fromJson(raw).object();
         if (obj.isEmpty() || st != QProcess::NormalExit)
             obj = QJsonObject{{"error", QStringLiteral("the backend failed (exit %1)").arg(code)}};

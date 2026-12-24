@@ -358,6 +358,39 @@ private slots:
         QCOMPARE(done[1][0].toMap().value("ok").toBool(), false);
         QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
     }
+    // The app is closed while a change is being saved, and with a newer one still waiting: both go through, in order.
+    void closingLetsAChangeFinish() {
+        const auto d = m_dir.path(), log = d + "/close.log", cli = d + "/slow-set";
+        const auto real = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        QFile f(cli);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral("#!/bin/bash\nif [ \"$1\" = set ]; then\n  echo \"start $3\" >>'%1'; sleep 1; echo early || exit 1; echo word >&2 || exit 1; sleep 1; echo \"done $3\" >>'%1'\nfi\nexec '%2' \"$@\"\n")
+                    .arg(log, QString::fromUtf8(real)).toUtf8());
+        f.close();
+        QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto lines = [&log] { QFile l(log); return l.open(QIODevice::ReadOnly) ? QString::fromUtf8(l.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); };
+        const auto stored = [&] {
+            QProcess p;
+            p.start(QString::fromUtf8(real), {"get", "test.knob"});
+            p.waitForFinished(20000);
+            return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+        };
+        const auto names = QDir(QDir::tempPath()).entryList({"settings-store-watch-tests.*"}).size();
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli.toUtf8());
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            store.set("test.knob", false);
+            QTRY_COMPARE_WITH_TIMEOUT(lines(), QStringList{"start off"}, 10000);
+            QVERIFY(QMetaObject::invokeMethod(qApp, "aboutToQuit"));
+            store.set("test.knob", true);
+        }
+        qputenv("OMAMOBILE_SETTINGS_CLI", real);
+        QCOMPARE(lines(), QStringList{"start off"});   // closing doesn't wait for it
+        QTRY_COMPARE_WITH_TIMEOUT(lines(), (QStringList{"start off", "done off", "start on", "done on"}), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(stored(), QStringLiteral("on"), 15000);
+        QCOMPARE(QDir(QDir::tempPath()).entryList({"settings-store-watch-tests.*"}).size(), names);   // nothing left lying about
+    }
     void switchErrorsArePlainWords() {
         QCOMPARE(SettingsStore::plainSwitchError("omamobile-profile: no profile 'lab' (have: none)\n"),
                  QStringLiteral("This phone has no profile called lab yet. Profiles arrive with the next config sync."));

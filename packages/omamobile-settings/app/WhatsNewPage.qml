@@ -53,6 +53,7 @@ Flickable {
     Connections {
         target: Qt.application
         function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) page.flush() }
+        function onAboutToQuit() { page.flush() }
     }
     Connections {
         target: actions

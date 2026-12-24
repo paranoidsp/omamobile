@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-63 (unreleased)
+
+- Several updates in a row no longer take every setting back to an older state.
+- A change made right before Settings is closed is kept. Before, it was lost when the app was closed within half a second, or while it was still being saved. The same goes for alarms, apps, words and notes.
+
 ## 0.2.0-62 (unreleased)
 
 - While you tap minus or plus the page stands still; Settings takes the new size a moment after the last tap. The line below shows it at once.

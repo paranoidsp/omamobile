@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "settingsstore.h"
+#include "outlive.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -113,6 +114,8 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
                 changedNow();
             });
         });
+    // before the pages hear of it: what they still save then goes through set() below
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_closing = true; });
     m_flush.setSingleShot(true);
     m_flush.setInterval(40);   // answers that come together are drawn together
     connect(&m_flush, &QTimer::timeout, this, &SettingsStore::changedNow);
@@ -123,6 +126,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
 }
 
 SettingsStore::~SettingsStore() {
+    Outlive::release(this);
     // let the reader stop its probes: killed outright (what QProcess does), it would leave a hung one behind
     if (m_stream) { m_stream->disconnect(this); m_stream->terminate(); m_stream->waitForFinished(500); }
 }
@@ -150,11 +154,23 @@ void SettingsStore::run(const QStringList &args, std::function<void(int, const Q
     auto *p = new QProcess(this);
     p->setProgram(prog);
     p->setArguments(args);
+    if (!Outlive::asksOnly(args)) {
+        QStringList before;   // closing: the last change waits for those still running, or an older value could win
+        if (m_closing)
+            for (auto *o : findChildren<QProcess *>(Qt::FindDirectChildrenOnly))
+                if (o->property("outlive").toBool() && o->state() != QProcess::NotRunning) before << QString::number(o->processId());
+        if (!before.isEmpty()) {
+            p->setProgram("/bin/sh");
+            p->setArguments(QStringList{"-c", "n=0; for p in $1; do while [ $n -lt 600 ] && kill -0 $p 2>/dev/null; do n=$((n + 1)); sleep 0.1; done; done; shift; exec \"$@\"",
+                                        "sh", before.join(' '), prog} + args);
+        }
+        Outlive::prepare(p);
+    }
     ++m_busy; emit busyChanged();
     auto finish = [this, p, done](int code) {
         if (p->property("done").toBool()) return;
         p->setProperty("done", true);
-        const auto out = p->readAllStandardOutput(), err = p->readAllStandardError();
+        const auto out = Outlive::read(p), err = Outlive::read(p, true);
         p->deleteLater();
         --m_busy; emit busyChanged();
         done(code, out, err);
@@ -723,7 +739,8 @@ void SettingsStore::set(const QString &id, const QVariant &value) {
     const auto now = setting(id);
     // its real state is not known (yet): a switch or a step from what is drawn could go the wrong way
     const auto widget = now.value("widget").toString();
-    if (now.value("checking").toBool() || (now.value("unread").toBool() && (widget == "toggle" || widget == "stepper"))) return;
+    // (closing: what waits was tapped when it was known, and there is no later)
+    if (!m_closing && (now.value("checking").toBool() || (now.value("unread").toBool() && (widget == "toggle" || widget == "stepper")))) return;
     // show the new value now, marked saving, until the backend has applied (or refused) it
     const auto type = now.value("type").toString();
     m_saving[id] = type == "bool" ? QVariant(v == "on") : (type == "int" || type == "float") ? QVariant(v.toDouble()) : QVariant(v);

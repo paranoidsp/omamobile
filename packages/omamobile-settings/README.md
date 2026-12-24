@@ -196,7 +196,7 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
 - Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
   `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
   without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last
-  good tag.
+  good tag. A start is one run of the compositor in one boot: an update that restarts the unit in between adds none.
 - `omamobile-set build` merges the schema and the overlays into one generated JSON cache
   (`~/.local/state/omamobile-settings/build/<id>.json`) that a schema-driven page can render. `build --check
   --rev main` is the hub's validation run.
