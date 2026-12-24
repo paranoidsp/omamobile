@@ -653,7 +653,10 @@ edit and watched, so a hand edit shows up at once. `HomeModel.js` documents
 the format and repairs what it reads: unknown widgets and broken items are
 dropped, sizes are clamped, overlapping items move to the first free cell.
 An unreadable file is left alone and the default is shown; the next edit
-saves the old file as `home.json.bad` first. The first start puts a clock and
+saves the old file as `home.json.bad` first, and so does the first edit of a
+file with items this shell had to drop. Before the first folder is saved the
+layout is kept as `home.json.before-folders`; to go back to it, copy it over
+`home.json`. The first start puts a clock and
 the first four of a short list of installed apps on page 1, and the media and
 battery widgets on page 2.
 

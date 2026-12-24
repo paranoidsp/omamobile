@@ -1,0 +1,143 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Folders on the home screen under a finger, offscreen in qmltestrunner: the
+# real FolderView.qml, FolderTile.qml, AppTile.qml, TileTouch.qml,
+# LongPressEdit.qml, HomePager.qml and HomeModel.js, with Home.qml's own
+# page, cell and edit functions cut out of it into a plain Item (Quickshell
+# and Omarchy's modules stubbed, test/qml-stubs). An app held and dropped on
+# another in one motion makes a folder, further out the two swap; a tap opens
+# it, an app in it starts, moves, or is dragged out; with one app left it is
+# that app; its name can be changed; Undo; Back; on its side it only opens.
+# No compositor, no Quickshell. Exits 77 without qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugin=$here/../plugins/omamobile.home
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "home-folders: no qmltestrunner" >&2; exit 77; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/home"
+cp "$plugin/"{FolderView,FolderTile,AppTile,TileTouch,LongPressEdit,HomePager}.qml "$plugin/HomeModel.js" "$plugin/Readable.js" "$work/home/"
+python3 -B - "$plugin/Home.qml" "$work/home/HomeHarness.qml" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+
+def block(start):
+    """From start (an index at or before a '{') to its matching '}'."""
+    depth, j = 0, src.index("{", start)
+    while True:
+        depth += src[j] == "{"
+        depth -= src[j] == "}"
+        j += 1
+        if depth == 0:
+            return src[start:j]
+
+functions = "\n\n".join(block(src.index("  function %s(" % name)) for name in (
+    "commit", "goToPage", "setEditing", "requestEdit", "removeItem", "undoRemove", "moveItem", "flash", "backOneLevel",
+    "folderItem", "folderApps", "openFolder", "commitFolder", "dropInto", "folderNameIn", "renameFolder", "moveInFolder",
+    "takeOut", "cellUnder", "addFolder"))
+notice = block(src.index("      Rectangle {\n        id: noticePill"))
+cells = src[src.index("  // ---------------------------------------------------------------- one page"):src.rindex("}")]
+
+open(sys.argv[2], "w").write("""import QtQuick
+import QtQuick.Effects
+import Quickshell
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "HomeModel.js" as HomeModel
+import "Readable.js" as Readable
+
+Item {
+  id: root
+  readonly property color foreground: Commons.Color.menu.text
+  readonly property color dimForeground: Util.alpha(Commons.Color.menu.text, 0.68)
+  readonly property color cardColor: Util.alpha(Commons.Color.menu.background, 0.8)
+  readonly property int touch: 56
+  readonly property int gap: Style.spacing.md
+  readonly property int dockInset: 80
+  property var layout: HomeModel.emptyLayout(HomeModel.GRID)
+  property var userCatalog: ({})
+  readonly property bool landscape: width > height
+  readonly property var viewLayout: landscape
+    ? HomeModel.transposeLayout(layout, userCatalog, { portrait: [height, width], landscape: [width, height] }) : layout
+  property bool loaded: true
+  property bool corrupt: false
+  property bool editing: false
+  property int currentPage: 0
+  property string sheet: ""
+  property string settingsId: ""
+  property string notice: ""
+  property var undoRemoved: null
+  property var undoLayout: null
+  property string openFolderId: ""
+  property bool folderNaming: false
+  property var folderPreview: null
+  property int appsRevision: 0
+  property bool wakeWaking: false
+  property var installed: ["x", "y", "z", "k", "m"]
+  property var launched: []
+  readonly property var appLibrary: QtObject {
+    function iconSource(icon) { return "" }
+    function entryName(entry) { return entry ? entry.name : "" }
+  }
+  readonly property var saveTimer: QtObject { function restart() { } }
+  readonly property var noticeTimer: QtObject { property int interval: 0; function restart() { } function stop() { } }
+  readonly property var homeSheets: QtObject { function back() { root.sheet = ""; return true } }
+  readonly property var catalogOfApps: installed.map(function(id) { return { id: id, name: "App " + id, icon: "" } })
+  readonly property var desktop: ({ applications: { values: catalogOfApps } })
+  readonly property string backLevel: HomeModel.backLevel(sheet, editing, currentPage, layout.home)
+  readonly property alias view: folderView
+  readonly property alias pages: pager
+  function availableAppIds() { return installed }
+  function entryFor(app) { var revision = appsRevision; return installed.indexOf(app) >= 0 ? { id: app, name: "App " + app, icon: "" } : null }
+  function launch(app) { if (sheet === "folder") sheet = ""; launched = launched.concat([app]); return true }
+  function longPressAllowed() { return true }
+  function sawTouch() { }
+  function pageShown(page) { return page === currentPage }
+  function isOwlType(type) { return false }
+  function openSettings(id) { }
+
+%s
+
+  Item {
+    id: screenItem
+    anchors.fill: parent
+    HomePager {
+      id: pager
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: dots.top
+      interactive: !root.editing && root.sheet === ""
+      model: root.viewLayout.pages.length
+      onPageChanged: root.currentPage = page
+      delegate: Page { }
+    }
+    Item { id: dots; anchors.bottom: parent.bottom; anchors.bottomMargin: root.dockInset + (root.editing ? 110 : 0); width: parent.width; height: 28 }  // the toolbar takes its room from the page
+    LongPressEdit {
+      anchors.fill: pager
+      z: 50
+      home: root
+      active: !root.editing && root.sheet === ""
+    }
+%s
+    FolderView {
+      id: folderView
+      z: 55
+      anchors.fill: parent
+      anchors.bottomMargin: root.dockInset
+      home: root
+      page: pager
+    }
+  }
+
+%s
+}
+""" % (functions.replace("DesktopEntries.", "root.desktop."), notice, cells))
+PY
+cp "$here/home-folders.qml" "$work/tst_home_folders.qml"
+
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+exec "$runner" -import "$here/qml-stubs" -input "$work/tst_home_folders.qml" "$@"

@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.62 (unreleased)
+
+- App drawer: letters at the right edge. Touch one or slide along them, and the list jumps there. Only letters that have apps are shown, # is for the rest. They appear from 20 apps on, and not while you search.
+- Home screen: folders. Hold an app and drop it on the middle of another, in one movement. A tap opens the folder; in it, hold an app to move it or drag it out to the page, and tap the name to change it. With one app left, the folder is that app again. Each change can be undone for five seconds. On its side the phone opens folders but doesn't change them.
+- Home screen: before the first folder is saved, the layout is kept as `home.json.before-folders`. An older shell doesn't know folders and drops them from what it saves; the apps stay installed.
+- `omamobile-home add-folder NAME APP...` adds a folder to the home screen and changes nothing else on it. `--google` makes one of the Google apps that are installed.
+
 ## 0.2.185-1.61 (unreleased)
 
 - Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything with an effect waits for a tap, and nothing is done on a locked phone.
