@@ -139,6 +139,8 @@ Item {
             objectName: "standsFor"
             Layout.fillWidth: true
             maximumLength: 500
+            // it goes into the middle of a sentence as often as not
+            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhPreferLowercase
             placeholderText: qsTr("Stands for, for example On my way")
             onAccepted: page.save()
         }
