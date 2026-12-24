@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.65 (unreleased)
 
+- The battery saver also goes on above its level when the phone finds the battery weaker than shown (OnePlus 7 and 7T). Switched off by hand after that, it stays off until the phone was on the cable; the notice still comes.
 - Battery saver: apps no longer wait while the screen is off, unless you switch that on (Settings > Power & Battery > Battery saver). With it on, chat messages in web apps arrive late, only when the screen lights.
 - Battery saver: animations really go off with it, whoever starts it.
 - Back closes the share sheet.

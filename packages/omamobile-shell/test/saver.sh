@@ -126,7 +126,16 @@ for _ in {1..50}; do [[ -s $F/notes ]] && break; sleep .1; done; grep -q "Turn o
 echo off >"$F/answer"; "$S" level 15 off; for _ in {1..50}; do is true || break; sleep .1; done; is false || fail "Turn off in the notification"
 "$S" level 14 off; is false || fail "and it stays off"
 "$S" level 60 on; "$S" setting set auto off; "$S" level 10 off; is false || fail "auto off"
-rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $("$S" setting get level) == 30 ]] || fail "the level"
+rm -f "${F:?}/answer"; "$S" setting set auto on; "$S" level 60 on
+# a battery that gives out before its level does, also on a cable that gives too little
+note() { for _ in {1..50}; do grep -q "$1" "$F/notes" 2>/dev/null && return; sleep .1; done; return 1; }
+: >"$F/notes"; "$S" level 29 on; "$S" weak 29; is true || fail "weak at 29 %: on"; note "weaker than shown, charge soon.*29 %.*saver is on" || fail "and it says why"
+"$S" level 28 off; "$S" level 27 on; is true || fail "it stays on above the level"; : >"$F/notes"; "$S" weak 27; note "weaker than shown" && ! grep -q "Turn" "$F/notes" || fail "already on: only the warning"
+"$S" off; "$S" level 26 off; : >"$F/notes"; "$S" weak 26; note "weaker than shown" && is false || fail "after a no only the warning, also above the level"
+"$S" level 40 on; "$S" level 39 off; "$S" weak 39; is true || fail "and after charging it goes on again"; "$S" off; "$S" level 60 on
+"$S" setting set auto off; : >"$F/notes"; "$S" weak 25; note "weaker than shown" && is false || fail "auto off: only the warning"
+echo off >"$F/answer"; "$S" setting set auto on; "$S" weak 25; for _ in {1..50}; do is true || break; sleep .1; done; is false || fail "off from the warning"
+"$S" level 60 on; rm -f "${F:?}/answer"; "$S" setting set level 30; "$S" setting set auto on; [[ $("$S" setting get level) == 30 ]] || fail "the level"
 "$S" level 30 off; is true || fail "at the chosen level"
 "$S" setting set apps off; tail -1 "$F/service" | grep -c "^stop" >/dev/null || fail "without freezing the service stops"
 "$S" off; ! "$S" setting set level 90 2>/dev/null && ! "$S" setting set nothing on 2>/dev/null || fail "nonsense is refused"
