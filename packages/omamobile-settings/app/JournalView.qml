@@ -710,6 +710,7 @@ Item {
                     }
                     Timer { id: settle; interval: 500; onTriggered: if (dp.s.saving === true) restart(); else stepper.save() }
                     Component.onDestruction: save()
+                    Connections { target: Qt.application; function onAboutToQuit() { stepper.save() } }   // closed before the half second is over
                     SettingsButton {
                         visible: stepper.canSame; Layout.fillWidth: true
                         text: store.display("same", dp.settingId); highlighted: stepper.shown === "same"; enabled: stepper.ready

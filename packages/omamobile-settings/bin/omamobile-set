@@ -1369,6 +1369,19 @@ def good_tags(ctx):
     return [l for l in out.splitlines() if l]
 
 
+def session_id():
+    """Which start of the phone this is: the kernel's boot and the compositor's run in it. None if it can't be told."""
+    if TEST:
+        return os.environ.get("OMAMOBILE_SETTINGS_SESSION_ID") or None
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    except OSError:
+        return None
+    hypr = session_env()[0].get("HYPRLAND_INSTANCE_SIGNATURE")
+    return f"{boot} {hypr}" if boot and hypr else None
+
+
 def cmd_restore(ctx, a):
     """Session start: count the start, fall back to last known good after repeated unhealthy starts, then apply."""
     ctx.repo.ensure()
@@ -1377,18 +1390,29 @@ def cmd_restore(ctx, a):
         starts = int(open(cpath).read().strip() or 0)
     except (OSError, ValueError):
         starts = 0
+    # An update restarts the unit in the middle of a session. That is no start: it adds nothing to the count and clears
+    # nothing from it, and the ten healthy minutes go on (OP7 2026-12-25: three updates in a row rolled everything back).
+    ipath, now = os.path.join(STATE, "session-id"), session_id()
+    try:
+        again = now is not None and open(ipath).read().strip() == now
+    except OSError:
+        again = False
     clean = os.path.join(STATE, "clean-stop")
     if os.path.exists(clean):
         # the last session ended in a clean shutdown or reboot: that is not a failed start
         os.unlink(clean)
-        starts = 0
-    starts += 1
-    with open(cpath, "w") as f:
-        f.write(f"{starts}\n")
-    with open(os.path.join(STATE, "session-started"), "w") as f:
-        f.write(f"{time.time()}\n")
+        if not again:
+            starts = 0
+    if not again:
+        starts += 1
+        with open(cpath, "w") as f:
+            f.write(f"{starts}\n")
+        with open(os.path.join(STATE, "session-started"), "w") as f:
+            f.write(f"{time.time()}\n")
+        with open(ipath, "w") as f:
+            f.write(f"{now or ''}\n")
     safe = os.path.exists(os.path.join(STATE, "safe-mode")) or os.environ.get("OMAMOBILE_SETTINGS_SAFE") == "1"
-    if starts >= BOOT_FAILS or safe:
+    if (starts >= BOOT_FAILS and not again) or safe:
         tags = good_tags(ctx)
         tip = ctx.repo.tip()
         if tags and tip and ctx.repo.rev(tags[0]) != tip:

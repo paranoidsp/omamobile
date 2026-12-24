@@ -172,6 +172,23 @@ private slots:
         QTRY_COMPARE(done.count(), 3);
         QCOMPARE(done.at(2).at(1).toMap()["error"].toString(), QString("bad argument"));
     }
+    // an alarm saved, the app closed at once: the tool goes on, also past lines of output nobody reads
+    void aChangeOutlivesTheRunner() {
+        QTemporaryDir d;
+        QFile f(d.filePath("alarms.sh"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("cat >\"$0.in\"; sleep 0.5; echo one || exit 1; echo two >&2 || exit 1; echo \"$*\" >\"$0.$1\"\n");
+        f.close();
+        {
+            ActionRunner runner;
+            runner.setBackendDir(d.path());
+            runner.run("alarms", {"add", "07:00"}, "note");
+            runner.run("alarms", {"list"});   // a question ends with the app
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(d.filePath("alarms.sh.add")).size() > 0, 5000);
+        QTest::qWait(300);
+        QVERIFY(!QFileInfo::exists(d.filePath("alarms.sh.list")));
+    }
     void batteryPageLoadsAndShowsTheBackendAnswer_data() {
         QTest::addColumn<QString>("stub");
         QTest::newRow("available") << "on";

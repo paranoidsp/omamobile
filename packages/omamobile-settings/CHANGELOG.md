@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Several updates in a row no longer take every setting back to an older state.
+- A change made right before Settings is closed is kept. Before, it was lost when the app was closed within half a second, or while it was still being saved. The same goes for alarms, apps, words and notes.
+
 ## 0.2.0-61 (unreleased)
 
 - Settings itself follows the font size, at once. Its text said so before, but only the size in the theme counted.

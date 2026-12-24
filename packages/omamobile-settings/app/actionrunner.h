@@ -12,6 +12,7 @@ class ActionRunner : public QObject {
     Q_OBJECT
 public:
     explicit ActionRunner(QObject *parent = nullptr) : QObject(parent) {}
+    ~ActionRunner() override;   // changes still running finish by themselves
     // input goes to the script's stdin: what a person wrote, which other programs could read in its arguments.
     Q_INVOKABLE int run(const QString &tool, const QStringList &args, const QString &input = {});
     // Where the backend scripts live; tests point it at stubs so they don't depend on the host's install.

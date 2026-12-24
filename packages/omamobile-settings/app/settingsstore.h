@@ -167,6 +167,7 @@ private:
     QTimer m_flush;
     bool m_ready = false;
     bool m_loading = true;
+    bool m_closing = false;   // the app is about to go
     int m_busy = 0, m_changedCount = 0;
     QVariantList m_settings, m_categories, m_history, m_pending;
     QString m_phone, m_profile, m_head, m_message, m_shotFile, m_shotRoute;

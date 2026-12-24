@@ -369,6 +369,38 @@ for _ in range(3):
     cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "running"}, check=0)
     cli("restore", check=0)
 ok(val("audio.volume") == 90, "three starts after sessions that died (system still running) still roll back")
+# an update restarts the unit in the middle of a session: one start, however often
+def start(sid, **kw):
+    return cli("restore", env={"OMAMOBILE_SETTINGS_SESSION_ID": sid, **kw}, check=0)
+def count():
+    return open(os.path.join(state, "session-starts")).read().strip()
+cli("set", "audio.volume", "16", check=0)
+start("boot1 hypr1")
+first, began = count(), open(os.path.join(state, "session-started")).read()
+for _ in range(4):
+    start("boot1 hypr1")
+ok(val("audio.volume") == 16 and count() == first, "four updates in one session: no start counted, nothing rolled back", count())
+ok(open(os.path.join(state, "session-started")).read() == began, "the ten healthy minutes go on through an update")
+open(os.path.join(fake, "vol"), "w").write("33\n")
+start("boot1 hypr1")
+ok(stored("vol") == "16", "an update in a session still applies the values")
+open(os.path.join(state, "session-starts"), "w").write("2\n")
+open(os.path.join(state, "clean-stop"), "w").close()          # phone-offer.sh leaves one before it restarts the unit
+start("boot1 hypr1")
+ok(val("audio.volume") == 16 and count() == "2" and not os.path.exists(os.path.join(state, "clean-stop")),
+   "a clean-stop mark in the same session is used up and forgives no failed start", count())
+start("boot1 hypr2")
+ok(val("audio.volume") == 90, "the compositor's third start in the same boot still rolls back")
+cli("set", "audio.volume", "14", check=0)
+for b in ("boot2", "boot3", "boot4"):
+    ok(val("audio.volume") == 14, f"before {b}: nothing rolled back yet")
+    start(f"{b} hypr1")
+    start(f"{b} hypr1")
+ok(val("audio.volume") == 90, "three boots that died, with an update in each: rolled back")
+cli("set", "audio.volume", "15", check=0)
+start("boot5 hypr1", OMAMOBILE_SETTINGS_SAFE="1")
+start("boot5 hypr1", OMAMOBILE_SETTINGS_SAFE="1")
+ok(val("audio.volume") == 90, "safe mode works in a session that was counted already")
 # what a start never puts back (enforce = false: radios), its fallback leaves too; a rollback by hand restores it
 with open(os.path.join(schema, "35-tile.toml"), "w") as f:
     be = os.path.join(fakebin, "fake-backend")
