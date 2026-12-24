@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.5.1 (unreleased)
+
+- OnePlus 7: Wi-Fi also saves power while the screen is on, as soon as nothing has used the network for about three seconds. It stops with the first traffic, so pages and typing stay as quick as before. Only on 5 GHz networks. "Wi-Fi power saving" in Settings still decides if you set it yourself.
+
 ## 0.5.0 (unreleased)
 
 - After a restart the lock screen comes sooner: 32 s in our measurement on a OnePlus 7, before about 60 s. The firmware is linked in one go, and signing in no longer waits for the sensors.
