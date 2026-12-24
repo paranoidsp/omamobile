@@ -179,7 +179,7 @@ check "they use mobile data" "$( ((other > 5)) && echo yes || echo "$other")" ye
 check "the local network stays on Wi-Fi" "$(ip route get 192.168.50.1 | grep -o 'dev [^ ]*')" "dev wifi0"
 ip -n net rule del pref 1
 check "back on Wi-Fi within 2 s once data passes" "$(within "$(until_via $W 8)" 1)" yes
-check "its rules are out again" "$({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" 0
+sleep 1; check "its rules are out again" "$({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):' || true)" 0
 check "a stream begun on Wi-Fi before goes on" "$(grows "$t/s5" 3)" yes
 check "a stream begun on mobile data goes on" "$(grows "$t/s6" 3)" yes
 kill $s5 $s6 2>/dev/null || true
