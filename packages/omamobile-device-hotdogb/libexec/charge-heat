@@ -436,7 +436,7 @@ class System:
         why = judge(raw, chip, mv, ma, soc)
         # A chip that hangs repeats itself. A full battery that takes nothing may rest: then there is nothing to protect either.
         five = (raw, chip, mv, ma, soc)
-        if self.same is None or self.same[0] != five or self.read(CHARGER, 'status') != 'Charging':
+        if self.same is None or self.same[0] != five or self.read(CHARGER, 'status') in ('Full', 'Not charging'):
             self.same = (five, now)
         elif not why and now - self.same[1] >= SAME:
             why = 'the chip has said the same for %d min' % ((now - self.same[1]) / 60)

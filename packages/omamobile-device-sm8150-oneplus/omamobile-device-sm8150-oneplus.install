@@ -12,7 +12,17 @@ mask_rmtfs() {
 # `systemctl --user mask` still wins). OMAMOBILE_SYSTEMCTL overrides the binary for the test.
 preset_user_units() {
   ${OMAMOBILE_SYSTEMCTL:-systemctl} --global preset omamobile-sm8150-alert-slider.service \
-    omamobile-sm8150-notify-feedback.service >/dev/null 2>&1 || true
+    omamobile-sm8150-notify-feedback.service omamobile-sm8150-battery-weak.service >/dev/null 2>&1 || true
+}
+
+# The warning about a weak battery is needed today, not after the next restart. Masked, it stays off.
+start_battery_weak() {
+  local u
+  for u in $(loginctl list-users --no-legend 2>/dev/null | awk '$1 >= 1000 {print $2}'); do
+    systemctl --user -M "$u@.host" --quiet is-active graphical-session.target 2>/dev/null || continue
+    timeout 20 systemctl --user -M "$u@.host" daemon-reload 2>/dev/null || true
+    timeout 20 systemctl --user -M "$u@.host" restart omamobile-sm8150-battery-weak.service 2>/dev/null || true
+  done
 }
 
 # pacman downloads that survive Wi-Fi stalls (2026-12-20): the OP7's Wi-Fi freezes 1-5 s every
@@ -76,4 +86,5 @@ post_upgrade() {
   preset_user_units
   tune_pacman_downloads
   add_mirror_fallbacks
+  start_battery_weak
 }

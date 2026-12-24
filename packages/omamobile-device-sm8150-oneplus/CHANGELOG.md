@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.5.1 (unreleased)
+
+- A notice when the battery is weaker than its level says: "Battery is weaker than shown, charge soon". The phone can go dark at a shown 20 or 30 % when a short load pulls the voltage of an old battery down. It comes when that was seen twice within ten minutes, also on a cable that gives less than the phone uses, at most once an hour. The battery saver goes on with it, unless you switched that off.
+
 ## 0.5.0 (unreleased)
 
 - After a restart the lock screen comes sooner: 32 s in our measurement on a OnePlus 7, before about 60 s. The firmware is linked in one go, and signing in no longer waits for the sensors.

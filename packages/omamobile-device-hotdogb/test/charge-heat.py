@@ -426,8 +426,8 @@ class AfterEmpty(unittest.TestCase):
 
     def test_a_chip_that_hangs(self):
         """It repeats its last five values, 30 C among them, while the battery gets hot, the level stands and the board is mild."""
-        for board in (37.0, None):
-            self.p.brd, self.p.lvl = board, 50
+        for board, says in ((37.0, 'Charging'), (None, 'Charging'), (37.0, 'Unknown'), (37.0, None)):      # only a battery at rest is excused
+            self.p.brd, self.p.lvl, self.bus.charger = board, 50, says
             self.bus.set(30.0, 3850, 300, 50)
             Sim.restart(self)
             self.go(1200, self.wobble)

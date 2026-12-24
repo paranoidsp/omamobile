@@ -1,0 +1,98 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Warn when the battery gives out before its shown level does (user service).
+
+An old or cold battery can still show 20 or 30 % when a short load pulls its voltage so low that the phone goes dark. What is
+seen before that: the voltage falls under LIMIT for a moment, again and again. Two such looks within AGAIN seconds are the
+warning: one alone may be a bad reading. It counts only while the battery loses charge. That is also so on a cable that gives
+less than the phone takes, when everything says "charging"; then the sign of the battery's own current decides.
+
+It listens to UPower's readings (one every few seconds while the phone is awake) and reads nothing by itself, except that
+current, and only when the voltage is low. omamobile-saver says it and switches the battery saver on; at most once an hour.
+At 10 % and less the level itself says enough.
+
+Tests: BATTERY_WEAK_SYSFS, BATTERY_WEAK_BUS=session, BATTERY_WEAK_GAP (instead of 3 s).
+"""
+import os
+import subprocess
+import sys
+import time
+
+LIMIT = 3.30                    # V under load; a healthy battery stays above it until it is nearly empty
+AGAIN, QUIET = 600, 3600        # s
+GAP = float(os.environ.get("BATTERY_WEAK_GAP", "3"))    # closer together it is the same dip
+ENOUGH = 10                     # %
+LOSING = -50000                 # uA; plus is into the battery
+SYSFS = os.environ.get("BATTERY_WEAK_SYSFS", "/sys/class/power_supply")
+CHARGING, DISCHARGING = 1, 2    # UPower's State
+UPOWER, DEVICE = "org.freedesktop.UPower", "org.freedesktop.UPower.Device"
+
+
+def losing(state, name):
+    if state == DISCHARGING:
+        return True
+    try:
+        with open(os.path.join(SYSFS, os.path.basename(name), "current_now")) as f:
+            return int(f.read()) < LOSING
+    except (OSError, ValueError):
+        return False
+
+
+class Watch:
+    def __init__(self):
+        self.low, self.said = [], None
+
+    def look(self, now, volts, percent, loses):
+        """True: say it now. loses: asked only when the voltage is low."""
+        if not 2.5 < volts < LIMIT or percent <= ENOUGH or self.low and now - self.low[-1] < GAP or not loses():
+            return False
+        self.low = [t for t in self.low if now - t <= AGAIN] + [now]
+        if len(self.low) < 2 or self.said is not None and now - self.said < QUIET:
+            return False
+        self.said = now
+        return True
+
+
+def say(percent):
+    print("battery-weak: under %.2f V twice at a shown %d %%" % (LIMIT, percent), flush=True)
+    for argv in (["omamobile-saver", "weak", str(percent)],
+                 ["notify-send", "-a", "Battery", "-u", "critical", "Battery is weaker than shown, charge soon"]):
+        try:
+            if subprocess.run(argv, stdin=subprocess.DEVNULL, timeout=90).returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print("battery-weak:", e, file=sys.stderr, flush=True)
+
+
+def main():
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION if os.environ.get("BATTERY_WEAK_BUS") == "session" else Gio.BusType.SYSTEM, None)
+    paths = bus.call_sync(UPOWER, "/org/freedesktop/UPower", UPOWER, "EnumerateDevices", None, None, 0, 20000, None).unpack()[0]
+    kept = []
+
+    def changed(proxy, news, _gone, watch):
+        # both come with each reading; a mere change of the state must not count the last voltage again
+        if not {"Voltage", "UpdateTime"} & set(news.unpack().keys()):
+            return
+        value = {k: proxy.get_cached_property(k) for k in ("Voltage", "Percentage", "State", "NativePath")}
+        if None in value.values():
+            return
+        value = {k: v.unpack() for k, v in value.items()}
+        percent = round(value["Percentage"])
+        if watch.look(time.clock_gettime(time.CLOCK_BOOTTIME), value["Voltage"], percent, lambda: losing(value["State"], value["NativePath"])):
+            say(percent)
+
+    for path in paths:
+        proxy = Gio.DBusProxy.new_sync(bus, 0, None, UPOWER, path, DEVICE, None)
+        kind, own = (proxy.get_cached_property(k) for k in ("Type", "PowerSupply"))
+        if kind and own and kind.unpack() == 2 and own.unpack():       # a battery, and the phone's own, not an earphone's
+            proxy.connect("g-properties-changed", changed, Watch())
+            kept.append(proxy)
+    if not kept:
+        sys.exit("battery-weak: UPower has no battery")
+    print("battery-weak: listening to " + ", ".join(p.get_object_path().rsplit("/", 1)[-1] for p in kept), flush=True)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()
