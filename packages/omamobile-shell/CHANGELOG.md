@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.64 (unreleased)
+
+- Back closes an open folder on the home screen, and leaves edit mode and a second page. Before, the home screen took Omarchy's hidden dock and the floating voice button for something open over it and left Back alone.
+
 ## 0.2.185-1.63 (unreleased)
 
 - App drawer: letters at the right edge. Touch one or slide along them, and the list jumps there. Only letters that have apps are shown, # is for the rest. They appear from 20 apps on, and not while you search.

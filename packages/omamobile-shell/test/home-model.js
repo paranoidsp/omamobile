@@ -733,6 +733,9 @@ test("Back is the home screen's only with nothing open over it", () => {
   let over = {}
   for (const ns of M.BACK_FURNITURE) over = M.overAfter(over, "openlayer", ns)
   assert.deepStrictEqual(over, {}, "the bar, the dock, the pill, toasts and the keyboard are part of the screen")
+  // always mapped on a phone: counted, they took Back from an open folder and from edit mode
+  for (const ns of ["omarchy-dock", "omamobile-bubble"]) assert.deepStrictEqual(M.overAfter({}, "openlayer", ns), {}, ns)
+  assert.deepStrictEqual(M.overAfter({}, "openlayer", "omamobile-bubble-popup"), { "omamobile-bubble-popup": 1 }, "the voice button's popup is something open")
   over = M.overAfter(over, "openlayer", "omamobile-switcher")
   assert.deepStrictEqual(over, { "omamobile-switcher": 1 })
   over = M.overAfter(over, "openlayer", "omarchy-menu")

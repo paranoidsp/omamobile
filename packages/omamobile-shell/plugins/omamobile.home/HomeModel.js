@@ -1269,13 +1269,13 @@ function drawerFallbackOpens(travel, speed) {
 // ---------- Back (omamobile.back's BackLink.js asks the home screen)
 
 // Layer surfaces that are part of the screen rather than something open over
-// the home screen: the wallpaper, the bar, the dock and the pill, the back
-// strips, the drawer's surface (always mapped; Home.qml asks how far open it
+// the home screen: the wallpaper, the bar, the docks (Omarchy's own is mapped
+// too) and the pill, the floating voice button, the back strips, the drawer's surface (always mapped; Home.qml asks how far open it
 // is), quick settings (always mapped too; open, it comes before the home
 // screen in BackLink.js), the fingerprint target, the call strip, the voice bar, toasts, the
 // volume display and the on-screen keyboard (Back's own first stop).
 var BACK_FURNITURE = ["omarchy-background", "omarchy-bar", "omarchy-notifications", "omarchy-osd",
-                      "omamobile-home", "omamobile-dock", "omamobile-home-strip", "omamobile-back", "omamobile-back-over", "omamobile-launcher", "omamobile-quicksettings",
+                      "omarchy-dock", "omamobile-home", "omamobile-dock", "omamobile-bubble", "omamobile-home-strip", "omamobile-back", "omamobile-back-over", "omamobile-launcher", "omamobile-quicksettings",
                       "omamobile-fingerprint", "omamobile-fingerprint-guard", "omamobile-call-top", "omamobile-voice-bar", "osk"]
 
 // Everything else mapped over the home screen after one Hyprland event
