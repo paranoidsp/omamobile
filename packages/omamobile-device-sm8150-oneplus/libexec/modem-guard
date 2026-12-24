@@ -160,7 +160,6 @@ telephony() {
   fi
   sctl start ModemManager.service || log "WARNING: ModemManager did not start"
   [[ -e $CELLULAR ]] && sctl --no-block restart omamobile-sm8150-mobile-data.service
-  sctl --no-block try-restart omamobile-sm8150-gnss.service
 }
 
 # wifi_back WAS_UP: NetworkManager reconnects by itself once the interface is up again.

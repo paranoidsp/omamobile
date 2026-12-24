@@ -25,6 +25,7 @@ install -Dm644 hooks/omamobile-sm8150-mesa-adreno.hook \
   "$destination/usr/share/libalpm/hooks/omamobile-sm8150-mesa-adreno.hook"
 install -Dm644 geoclue/92-omamobile-sm8150-oneplus.conf \
   "$destination/etc/geoclue/conf.d/92-omamobile-sm8150-oneplus.conf"
+install -Dm644 gnss/qmi-loc.conf "$destination/usr/share/omamobile/gnss/qmi-loc.conf"
 install -Dm644 ssh/20-omamobile-sm8150-keepalive.conf \
   "$destination/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf"
 # The modem's partitions are never served: any udev rule an rmtfs build may
