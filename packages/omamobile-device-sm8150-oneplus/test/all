@@ -500,4 +500,25 @@ grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.co
 "$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
 "$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
 unset DEBUG_LOG_ROOT; rm -rf "$t"
+# ... and what already runs is told too: every running systemd daemon, udev and the users' managers; logind is never restarted
+t=$(mktemp -d)
+cat >"$t/systemctl" <<'EOF'
+#!/bin/bash
+echo "systemctl $*" >>"$CALLS"
+case $1 in
+  list-units) echo "systemd-resolved.service loaded active running x"; echo "systemd-userdbd.service loaded active running x" ;;
+  service-log-level) [[ $2 != systemd-userdbd.service ]] ;;
+esac
+EOF
+printf '#!/bin/bash\necho "udevadm $*" >>"$CALLS"\n' >"$t/udevadm"
+printf '#!/bin/bash\necho "1000 someone"\n' >"$t/loginctl"
+chmod +x "$t"/{systemctl,udevadm,loginctl}
+sed -n '/^running_daemons()/,/^}/p' "$dl" >"$t/fn"
+CALLS=$t/calls PATH=$t:$PATH bash -euo pipefail -c '. "$1"; running_daemons info' _ "$t/fn" || fail "one daemon without a log level doesn't stop the rest"
+for want in "systemctl service-log-level systemd-resolved.service info" "udevadm control --log-level=info" \
+    "systemctl --user --machine=someone@.host log-level info"; do
+  grep -Fx -- "$want" "$t/calls" >/dev/null || fail "debug logging reaches what already runs: $want"
+done
+grep 'restart.*logind' "$t/calls" >/dev/null && fail "logind is never restarted"
+rm -rf "$t"
 pass "debug logging switch"
