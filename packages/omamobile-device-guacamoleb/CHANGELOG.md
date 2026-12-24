@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.0 (unreleased)
+
+- Sleep now, in quick settings and the menu of the held power key (with omamobile-shell 0.2.185-1.47 or newer).
+- Sleep when the screen is off is no longer switched on by itself on a new installation. A phone that has it on keeps it.
+
 ## 0.2.2 (2026-12-23)
 
 - A notification that comes while the phone is busy no longer switches vibration off for good (feedbackd's timer fault); it is two short buzzes closer together.

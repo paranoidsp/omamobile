@@ -1,0 +1,12 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.9"
+
+[[feature]]
+id = "short-forms"
+text = "Your own short forms, such as omw for On my way."
+how = "Settings > System > Keyboard > Short forms and hidden words: add one, then type it and a space in any app."
+
+[[feature]]
+id = "never-show"
+text = "Hide a suggestion you never want to see again."
+how = "Hold a suggestion above the keys and tap Never show."
