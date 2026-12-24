@@ -1241,7 +1241,7 @@ grep -c 'import "../omamobile.launcher/LauncherModel.js" as LauncherModel' "$v" 
 grep -c 'WlrLayershell.namespace: "omamobile-voice-bar"' "$v" >/dev/null &&
   grep -c 'WlrLayershell.keyboardFocus: root.phase === "result" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None' "$v" >/dev/null ||
   fail "the bar never takes the keyboard from the app while it listens"
-grep -c 'dest = VoiceModel.contextDestination(appOnScreen, agentInFront)' "$v" >/dev/null || fail "the destination follows what is in front"
+grep -c 'dest = VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)' "$v" >/dev/null || fail "the destination follows what is in front"
 grep -c 'VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)' "$v" >/dev/null || fail "an agent is its terminal (org.omarchy.agent)"
 grep -c 'margins { bottom: root.dockGap }' "$v" >/dev/null || fail "on the home screen the bar sits above the dock"
 [[ $(grep -c 'IdleInhibitor {' "$v") == 1 ]] || fail "the screen stays on while the bar listens"
