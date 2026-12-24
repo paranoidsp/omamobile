@@ -39,9 +39,9 @@ import base64
 import json
 import mimetypes
 import os
-import pwd
 import secrets
 import shutil
+import socket
 import stat
 import struct
 import subprocess
@@ -52,6 +52,7 @@ import urllib.parse
 import xml.etree.ElementTree
 
 PLUGIN = "omamobile.share"
+SENDER = os.environ.get("OMAMOBILE_SHARE_SENDER") or "/run/omamobile-share-send.sock"
 MAX_FILES = 50
 MAX_TEXT = 10000
 COPY_SIZE = 2560      # the longest side of a copied picture, px
@@ -207,9 +208,20 @@ def tailscale_json(*args):
         return {}
 
 
+def send(path, to):
+    """One file, through libexec/omamobile-share-send: it gets the opened file, not the path. "" or why not."""
+    with open(path, "rb") as f, socket.socket(socket.AF_UNIX) as s:
+        s.connect(SENDER)
+        socket.send_fds(s, [json.dumps({"to": to, "name": os.path.basename(path)}).encode()], [f.fileno()])
+        answer = b""
+        while part := s.recv(1000):
+            answer += part
+    return "" if answer == b"ok" else answer.decode(errors="replace") or "The transfer failed."
+
+
 def tailscale_status():
-    """Empty when this user may not send: Tailscale takes files from root and from its operator only."""
-    if os.getuid() and tailscale_json("debug", "prefs").get("OperatorUser") != pwd.getpwuid(os.getuid()).pw_name:
+    """Empty when nothing here can send: Tailscale takes files from root only, so a helper does it."""
+    if not os.access(SENDER, os.W_OK):
         return {}
     return tailscale_json("status", "--json")
 
@@ -338,7 +350,9 @@ def upright(path, *more):
 
 def text_in(path):
     r = subprocess.run(["tesseract", "stdin", "stdout", "--oem", "1", "--psm", "3", "-l", os.environ.get("OMARCHY_OCR_LANGS") or "eng", "--dpi", "300"],
-                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+                       # One thread: on a busy machine its threads wait on each other, up to minutes for a second's work.
+                       env=dict(os.environ, OMP_THREAD_LIMIT="1"))
     text = r.stdout.decode("utf-8", "replace").replace("\f", "").strip()
     if r.returncode or not text:
         raise Problem("There is no text to read in this picture.")
@@ -533,9 +547,12 @@ def act(action, files, text, folder, to, keep_place):
         match = [c for c in own_computers(tailscale_status()) if c["to"] == to]
         if not match:
             raise Problem("%s can't be reached now." % (to.split(".")[0] or "It"))
-        # It says itself whether it worked, with the machine's name.
-        if subprocess.run(["omarchy-tailscale-send", to, *files]).returncode:
-            return None
+        for n, path in enumerate(files):
+            why = send(path, to)
+            if why:
+                notify("Couldn't send to %s" % match[0]["name"], why if len(files) == 1 else "%s: %s %d of %d sent." % (os.path.basename(path), why, n, len(files)))
+                return None
+        notify("Sent to %s" % match[0]["name"], os.path.basename(files[0]) if len(files) == 1 else "%d files" % len(files))
         os.makedirs(os.path.dirname(last_file()), exist_ok=True)
         with open(last_file(), "w") as f:
             f.write(to + "\n")

@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
+import Quickshell.Wayland
 import "KeyboardModel.js" as KeyboardModel
 
 // The on-screen keyboard's show and hide calls, for the rest of the shell:
@@ -202,7 +203,38 @@ Item {
     shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)
     checkHome()
   }
-  onHomeOnScreenChanged: checkHome()
+  // Any keyboard still up as the home screen comes up goes too
+  // (KeyboardModel.js has why): the application under it may have kept its
+  // text field.
+  property bool wasHome: false
+  // The window whose keyboard went that way. Its text field never noticed, so
+  // back in it neither squeekboard nor a tap would bring the keyboard again:
+  // it is shown here (KeyboardModel.showAgain), if this is the next window.
+  property var hiddenFor: null
+  property var lastWindow: null
+  function windowInFront(toplevel) {
+    if (!toplevel) return
+    if (KeyboardModel.showAgain(hiddenFor, toplevel, oskOpen)) {
+      console.log("omamobile.keyboard: back in the app it was up for, showing the keyboard")
+      setVisible(true)
+      shownByHand = false
+    }
+    hiddenFor = null
+    lastWindow = toplevel
+  }
+  Connections {
+    target: ToplevelManager
+    function onActiveToplevelChanged() { root.windowInFront(ToplevelManager.activeToplevel) }
+  }
+  onHomeOnScreenChanged: {
+    if (KeyboardModel.hideAsHomeComesUp(wasHome, homeOnScreen, oskOpen)) {
+      console.log("omamobile.keyboard: home screen up, hiding the keyboard")
+      hiddenFor = shownByHand ? null : lastWindow
+      setVisible(false)
+    }
+    wasHome = homeOnScreen
+    checkHome()
+  }
 
   Process {
     id: oskWatch

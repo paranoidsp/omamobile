@@ -1,0 +1,83 @@
+# The "Process crashed" notice: it was critical, so it stayed over the top of
+# every screen until it was dismissed, and one tap, often meant for what is
+# under it, started a coding agent. Now it leaves after a few seconds and is
+# kept in the notification list, a tap asks first ("Not now" or "Diagnose with
+# AI"), and a program's crashes are announced once a day, not once a minute.
+
+diff --git i/bin/omarchy-agent-crash w/bin/omarchy-agent-crash
+--- i/bin/omarchy-agent-crash
++++ w/bin/omarchy-agent-crash
+@@ -1,7 +1,7 @@
+ #!/bin/bash
+ 
+ # omarchy:summary=Diagnose a crashed process with the default coding agent
+-# omarchy:args=<pid> [comm] [exe] [signal]
++# omarchy:args=[--ask] <pid> [comm] [exe] [signal]
+ # omarchy:examples=omarchy agent crash 1516893
+ 
+ # Clicked from a "Process crashed:" notification, or run by hand against any PID
+@@ -11,7 +11,15 @@
+ 
+ set -euo pipefail
+ 
+-pid=${1:?usage: omarchy-agent-crash <pid> [comm] [exe] [signal]}
++# --ask, from the notification: a question first, since an agent uses up the
++# user's limits.
++ask=0
++if [[ ${1:-} == "--ask" ]]; then
++  ask=1
++  shift
++fi
++
++pid=${1:?usage: omarchy-agent-crash [--ask] <pid> [comm] [exe] [signal]}
+ 
+ if [[ ! $pid =~ ^[0-9]+$ ]]; then
+   echo "Not a PID: $pid" >&2
+@@ -23,6 +31,14 @@ comm=${2:-unknown}
+ exe=${3:-unknown}
+ signal=${4:-unknown}
+ 
++# "Not now" comes first, where a second stray tap or Enter does no harm.
++# Closing the menu is a no as well.
++if ((ask)); then
++  choice=$(omarchy-menu-select "Why did $comm crash?" "Not now" \
++    $'\U000f06a9\tDiagnose with AI\tStarts your coding agent and uses its limits') || exit 0
++  [[ $choice == "Diagnose with AI"* ]] || exit 0
++fi
++
+ skill="$OMARCHY_PATH/default/agents/skills/diagnose-crash/SKILL.md"
+ 
+ # Looked up live so a hand-run PID still gets a timestamp. A rotated-away core
+diff --git i/bin/omarchy-crash-watch w/bin/omarchy-crash-watch
+--- i/bin/omarchy-crash-watch
++++ w/bin/omarchy-crash-watch
+@@ -15,8 +15,8 @@ readonly COREDUMP_MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1
+ readonly CRASH_GLYPH=$'\U000f16a1'
+ 
+ # Crash loops dump core repeatedly, so announce each program at most once a
+-# window.
+-readonly dedupe_seconds=${OMARCHY_CRASH_DEDUPE_SECONDS:-60}
++# window: once a day, or a program that fails every few minutes keeps asking.
++readonly dedupe_seconds=${OMARCHY_CRASH_DEDUPE_SECONDS:-86400}
+ 
+ # Extended regex of process names never worth announcing.
+ readonly ignore_pattern=${OMARCHY_CRASH_IGNORE:-}
+@@ -37,12 +37,16 @@ announce() {
+   # name, the only one shouldBypassDnd() lets through. Crash details ride as
+   # discrete argv words, so a hostile process name can't be reparsed as a
+   # command. --exec consumes the rest of the line, so it comes last.
++  #
++  # Not critical, which stays up until it is dismissed: the card leaves after
++  # a few seconds and is kept in the notification list. --ask, because a tap
++  # meant for what is under the card must not start an agent.
+   omarchy-notification-send \
+-    --urgency critical \
++    --urgency low \
+     --glyph "$CRASH_GLYPH" \
+     "$(omarchy-i18n crash.processCrashed "$comm")" \
+     "$(omarchy-i18n crash.diagnose)" \
+-    --exec omarchy-agent-crash "$pid" "$comm" "$exe" "$signal"
++    --exec omarchy-agent-crash --ask "$pid" "$comm" "$exe" "$signal"
+ }
+ 
+ # -n 0 so a restart does not re-announce crashes already dealt with.

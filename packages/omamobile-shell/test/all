@@ -524,6 +524,9 @@ if command -v node >/dev/null; then
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
+  node test/timer-model.js || fail "timer model"
+  bash test/wifi-share.sh || fail "sharing the Wi-Fi as a QR code (test/wifi-share.sh)"
+  bash test/timer-page || fail "the timer page by touch (test/timer-page)"
   bash test/tile-taps || fail "taps on tiles while their state is being read (test/tile-taps)"
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
@@ -636,19 +639,23 @@ grep -c '"sm.puri.OSK0", "SetVisible", "b", visible ? "true" : "false"' plugins/
 pass "on-screen keyboard watcher and calls"
 
 # A keyboard shown by hand (the pill's double tap) is put away when the home
-# screen comes up; one squeekboard showed for a text field is left alone.
+# screen comes up, and so is any keyboard still up at that moment (its
+# application may have kept its text field).
 k=plugins/omamobile.keyboard/Keyboard.qml
 grep -c 'import "KeyboardModel.js" as KeyboardModel' "$k" >/dev/null || fail "the keyboard plugin imports its model"
 grep -c 'readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprland.focusedWorkspace)' "$k" >/dev/null || fail "the keyboard plugin follows the home screen"
 grep -c 'if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return' "$k" >/dev/null || fail "the keyboard plugin hides by the model's rule"
-grep -c 'onHomeOnScreenChanged: checkHome()' "$k" >/dev/null && grep -c 'shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)' "$k" >/dev/null \
+grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'checkHome()' >/dev/null && grep -c 'shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)' "$k" >/dev/null \
   || fail "the rule is checked when the home screen or the keyboard changes"
+grep -A3 'onHomeOnScreenChanged: {' "$k" | grep -c 'if (KeyboardModel.hideAsHomeComesUp(wasHome, homeOnScreen, oskOpen)) {' >/dev/null \
+  && grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'wasHome = homeOnScreen' >/dev/null \
+  || fail "a keyboard still up as the home screen comes up is put away"
 grep -A3 'function setVisible(visible) {' "$k" | grep -c 'shownByHand = visible' >/dev/null || fail "showing by hand is remembered"
 grep -c 'var show = KeyboardModel.toggleTarget(oskOpen, lastRequest, Date.now() - lastRequestAt)' "$k" >/dev/null || fail "a second double tap hides the keyboard, even before the first show is reported"
 if command -v node >/dev/null; then
   node test/keyboard-model.js >/dev/null || { node test/keyboard-model.js; fail "keyboard model"; }
 fi
-pass "a keyboard shown by hand goes away on the home screen"
+pass "a keyboard shown by hand, or still up for an app, goes away as the home screen comes up"
 
 # The keyboard in the Omarchy theme and its action row (Mic, Paste, Emoji,
 # Hide): the stylesheet from a sample theme, the layouts as
@@ -1308,14 +1315,20 @@ if command -v node >/dev/null; then
 fi
 if command -v magick >/dev/null && command -v ffmpeg >/dev/null; then
   if ! out=$(python3 -B test/share.py 2>&1); then
-    grep '^not ok' <<<"$out" >&2
+    grep -v '^ok' <<<"$out" >&2
     fail "omamobile-share"
   fi
   if ! out=$(python3 -B test/share-review.py 2>&1); then
     tail -20 <<<"$out" >&2
     fail "omamobile-share, the review's cases"
   fi
+  if ! out=$(python3 -B test/share-send.py 2>&1); then
+    grep -v '^ok' <<<"$out" >&2
+    fail "omamobile-share-send"
+  fi
   pass "omamobile-share: receivers by name, the place taken out, nothing without a tap or while locked, no text left behind"
+else
+  pass "omamobile-share # SKIP no ImageMagick or ffmpeg"
 fi
 python3 -c 'import json; assert {"id": "omamobile.share"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile has the share sheet"
 grep -c 'add_plugin omamobile.share' bin/omamobile-setup-user >/dev/null || fail "existing users get the share sheet"
@@ -1548,6 +1561,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 # The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+  node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
   node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
 fi
 rc=0; out=$(bash test/battery-touch 2>&1) || rc=$?
@@ -1575,7 +1589,7 @@ tool = importlib.util.module_from_spec(spec)
 loader.exec_module(tool)
 if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
     sys.exit(0)
-lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView")])
+lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView", "HistoryView")])
 noise = ("is not creatable", "QProcess::ExitStatus")
 bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
 for line in bad:
@@ -1629,6 +1643,7 @@ u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
   fail "install stages the System monitor entry, its sampler and plugin"
 [[ -f $tmp/root/usr/share/applications/omamobile-battery.desktop ]] || fail "install stages the Battery entry"
 [[ -x $tmp/root/usr/bin/omamobile-share && -f $tmp/root/usr/share/applications/omamobile-share.desktop && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.share/ShareSheet.qml ]] || fail "install stages the share sheet"
+[[ -x $tmp/root/usr/lib/omamobile/omamobile-share-send && $(readlink "$tmp/root/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket") == ../omamobile-share-send.socket ]] || fail "install stages the sender"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "System monitor desktop entry validates"
   desktop-file-validate "$tmp/root/usr/share/applications/omamobile-battery.desktop" || fail "Battery desktop entry validates"

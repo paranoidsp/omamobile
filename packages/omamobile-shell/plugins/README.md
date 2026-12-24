@@ -154,7 +154,7 @@ to the file by hand show on the next refresh.
 Default order: Wi-Fi, Bluetooth, Do not disturb, Torch (the collapsed row),
 Mobile data, Rotation lock, Airplane mode, Location, Battery saver, Dark
 theme, Night light, NFC, Fingerprint, Keyboard, Clipboard, Dictation.
-Hotspot, Stay awake, Microphone, Screenshot and Screen record start under
+Hotspot, Stay awake, Microphone, Screenshot, Screen record and Timer start under
 "Add tiles". A user who saved a layout before Clipboard and Dictation
 existed finds them under "Add tiles" too.
 
@@ -172,6 +172,8 @@ existed finds them under "Add tiles" too.
 | Microphone | Mute of PipeWire's default source; "No microphone" without one |
 | Screenshot | Puts the sheet away, then `omarchy-capture-screenshot fullscreen` (file, clipboard and a notification) |
 | Screen record | A page (whole screen or an area; no sound, apps, microphone or both), then `omamobile-screenrecord start`; a second tap stops, and so does the red chip in the bar (over a fullscreen window a red dot, top right, only says that it records). It stops by itself and keeps the file when the screen goes off, at the lock, after 30 min, at 2 GB or below 1 GB free. The lock stops it and shows no pressed key until the recorder has ended (omamobile-omarchy 0059) (`~/.config/omamobile/screenrecord.conf`); "No recorder" without wf-recorder |
+| (Wi-Fi page) | A tap on the connected network offers "Share as a QR code": Omarchy's own card (`omarchy.wifiqr`, needs `qrencode`), through `wifi-share.sh`: only unlocked, gone when the phone locks or the screen turns off, and after two minutes |
+| Timer | Opens its page: a tap on 1 to 60 minutes starts, then one minute more or Stop. It is a `mobile-os alarm` with the id `timer`, so it rings and wakes the phone as an alarm does and shows in the Alarms page; its file is the only state (`TimerModel.js`). A chip in the bar shows the time left; a tap on it opens the page. "Not installed" without `mobile-os` |
 | Location | `omamobile-gnss on` and `off` (omamobile-gnss), through polkit; "In use" while the receiver runs, "No GNSS" without the command or the vendor files |
 | NFC | the controller's rfkill switch (`rfkill block nfc`, `rfkill unblock nfc`); "No NFC" until a controller probes (RADIOS-CAMERA-PLAN section 3) |
 | Rotation lock | `omamobile-autorotate` (omamobile-sensors): locked by `~/.local/state/omamobile/rotation-lock`; unlocking also enables the service. "No sensor" while the sensor proxy has no accelerometer |

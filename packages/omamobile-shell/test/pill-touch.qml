@@ -379,13 +379,14 @@ Item {
       slide("pillStrip", 40); compare(front(), "h")
       slide("pillStrip", 60, -80); compare(front(), "h"); compare(calls("hl.dsp.focus"), 1, "a slanted swipe up goes home")
     }
-    function test_an_app_beside_this_one_is_skipped() {
+    function test_apps_that_share_a_screen_count_each() {
       zones({ app: true })
       openApps(["i", "j", "beside", "k"])
       var w = ToplevelManager.toplevels.values
       w[0].activate()
       slide("pillStrip", 120); compare(front(), "k")
-      slide("pillStrip", 120); compare(front(), "j", "beside shares i's screen")
+      slide("pillStrip", 120); compare(front(), "beside", "it shares i's screen")
+      slide("pillStrip", 120); compare(front(), "j")
     }
     function test_from_the_dock_to_the_last_app() {
       openApps(["l", "m"])

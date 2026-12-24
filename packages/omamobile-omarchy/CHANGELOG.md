@@ -12,6 +12,10 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - The phone keeps its login (SDDM), and what it needs for that now comes with this package. Omarchy 4.6 logs in with greetd.
 - Omarchy's changes for a computer are held during an update: its new file manager, extra apps, AI tools and a microphone panel in the bar.
 
+## 0.1.66-1.28 (unreleased)
+
+- The "Process crashed" notice goes away by itself, comes once a day per program, and asks before it starts an agent.
+
 ## 0.1.66-1.27 (unreleased)
 
 - Lock screen: a tap in the password box, or beside it, always brings the keyboard up.

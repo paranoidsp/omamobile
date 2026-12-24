@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# Root in name, which is what Tailscale asks for; of root's rights only the one to become the caller, to ask whether the
+# screen is locked. It sees no home folder, has no network of its own (tailscaled sends) and can write nowhere.
+[Unit]
+Description=Send a file to an own computer
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/lib/omamobile/omamobile-share-send
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=2h
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ProtectSystem=strict
+InaccessiblePaths=/home /root
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+LimitCORE=0

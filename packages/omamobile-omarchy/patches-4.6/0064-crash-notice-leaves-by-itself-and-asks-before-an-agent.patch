@@ -1,0 +1,100 @@
+# The "Process crashed" notice: it was critical, so it stayed over the top of
+# every screen until it was dismissed, and one tap, often meant for what is
+# under it, started a coding agent. Now it leaves after a few seconds and is
+# kept in the notification list, a tap asks first ("Not now" or "Diagnose with
+# AI"), and a program's crashes are announced once a day, not once a minute.
+#
+# Omarchy 4.6.2: 4.6 also reports apps closed for lack of memory, with the
+# same repeat limit; the once a day is for crashes only, a closed app is
+# announced each time (at most once a minute).
+
+diff --git i/bin/omarchy-agent-crash w/bin/omarchy-agent-crash
+index 3beaa80fc..812552b3f 100755
+--- i/bin/omarchy-agent-crash
++++ w/bin/omarchy-agent-crash
+@@ -1,7 +1,7 @@
+ #!/bin/bash
+ 
+ # omarchy:summary=Diagnose a crashed process with the default coding agent
+-# omarchy:args=<pid> [comm] [exe] [signal]
++# omarchy:args=[--ask] <pid> [comm] [exe] [signal]
+ # omarchy:examples=omarchy agent crash 1516893
+ 
+ # Clicked from a "Process crashed:" notification, or run by hand against any PID
+@@ -11,7 +11,15 @@
+ 
+ set -euo pipefail
+ 
+-pid=${1:?usage: omarchy-agent-crash <pid> [comm] [exe] [signal]}
++# --ask, from the notification: a question first, since an agent uses up the
++# user's limits.
++ask=0
++if [[ ${1:-} == "--ask" ]]; then
++  ask=1
++  shift
++fi
++
++pid=${1:?usage: omarchy-agent-crash [--ask] <pid> [comm] [exe] [signal]}
+ 
+ if [[ ! $pid =~ ^[0-9]+$ ]]; then
+   echo "Not a PID: $pid" >&2
+@@ -23,6 +31,14 @@ comm=${2:-unknown}
+ exe=${3:-unknown}
+ signal=${4:-unknown}
+ 
++# "Not now" comes first, where a second stray tap or Enter does no harm.
++# Closing the menu is a no as well.
++if ((ask)); then
++  choice=$(omarchy-menu-select "Why did $comm crash?" "Not now" \
++    $'\U000f06a9\tDiagnose with AI\tStarts your coding agent and uses its limits') || exit 0
++  [[ $choice == "Diagnose with AI"* ]] || exit 0
++fi
++
+ skill="$OMARCHY_PATH/default/agents/skills/omarchy-diagnose-crash/SKILL.md"
+ 
+ # Looked up live so a hand-run PID still gets a timestamp. A rotated-away core
+diff --git i/bin/omarchy-crash-watch w/bin/omarchy-crash-watch
+index abc38adb8..00a8c4242 100755
+--- i/bin/omarchy-crash-watch
++++ w/bin/omarchy-crash-watch
+@@ -20,8 +20,10 @@ readonly CRASH_GLYPH=$'\U000f16a1'
+ readonly OOM_GLYPH=$'\U000f035b'
+ 
+ # Crash loops dump core repeatedly, so announce each program at most once a
+-# window.
+-readonly dedupe_seconds=${OMARCHY_CRASH_DEDUPE_SECONDS:-60}
++# window: once a day, or a program that fails every few minutes keeps asking.
++# An app closed for memory is news each time, so that keeps the minute.
++readonly dedupe_seconds=${OMARCHY_CRASH_DEDUPE_SECONDS:-86400}
++readonly oom_dedupe_seconds=60
+ 
+ # Suppress secondary crash toasts briefly after an OOM kill: when systemd-oomd
+ # kills an app's scope, sibling or parent processes (such as Chrome's browser
+@@ -104,12 +106,16 @@ announce_crash() {
+   # name, the only one shouldBypassDnd() lets through. Crash details ride as
+   # discrete argv words, so a hostile process name can't be reparsed as a
+   # command. --exec consumes the rest of the line, so it comes last.
++  #
++  # Not critical, which stays up until it is dismissed: the card leaves after
++  # a few seconds and is kept in the notification list. --ask, because a tap
++  # meant for what is under the card must not start an agent.
+   omarchy-notification-send \
+-    --urgency critical \
++    --urgency low \
+     --glyph "$CRASH_GLYPH" \
+     "$(omarchy-i18n crash.processCrashed "$comm")" \
+     "$(omarchy-i18n crash.diagnose)" \
+-    --exec omarchy-agent-crash "$pid" "$comm" "$exe" "$signal"
++    --exec omarchy-agent-crash --ask "$pid" "$comm" "$exe" "$signal"
+ }
+ 
+ # With OOMPolicy=continue (used on terminal scopes), a kernel cgroup OOM kill
+@@ -200,7 +206,7 @@ journalctl -f -n 0 -o json \
+       fi
+       oom_key="${oom_app:-generic}:$oom_survived"
+ 
+-      (((now - ${last_oom_notified[$oom_key]:-0}) < dedupe_seconds)) && continue
++      (((now - ${last_oom_notified[$oom_key]:-0}) < oom_dedupe_seconds)) && continue
+       announce_oom "$oom_app" "$oom_survived" && last_oom_notified[$oom_key]=$now
+       continue
+     fi
