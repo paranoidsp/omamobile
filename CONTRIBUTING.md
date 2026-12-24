@@ -331,6 +331,8 @@ tests/all                    # the installer, the images, the storage guard and 
 tests/packages               # every package's own test/all (or name the ones you touched)
 ```
 
+CI runs them as eight parallel jobs, planned by `tests/ci-shards.py` from the measured seconds in `tests/ci-times.tsv`, and fails if a test ran in none of them. A new file in `tests/` must be in the list in `tests/all`. A push to `ci/*` or `*/ci-*` runs everything; `ci-quick/*` runs only the packages touched since main and what uses them directly, which is no proof for a release.
+
 **Then run the smoke test on your own phone,** booted into the build your change is in:
 
 ```sh
