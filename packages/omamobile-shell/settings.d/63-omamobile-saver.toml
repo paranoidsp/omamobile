@@ -5,7 +5,7 @@
 title = "Battery saver"
 short = "saver"
 glance = true
-summary = "Slows the processor, dims the screen and lets apps wait while the screen is off."
+summary = "Slows the processor, limits the brightness, dark theme, no animations; updates wait."
 page = "Power & Battery"
 section = "Battery saver"
 order = 10
@@ -50,12 +50,12 @@ apply = "live"
 
 ["saver.apps"]
 title = "Apps wait while the screen is off"
-summary = "Messages in web apps arrive when the screen lights. Calls, texts, alarms, terminals, remote access, maps and music go on."
+summary = "Off by default. On, chat messages in web apps arrive late: only when the screen lights. Calls, texts, alarms, terminals, remote access, maps and music go on."
 page = "Power & Battery"
 section = "Battery saver"
 order = 13
 type = "bool"
-default = true
+default = false
 get = ["/usr/bin/omamobile-saver", "setting", "get", "apps"]
 set = ["/usr/bin/omamobile-saver", "setting", "set", "apps", "{value}"]
 requires = ["/usr/bin/omamobile-saver", "status"]

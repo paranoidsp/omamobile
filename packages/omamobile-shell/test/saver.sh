@@ -92,7 +92,9 @@ is() { [[ $("$S" status | jq -r .on) == "$1" ]]; }
 
 fresh; before=$(now); "$S" on; is true || fail "on"
 [[ $(now) == "power-saver 40 still tokyo-night on=0 bias=3 max=40" ]] || fail "every part: $(now)"
-grep -qx "start omamobile-saver.service" "$F/service" || fail "the service that freezes apps starts"
+[[ $("$S" setting get apps) == off ]] && ! grep -q "^start" "$F/service" || fail "no app waits unless that is switched on"
+"$S" setting set apps on; grep -qx "start omamobile-saver.service" "$F/service" || fail "switched on, the service that freezes apps starts"
+"$S" off; "$S" on; tail -1 "$F/service" | grep "^start" >/dev/null || fail "and with the saver from then on"
 "$S" on; "$S" off; [[ $(now) == "$before" ]] || fail "off puts everything back: $(now)"; is false || fail "off"
 # what the user changed meanwhile stays
 "$S" on; echo 25 >"$F/bright"; echo performance >"$F/profile"; settheme nord; "$S" off
@@ -109,6 +111,7 @@ fresh; "$S" level 21 off; is false || fail "21 %: not yet"
 "$S" level 20 on; is false || fail "20 % on the cable: no"
 "$S" level 20 off; is true || fail "20 %: on by itself"
 for _ in {1..50}; do [[ -s $F/notes ]] && break; sleep .1; done; grep -q "Turn off" "$F/notes" || fail "it says so, with a way out"
+! grep -qi "chat" "$F/notes" || fail "no word of waiting apps when none waits"; ! grep -q "^start" "$F/service" || fail "by itself: no app waits"
 "$S" level 19 off; echo performance >"$F/profile"; "$S" level 18 off; [[ $(cat "$F/profile") == power-saver ]] && fail "a profile picked meanwhile stays"
 "$S" level 18 on; [[ $(cat "$F/profile") == power-saver ]] || fail "the cable came, Omarchy set its own: taken back"
 "$S" level 19 off
