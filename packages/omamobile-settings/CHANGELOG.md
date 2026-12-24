@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-48 (unreleased)
+
+- After Dismiss or Snooze on the lock screen, the alarm's notice no longer stays on top.
+
 ## 0.2.0-47 (unreleased)
 
 - Settings > Power & Battery > Battery history: Delete history. It asks first and says what goes, what stays, and that a copy on another computer isn't touched. The row needs omamobile-battery-stats 0.5.
