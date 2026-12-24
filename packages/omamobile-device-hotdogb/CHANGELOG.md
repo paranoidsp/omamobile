@@ -3,7 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
-## 0.2.5 (unreleased)
+## 0.2.6 (unreleased)
+
+- Calls through a Bluetooth headset, still switched off and only with a test kernel: 16 kHz sound with headsets that have
+  it, and a headset that connects during a call gets the call.
+
+## 0.2.5 (2026-12-23)
 
 - The volume keys now change the earpiece volume during a call, up to about 6 dB louder than before. On the loudspeaker
   they can only make a call quieter for now.
