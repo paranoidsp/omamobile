@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.7.0 (unreleased)
+
+- The quick change to mobile data can be switched off: "Quick change to mobile data" under Connectivity, or `omamobile-set set connectivity.handover false` in a terminal. It works at once, without internet and without a restart, and stays off after one. What is running over mobile data at that moment is ended.
+
 ## 0.6.0 (unreleased)
 
 - When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on. With a VPN on, nothing changes: new connections wait for Wi-Fi inside it.

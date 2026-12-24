@@ -32,6 +32,7 @@ mount -t tmpfs t /run; mkdir -p /run/{netns,dbus,NetworkManager}
 mount -t tmpfs t /var/lib/NetworkManager 2>/dev/null || true
 mount -t tmpfs t /etc/NetworkManager; mkdir -p /etc/NetworkManager/{conf.d,dispatcher.d,system-connections}
 mount -t tmpfs t /usr/lib/NetworkManager/dispatcher.d
+mount -t tmpfs t /etc/sysctl.d; mount -t tmpfs t /usr/lib/sysctl.d; cp vendor/sysctl.d/60-omamobile-sm8150-net.conf /usr/lib/sysctl.d/
 if [[ -z ${OLD:-} ]]; then
   install -m755 dispatcher.d/60-omamobile-sm8150-links /usr/lib/NetworkManager/dispatcher.d/
   cp vendor/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf "$t/lib/"
@@ -313,6 +314,51 @@ for _ in {1..40}; do kill -0 $s7 2>/dev/null || break; sleep .25; done
 check "it fails within 3 s too" "$(kill -0 $s7 2>/dev/null && echo open || awk -v a="$s" -v b="$EPOCHREALTIME" 'BEGIN{print (b-a<=3)?"yes":b-a}')" yes
 kill $s7 2>/dev/null || true; ip addr del fd50::2/64 dev wifi0 2>/dev/null || true
 
+if [[ -z ${OLD:-}${NOREJOIN:-} ]]; then
+say "3c. The switch (libexec/handover): off, on, off in the middle"
+cat >"$t/bin/systemctl" <<'P'
+#!/bin/bash
+# the few words of systemctl that handover uses, for the one service, with its condition and ExecStopPost
+me='^[^ ]*python3 .*libexec/wifi-rejoin$'
+[[ $1 != -q ]] || shift
+case $1 in
+  stop) pkill -TERM -f "$me"; while pgrep -f "$me" >/dev/null; do sleep .1; done; libexec/wifi-rejoin clear ;;
+  start) [[ -e /etc/sysctl.d/60-omamobile-sm8150-net.conf ]] || pgrep -f "$me" >/dev/null || setsid libexec/wifi-rejoin >>"$REJOIN_LOG" 2>&1 & sleep .5 ;;
+  is-active) pgrep -f "$me" >/dev/null ;;
+esac
+P
+chmod 755 "$t/bin/systemctl"
+switch() { PATH=$t/bin:$PATH OMAMOBILE_SYSTEMCTL=$t/bin/systemctl REJOIN_LOG=$t/rejoin.log WIFI_REJOIN_DEVICES=wifi WIFI_REJOIN_STEADY=${STEADY:-10} WIFI_REJOIN_LATER=3 \
+  WIFI_REJOIN_USERS=0 OMAMOBILE_LINKS_SCRIPT=$pkg/dispatcher.d/60-omamobile-sm8150-links libexec/handover "$1"; }
+running() { pgrep -f '^[^ ]*python3 .*libexec/wifi-rejoin$' >/dev/null && echo runs || echo stopped; }
+linkdown() { cat /proc/sys/net/ipv[46]/conf/{all,default,wifi0,cell0}/ignore_routes_with_linkdown /proc/sys/net/ipv6/conf/default/accept_ra_defrtr | xargs; }
+all_of_it() { ip rule; ip -6 rule; { ip route show table all; ip -6 route show table all; } | sed -n '/table 7[1-9]/p' | sort; linkdown; running; switch get; ls /run/omamobile-links; } 2>/dev/null
+is_off() { echo "$({ ip rule; ip -6 rule; } | grep -cE '^53' || true) $({ ip route show table all; ip -6 route show table all; } | grep -cE 'table 7[1-9]' || true) $(linkdown) $(running) $(switch get)"; }
+OFF="0 0 0 0 0 0 0 0 0 0 1 stopped false"
+nmcli -w 15 con up cell0 >/dev/null; nmcli -w 15 con up wifi0 >/dev/null; until_via $W 20 >/dev/null; sleep 4
+all_of_it >"$t/on1"; stream "$t/w"; w=$!
+curl -s -N -m 200 --interface $C http://203.0.113.1/slow >"$t/c" 2>/dev/null & c=$!
+sleep 1.5; check "both links carry a transfer" "$(tail -1 "$t/w" | cut -d' ' -f2) $(tail -1 "$t/c" | cut -d' ' -f2)" "$W $C"
+switch off
+check "off: rules, routes, network settings and service are all gone" "$(is_off)" "$OFF"; cp /etc/sysctl.d/60-omamobile-sm8150-net.conf "$t/off.conf"
+check "the transfer over Wi-Fi goes on, the one over mobile data has ended" "$(grows "$t/w") $(kill -0 $c 2>/dev/null && echo open || echo ended)" "yes ended"
+nmcli -w 15 con up wifi0 >/dev/null; ip -n net link set rwifi0 down; sleep 1.5; ip -n net link set rwifi0 up; sleep 3
+for f in /proc/sys/net/ipv[46]/conf/default/ignore_routes_with_linkdown; do echo 1 >"$f"; done; /usr/lib/systemd/systemd-sysctl; "$t/bin/systemctl" start x
+check "it stays off: Wi-Fi connects again, and what a restart does" "$(is_off)" "$OFF"
+switch off; check "off twice" "$(is_off)" "$OFF"
+kill $w 2>/dev/null || true; until_via $W 20 >/dev/null
+switch on; sleep 1; all_of_it >"$t/on2"
+check "on: everything as it was before off" "$(diff "$t/on1" "$t/on2" && echo same)" same
+drop middle; sleep 3; switch off
+check "off in the middle of the wait: nothing is left" "$(is_off)" "$OFF"
+sleep 1; check "what waited there has ended, not hung" "$(tail -1 "$t/k")" "middle ended"
+switch on; sleep 1; ip -n net link set rwifi0 down; sleep 1.5; check "on: works again" "$(via 1) $({ ip rule; ip -6 rule; } | grep -cE '^53(09|1[01]):')" "$C 8"
+switch off; check "off while Wi-Fi is lost: nothing is left" "$(is_off)" "$OFF"
+ip -n net link set rwifi0 up; until_via $W 30 >/dev/null; switch on; sleep 1
+ip -n net link set rwifi0 down; sleep 1; ip -n net link set rwifi0 up; cp "$t/off.conf" /etc/sysctl.d/60-omamobile-sm8150-net.conf; ip rule add from 100.70.0.9 priority 5300 lookup 7199
+switch off; check "off after an off that broke off, and a rule no file knows" "$(is_off)" "$OFF"
+switch on; sleep 1; check "on again" "$(all_of_it | diff "$t/on1" - && echo same)" same
+fi
 say "4. Nothing is left behind"
 nmcli con down wifi0 >/dev/null 2>&1 || true; nmcli con down cell0 >/dev/null; sleep 1
 check "no rules" "$({ ip rule show pref 5300; ip -6 rule show pref 5300; } | wc -l)" 0
