@@ -16,7 +16,7 @@ for NetworkManager and wifi-no-internet. Without mobile data, or when a VPN carr
 What began on mobile data that way would run on there to its end, a long download too. So once Wi-Fi has answered every 5 s for a
 minute, those connections are ended, and the app makes a new one over Wi-Fi. Which ones: they weren't there before the loss and were
 when it ended. Left alone is who chose mobile data itself, bound to its interface or address, and Tailscale, the modem's programs
-and MMS. For an address the kernel doesn't say it outright, but it gives connect() an even port and bind() an odd one
+MMS and ssh (a terminal session can't resume and costs little). For an address the kernel doesn't say it outright, but it gives connect() an even port and bind() an odd one
 (inet_hash_connect, inet_csk_find_open_port), and it says so where the port was left to connect(). UDP has no such sign: ended are
 only connected sockets to port 443 (HTTP/3) of a user's programs.
 
@@ -95,7 +95,7 @@ def chosen_for(dev):
                 port, cookie = int(f[3].rpartition(':')[2]), re.search(r'\bsk:(\w+)', f[5])
                 uid = re.search(r'\buid:(\d+)', f[5])         # not shown: root
                 if kind == '-t':
-                    ours = low <= port <= high and (port - low) % 2 == 0
+                    ours = low <= port <= high and (port - low) % 2 == 0 and not f[4].endswith(':22')     # ssh: a terminal can't resume
                 else:
                     ours = f[4].endswith(':443') and int(uid[1] if uid else 0) >= USERS
                 if cookie and ours:
