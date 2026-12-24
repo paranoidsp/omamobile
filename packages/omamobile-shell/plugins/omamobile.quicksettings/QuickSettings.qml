@@ -2,6 +2,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.Pipewire
@@ -162,6 +163,8 @@ Item {
     onLoaded: {
       item.name = "quick settings"
       item.handler = function() { return root.back() }
+      item.sheet = "omamobile-quicksettings"
+      item.sheetOpen = Qt.binding(function() { return root.settled })
       item.active = Qt.binding(function() { return root.opened })
     }
   }
@@ -1825,8 +1828,8 @@ Item {
 
   // ---------------------------------------------------------------- surface
 
-  // 0 = tucked above the screen, 1 = fully down. Driving the window's
-  // visibility from this lets the sheet finish sliding up before it unmaps.
+  // 0 = tucked above the screen, 1 = fully down. Where the window unmaps on
+  // closing, this lets the sheet finish sliding up first.
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { id: revealAnimation; duration: Style.duration(220); easing.type: Easing.OutCubic } }
 
@@ -1848,10 +1851,48 @@ Item {
   // Edit mode scrolls past this, so the sheet stays on screen.
   readonly property real editMaxHeight: Math.max(200, window.height - Style.gapsOut * 2 - root.pad * 4 - Math.max(44, Style.space(48)) - Style.space(40))
 
+  // Closed, the window stays mapped and empty, as the drawer's does
+  // (omamobile.launcher): Quickshell drops an unmapped layer window with all
+  // it had drawn, so every opening built the shaders, the glyphs and the
+  // buffers again and lost the first 100 ms of a 220 ms slide. Not while the
+  // shell is starting (it has enough to do), and not for a software renderer,
+  // which pays for each layer on every repaint.
+  readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
+  property bool keepMapped: false
+  Timer {
+    id: keepTimer
+    interval: 5000
+    // Never while the sheet is out: it has to go once, to be mapped again on top.
+    running: !root.softwareRender && !root.keepMapped && !root.opened && root.reveal <= 0
+    onTriggered: root.keepMapped = true
+  }
+
+  // Small windows of the same layer that can be there when the sheet is pulled
+  // down. Hyprland puts the one mapped last on top, so after one of them the
+  // closed sheet is mapped again.
+  readonly property var besides: ["omamobile-call-top", "omamobile-call", "omamobile-rotate", "omamobile-recording", "omamobile-in-use"]
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name !== "openlayer" || !root.keepMapped || root.besides.indexOf(event.data) < 0) return
+      keepTimer.interval = 1000
+      root.keepMapped = false
+    }
+  }
+
+  // Down and at rest: only now Back lays its strips over the sheet. Making
+  // their two windows takes 50 ms, which the slide would lose, and they have
+  // to be mapped after this window. They go when the sheet is up again.
+  property bool settled: false
+  onRevealChanged: if (reveal <= 0) settled = false
+  Timer { interval: 60; running: root.opened && root.reveal >= 1 && !root.settled; onTriggered: root.settled = true }
+
   PanelWindow {
     id: window
 
-    visible: root.opened || root.reveal > 0
+    visible: root.keepMapped || root.opened || root.reveal > 0
+    // Closed (or on its way up) it takes no touch.
+    mask: Region { item: root.opened ? touchArea : null }
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -1866,6 +1907,7 @@ Item {
     }
 
     MouseArea {
+      id: touchArea
       anchors.fill: parent
       onClicked: root.dismiss()
     }

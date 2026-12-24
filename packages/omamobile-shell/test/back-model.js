@@ -83,14 +83,15 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
 })
 
 test("the open sheets that lie over the strips", () => {
-  let s = M.sheetsAfter([], "openlayer", "omamobile-quicksettings")
-  assert.deepStrictEqual(s, ["omamobile-quicksettings"])
+  let s = M.sheetsAfter([], "openlayer", "omamobile-switcher")
+  assert.deepStrictEqual(s, ["omamobile-switcher"])
+  assert.strictEqual(M.sheetsAfter(s, "openlayer", "omamobile-quicksettings"), s)   // stays mapped: it says itself when it opens
   assert.strictEqual(M.sheetsAfter(s, "openlayer", "omarchy-notifications"), s)   // not a sheet: nothing changes
-  assert.strictEqual(M.sheetsAfter(s, "activewindow", "omamobile-quicksettings"), s)
+  assert.strictEqual(M.sheetsAfter(s, "activewindow", "omamobile-switcher"), s)
   s = M.sheetsAfter(s, "openlayer", "omamobile-access")
   s = M.sheetsAfter(s, "openlayer", "omamobile-access")
-  assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-quicksettings"])
-  assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-switcher"), [])
+  assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-switcher"])
+  assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-access"), [])
 })
 
 test("home is the shell's one command, with nothing of Hyprland in it", () => {

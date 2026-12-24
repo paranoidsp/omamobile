@@ -105,8 +105,13 @@ Item {
     return false
   }
 
-  // The full-screen sheets that are open over the strips (BackModel.SHEETS).
-  property var sheets: []
+  // The full-screen sheets that are open over the strips: those Hyprland tells
+  // of (BackModel.SHEETS), and those that say so themselves (BackLink.js).
+  property var mappedSheets: []
+  property var saidSheets: []
+  readonly property var sheets: mappedSheets.concat(saidSheets)
+  Component.onCompleted: BackLink.watchSheets(function(list) { root.saidSheets = list })
+  Component.onDestruction: BackLink.watchSheets(null)
 
   // A swipe that was far enough. Returns what it did.
   function swiped(rightEdge) {
@@ -128,7 +133,7 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      root.sheets = BackModel.sheetsAfter(root.sheets, event.name, event.data)
+      root.mappedSheets = BackModel.sheetsAfter(root.mappedSheets, event.name, event.data)
       switch (event.name) {
       case "fullscreen": case "openwindow": case "closewindow": case "movewindowv2":
       case "activewindowv2": case "workspacev2": case "focusedmonv2": case "changefloatingmode":
@@ -194,6 +199,8 @@ Item {
     property bool rightEdge: false
     property bool overSheet: false
 
+    // The second pair is mapped anew over each sheet: Hyprland puts the layer
+    // mapped last on top, so a pair that stayed would lie under the sheet.
     visible: overSheet ? root.sheets.length > 0 : !root.saverOnScreen
     anchors { top: true; bottom: true; left: !win.rightEdge; right: win.rightEdge }
     implicitWidth: root.reach

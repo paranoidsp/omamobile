@@ -94,5 +94,22 @@ function back() {
   return ""
 }
 
+// Sheets that say themselves when they open and close (BackLinkClient's
+// `sheet`). Back.qml watches, to put its second pair of strips over them.
+var sheets = []
+var sheetWatcher = null
+
+function setSheet(namespace, open) {
+  var at = sheets.indexOf(namespace)
+  if ((at >= 0) === !!open) return
+  sheets = open ? sheets.concat([namespace]) : sheets.filter(function(s) { return s !== namespace })
+  if (sheetWatcher) sheetWatcher(sheets)
+}
+
+function watchSheets(fn) {
+  sheetWatcher = fn
+  if (fn) fn(sheets)
+}
+
 // For the tests: start empty.
-function clear() { entries = []; counter = 0 }
+function clear() { entries = []; counter = 0; sheets = []; sheetWatcher = null }
