@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""When Wi-Fi comes back after a short loss, new connections stay on mobile data until Wi-Fi really passes data.
+
+NetworkManager keeps Wi-Fi's routes while the phone moves to another access point. The kernel skips them as long as the link
+is lost (sysctl.d/60-omamobile-sm8150-net.conf) and prefers them again the moment it is back, 2-3 s before data passes: every
+connection begun in between hung. So, from the loss on, these rules, after Tailscale's (5210-5270) and after 5300, which keeps
+a connection on the link it began on (dispatcher.d/60-omamobile-sm8150-links):
+  5309  who asks for the Wi-Fi interface itself gets it
+  5310  the main table without its default routes: the local network stays reachable
+  5311  mobile data's own table; for IPv6 "unreachable" if mobile data has none, so that apps take IPv4 at once
+Back on the link, a connection to NetworkManager's test address is tried over Wi-Fi every half second. The first answer of any
+kind (a refusal or a sign-in page too) takes the rules out. No answer in 15 s, or no link for a minute: out as well, the rest is
+for NetworkManager and wifi-no-internet. Without mobile data nothing happens at all.
+    wifi-rejoin          the service
+    wifi-rejoin clear    take the rules out
+"""
+import errno, json, os, select, signal, socket, struct, subprocess, sys, threading, time
+
+LINKS = os.environ.get('OMAMOBILE_LINKS_STATE', '/run/omamobile-links')
+WIFI = os.environ.get('WIFI_REJOIN_DEVICES', 'wl')      # how a Wi-Fi interface's name begins
+PREFS = 5311, 5310, 5309
+EVERY, ANSWER_IN, LINK_IN = .5, 15, 60
+RTMGRP_LINK, RTM_NEWLINK, RTM_DELLINK, IFLA_IFNAME, IFF_LOWER_UP = 1, 16, 17, 3, 0x10000
+
+
+def log(text):
+    print('wifi-rejoin: ' + text, flush=True)
+
+
+def ip(*argv):
+    p = subprocess.run(('ip',) + argv, capture_output=True, text=True)
+    return p.stdout if p.returncode == 0 else None
+
+
+def clear():
+    for family in '-4', '-6':
+        for pref in PREFS:
+            while ip(family, 'rule', 'del', 'pref', str(pref)) is not None:
+                pass
+
+
+def table(dev):
+    """the table the dispatcher script made for this link, or None"""
+    try:
+        with open(os.path.join(LINKS, dev)) as f:
+            return str(int(f.readline()))
+    except (OSError, ValueError):
+        return None
+
+
+def other_link(wifi):
+    """(interface, table) of the best other link with a way out over IPv4, or None"""
+    for line in (ip('-4', 'route', 'show', 'default') or '').splitlines():     # by metric, best first
+        words = line.split()
+        dev = words[words.index('dev') + 1] if 'dev' in words[:-1] else wifi
+        if not dev.startswith(WIFI) and 'linkdown' not in words and table(dev):
+            return dev, table(dev)
+
+
+def links(data):
+    """(interface, has a link) of each message; None as the second: it is gone"""
+    while len(data) >= 16:
+        size, kind = struct.unpack_from('=IH', data)
+        if size < 16:
+            return
+        if kind in (RTM_NEWLINK, RTM_DELLINK) and size >= 32:
+            flags, at = struct.unpack_from('=I', data, 24)[0], 32
+            while at + 4 <= size:
+                n, what = struct.unpack_from('=HH', data, at)
+                if n < 4:
+                    break
+                if what == IFLA_IFNAME:
+                    yield data[at + 4:at + n].split(b'\0')[0].decode(errors='replace'), bool(flags & IFF_LOWER_UP) if kind == RTM_NEWLINK else None
+                at += (n + 3) & ~3
+        data = data[(size + 3) & ~3:]
+
+
+class Target:
+    """the test address; looked up while mobile data carries the question, kept for the next time"""
+    def __init__(self):
+        self.found, self.none, self.busy = [], False, None
+
+    def look_up(self):
+        if not (self.busy and self.busy.is_alive()):
+            self.busy = threading.Thread(target=self._look_up, daemon=True)
+            self.busy.start()
+
+    def _look_up(self):
+        nm = 'org.freedesktop.NetworkManager'
+        try:
+            p = subprocess.run(['busctl', '--system', '--json=short', 'get-property', nm, '/org/freedesktop/NetworkManager', nm, 'ConnectivityCheckUri'],
+                               capture_output=True, text=True, timeout=10)
+            url = json.loads(p.stdout)['data']
+            self.none = not url
+            host = url.split('://', 1)[-1].split('/', 1)[0]
+            name, _, port = host.rpartition(':') if host.rpartition(':')[2].isdigit() else (host, '', 80)
+            got = socket.getaddrinfo(name.strip('[]'), int(port), type=socket.SOCK_STREAM)
+            first = {}
+            for family, _, _, _, address in got:
+                first.setdefault(family, address)
+            self.found = list(first.items())
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            pass
+
+
+class Probe:
+    """connections over one interface; an answer to any of them, also a late one, counts"""
+    def __init__(self, dev):
+        self.dev, self.open = dev, []
+
+    def send(self, targets):
+        for family, address in targets:
+            s = socket.socket(family, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.dev.encode())
+                if s.connect_ex(address) == errno.EINPROGRESS:
+                    self.open.append(s)
+                    continue
+            except OSError:
+                pass
+            s.close()
+
+    def answered(self, s):
+        self.open.remove(s)
+        error = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        s.close()
+        return error in (0, errno.ECONNREFUSED)
+
+    def close(self):
+        for s in self.open:
+            s.close()
+        self.open = []
+
+
+class Rejoin:
+    def __init__(self):
+        self.up = {}                    # Wi-Fi interface: has a link
+        self.dev = self.other = None    # the rules are in for this Wi-Fi, over that link
+        self.end = self.next = 0
+        self.target, self.probe = Target(), None
+
+    def link(self, dev, up):
+        before, self.up[dev] = self.up.get(dev), up
+        if up is None:
+            del self.up[dev]
+        if self.dev is None:
+            if before and up is False:
+                self.lost(dev)
+        elif dev == self.dev and up != before:
+            if up is None:
+                self.done('Wi-Fi is gone')
+            else:
+                self.wait_for(up)
+
+    def lost(self, dev):
+        other = table(dev) and other_link(dev)
+        if not other:
+            return
+        self.dev, self.other = dev, other[0]
+        for family in '-4', '-6':
+            way = ['lookup', other[1]]
+            if family == '-6' and not ip('-6', 'route', 'show', 'default', 'table', other[1]):
+                way = ['unreachable']
+            ip(family, 'rule', 'add', 'pref', '5309', 'oif', dev, 'lookup', 'main')
+            ip(family, 'rule', 'add', 'pref', '5310', 'lookup', 'main', 'suppress_prefixlength', '0')
+            ip(family, 'rule', 'add', 'pref', '5311', *way)
+        self.target.look_up()
+        self.wait_for(False)
+
+    def wait_for(self, up):
+        now = time.monotonic()
+        if self.probe:
+            self.probe.close()
+        self.probe = Probe(self.dev) if up else None
+        self.since, self.next, self.end = now, now, now + (ANSWER_IN if up else LINK_IN)
+
+    def done(self, why):
+        clear()
+        if self.probe:
+            self.probe.close()
+        self.dev = self.other = self.probe = None
+        log(why)
+
+    def tick(self):
+        """what is due now; returns how long to wait (None: for the next link event)"""
+        if self.dev is None:
+            return None
+        now = time.monotonic()
+        if now >= self.end:
+            self.done('no answer over Wi-Fi in %d s: left to NetworkManager' % ANSWER_IN if self.probe else 'no Wi-Fi for %d s' % LINK_IN)
+        elif table(self.other) is None or not os.path.exists('/sys/class/net/' + self.other):
+            self.done('mobile data is gone')
+        elif self.probe and self.target.none:
+            self.done('no test address: new connections use Wi-Fi')
+        elif now >= self.next:
+            if self.probe:
+                self.probe.send(self.target.found)
+            self.next = now + EVERY
+        return None if self.dev is None else max(0, self.next - time.monotonic())
+
+    def run(self):
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+        s.bind((0, RTMGRP_LINK))
+        for dev in os.listdir('/sys/class/net'):
+            if dev.startswith(WIFI):
+                try:
+                    with open('/sys/class/net/%s/carrier' % dev) as f:
+                        self.up[dev] = f.read().strip() == '1'
+                except OSError:         # not switched on
+                    self.up[dev] = False
+        while True:
+            wait = self.tick()
+            for r in select.select([s], self.probe.open if self.probe else [], [], wait):
+                for x in r:
+                    if x is s:
+                        try:
+                            data = s.recv(65536)
+                        except OSError as e:
+                            if e.errno != errno.ENOBUFS:
+                                raise
+                            sys.exit('wifi-rejoin: missed link events')     # systemd starts it again
+                        for dev, up in links(data):
+                            if dev.startswith(WIFI):
+                                self.link(dev, up)
+                    elif self.probe and x in self.probe.open and self.probe.answered(x):
+                        self.done('Wi-Fi passes data %.1f s after it came back' % (time.monotonic() - self.since))
+
+
+def main():
+    clear()
+    if sys.argv[1:] == ['clear']:
+        return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        Rejoin().run()
+    finally:
+        clear()
+
+
+if __name__ == '__main__':
+    main()
