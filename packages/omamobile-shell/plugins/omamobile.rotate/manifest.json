@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omamobile.rotate",
+  "name": "Turn button",
+  "version": "0.1.0",
+  "author": "Omamobile",
+  "license": "MIT",
+  "description": "With auto-rotate off, a phone held on its side shows a small button at the edge that turns the screen once. omamobile-autorotate says when.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Rotate.qml"
+  }
+}

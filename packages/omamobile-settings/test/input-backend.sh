@@ -28,8 +28,18 @@ n=0; ok() { n=$((n + 1)); echo "ok $n - $1"; }; no() { echo "not ok - $1" >&2; e
 [[ $("$b" choices layout | sort -u | tr '\n' ' ') == "de us " ]] || no choices; ok "layout choices"
 "$b" set location off; [[ $("$b" get location) == off ]] || no loc; "$b" set location on; [[ $("$b" get location) == on ]] || no loc2
 ok "location"
-export XDG_STATE_HOME=$t/state
-"$b" set rotation off; [[ -e $t/state/omamobile/rotation-lock && $("$b" get rotation) == off ]] || no rot
-"$b" set rotation on; [[ ! -e $t/state/omamobile/rotation-lock && $("$b" get rotation) == on ]] || no rot2
-ok "auto-rotate uses the rotation-lock file"
+export XDG_STATE_HOME=$t/state; s=$t/state/omamobile
+out=$("$b" set rotation on) && no "switched on without the package"; [[ $out == *"not installed"* && ! -e $s ]] || no "$out"
+"$b" get rotation >/dev/null && no "an answer without the package"
+ok "auto-rotate without its package: an error, nothing written"
+printf '#!/bin/sh\n' >"$t/f/omamobile-autorotate"
+printf '#!/bin/sh\ncase "$*" in *is-active*) [ -e $S/up ] ;; *"enable --now omamobile-autorotate.service") [ ! -e $S/broken ] && : >$S/up ;; esac\n' >"$t/f/systemctl"
+chmod 755 "$t/f"/*
+[[ $("$b" get rotation) == off ]] || no "on, but its service does not run"
+"$b" set rotation off; [[ -e $s/rotation-lock && $("$b" get rotation) == off ]] || no rot
+: >"$S/broken"; out=$("$b" set rotation on) && no "a failed start hidden"
+[[ $out == *"did not start"* && -e $s/rotation-lock && $("$b" get rotation) == off ]] || no "failed start: $out"
+ok "auto-rotate: a start that fails is said, and it stays off"
+rm "$S/broken"; "$b" set rotation on; [[ ! -e $s/rotation-lock && -e $s/autorotate-chosen && $("$b" get rotation) == on ]] || no rot2
+ok "auto-rotate uses the rotation-lock file and its service, as the tile does"
 echo "1..$n"

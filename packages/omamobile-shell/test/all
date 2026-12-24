@@ -413,7 +413,9 @@ grep -cF 'delegate: NotificationRow {' "$qs" >/dev/null && grep -cF 'swipeEnable
 grep -cE 'rm +(-f +)?.*notifications' "$qs" "$row" >/dev/null && fail "the shade deletes no notification files itself"
 grep -cF 'yAxis.enabled: false' "$row" >/dev/null || fail "a row swipes sideways only"
 grep -cF 'gesturePolicy: TapHandler.DragThreshold' "$row" >/dev/null || fail "a row taps with a DragThreshold TapHandler"
-grep -cE '^\s*MouseArea \{' "$row" >/dev/null && fail "no MouseArea on a row"
+# The row's small buttons (RowButton) have one; shade-touch swipes from there.
+sed '/^  component RowButton: Item {/,/^  }/d' "$row" | grep -cE '^\s*MouseArea \{' >/dev/null && fail "no MouseArea on a row outside its buttons"
+grep -cF 'component RowButton: Item {' "$row" >/dev/null || fail "the row's buttons are RowButton"
 grep -cF 'NotificationsModel.swipeOutcome(' "$row" >/dev/null || fail "a row decides its swipe by swipeOutcome"
 grep -cF "omamobile-omarchy>=" PKGBUILD >/dev/null || fail "omamobile-shell needs an omamobile-omarchy with forget"
 # Qt 6.12 refuses to load a file that redeclares an Item's FINAL anchor
@@ -1582,6 +1584,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/o
 # The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
 if command -v node >/dev/null; then
   node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
+  node test/rotate-model.js >/dev/null || { node test/rotate-model.js; fail "the turn button"; }
   node test/power-model.js >/dev/null || { node test/power-model.js; fail "the watts on the battery page"; }
   node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
   node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }

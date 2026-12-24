@@ -2,9 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next
+## 0.2.185-1.52 (unreleased)
 
+- Notifications in the pull-down are grouped by app: the newest on top, a tap shows the others, "Clear these" takes them all. The list keeps a day.
+- A message can be answered from the list after its notice has gone (Reply). If the app that sent it has ended, nothing is sent, the panel says so and keeps your text.
+- Voice input: what you say is delivered once, and not at all after you cancel.
 - The Do not disturb tile and card say what alarms do in the sound mode the phone is in: Do not disturb no longer changes that.
+- Auto-rotate, a quick settings tile (it was Rotation lock and did nothing on our phones). On, the screen turns with the phone. Off, it stays upright; held on its side, the phone shows a small button at the edge that turns it once. The lock screen is always upright. It starts switched off. Without omamobile-autorotate the tile says "Not installed" and can't be tapped.
 
 ## 0.2.185-1.51 (unreleased)
 

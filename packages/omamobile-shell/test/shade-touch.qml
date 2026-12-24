@@ -170,6 +170,20 @@ Item {
       for (var i = 0; i < repeater.count; i++) verify(rowAt(i).entry.key !== key)
     }
 
+    function test_a_swipe_that_starts_on_a_button_takes_it_away() {
+      fill(1)
+      sheet.replied = []
+      sheet.notifications = NotificationsModel.parse(JSON.stringify({ id: 1, originalId: 1, app: "Messages", summary: "S", body: "B", timestamp: 1760000000001 }))
+      tryCompare(repeater, "count", 1)
+      waitForRendering(list)
+      var button = named(rowAt(0), "reply")
+      verify(button.visible)
+      drag(button, button.width / 2, button.height / 2, 260, 0, 12, 16)
+      tryVerify(function() { return sheet.forgotten.length === 1 }, 2000)
+      compare(sheet.replied.length, 0, "the swipe didn't also press Reply")
+      compare(sheet.opened.length, 0, "the swipe didn't also tap")
+    }
+
     function test_a_swipe_left_also_takes_it_away() {
       fill(2)
       var row = rowAt(1)

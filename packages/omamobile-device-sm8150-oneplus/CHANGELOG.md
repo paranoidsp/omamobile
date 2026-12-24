@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.4.4 (unreleased)
+
+- OnePlus 7: Wi-Fi saves power while the screen is dark, about 40 mA less in our measurement. Answers from the phone can take up to 60 ms longer then. If you set "Wi-Fi power saving" in Settings yourself, that counts, dark or not.
+- Brings omamobile-autorotate along, the program behind the Auto-rotate tile.
+
 ## 0.4.3 (unreleased)
 
 - Photos have less noise and colour noise, sharper edges and lighter corners, and the camera preview is about twice as smooth. The pictures are now processed on the graphics chip.

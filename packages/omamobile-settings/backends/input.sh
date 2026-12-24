@@ -7,7 +7,7 @@
 #   location   location for apps: omamobile-gnss on|off where it is installed (the Location tile's command), else
 #              every geoclue source off through root.sh (the S4 helper)
 #   (squeekboard's keys moved to squeekboard-omamobile's own settings.d file and gsettings.sh)
-#   rotation   auto-rotate: the rotation-lock file omamobile-autorotate and the Rotation lock tile use
+#   rotation   auto-rotate: the rotation-lock file omamobile-autorotate and the Auto-rotate tile use, and its service
 # INPUT_FAKE (tests): a directory of stand-ins put first on PATH.
 set -euo pipefail
 [[ -z ${INPUT_FAKE:-} ]] || PATH=$INPUT_FAKE:$PATH
@@ -35,11 +35,18 @@ case "$verb $key" in
     onoff "$value"
     if command -v omamobile-gnss >/dev/null; then omamobile-gnss "$value" >/dev/null   # what the Location tile runs
     else "${INPUT_FAKE:-$(dirname -- "${BASH_SOURCE[0]}")}/root.sh" location "$value"; fi ;;
-  "get rotation") [[ -e ${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock ]] && echo off || echo on ;;
+  "get rotation")   # as the tile reads it: on is only what really turns the screen
+    command -v omamobile-autorotate >/dev/null || fail "auto-rotate is not installed"
+    if [[ ! -e ${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock ]] && systemctl --user is-active --quiet omamobile-autorotate.service; then echo on; else echo off; fi ;;
   "set rotation")
-    onoff "$value"; f=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock
-    # as the quick settings' Rotation lock tile does it
-    if [[ $value == on ]]; then rm -f "$f"; [[ -n ${INPUT_FAKE:-} ]] || systemctl --user enable --now omamobile-autorotate.service >/dev/null 2>&1 || true
-    else mkdir -p "${f%/*}" && : >"$f"; fi ;;
+    onoff "$value"; d=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile
+    command -v omamobile-autorotate >/dev/null || fail "auto-rotate is not installed"
+    # as the quick settings' Auto-rotate tile does it; autorotate-chosen: a first start must not switch it off again
+    mkdir -p "$d"
+    if [[ $value == on ]]; then
+      : >"$d/autorotate-chosen"
+      systemctl --user enable --now omamobile-autorotate.service >/dev/null 2>&1 || fail "auto-rotate did not start"
+      rm -f "$d/rotation-lock"
+    else : >"$d/rotation-lock"; fi ;;
   *) fail "usage: input.sh get|set|choices KEY [VALUE]" ;;
 esac

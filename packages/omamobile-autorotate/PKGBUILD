@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Auto-rotate for phones with the normal iio-sensor-proxy. Its own package, as
+# in oianmol's PR 1159: omamobile-sensors brings a proxy of its own.
+pkgname=omamobile-autorotate
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Turn the screen with the phone, or offer the turn at the edge (Hyprland)"
+arch=(any)
+url="https://github.com/omamobile/omamobile"
+license=(MIT)
+depends=(python python-gobject iio-sensor-proxy hyprland)
+conflicts=(omamobile-sensors)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}

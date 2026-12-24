@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+export PYTHONDONTWRITEBYTECODE=1
+dbus-run-session --config-file=test/session-bus.conf -- python3 test/end_to_end.py
+tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
+./install "$tmp"
+[[ -x $tmp/usr/bin/omamobile-autorotate && -e $tmp/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autorotate.service ]]
+echo "ok - install stages the program and its service"

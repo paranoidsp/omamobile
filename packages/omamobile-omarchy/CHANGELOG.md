@@ -2,8 +2,9 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next
+## 0.1.66-1.29 (unreleased)
 
+- Notifications can be answered after their notice has left the screen (used by omamobile-shell 0.2.185-1.52).
 - Lock screen: the clock never stands still. It did when the screen was lit without the lock noticing.
 
 ## 0.1.66-1.28 (unreleased)
