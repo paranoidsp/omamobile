@@ -501,3 +501,15 @@ grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.co
 "$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
 unset DEBUG_LOG_ROOT; rm -rf "$t"
 pass "debug logging switch"
+
+# The firmware folder: one ln per directory, the same links as one ln per file: the first directory wins, folders are left out
+t=$(mktemp -d); mkdir -p "$t"/{a/modem_pr,b,tgt/qca}; touch "$t"/a/{one.mdt,"two words.b00"} "$t"/b/{one.mdt,three.bin}
+{ echo "set -eu; TGT='$t/tgt'"; sed -n '/^link_dir() {/,/^}/p' libexec/firmware-loader; echo "link_dir '$t/a'; link_dir '$t/b'; link_dir '$t/none'; link_dir '$t/b' '$t/tgt/qca'; link_dir '$t/a'"; } | sh || fail "linking the firmware files"
+[[ $(readlink "$t/tgt/one.mdt") == "$t/a/one.mdt" && $(readlink "$t/tgt/three.bin") == "$t/b/three.bin" && -L "$t/tgt/two words.b00" ]] || fail "each file is linked, the first directory's wins"
+[[ ! -e $t/tgt/modem_pr && $(readlink "$t/tgt/qca/three.bin") == "$t/b/three.bin" && $(find "$t/tgt" -type l | wc -l) == 5 ]] || fail "no folders, and nothing else"
+rm -rf "$t"; pass "firmware links"
+
+# What a start doesn't wait for
+grep -E '^Before=.*display-manager' vendor/systemd/system/omamobile-sm8150-sensors-ready.service && fail "the login doesn't wait for the sensors"
+grep -cx 'ConditionNeedsUpdate=' vendor/systemd/system/ldconfig.service.d/50-omamobile-sm8150.conf >/dev/null || fail "ldconfig doesn't run again after an update"
+pass "the login waits for neither the sensors nor a second ldconfig"
