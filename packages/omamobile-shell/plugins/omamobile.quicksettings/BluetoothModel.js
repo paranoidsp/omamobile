@@ -118,6 +118,7 @@ function deviceRow(device, extra) {
     pairing: !!device.pairing,
     battery: device.batteryAvailable ? Math.max(0, Math.min(100, Math.round(Number(device.battery) * 100))) : -1,
     rssi: more.rssi === null || more.rssi === undefined || !isFinite(rssi) ? -999 : rssi,
+    parts: String(more.parts || ""),
     deviceType: deviceKind(device.icon, more.appearance, more["class"])
   }
 }
@@ -156,7 +157,7 @@ function buildLists(rows) {
 
 function entry(kind, fields) {
   var e = { kind: kind, text: "", address: "", label: "", named: false, connected: false, paired: false,
-            trusted: false, pairing: false, battery: -1, rssi: -999, deviceType: "generic" }
+            trusted: false, pairing: false, battery: -1, parts: "", rssi: -999, deviceType: "generic" }
   for (var key in fields) e[key] = fields[key]
   return e
 }
@@ -180,6 +181,25 @@ function listEntries(lists, showUnnamed, enabled) {
       for (var k = 0; k < value.unnamed.length; k++) entries.push(entry("device", value.unnamed[k]))
   }
   return entries
+}
+
+// omamobile-earphones' file -> { ADDRESS: "L 80% · R 75% · Case 50%" }, the
+// parts reported now. Only for earphones that report more than one number.
+function earphoneParts(text) {
+  var found = {}, short = { left: "L", right: "R", "case": "Case" }
+  try {
+    var devices = JSON.parse(text).devices
+    for (var i = 0; i < devices.length; i++) {
+      var words = []
+      for (var j = 0; j < devices[i].parts.length; j++) {
+        var part = devices[i].parts[j]
+        if (part.live && short[part.part])
+          words.push(short[part.part] + " " + part.percent + "%" + (part.charging ? " charging" : ""))
+      }
+      if (words.length) found[String(devices[i].id).toUpperCase()] = words.join(" · ")
+    }
+  } catch (e) {}
+  return found
 }
 
 function batteryText(percent) {
@@ -208,7 +228,7 @@ function rowStatus(row, busyKind, failure) {
   if (busyKind === "connect") return "Connecting…"
   if (busyKind === "disconnect") return "Disconnecting…"
   if (busyKind === "forget") return "Forgetting…"
-  var battery = batteryText(row.battery)
+  var battery = row.parts || batteryText(row.battery)
   if (row.connected) return battery ? "Connected · " + battery : "Connected"
   if (row.paired) return battery ? "Paired · " + battery : "Paired"
   return row.named ? "" : "No name"
@@ -368,6 +388,7 @@ if (typeof module !== "undefined") {
     buildLists: buildLists,
     listEntries: listEntries,
     batteryText: batteryText,
+    earphoneParts: earphoneParts,
     tapAction: tapAction,
     longPressActions: longPressActions,
     rowStatus: rowStatus,
