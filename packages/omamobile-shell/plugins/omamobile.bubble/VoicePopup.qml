@@ -10,7 +10,7 @@ import qs.Ui
 import "PopupModel.js" as Model
 import "Readable.js" as Readable
 
-// The bubble's voice popup (bubble v2, KV 2026-12-20 ~17:55). A tap on the
+// The bubble's voice popup (bubble v2). A tap on the
 // bubble opens it listening: Voxtype records (the same daemon and model as
 // the keyboard's dictation, `voxtype record start --no-osd --file`), and
 // omamobile-voice-preview shows the words live, chunked with tiny.en, as
@@ -22,7 +22,7 @@ import "Readable.js" as Readable
 // rule matches shows the words with Ask Claude (the one button that sends
 // them to a cloud model), Type into app, and Cancel.
 //
-// What to do with the words (KV 2026-12-21 ~19:20, "more like squeekboard"):
+// What to do with the words, as on the keyboard:
 // the keyboard's dictation bar has a destination chip whose chevron drops
 // down the choices; the bubble has the same chip and list (Phone command,
 // Ask Claude, Type here, Copy to clipboard), from the moment it listens.

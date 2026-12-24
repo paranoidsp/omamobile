@@ -2,7 +2,8 @@
 import QtQuick
 import "HomeModel.js" as HomeModel
 
-// Swipe up anywhere on the home screen for the app drawer, as on Android:
+// Swipe down anywhere on the home screen for the notifications, and
+// swipe up for the app drawer, as on Android:
 // the drawer (omamobile.launcher, reached through its DrawerLink.js) rises
 // with the finger, and letting go opens it on an upward flick or past a
 // quarter of the way, or lets it fall back (the drawer decides, in
@@ -42,21 +43,28 @@ Item {
 
   // Without the drawer in reach: open it through the host.
   signal fallbackOpen()
+  // A swipe down came far enough: the shade opens under the finger, once.
+  signal shade()
 
   // The item under a point (scene coordinates) that claims vertical drags
   // for itself, if any, below `pages`.
   function innerGestureAt(scenePos) {
-    if (!pages) return false
-    var p = pages.mapFromItem(null, scenePos.x, scenePos.y)
-    var item = pages
-    while (true) {
-      var child = item.childAt(p.x, p.y)
-      if (!child) break
-      p = item.mapToItem(child, p.x, p.y)
-      item = child
+    return pages ? claimedIn(pages, scenePos) : false
+  }
+
+  // Every item under the point, not only the topmost that childAt gives: a
+  // ListView has an empty highlight item over its pages, and childAt stopped
+  // there, so no widget's own gesture was ever found.
+  function claimedIn(item, scenePos) {
+    var kids = item.children
+    for (var i = 0; i < kids.length; i++) {
+      var kid = kids[i]
+      if (!kid.visible) continue
+      var p = kid.mapFromItem(null, scenePos.x, scenePos.y)
+      var inside = kid.contains(p)
+      if (inside && claimsVertical(kid)) return true
+      if ((inside || kid === item.contentItem) && claimedIn(kid, scenePos)) return true
     }
-    for (; item && item !== pages; item = item.parent)
-      if (claimsVertical(item)) return true
     return false
   }
 
@@ -104,6 +112,7 @@ Item {
       // Going up (decided at activation), the drawer took the swipe, and
       // the finger's recent positions (scene y), for its speed.
       property bool up: false
+      property bool shadeSent: false
       property bool linked: false
       property var samples: []
 
@@ -113,8 +122,9 @@ Item {
           samples = HomeModel.addSample([], swipe.clock(), centroid.scenePosition.y)
           swipe.travel = 0
           linked = false
-          if (!up) return
+          shadeSent = false
           if (swipe.home && typeof swipe.home.sawTouch === "function") swipe.home.sawTouch()
+          if (!up) return
           try { linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true } catch (e) { linked = false }
           return
         }
@@ -132,6 +142,11 @@ Item {
       }
 
       onCentroidChanged: {
+        if (active && !up && !shadeSent
+            && centroid.scenePosition.y - centroid.scenePressPosition.y >= HomeModel.SHADE_TRAVEL) {
+          shadeSent = true
+          swipe.shade()
+        }
         if (!active || !up) return
         swipe.travel = Math.max(0, centroid.scenePressPosition.y - centroid.scenePosition.y)
         samples = HomeModel.addSample(samples, swipe.clock(), centroid.scenePosition.y)

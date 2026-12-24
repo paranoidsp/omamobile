@@ -33,14 +33,14 @@ ApplicationWindow {
     // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
     // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
     // only the window title.
-    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery" })
+    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery", keyboard: "System" })
     function routeJournal() {
         if (!journal || !journalLoader.item) return
         const page = backend.page
         journalAbout = page === "about"
         journalClassic = page !== "root" && page !== "about" && !journalCategories[page]
         if (journalAbout) deviceInfo.refresh()
-        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page])
+        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page], page === "keyboard" ? "Keyboard" : "")
         else if (page === "root") journalLoader.item.home()
     }
     readonly property string drawnView: journalAbout ? "about"
@@ -48,7 +48,16 @@ ApplicationWindow {
         : loadingJournal ? "loading" : "classic:" + backend.page
     Binding { target: backend; property: "shown"; value: window.drawnView }
     function goBack() {
+        if (pageLoader.visible && pageLoader.item && pageLoader.item.inner === true) { pageLoader.item.back(); return }   // out of the page's own form
         if (journal && journalClassic) { journalClassic = false; backend.back(); return }
+        if (journal && !journalAbout && triedCategory !== "" && journalLoader.item) {
+            const there = journalLoader.item.drawn === triedCategory
+            if (there && journalLoader.item.back()) {
+                if (journalLoader.item.drawn === "home") { triedCategory = ""; if (backend.page === "whatsnew") journalClassic = true }
+                return
+            }
+            if (!there && journalLoader.item.drawn === "home") triedCategory = ""
+        }
         if (journal && !journalAbout) { if (!journalLoader.item || !journalLoader.item.back()) backend.back(); return }
         if (journal && journalAbout) { journalAbout = false; return }
         search.focus = false
@@ -56,7 +65,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", alarms: "AlarmsPage.qml", whatsnew: "WhatsNewPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
@@ -83,6 +92,23 @@ ApplicationWindow {
         target: journalLoader.item
         ignoreUnknownSignals: true
         function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
+        function onAppsRequested() { backend.navigate("apps") }
+        function onAlarmsRequested() { backend.navigate("alarms") }
+        function onWhatsNewRequested() { window.whatsNewAt = 0; backend.navigate("whatsnew") }
+    }
+    // "Try it" on What's new opens another page; Back comes back to the same place in its list
+    property real whatsNewAt: 0
+    property string triedCategory: ""
+    Connections {
+        target: pageLoader.item
+        ignoreUnknownSignals: true
+        function onLeaving(at) { window.whatsNewAt = at }
+        function onCategoryRequested(name) {
+            if (!window.journal || !journalLoader.item) return
+            window.triedCategory = name
+            journalLoader.item.showCategory(name)
+            window.journalClassic = false
+        }
     }
     Column {
         anchors.centerIn: parent
@@ -96,7 +122,7 @@ ApplicationWindow {
         spacing: 18
         visible: (!window.journal && !window.loadingJournal) || window.journalAbout || window.journalClassic
         SettingsButton {
-            visible: backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
+            visible: backend.alone ? pageLoader.item !== null && pageLoader.item.inner === true : backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
             Layout.preferredHeight: 52
             leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
             onClicked: window.goBack()
@@ -119,7 +145,7 @@ ApplicationWindow {
             background: Rectangle { radius: Math.min(backend.radius, width / 2, height / 2); color: SettingsStyle.fill("normal") }
         }
         AboutPage { visible: window.showingAbout; Layout.fillWidth: true; Layout.fillHeight: true; controller: deviceInfo; colors: backend }
-        Loader { id: pageLoader; active: window.customSource !== ""; source: window.customSource; visible: active; Layout.fillWidth: true; Layout.fillHeight: true }
+        Loader { id: pageLoader; active: window.customSource !== ""; source: window.customSource; visible: active; Layout.fillWidth: true; Layout.fillHeight: true; onLoaded: if (item.startAt !== undefined) item.startAt = window.whatsNewAt }
         ListView {
             id: list
             visible: !window.showingAbout && window.customSource === ""

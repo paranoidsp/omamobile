@@ -117,12 +117,13 @@ ShellRoot {
         voice.phase = "transcribing"
         voice.partial = harness.job.partial
         vox = "transcribing"
-      } else if (s.state === "delivered") {
+      } else if (s.state === "delivered" || s.state === "offer") {
         // the final words in the preview's place, held for the shot (the
         // bar closes after VoiceModel.DELIVERED_MS on the phone)
         voice.dest = "type"
         voice.partial = harness.job.partial
         voice.deliveredText = harness.job.transcript
+        voice.offer = s.state === "offer" ? { action: "feedback", text: harness.job.transcript } : null
         voice.phase = "delivered"
       } else if (s.state === "error") {
         voice.dest = "ask"

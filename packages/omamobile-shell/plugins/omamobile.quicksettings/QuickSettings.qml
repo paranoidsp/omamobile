@@ -11,10 +11,13 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "TilesModel.js" as TilesModel
+import "TailscaleModel.js" as TailscaleModel
+import "TimerModel.js" as TimerModel
 import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
 import "WifiModel.js" as WifiModel
+import "../omamobile.bar" as Bar
 
 // Pull-down quick settings for the phone. The sheet drops from the top edge
 // over the status bar, collapsed as on Android: a clock header, the first
@@ -62,7 +65,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth") {
+    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer") {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -70,6 +73,8 @@ Item {
     }
     wifiPicker.close()
     bluetoothPanelItem.close()
+    tailscalePage.close()
+    timerPage.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -115,8 +120,9 @@ Item {
       case 8: fingerprint.refresh(); break
       case 9: keyboard.refresh(); break
       case 10: if (!clockFormatRead.running) clockFormatRead.running = true; break
+      case 11: if (tailscale.shown) tailscale.refresh(); break
     }
-    if (openRefreshIndex >= 11) openRefreshIndex = -1
+    if (openRefreshIndex >= 12) openRefreshIndex = -1
     else resumeOpenRefresh()
   }
 
@@ -139,6 +145,24 @@ Item {
   function dismiss() {
     if (shell && typeof shell.hide === "function") shell.hide(pluginId)
     else close()
+  }
+
+  // One level: out of tile editing first.
+  function back() {
+    if (!opened) return false
+    if (editing) finishEditing()
+    else dismiss()
+    return true
+  }
+
+  // Back closes it directly (BackLink.js): Escape needs the keyboard focus.
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "quick settings"
+      item.handler = function() { return root.back() }
+      item.active = Qt.binding(function() { return root.opened })
+    }
   }
 
   // `shell call omamobile.quicksettings state` for scripts and tests.
@@ -266,11 +290,12 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "tailscale": tailscale, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
-    "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon
+    "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon,
+    "timer": timer, "sleep-now": sleepNow
   })
 
   // ---------------------------------------------------------------- layout
@@ -406,9 +431,36 @@ Item {
     return decodeURIComponent(String(Qt.resolvedUrl(name)).replace(/^file:\/\//, ""))
   }
 
-  function refreshProbe() {
-    if (!probeProc.running) probeProc.running = true
+  // A read of a tile's state. A tap can come while one is under way (each
+  // opening starts them all, and on a phone they take up to a second or two):
+  // what it found is then from before the tap. After switching, readAgain()
+  // drops that answer (stale) and reads once more; without it the tile went
+  // back to its old state, and the next tap switched to what was set already.
+  component StateRead: Process {
+    property bool stale: false
+    function read() { if (!running) { stale = false; running = true } }
+    function readAgain() { if (running) stale = true; else read() }
+    onExited: if (stale) Qt.callLater(readAgain)
   }
+
+  // A tile's switch. The tile shows a tap at once; one that comes while the
+  // last is still being carried out is carried out after it, so the last tap
+  // wins, and then the state is read again.
+  component SwitchWrite: Process {
+    property QtObject tile
+    property StateRead reader
+    property var switchCommand   // function(on): the command that sets it
+    property bool wrote: false
+    function toggle() { tile.enabled = !tile.enabled; if (!running) write() }
+    function write() {
+      wrote = tile.enabled
+      command = switchCommand(wrote)
+      running = true
+    }
+    onExited: if (wrote !== tile.enabled) write(); else reader.readAgain()
+  }
+
+  function refreshProbe() { probeProc.read() }
 
   function probedOn(id, key) {
     if (optimistic[id] !== undefined) return optimistic[id]
@@ -437,19 +489,20 @@ Item {
   }
 
   function nextTileAction() {
-    if (actionQueue.length === 0) { refreshProbe(); return }
+    if (actionQueue.length === 0) { probeProc.readAgain(); return }
     var job = actionQueue[0]
     actionQueue = actionQueue.slice(1)
     actionProc.command = ["sh", scriptPath("tile-action.sh"), job[0], job[1]]
     actionProc.running = true
   }
 
-  Process {
+  StateRead {
     id: probeProc
     command: ["sh", root.scriptPath("tile-state.sh")]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (probeProc.stale) return
         root.probeClock = new Date()
         root.probed = TilesModel.parseProbe(text)
         if (root.actionQueue.length === 0 && !actionProc.running) root.optimistic = ({})
@@ -466,12 +519,12 @@ Item {
   Timer {
     id: probeLater
     interval: 1500
-    onTriggered: { root.optimistic = ({}); root.refreshProbe() }
+    onTriggered: { root.optimistic = ({}); probeProc.readAgain() }
   }
 
-  // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together.
-  // The modem's own radio (omamobile-sit radio) is not touched: turning it
-  // back on needs a reboot today.
+  // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together, and
+  // the radio of a modem that ModemManager drives. The radio behind
+  // omamobile-sit is not touched: turning it back on needs a reboot today.
   QtObject {
     id: airplane
     readonly property bool available: root.probedHas("airplane")
@@ -491,6 +544,95 @@ Item {
     readonly property bool longPress: true
     function toggle() { if (available) root.runTileAction("hotspot", !enabled) }
     function openDetails() { root.openWifiPanel() }
+  }
+
+  // Tailscale, through omamobile-tailscale: read every 3 s while the sheet
+  // (with this tile in it) or the page is open, never otherwise. Switching
+  // and the exit node go through the settings' root helper; a tap never
+  // signs in or out.
+  QtObject {
+    id: tailscale
+    property var info: TailscaleModel.parse("")
+    property string pending: ""
+    property string pendingExit: ""
+    // When the switching began: "Turning off…" stays long enough to be read.
+    property double since: 0
+    // "on" or "off" after a switch, until its old notices are cleared away.
+    property string tidy: ""
+    property string failure: ""
+    function settled() { pending = ""; pendingExit = "" }
+    readonly property bool shown: TilesModel.indexOf(root.layout, "tailscale") >= 0
+    readonly property bool watched: (root.opened && shown) || tailscalePage.opened
+    readonly property bool available: TailscaleModel.usable(info)
+    readonly property bool enabled: pending !== "" ? pending === "on" : TailscaleModel.switchedOn(info)
+    readonly property bool busy: pending !== "" || info.state === "connecting"
+    readonly property string icon: "󰖂"
+    readonly property string status: TailscaleModel.status(info, pending)
+    readonly property bool details: true
+    function openDetails() { root.openPage("tailscale"); root.dismiss() }
+    function refresh() { tailscaleRead.read() }
+    function toggle() {
+      if (!available || tailscaleAct.running) return
+      if (info.state === "login" || info.state === "approval") { openDetails(); return }
+      pending = enabled ? "off" : "on"
+      act(["sh", root.scriptPath("tile-action.sh"), "tailscale", pending])
+    }
+    function chooseExit(choice) {
+      if (tailscaleAct.running) return
+      pendingExit = choice
+      act(["sh", root.scriptPath("tile-action.sh"), "tailscale-exit", choice])
+    }
+    function act(command) {
+      failure = ""
+      tailscaleSaid.stop()
+      since = Date.now()
+      tailscaleAct.command = command
+      tailscaleAct.running = true
+    }
+  }
+
+  StateRead {
+    id: tailscaleRead
+    command: ["omamobile-tailscale", "state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (tailscaleAct.running || tailscaleRead.stale) return
+        tailscale.info = TailscaleModel.parse(text)
+        var left = 1200 - (Date.now() - tailscale.since)
+        if (tailscale.pending === "" || left <= 0) tailscale.settled()
+        else if (!tailscaleSaid.running) { tailscaleSaid.interval = left; tailscaleSaid.start() }
+      }
+    }
+  }
+
+  Timer { id: tailscaleSaid; onTriggered: tailscale.settled() }
+
+  Process {
+    id: tailscaleAct
+    onExited: function(exitCode) {
+      tailscale.failure = exitCode === 0 ? "" : "That didn't work. What you see here is how it is now."
+      tailscaleRead.readAgain()
+      if (exitCode === 0 && tailscale.pending !== "") { tailscale.tidy = tailscale.pending; notificationsLater.restart() }
+    }
+  }
+
+  Timer {
+    interval: 3000
+    repeat: true
+    running: tailscale.watched
+    onTriggered: tailscale.refresh()
+  }
+
+  TailscalePanel {
+    id: tailscalePage
+    info: tailscale.info
+    pending: tailscale.pending
+    pendingExit: tailscale.pendingExit
+    failure: tailscale.failure
+    onBackRequested: root.backToSheet(tailscalePage)
+    onSwitchRequested: tailscale.toggle()
+    onExitRequested: function(choice) { tailscale.chooseExit(choice) }
   }
 
   // Battery saver: power-profiles-daemon's power-saver profile.
@@ -595,15 +737,114 @@ Item {
     }
   }
 
+  // The timer: an alarm of mobile-os, so it rings and wakes the phone as one.
+  // The tile always opens its page; the seconds count only while the sheet or
+  // the page shows them.
+  QtObject {
+    id: timer
+    property double end: 0
+    property bool unheard: false
+    property double now: Date.now()
+    property string failure: ""
+    readonly property string remaining: TimerModel.left(end, now)
+    readonly property bool available: root.probedHas("timer")
+    readonly property bool enabled: remaining !== ""
+    readonly property string icon: "󰔛"
+    readonly property string status: !available ? "Not installed" : enabled ? remaining : "Off"
+    function toggle() { if (available) { root.openPage("timer"); root.dismiss() } }
+    function act(command) {
+      if (timerAct.running) return
+      failure = ""
+      timerAct.command = command
+      timerAct.running = true
+    }
+  }
+
+  FileView {
+    id: timerFile
+    path: Quickshell.env("HOME") + TimerModel.FILE
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { timer.now = Date.now(); timer.end = TimerModel.endOf(text()) }
+    onLoadFailed: timer.end = 0
+  }
+
+  // Whether an alarm rings in this sound mode; asked while the page is open.
+  Process {
+    id: timerHow
+    command: ["omamobile-alarm-ring", "--how"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: timer.unheard = String(text).trim() === "off"
+    }
+  }
+  Timer {
+    interval: 3000
+    repeat: true
+    running: timerPage.opened
+    onTriggered: timerHow.running = true
+  }
+
+  Process {
+    id: timerAct
+    onExited: function(exitCode) {
+      if (exitCode !== 0) timer.failure = "That didn't work. What you see here is how it is now."
+      timerFile.reload()
+    }
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: timer.end > 0 && (root.opened || timerPage.opened)
+    onTriggered: timer.now = Date.now()
+  }
+
+  TimerPanel {
+    id: timerPage
+    remaining: timer.remaining
+    busy: timerAct.running
+    failure: timer.failure
+    unheard: timer.unheard
+    onBackRequested: root.backToSheet(timerPage)
+    onStartRequested: function(minutes) { timer.act(TimerModel.start(minutes)) }
+    onMoreRequested: timer.act(TimerModel.more(timer.end, Date.now()))
+    onStopRequested: timer.act(TimerModel.stop())
+  }
+
   Timer {
     id: screenshotLater
     interval: 450
     onTriggered: Quickshell.execDetached(["sh", root.scriptPath("screenshot.sh")])
   }
 
+  // Locks, turns the screen off and sleeps until the phone is woken by hand
+  // (omamobile-sleepd once). The sheet goes first; a notice says why when
+  // the phone has to stay awake.
+  QtObject {
+    id: sleepNow
+    readonly property bool available: root.probedHas("sleep_now")
+    readonly property bool enabled: false
+    readonly property string icon: "󰒲"
+    readonly property string status: available ? "Until you wake it" : "Off in Settings"
+    function toggle() {
+      if (!available) return
+      root.dismiss()
+      sleepNowLater.restart()
+    }
+  }
+  Timer {
+    id: sleepNowLater
+    interval: 450
+    onTriggered: Quickshell.execDetached(["omamobile-sleepd", "once"])
+  }
+
   // Screen recording through omamobile-screenrecord (wf-recorder; Omarchy's
   // gpu-screen-recorder can't drive the phone's GPU). A tap while off opens
-  // the Screen record page to choose the sound; a tap while recording stops.
+  // the Screen record page to choose the area and sound; a tap while
+  // recording stops.
   QtObject {
     id: screenRecord
     readonly property bool available: root.probedHas("record")
@@ -617,11 +858,12 @@ Item {
       Quickshell.execDetached(["sh", root.scriptPath("tile-action.sh"), "screen-record", "off"])
       probeLater.restart()
     }
-    function start(audio) {
+    function start(audio, area) {
       recordPanelItem.close()
       root.setOptimistic("screen-record", true)
       root.dismiss()
-      Quickshell.execDetached(["sh", root.scriptPath("tile-action.sh"), "screen-record", "on", audio])
+      Quickshell.execDetached(["sh", root.scriptPath("tile-action.sh"), "screen-record", "on",
+        "--audio", audio, "--area", area === "pick" ? "pick" : "full"])
       probeLater.restart()
     }
   }
@@ -692,8 +934,15 @@ Item {
   }
 
 
+  Loader {
+    id: wakeLink
+    source: Qt.resolvedUrl("../omamobile.bar/WakeLinkClient.qml")
+  }
+
   SystemClock {
     id: clock
+    objectName: "quickSettingsClock"
+    enabled: root.opened && !(wakeLink.item && wakeLink.item.waking)
     precision: SystemClock.Minutes
   }
 
@@ -701,6 +950,12 @@ Item {
   readonly property bool hasBattery: !!battery && battery.isPresent === true
 
   // ---------------------------------------------------------------- Wi-Fi
+
+  Bar.WifiInternet {
+    id: wifiInternet
+    connected: !!wifi.network
+    networkName: wifi.network ? String(wifi.network.name || "") : ""
+  }
 
   QtObject {
     id: wifi
@@ -716,7 +971,7 @@ Item {
     }
     readonly property bool available: backendAvailable && !!device && Networking.wifiHardwareEnabled !== false
     readonly property bool enabled: available && Networking.wifiEnabled
-    readonly property string icon: enabled ? "󰤨" : "󰤭"
+    readonly property string icon: !enabled ? "󰤭" : WifiModel.wifiIcon(100, network ? wifiInternet.trouble : "")
     readonly property bool details: true
     function openDetails() { root.openWifiPanel() }
     readonly property string status: {
@@ -749,15 +1004,19 @@ Item {
     if (page !== "wifi") wifiPicker.close()
     if (page !== "bluetooth") bluetoothPanelItem.close()
     if (page !== "record") recordPanelItem.close()
+    if (page !== "tailscale") tailscalePage.close()
+    if (page !== "timer") timerPage.close()
     if (page === "wifi") wifiPicker.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
+    else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
+    else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerHow.running = true; timerPage.open() }
   }
 
   RecordPanel {
     id: recordPanelItem
     onBackRequested: root.backToSheet(recordPanelItem)
-    onStartRequested: function(audio) { screenRecord.start(audio) }
+    onStartRequested: function(audio, area) { screenRecord.start(audio, area) }
   }
 
   // A page's back glyph: close it and bring the sheet back.
@@ -770,6 +1029,7 @@ Item {
   WifiPanel {
     id: wifiPicker
     device: wifi.device
+    trouble: wifiInternet.trouble
     onBackRequested: root.backToSheet(wifiPicker)
   }
 
@@ -840,12 +1100,10 @@ Item {
     property bool enabled: false
     readonly property bool available: true
     readonly property string icon: enabled ? "󰂛" : "󰂚"
-    readonly property string status: enabled ? "On" : "Off"
+    readonly property string status: TilesModel.dndStatus(enabled, root.probed.dnd_alarms)
 
     function toggle() {
-      enabled = !enabled
-      dndProc.command = ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", enabled ? "on" : "off"]
-      dndProc.running = true
+      dndWrite.toggle()
       // DND also mutes the phone, and off puts the ringer back (tile-action.sh dnd)
       root.actionQueue = root.actionQueue.concat([["dnd", enabled ? "on" : "off"]])
       if (!actionProc.running) root.nextTileAction()
@@ -869,18 +1127,26 @@ Item {
   }
 
   function refreshDnd() {
-    if (dndProc.running) return
-    // Omarchy 4.5 calls the read isDnd; 4.0 called it dndState, and each
-    // answers "Function not found" to the other's name. Ask 4.5's first.
-    dndProc.command = ["sh", "-c", "for m in isDnd dndState; do v=$(qs ipc -p \"$1\" call notifications $m 2>/dev/null); case $v in on|off) echo $v; exit 0;; esac; done", "sh", Quickshell.shellDir]
-    dndProc.running = true
+    if (dndProc.running || dndWrite.running) return
+    dndProc.read()
   }
 
-  Process {
+  SwitchWrite {
+    id: dndWrite
+    tile: dnd
+    reader: dndProc
+    switchCommand: function(on) { return ["qs", "ipc", "-p", Quickshell.shellDir, "call", "notifications", "setDnd", on ? "on" : "off"] }
+  }
+
+  StateRead {
     id: dndProc
+    // Omarchy 4.5 calls the read isDnd; 4.0 called it dndState, and each
+    // answers "Function not found" to the other's name. Ask 4.5's first.
+    command: ["sh", "-c", "for m in isDnd dndState; do v=$(qs ipc -p \"$1\" call notifications $m 2>/dev/null); case $v in on|off) echo $v; exit 0;; esac; done", "sh", Quickshell.shellDir]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (dndProc.stale || dndWrite.running) return
         var value = String(text || "").trim()
         if (value === "on" || value === "off") dnd.enabled = value === "on"
       }
@@ -971,6 +1237,12 @@ Item {
         var view = NotificationsModel.shown(text, root.hiddenNotifications, Date.now())
         root.hiddenNotifications = view.hidden
         root.notificationFiles = view.files
+        // Not on a read from before the switch's own notice was there.
+        if (tailscale.tidy !== "" && !notificationsLater.running) {
+          var old = TailscaleModel.oldNotices(view.entries, tailscale.tidy)
+          tailscale.tidy = ""
+          for (var i = 0; i < old.length; i++) root.forgetNotification(old[i])
+        }
         // Only a change replaces the rows: a new list rebuilds every row, and
         // one being swiped would be dropped from under the finger.
         if (JSON.stringify(view.entries) !== JSON.stringify(root.notifications))
@@ -1142,19 +1414,13 @@ Item {
     readonly property string status: !available ? "No sensor" : enabled ? "Locked" : "Auto-rotate"
 
     function refresh() {
-      if (!rotationRead.running) rotationRead.running = true
+      rotationRead.read()
     }
 
-    function toggle() {
-      if (!available || rotationWrite.running) return
-      rotationWrite.command = enabled
-        ? ["sh", "-c", "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
-        : ["sh", "-c", "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""]
-      rotationWrite.running = true
-    }
+    function toggle() { if (available) rotationWrite.toggle() }
   }
 
-  Process {
+  StateRead {
     id: rotationRead
     // none: no accelerometer; locked: the lock file, or the service is off
     command: ["sh", "-c",
@@ -1164,6 +1430,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (rotationRead.stale || rotationWrite.running) return
         var value = String(text || "").trim()
         rotationLock.available = value === "auto" || value === "locked"
         rotationLock.enabled = value === "locked"
@@ -1171,9 +1438,15 @@ Item {
     }
   }
 
-  Process {
+  SwitchWrite {
     id: rotationWrite
-    onExited: rotationLock.refresh()
+    tile: rotationLock
+    reader: rotationRead
+    switchCommand: function(on) {
+      return ["sh", "-c", on
+        ? "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""
+        : "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
+    }
   }
 
   // Location over omamobile-gnss (package omamobile-gnss): on lets apps ask
@@ -1190,18 +1463,13 @@ Item {
     readonly property string status: !available ? "No GNSS" : !enabled ? "Off" : running ? "In use" : "On"
 
     function refresh() {
-      if (!locationRead.running) locationRead.running = true
+      locationRead.read()
     }
 
-    function toggle() {
-      if (!available || locationWrite.running) return
-      locationWrite.command = ["omamobile-gnss", enabled ? "off" : "on"]
-      enabled = !enabled
-      locationWrite.running = true
-    }
+    function toggle() { if (available) locationWrite.toggle() }
   }
 
-  Process {
+  StateRead {
     id: locationRead
     // Look on PATH first: without omamobile-gnss, starting it would log a
     // missing-binary warning at every opening of the shade.
@@ -1209,6 +1477,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (locationRead.stale || locationWrite.running) return
         var info = null
         try { info = JSON.parse(String(text || "").trim()) } catch (error) {}
         location.available = !!info && info.installed === true
@@ -1219,9 +1488,13 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) location.available = false }
   }
 
-  Process {
+  SwitchWrite {
     id: locationWrite
-    onExited: location.refresh()
+    tile: location
+    reader: locationRead
+    switchCommand: function(on) {
+      return ["omamobile-gnss", on ? "on" : "off"]
+    }
   }
 
   // NFC through its rfkill switch, which the kernel's NFC core registers for
@@ -1236,23 +1509,19 @@ Item {
     readonly property string status: !available ? "No NFC" : enabled ? "On" : "Off"
 
     function refresh() {
-      if (!nfcRead.running) nfcRead.running = true
+      nfcRead.read()
     }
 
-    function toggle() {
-      if (!available || nfcWrite.running) return
-      nfcWrite.command = ["rfkill", enabled ? "block" : "unblock", "nfc"]
-      enabled = !enabled
-      nfcWrite.running = true
-    }
+    function toggle() { if (available) nfcWrite.toggle() }
   }
 
-  Process {
+  StateRead {
     id: nfcRead
     command: ["rfkill", "-rn", "-o", "TYPE,SOFT"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (nfcRead.stale || nfcWrite.running) return
         var lines = String(text || "").trim().split("\n").filter(function(line) { return /^nfc\s/.test(line) })
         nfc.available = lines.length > 0
         nfc.enabled = lines.length > 0 && lines.every(function(line) { return /\sunblocked$/.test(line) })
@@ -1261,9 +1530,13 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) nfc.available = false }
   }
 
-  Process {
+  SwitchWrite {
     id: nfcWrite
-    onExited: nfc.refresh()
+    tile: nfc
+    reader: nfcRead
+    switchCommand: function(on) {
+      return ["rfkill", on ? "unblock" : "block", "nfc"]
+    }
   }
 
   // Fingerprint unlock (omamobile-fingerprint + fprintd): the tile opens the
@@ -1363,23 +1636,19 @@ Item {
     readonly property string status: !available ? "No flash LED" : enabled ? "On" : "Off"
 
     function refresh() {
-      if (!torchRead.running) torchRead.running = true
+      torchRead.read()
     }
 
-    function toggle() {
-      if (!available || torchWrite.running) return
-      torchWrite.command = ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
-        "torch", enabled ? "0" : "100%"].concat(devices)
-      torchWrite.running = true
-    }
+    function toggle() { if (available) torchWrite.toggle() }
   }
 
-  Process {
+  StateRead {
     id: torchRead
     command: ["brightnessctl", "--class=leds", "--list", "--machine-readable"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (torchRead.stale || torchWrite.running) return
         var t = TilesModel.pickTorch(text)
         torch.devices = t.devices
         torch.enabled = t.on
@@ -1388,9 +1657,14 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) torch.devices = [] }
   }
 
-  Process {
+  SwitchWrite {
     id: torchWrite
-    onExited: torch.refresh()
+    tile: torch
+    reader: torchRead
+    switchCommand: function(on) {
+      return ["sh", "-c", 'v=$1; shift; for d; do brightnessctl --device="$d" --quiet set "$v"; done',
+        "torch", on ? "100%" : "0"].concat(torch.devices)
+    }
   }
 
   // ---------------------------------------------------------------- brightness
@@ -1550,7 +1824,7 @@ Item {
       padding: root.pad
 
       focus: root.opened
-      Keys.onEscapePressed: root.editing ? root.finishEditing() : root.dismiss()
+      Keys.onEscapePressed: root.back()
 
       // Swallow taps inside the sheet so they don't reach the scrim, and turn
       // an upward swipe anywhere on it into a dismiss. Tiles take their taps
@@ -1679,6 +1953,18 @@ Item {
               color: root.foreground
               font.family: Style.font.family
               font.pixelSize: Style.font.title
+
+              // What used it, how long it lasts: the system monitor's Battery tab.
+              MouseArea {
+                objectName: "batteryTap"
+                anchors.centerIn: parent
+                width: parent.width + Style.spacing.md * 2
+                height: Math.max(56, Style.space(56))
+                onClicked: {
+                  root.dismiss()
+                  Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.sysmon", "battery"])
+                }
+              }
             }
 
             // Omarchy's menu at its root: Setup, Style, Install and the rest
@@ -2065,7 +2351,20 @@ Item {
       padding: root.pad
 
       // Taps on the card stay off the scrim, which would close the sheet.
-      MouseArea { anchors.fill: parent }
+      // A swipe up on the card moves both cards with the finger and puts
+      // them away, as the sheet's own swipe does: drag.offset moves the
+      // sheet, and this card hangs under it.
+      MouseArea {
+        anchors.fill: parent
+        property real startY: 0
+        onPressed: function(mouse) { startY = mouse.y; drag.offset = 0 }
+        onPositionChanged: function(mouse) { drag.offset = Math.min(0, mouse.y - startY) }
+        onReleased: {
+          if (drag.offset < -Style.space(60)) root.dismiss()
+          drag.offset = 0
+        }
+        onCanceled: drag.offset = 0
+      }
 
       Column {
         id: shadeColumn
@@ -2138,6 +2437,9 @@ Item {
           height: Math.max(0, shade.height - shade.insets - shade.mediaRoom - shadeHeader.height - shadeColumn.spacing)
           contentWidth: width
           contentHeight: shadeRows.implicitHeight
+          // Only when the list is longer than the card: a short list leaves
+          // the swipe up to the card, which closes the shade.
+          interactive: contentHeight > height + 1
           boundsBehavior: Flickable.StopAtBounds
           clip: true
 

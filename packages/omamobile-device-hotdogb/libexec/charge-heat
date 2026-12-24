@@ -45,6 +45,7 @@ NOTICE_GAP = 3600
 
 SUPPLY = os.environ.get('BATTERY_SYSFS', '/sys/class/power_supply')
 LOCKS = os.environ.get('CHARGE_LOCKS', '/run/omamobile-charge')
+BUSES = '/run/user/*/bus'
 RUN = os.environ.get('CHARGE_HEAT_RUN', '/run/omamobile-charge-heat')
 CHARGER, BATTERY = 'pm8150b-charger', 'qcom-battery'
 NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limits the charge by it itself
@@ -441,19 +442,46 @@ class System:
             with open(os.environ['CHARGE_HEAT_NOTICES'], 'a') as f:
                 f.write(text + '\n')
             return True
-        for bus in sorted(glob.glob('/run/user/*/bus')):
-            uid = int(bus.split('/')[3])
+        for bus in sorted(glob.glob(BUSES)):
+            uid = int(bus.split('/')[-2])
             if uid < 1000:
                 continue
             try:
-                r = subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % pwd.getpwuid(uid).pw_gid, '--clear-groups', 'env',
-                                    'DBUS_SESSION_BUS_ADDRESS=unix:path=' + bus, 'notify-send', '-u', 'critical', '-a',
-                                    'Battery', 'Battery', text], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                def user(*cmd):
+                    return subprocess.run(['setpriv', '--reuid=%d' % uid, '--regid=%d' % pwd.getpwuid(uid).pw_gid, '--clear-groups',
+                                           'env', 'DBUS_SESSION_BUS_ADDRESS=unix:path=' + bus, *cmd],
+                                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                service, old = self.last_notice(user, bus)
+                # -r: the shell keeps a card on screen when its notice is closed. The hint: a replacement makes no sound
+                # otherwise (notify-feedback).
+                r = user('notify-send', '-p', *(['-r', old] if old else []), '-h', 'boolean:x-omamobile-alert:true',
+                         '-u', 'critical', '-a', 'Battery', 'Battery', text)
             except (OSError, KeyError, subprocess.TimeoutExpired):
                 continue
             if r.returncode == 0:
+                self.put('notice.json', {'service': service, 'id': r.stdout.strip()})
                 return True
         return False
+
+    def last_notice(self, user, bus):
+        """The notification service, and the id of our last notice there. An id counts only for the same service: a new one
+        gives the same numbers to other programs."""
+        try:
+            who = user('busctl', '--user', 'call', 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                       'GetNameOwner', 's', 'org.freedesktop.Notifications')
+            if who.returncode != 0:
+                return None, None
+            service = [bus, os.stat(bus).st_ino, who.stdout.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            return None, None
+        try:
+            with open(RUN + '/notice.json') as f:
+                last = json.load(f)
+            if last['service'] == service and last['id'].isdigit():
+                return service, last['id']
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        return service, None
 
     # files
     def put(self, name, data):

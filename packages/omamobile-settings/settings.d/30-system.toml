@@ -17,6 +17,7 @@ set = ["/usr/lib/omamobile-settings/backends/system.sh", "set", "airplane", "{va
 requires = ["/usr/lib/omamobile-settings/backends/system.sh", "get", "airplane"]
 apply = "live"
 risk = "lockout"
+confirm = "remote"   # over ssh it cuts the link, so it asks; at the screen it must not end by itself
 
 ["connectivity.wifi_powersave"]
 title = "Wi-Fi power saving"

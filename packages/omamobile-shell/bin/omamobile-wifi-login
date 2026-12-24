@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Hotel and train Wi-Fi with a login page (a captive portal).
+
+    omamobile-wifi-login watch   the user service: a notice when the Wi-Fi asks for a login
+    omamobile-wifi-login open    what a tap on the notice runs: shows the login page
+    omamobile-wifi-login restore puts back what a login left off
+    omamobile-wifi-login data-off  the owner turned mobile data off: don't bring it back
+
+NetworkManager sees that a Wi-Fi wants a login, but with mobile data on it says
+"full" overall and sends everything over mobile data, so the login page never
+appears. Tailscale can hide it too: with its name service on, names are asked
+of a public server, which such a Wi-Fi may block. So during the login, and only
+after the tap, mobile data and Tailscale's name service are off. Both come back
+when the Wi-Fi has internet, when it is left or after 10 minutes. What to put
+back is in a file until it is really back: if something refuses, or the login
+was killed or the phone went down, the service tries again, every minute at
+first and then every 10. What the owner turned off stays off.
+"""
+
+import contextlib
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+URL = os.environ.get("OMAMOBILE_WIFI_LOGIN_URL") or "http://ping.omacom.io/nm-check.txt"  # Omarchy's test address: plain HTTP, so the Wi-Fi can answer with its page
+WAIT = int(os.environ.get("OMAMOBILE_WIFI_LOGIN_WAIT", "600"))
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "omamobile", "wifi-login.json")
+LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-wifi-login.lock")
+NM = "org.freedesktop.NetworkManager"
+DEVICE = NM + ".Device"
+PROPS = "org.freedesktop.DBus.Properties"
+WIFI, ACTIVATED, PORTAL, FULL = 2, 100, 2, 4  # NMDeviceType, NMDeviceState, NMConnectivityState
+
+
+def sh(*argv, timeout=25):
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, LC_ALL="C"))
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def notify(title, text):
+    sh("notify-send", "-a", "Wi-Fi", "-i", "network-wireless", title, text, timeout=5)
+
+
+def active(kind, up=False):
+    """UUID of the active connection of a type, or ''; with up, one still connecting doesn't count"""
+    for line in sh("nmcli", "-t", "-f", "UUID,TYPE,STATE", "connection", "show", "--active")[1].splitlines():
+        uuid, t, state = (line.split(":") + ["", ""])[:3]
+        if t == kind and (not up or state in ("activated", "")):
+            return uuid
+    return ""
+
+
+def wifi_works():
+    """Wi-Fi alone has internet. Asked anew only if it seems so: the login may just have run out"""
+    def says():
+        for block in sh("nmcli", "-t", "-f", "GENERAL.TYPE,GENERAL.IP4-CONNECTIVITY,GENERAL.IP6-CONNECTIVITY", "device", "show")[1].split("\n\n"):
+            f = dict(line.split(":", 1) for line in block.splitlines() if ":" in line)
+            if f.get("GENERAL.TYPE") == "wifi" and any(f.get("GENERAL.IP%d-CONNECTIVITY" % v, "").startswith(str(FULL)) for v in (4, 6)):
+                return True
+        return False
+    if not says():
+        return False
+    sh("nmcli", "networking", "connectivity", "check")
+    return says()
+
+
+def names_by_tailscale():
+    rc, out = sh("tailscale", "debug", "prefs", timeout=5)
+    try:
+        prefs = json.loads(out) if rc == 0 else {}
+    except ValueError:
+        return False
+    return bool(prefs.get("CorpDNS") and prefs.get("WantRunning"))
+
+
+def set_names(on):
+    arg = "--accept-dns=%s" % ("true" if on else "false")
+    return sh("tailscale", "set", arg, timeout=10)[0] == 0 or sh("sudo", "-n", "tailscale", "set", arg, timeout=10)[0] == 0
+
+
+@contextlib.contextmanager
+def file_alone():
+    """Around every change of the file: the tile's data-off comes in the middle of a login or a restore"""
+    with open(LOCK + ".file", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def saved():
+    """What is still to be put back: {"data": UUID, "tailscale": True}, each only while it is off"""
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+        return {k: v for k, v in state.items() if v}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save(state):
+    if not state:
+        try:
+            os.remove(STATE)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".new"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, STATE)
+
+
+def done(part):
+    """Read again first: the owner may have turned mobile data off meanwhile"""
+    with file_alone():
+        save({k: v for k, v in saved().items() if k != part})
+
+
+def data_up(uuid):
+    if active("gsm", up=True):
+        return True
+    sh("nmcli", "-w", "20", "connection", "up", "uuid", uuid)
+    if not saved().get("data"):  # the owner turned it off meanwhile: that wins
+        sh("nmcli", "-w", "10", "connection", "down", "uuid", uuid)
+        return False
+    return bool(active("gsm", up=True))  # what it is, not what nmcli said
+
+
+def restore():
+    """Puts back what it can and returns the parts that came back; the rest stays in the file"""
+    state, back = saved(), set()
+    if state.get("tailscale") and set_names(True):
+        back.add("tailscale")
+        done("tailscale")
+    if state.get("data"):
+        if data_up(state["data"]):
+            back.add("data")
+            done("data")
+        elif sh("nmcli", "connection", "show", "uuid", state["data"])[0] == 10:
+            done("data")  # that connection was deleted
+    with file_alone():
+        save(saved())  # an empty or broken file goes
+    return back
+
+
+def hold(what, wait=False):
+    """The lock: one login or one restore at a time. None if another has it; a login waits for a restore, which is short"""
+    lock = open(LOCK, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.seek(0)
+        if not wait or lock.read() != "restore":
+            return None
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    lock.truncate(0)
+    lock.write(what)
+    lock.flush()
+    return lock
+
+
+def restore_alone():
+    lock = hold("restore")
+    if not lock:
+        return 0  # a login is under way and does it itself
+    names = {"data": "Mobile data is back on.", "tailscale": "Tailscale's name service is back on."}
+    back = restore()
+    if back:
+        notify("After the Wi-Fi login", " ".join(names[k] for k in sorted(back)))
+    return 1 if saved() else 0
+
+
+def open_page():
+    return subprocess.Popen(["omarchy-launch-browser", URL], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def login():
+    lock = hold("login", wait=True)
+    if not lock:
+        open_page()  # a login is under way: only the page again
+        return 0
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
+    wifi = active("802-11-wireless")
+    if not wifi:
+        restore()
+        notify("Login page", "Wi-Fi isn't connected.")
+        return 1
+    if wifi_works():  # an old notice, tapped in the list
+        restore()
+        notify("Wi-Fi has internet", "It needs no login now.")
+        return 0
+    data, names = active("gsm"), names_by_tailscale()
+    how = "timeout"
+    try:
+        # before anything is turned off, and with what the last login couldn't put back
+        with file_alone():
+            left = saved()
+            save({"data": data or left.get("data"), "tailscale": names or left.get("tailscale")})
+        if data:
+            sh("nmcli", "-w", "10", "connection", "down", "uuid", data)
+        if names and not set_names(False):
+            notify("Login page", "If no page opens, turn Tailscale off and try again.")
+        if sh("omarchy-dns", timeout=5)[1].strip() not in ("", "DHCP"):  # that server is asked, and the Wi-Fi may not let it answer
+            notify("Login page", "If no page opens: Settings, Connectivity, DNS server: Automatic. Turn Tailscale off until you're logged in.")
+        open_page()
+        clock = lambda: time.clock_gettime(time.CLOCK_BOOTTIME)  # goes on while the phone sleeps
+        end = clock() + WAIT
+        while clock() < end:
+            if active("802-11-wireless") != wifi:
+                how = "left"
+                break
+            full = sh("nmcli", "networking", "connectivity", "check")[1].strip() == "full"
+            if active("gsm", up=True):  # asked last: turned on meanwhile, "full" can be mobile data's
+                how = "data"
+                break
+            if full:
+                how = "online"
+                break
+            time.sleep(2)
+    finally:
+        back = restore()
+    left, also = saved(), ""
+    if "data" in back and how != "data":
+        also += " Mobile data is back on."
+    elif left.get("data"):
+        also += " Mobile data isn't back yet; the phone keeps trying."
+    if left.get("tailscale"):
+        also += " Tailscale's name service isn't back yet; the phone keeps trying."
+    if how == "online":
+        notify("Wi-Fi has internet", "The login worked." + also)
+    elif how == "data":
+        notify("Mobile data is on", "The login page needs it off. To log in, turn Wi-Fi off and on, then tap the notice." + also)
+    elif how == "timeout":
+        notify("Wi-Fi still has no internet", "The login didn't finish. To try again, turn Wi-Fi off and on." + also)
+    elif also:
+        notify("Wi-Fi was left", also.strip())
+    return 0 if how == "online" else 1
+
+
+def watch():
+    import dbus
+    import dbus.mainloop.glib
+    from gi.repository import GLib
+
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    system, session = dbus.SystemBus(), dbus.SessionBus()
+    only = os.environ.get("OMAMOBILE_WIFI_LOGIN_DEVICE")  # tests
+    told = {"for": None, "id": 0}
+    notes = lambda: dbus.Interface(session.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                                      introspect=False), "org.freedesktop.Notifications")
+
+    # Its own unit: it outlives this service. As a hint Omarchy keeps it with the notice, so that a tap in the list works too;
+    # the action is for others. Omarchy runs only one of the two.
+    page = ["systemd-run", "--user", "--quiet", "--collect", "--", os.path.realpath(__file__), "open"]
+    hints = dbus.Dictionary({"urgency": dbus.Byte(1), "omarchy-exec-argv": json.dumps(page)}, signature="sv")
+
+    tries = {"n": 0, "next": 0, "run": None}
+
+    def leftovers():
+        """What a login couldn't put back, or one that was killed: every minute, after 10 tries every 10 minutes"""
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        if tries["run"] and tries["run"].poll() is None:
+            return True
+        if not os.path.exists(STATE):
+            tries.update(n=0, next=0)
+        elif now >= tries["next"]:
+            tries["n"] += 1
+            tries["next"] = now + (0 if tries["n"] < 10 else 600)
+            tries["run"] = subprocess.Popen([sys.executable, os.path.realpath(__file__), "restore"], stdin=subprocess.DEVNULL)
+        return True
+
+    def ready(new, old, _reason):
+        """A device can be used again (30, disconnected), e.g. after airplane mode: try now. A refused try ends in 30 too, but not from below"""
+        if int(new) == 30 and int(old) < 30 and os.path.exists(STATE):
+            tries.update(n=0, next=0)
+            GLib.timeout_add(1000, lambda: leftovers() and False)
+
+    leftovers()
+    GLib.timeout_add_seconds(int(os.environ.get("OMAMOBILE_WIFI_LOGIN_RETRY", "60")), leftovers)
+
+    def wants_login():
+        """the active connection of a Wi-Fi that asks for a login, or None; False when it has internet"""
+        if not system.name_has_owner(NM):
+            return None
+        get = lambda path, iface: system.get_object(NM, path, introspect=False).GetAll(iface, dbus_interface=PROPS, timeout=5)
+        for path in get("/org/freedesktop/NetworkManager", NM)["Devices"]:
+            try:
+                p = get(path, DEVICE)
+            except dbus.DBusException:
+                continue  # it went away meanwhile
+            if (str(p["Interface"]) != only if only else int(p["DeviceType"]) != WIFI) or int(p["State"]) != ACTIVATED:
+                continue
+            seen = {int(p.get("Ip4Connectivity", 0)), int(p.get("Ip6Connectivity", 0))}
+            if FULL in seen:
+                return False
+            if PORTAL in seen:
+                return str(p["ActiveConnection"])
+        return None
+
+    def look():
+        try:
+            now = wants_login()
+            if now and now != told["for"]:
+                told["id"] = int(notes().Notify(
+                    "Wi-Fi", dbus.UInt32(told["id"]), "network-wireless", "This Wi-Fi needs a login",
+                    "Tap to open its login page. That turns mobile data off until you're logged in.",
+                    dbus.Array(["default", "Log in"], signature="s"), hints,
+                    dbus.Int32(0), timeout=5))
+                told["for"] = now
+            elif now is False or (now is None and told["for"]):
+                if told["id"]:
+                    notes().CloseNotification(dbus.UInt32(told["id"]), timeout=5)
+                told["for"], told["id"] = None, 0
+        except dbus.DBusException as e:
+            print("omamobile-wifi-login: %s" % e, file=sys.stderr, flush=True)
+        return False
+
+    pending = [0]
+
+    def soon(*_a, **_k):
+        if pending[0]:
+            GLib.source_remove(pending[0])
+        pending[0] = GLib.timeout_add(500, lambda: (pending.__setitem__(0, 0), look())[1])
+
+    def changed(iface, props, _gone):
+        if {"Ip4Connectivity", "Ip6Connectivity", "State", "ActiveConnection"} & set(map(str, props)):
+            soon()
+
+    def tapped(ident, _action):
+        if told["id"] and int(ident) == told["id"]:
+            told["id"] = 0
+            subprocess.Popen(page, stdin=subprocess.DEVNULL)
+
+    system.add_signal_receiver(changed, signal_name="PropertiesChanged", dbus_interface=PROPS, bus_name=NM, arg0=DEVICE)
+    system.add_signal_receiver(ready, signal_name="StateChanged", dbus_interface=DEVICE, bus_name=NM)
+    session.add_signal_receiver(tapped, signal_name="ActionInvoked", dbus_interface="org.freedesktop.Notifications")
+    look()
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a == ["watch"]:
+        sys.exit(watch())
+    elif a == ["open"]:
+        sys.exit(login())
+    elif a == ["restore"]:
+        sys.exit(restore_alone())
+    elif a == ["data-off"]:
+        if saved().get("data"):
+            done("data")
+        sys.exit(0)
+    sys.exit(__doc__)

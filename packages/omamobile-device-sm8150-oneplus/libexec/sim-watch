@@ -13,6 +13,8 @@ fast=${SIM_WATCH_FAST:-15}
 slow=${SIM_WATCH_SLOW:-60}
 log() { logger -t omamobile-sm8150-sim-watch "$*" 2>/dev/null || true; echo "omamobile-sm8150-sim-watch: $*"; }
 qmi() { timeout 20 qmicli -d qrtr://0 "$@"; }
+# airplane mode, over restarts: NetworkManager keeps its mobile switch in this file (only root can read it)
+radio_off() { grep -qs '^WWANEnabled=false' "${NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"; }
 
 last=""
 while :; do
@@ -21,13 +23,22 @@ while :; do
 	if [ -z "$AID" ]; then
 		[ "$last" = none ] || log "no USIM application (no SIM inserted)"
 		last=none
+	elif printf '%s\n' "$out" | grep -q "Primary GW:.*session doesn't exist" && radio_off; then
+		[ "$last" = air ] || log "airplane mode: no provisioning session until it is off"
+		last=air
 	elif printf '%s\n' "$out" | grep -q "Primary GW:.*session doesn't exist"; then
 		log "USIM application found without a provisioning session: activating"
+		# started in airplane mode: online first, then the session (the order cellular-prep needs)
+		if qmi --dms-get-operating-mode 2>/dev/null | grep -q "Mode: 'low-power'"; then
+			qmi --dms-set-operating-mode=online >/dev/null 2>&1 && log "online"
+		fi
 		if qmi "--uim-change-provisioning-session=activate=yes,session-type=primary-gw-provisioning,slot=1,aid=$AID" >/dev/null 2>&1; then
 			log "provisioning session active"
 			last=prov
 			sleep 3
 			systemctl restart ModemManager.service 2>/dev/null && log "ModemManager restarted"
+			# airplane mode was turned on while this ran
+			if radio_off; then qmi --dms-set-operating-mode=low-power >/dev/null 2>&1; log "airplane mode: low-power again"; fi
 			systemctl start --no-block omamobile-sm8150-mobile-data.service 2>/dev/null || true
 		else
 			log "provisioning session failed"

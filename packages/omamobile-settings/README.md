@@ -98,6 +98,56 @@ neutral data through DeviceInfoController's preview constructor. The D-Bus
 registration and repeat-launch paths stay unchanged. Tests do not read real
 hardware/model paths or run the host's package query.
 
+## Apps
+
+`app/AppsPage.qml` runs `backends/apps.py` (through `apps.sh`): every Flatpak app with its size, publisher, whether Flathub
+verified them, and what it may use; open and remove; then the apps of the phone's own packages, for the list only.
+
+- Publisher and mark come from Flathub's signed catalogue on the phone (`appstream.xml.gz`), never from the app's files, and
+  only for an app that came from `dl.flathub.org`. No catalogue yet: the page says it isn't known. What an app may use is
+  `flatpak info --show-permissions` in words; level 2 (red) means as good as no box at all.
+- The store is Bazaar, unchanged. `90_omamobile-store.gschema.override` makes "verified results only" its default and the
+  page has the switch. Not fixable without a build of our own: a search result's Install button skips the app's page.
+- Stop (`backends/appmgr.sh`, from omamobile PR 1015 by Somnius) shows on an app that runs. It stops only the app's own
+  units in `app*.slice`, never by process name; what doesn't close in 10 s is ended. Stop on a browser also ends the web
+  apps that run inside it. An app that started another way (by D-Bus, or a wrapper that exits) has no unit of its own name:
+  no Stop then.
+- Tests: `test/appmgr-backend.sh` (Stop, stand-in systemctl), `test/apps-backend.py` (stand-in flatpak, pacman, gsettings), `test/apps-page [PICTURES_DIR]` (by touch, offscreen).
+
+## What's new
+
+`app/WhatsNewPage.qml` runs `backends/whatsnew.py`: each feature of the release in one line, a way to try it, Good or Not
+good, and a note. The newest release is on top; older features stay below it until their answer was sent.
+
+A release adds one file, `/usr/share/omamobile/whats-new/VERSION.toml` (ours are in `whats-new/`; any package may bring one):
+
+```toml
+version = "1.2.3"
+[[feature]]
+id = "alarms"                         # a-z, 0-9, dash; never used again for something else
+text = "Set and change alarms by touch."   # one line: what a person can do now
+try = "page:alarms"                   # optional: page:PAGE of the catalogue, category:NAME, or app:DESKTOP_ID
+how = "..."                           # optional: one line, when no button can open it
+```
+
+- Answers stay in `~/.local/state/omamobile/whats-new.json`, readable by the person only. No log has them.
+- Send shows only when `~/.config/omamobile/feedback.toml` or `/etc/omamobile/feedback.toml` has `repo = "OWNER/NAME"`, and it
+  refuses a public repository. The text is shown first, then becomes one issue. Without internet or a sign-in it waits as a
+  file in `~/.local/state/omamobile/feedback/`, where the feedback skill keeps its own; whoever files that file moves it away.
+- Tests: `test/whatsnew-backend.py` (stand-in gh; also checks the files in `whats-new/`), `test/whatsnew-page` (by touch).
+
+## Alarms
+
+`app/AlarmsPage.qml` runs `backends/alarms.sh`, which only calls `mobile-os alarm --json ...`: there is no second store, so
+the page, the assistant and the command show the same alarms (`~/.config/mobile-os/alarms`). `next` in the list is
+systemd's own answer; a row whose timer doesn't run says that it won't ring.
+
+- `mobile-os alarm on|off ID`: off keeps the alarm (`enabled=no` in its file) without a timer, also after a restart.
+  `edit ID [--when] [--repeat] [--label]` changes only what is given. `rm ID` deletes, `undo` brings the last one back.
+- One that is turned off or deleted while it rings stops. A damaged file, a snooze or a schedule written by hand has Delete, no form.
+- The drawer's "Alarms" (`omamobile-alarms`, `omamobile-settings --alarms`) is the same page in a window of its own.
+- Tests: `test/alarms-list.py` (the command, stand-in systemctl), `test/alarms-page [PICTURES_DIR]` (by touch, offscreen).
+
 ## About phone and `omamobile-version`
 
 `omamobile-version` (in the core package, no root, no network) answers "what am I running?": a headline such as
@@ -128,7 +178,9 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
   key, else in the phone's layer. `per_device` settings stay in the phone's layer.
 - Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.
 - `risk = "lockout"` settings ask to be kept (`omamobile-set confirm ID`). If they are not confirmed, they revert
-  after `confirm_seconds` (15) and leave no commit.
+  after `confirm_seconds` (15) and leave no commit. With `confirm = "remote"` only a change from elsewhere (ssh, an
+  agent, the command line) is asked about, not a tap in Settings: airplane mode. `undo` from elsewhere asks too; `rollback` from
+  elsewhere leaves it as it is. A newer change of the same setting answers an open question.
 - Last known good: `omamobile-settings-tick.timer` tags `good/<phone>/<time>` after ten healthy minutes.
   `omamobile-settings-restore.service` applies every value at session start. After three session starts in a row
   without a healthy tick, or with `~/.local/state/omamobile-settings/safe-mode` present, it rolls back to the last
@@ -161,7 +213,11 @@ apply = "live"                             # live, session (next login) or reboo
 - A GSettings key needs no code: `backends/gsettings.sh get|set SCHEMA KEY {value}` (`requires`: `gsettings range`).
 - Root: `set = [".../backends/root.sh", "my_action", "{value}"]` and one line in the package's
   `settings-root.d/*.conf`: `my_action (on|off) /usr/bin/my-tool set {value}`. Never a second way to root.
-- Something else changes it too (a tile, a slider): `enforce = false`. It could lock someone out: `risk = "lockout"`.
+- Omarchy's own menu or command changes it too (theme, font, power profile, window layout): `enforce = "once"`. A value
+  from Settings or a profile is applied once; after that a session start leaves what the phone has, until the recorded
+  value itself changes. Only for something the phone keeps over a restart by itself.
+- Something else changes it too (a tile, a slider): `enforce = false`. No session start touches it, the fallback to the
+  last good tag included; `undo` and `rollback` do. It could lock someone out: `risk = "lockout"`.
 - Its "off" deletes something the person made (a lock pattern): `user_data = true`. Then only a `set` that names it
   changes it; a restart, reset, undo or rollback never does.
 - `get` is a promise: the app shows its answer as the phone's state, and shows "can't read it" when it fails.

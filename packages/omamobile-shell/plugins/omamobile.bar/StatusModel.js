@@ -36,15 +36,36 @@ function connectedNetwork(networks) {
   return null
 }
 
-function wifiIcon(strength) {
-  var icons = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
-  var index = Math.max(0, Math.min(4, Math.ceil(strength / 20) - 1))
-  return icons[index]
+// 0..4 bars. With the bars shown before, they change only 5 points past a
+// step, so a signal at the edge doesn't flicker (after upstream's PR 1435).
+function wifiLevel(strength, before) {
+  var s = Math.max(0, Math.min(100, Number(strength) || 0))
+  var level = Math.max(0, Math.ceil(s / 20) - 1)
+  if (!(before >= 0 && before <= 4)) return level
+  while (level > before && s <= level * 20 + 5) level--
+  while (level < before && s >= (level + 1) * 20 - 5) level++
+  return level
+}
+
+// trouble: "none" or "portal" puts the font's warning mark beside the bars.
+function wifiIcon(strength, trouble, before) {
+  var level = wifiLevel(strength, before)
+  if (trouble) return String.fromCodePoint([0xF092B, 0xF0920, 0xF0923, 0xF0926, 0xF0929][level])
+  return ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"][level]
+}
+
+// The service's word for Wi-Fi alone, or without one NetworkManager's
+// overall connectivity (`states`: its enum).
+function wifiTrouble(word, connectivity, states) {
+  if (word === "none" || word === "portal") return word
+  if (word === "ok") return ""
+  if (connectivity === states.Portal) return "portal"
+  return connectivity === states.Limited || connectivity === states.None ? "none" : ""
 }
 
 // kind: "wifi" | "ethernet" | "off" | "disconnected"
-function networkIcon(kind, strength) {
-  if (kind === "wifi") return wifiIcon(strength)
+function networkIcon(kind, strength, trouble, before) {
+  if (kind === "wifi") return wifiIcon(strength, trouble, before)
   if (kind === "ethernet") return "󰈀"
   if (kind === "off") return "󰤭"
   return "󰤮"
@@ -106,6 +127,13 @@ function callChip(line, nowMs) {
       return c.state === "held" ? "On hold" : "Calling"
     }
   return ""
+}
+
+// The screen recording chip: the time since `startedSec` (epoch seconds).
+function recChip(startedSec, nowMs) {
+  var s = Number(startedSec)
+  if (!(s > 0)) return ""
+  return elapsed(Math.max(0, Number(nowMs) - s * 1000))
 }
 
 function elapsed(ms) {
@@ -208,9 +236,9 @@ function parseCutout(text) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, networkIcon: networkIcon,
+    findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, wifiLevel: wifiLevel, wifiTrouble: wifiTrouble, networkIcon: networkIcon,
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
-    callChip: callChip, elapsed: elapsed, batteryIcon: batteryIcon,
+    callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
     batteryStyle: batteryStyle, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,

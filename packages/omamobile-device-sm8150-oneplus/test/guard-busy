@@ -4,6 +4,8 @@
 # against real processes: with a mock, `pgrep -x omamobile-sm8150-update` (which never
 # matches: names are cut at 15 characters) looked fine for as long as it was shipped.
 set -euo pipefail
+# a session of its own: other suites can run beside this one, with a pacman in them
+[[ -n ${GB_TEST_SESSION:-} ]] || GB_TEST_SESSION=1 exec setsid -w bash "${BASH_SOURCE[0]}" "$@"
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - guard-busy: %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - guard-busy: %s\n' "$1"; }

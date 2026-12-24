@@ -4,6 +4,7 @@
 # so the Settings app, the shell's menus and `omarchy ...` in a terminal all change the same thing.
 
 ["look.theme"]
+enforce = "once"
 title = "Theme"
 short = ""
 glance = true
@@ -19,6 +20,7 @@ requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-theme-set"]
 apply = "live"
 
 ["look.font"]
+enforce = "once"
 title = "Font"
 summary = "The monospace font of the shell, terminals and apps. Open apps show it when they start again."
 preview = "font"
@@ -52,7 +54,7 @@ enforce = false
 title = "Do not disturb"
 short = "dnd"
 glance = true
-summary = "Silence notification banners and sounds. They still collect in the shade."
+summary = "No banners, no sounds, and no alarms unless you choose otherwise under Alarms. Notifications still collect in the shade."
 page = "Sound & Haptics"
 section = "Notifications"
 order = 10
@@ -123,6 +125,7 @@ get = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "get", "power_profile"
 set = ["/usr/lib/omamobile-settings/backends/omarchy.sh", "set", "power_profile", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/powerprofilesctl"]
 apply = "live"
+enforce = "once"
 
 ["desktop.workspace_layout"]
 title = "Window layout"
@@ -137,3 +140,4 @@ get = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default"]
 set = ["/usr/bin/omarchy", "hyprland", "workspace", "layout", "default", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omarchy-hyprland-workspace-layout-default"]
 apply = "live"
+enforce = "once"

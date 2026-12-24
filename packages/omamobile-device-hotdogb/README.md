@@ -18,6 +18,34 @@ Omamobile support for the OnePlus 7T (`hotdogb`, SM8150+). The modem, Wi-Fi, cel
 | USB networking | `20-usb-gadget.network`, `10-omamobile-usb.conf` | `usb0` at 172.16.43.1/24, as the phone's initramfs sets it (the OnePlus 7 is .42) |
 | Per-phone values | `device.env` | Board data `4bdwlan.b0c`; the OnePlus 7's `WLAN.HL.3.0.c8-00232` `wlanmdsp.mbn` (sha256 `c3c22b29…`) replaces the 7T's HL.3.2, which rejects every vdev start; the TCSR dload node required; IPA and the EFS seed at every modem start; SLPI project 18865; scale 2.25 |
 
+## Calls through a Bluetooth headset (experimental, off)
+
+Never run on a phone yet. It needs a kernel with the Bluetooth chip's SLIMbus; on any other kernel the switch refuses.
+
+- **On:** `sudo /usr/lib/omamobile/hotdogb/op7t-call-audio setting bluetooth set on`, then
+  `systemctl --user restart omamobile-hotdogb-bt-call`. **Off:** the same with `off`, and `systemctl --user stop`.
+- **At a call:** the daemon asks for the headset, `op7t-bt-call` has PipeWire open the call link (8 kHz, CVSD), and only then the
+  daemon moves the call. Until then the call is on the earpiece. If the voice path
+  to the headset fails, the call goes to the earpiece at once and stays on the phone: no second try in that call unless the user presses Bluetooth. When the headset goes away the call comes back
+  to the earpiece. Speaker on takes the call off the headset, speaker off puts it back.
+- **The Bluetooth button:** the session's CallAudio service has a second interface, `org.omamobile.CallHeadset1`:
+  `Available` (a headset is connected and this call can use it), `Route` (where the sound really is) and `Use(true|false)`
+  (to the headset, to the earpiece). The shell's call card uses it. `Use(true)` is also the second try after a failure, and
+  the way onto a headset that connected during the call.
+- **Not there yet:** moving to a headset that connects during a call by itself, 16 kHz sound, the volume keys (use the headset's).
+  Other sounds sent to the headset during the call are not heard.
+
+The order of the steps follows what [oneplus6t-pmos-fixes](https://github.com/mojavemesa-lgtm/oneplus6t-pmos-fixes) and
+[surya-pmos](https://github.com/woodyst/surya-pmos) report from their phones.
+
+## Echo canceller (experimental, off)
+
+Never run on a phone yet. The audio DSP can take the caller's voice out of the microphone signal, but without the phone's own
+calibration it mutes the microphone. It needs a kernel whose `q6voice` has the parameter `tx_cal`, and a calibration file made from
+the phone's own vendor files in `/usr/lib/firmware`. Name the file in `/sys/module/q6voice/parameters/tx_cal`; then, during a call,
+`echo 1` in `/run/op7t-call/control` turns the canceller on and `echo 0` off, each with about half a second of silence. The next
+call starts without it. Without a named calibration `echo 1` is refused.
+
 ## Before first boot (the installer)
 
 - `/usr/lib/firmware/mobile-os/op7t/wlanmdsp-HL.3.0.c8-00232.mbn`: Qualcomm firmware, never packaged. It is the owner's own OnePlus 7's `modem_b:/image/wlanmdsp.mbn`; without it the modem (and Wi-Fi) stays off, by design.

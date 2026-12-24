@@ -22,7 +22,8 @@ logical at scale 3).
 | `omamobile.update` | `panel` (keepLoaded) | The update sheet: Omarchy's update for a phone, in place of its terminal update |
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
-| `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape; an app at its top level then asks for home (`omamobile-home`) |
+| `omamobile.share` | `panel` (keepLoaded) | The share sheet, for `omamobile-share FILE...`, `--text` and `--clipboard`; nothing is sent before a tap, and each row names the receiver |
+| `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape (in a browser or a web app Alt+Left, the page before); an app at its top level then asks for home (`omamobile-home`) |
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
 | `omamobile.sysmon` | `panel` (keepLoaded) | The system monitor, Omarchy's btop for a thumb: CPU load and frequency per cluster, memory, swap and zram, the GPU, temperatures, the battery (and the top apps by energy when `omamobile-battery-stats` is installed), network rates and the busiest processes with a confirmed tap to end one. From the app drawer, the System monitor quick-settings tile, or `omarchy-shell shell summon omamobile.sysmon '{}'`. Samples every 2 s through `omamobile-sysmon watch` only while open; sections the hardware lacks are hidden. Portrait stacks the sections, landscape uses two columns |
 | `omamobile.bubble` | `panel` (keepLoaded) | The screen agent bubble (3.0 alpha): a draggable round button over every app, resting on the nearer side edge and above the keyboard, hidden on the lock screen and over fullscreen windows. A tap starts Claude Code in its own foot window on a new workspace without taking the focus (`omamobile-bubble toggle`); the next tap swaps to it and back; a dot says it runs. The agent screenshots, taps, types and opens apps only through `omamobile-bubble`, and a step that sends, posts, buys, deletes or presses Enter needs the user's approval. Long-press hides it for the session; Settings > Screen agent turns it off |
@@ -153,7 +154,7 @@ to the file by hand show on the next refresh.
 Default order: Wi-Fi, Bluetooth, Do not disturb, Torch (the collapsed row),
 Mobile data, Rotation lock, Airplane mode, Location, Battery saver, Dark
 theme, Night light, NFC, Fingerprint, Keyboard, Clipboard, Dictation.
-Hotspot, Stay awake, Microphone, Screenshot and Screen record start under
+Hotspot, Stay awake, Microphone, Screenshot, Screen record and Timer start under
 "Add tiles". A user who saved a layout before Clipboard and Dictation
 existed finds them under "Add tiles" too.
 
@@ -162,7 +163,7 @@ existed finds them under "Add tiles" too.
 | Wi-Fi | `Networking.wifiEnabled` (NetworkManager); status shows the SSID. The chevron or a long-press opens the Wi-Fi picker (below) |
 | Bluetooth | `omarchy-bluetooth-power on/off`, the same rfkill path as Omarchy's Bluetooth panel. The chevron or a long-press opens the Bluetooth panel (below) |
 | Mobile data | `omamobile-sit data on/off` (omamobile-modem-sit), which starts or stops `omamobile-sit-data.service` through polkit; on while that unit is active, with the operator's name and technology from `/run/omamobile-sit/state.json` (just the technology when sitd has no name: a bare network code never shows) and "No signal" while unregistered. Its icon is the status bar's signal bars from that file's `signal`, crossed out only with no modem, mobile data off or no network. "No modem" until omamobile-sitd publishes that file, unless `omamobile-modem-start` refused to start the modem this boot and left why in `/run/omamobile/modem-refused` ("Off after a hang or reset", "Off: not provisioned"): then that line is the status, and `journalctl -b -u omamobile-modem` has the rest |
-| Airplane mode | Wi-Fi, Bluetooth and WWAN rfkill switches together; on when all are soft-blocked. Turning it off unblocks only the ones that were on (`~/.local/state/omamobile/airplane-restore`). NFC keeps its own tile, and the modem's radio (`omamobile-sit radio`) is not touched, since turning that back on needs a reboot today |
+| Airplane mode | Wi-Fi, Bluetooth and WWAN rfkill switches together; on when all are soft-blocked. Turning it off unblocks only the ones that were on (`~/.local/state/omamobile/airplane-restore`). NFC keeps its own tile. A modem that ModemManager drives (Qualcomm phones have no cellular rfkill switch) is switched too: `nmcli radio wwan off`, which lasts over a restart, and `mmcli --set-power-state-low`, which stops the transmitter; the tile is then on while the modem's radio is off, whatever Wi-Fi and Bluetooth do, and it refuses during a call. Afterwards the phone's package is told through its root action `cellular_back`, if it has one. The radio behind `omamobile-sit radio` is not touched, since turning that back on needs a reboot today |
 | Hotspot | `nmcli device wifi hotspot con-name Hotspot` (NetworkManager makes the SSID and password; the Wi-Fi client link drops while it runs) and `nmcli connection down Hotspot`. Long-press opens the Wi-Fi picker |
 | Battery saver | power-profiles-daemon's `power-saver` profile, through `omarchy-powerprofiles-set autodetect power-saver/balanced` (remembered per AC or battery). omamobile-omarchy's follower (`lib/power-profile`) turns the profile into each CPU cluster's frequency limits. A device whose own thermal guard writes the same limits (the Pixel 8 Pro's, #946) ships `/usr/share/omamobile/power-profile-off`, so only one of them writes |
 | Dark theme | Swaps between the user's last dark and last light Omarchy theme (`omarchy-theme-set`; defaults Tokyo Night and Catppuccin Latte, choices kept in `~/.local/state/omamobile/theme-{dark,light}`). Long-press opens Omarchy's theme picker |
@@ -170,7 +171,9 @@ existed finds them under "Add tiles" too.
 | Stay awake | `omarchy-toggle-idle stay-awake/allow-idle`, Omarchy's idle indicator. It also keeps the phone out of sleep: `omamobile-sleepd` refuses while it is on, even with the screen off (a download, a long task) |
 | Microphone | Mute of PipeWire's default source; "No microphone" without one |
 | Screenshot | Puts the sheet away, then `omarchy-capture-screenshot fullscreen` (file, clipboard and a notification) |
-| Screen record | `omarchy-capture-screenrecording --fullscreen`, a second tap `--stop-recording`; "No recorder" without gpu-screen-recorder |
+| Screen record | A page (whole screen or an area; no sound, apps, microphone or both), then `omamobile-screenrecord start`; a second tap stops, and so does the red chip in the bar (over a fullscreen window a red dot, top right, only says that it records). It stops by itself and keeps the file when the screen goes off, at the lock, after 30 min, at 2 GB or below 1 GB free. The lock stops it and shows no pressed key until the recorder has ended (omamobile-omarchy 0059) (`~/.config/omamobile/screenrecord.conf`); "No recorder" without wf-recorder |
+| (Wi-Fi page) | A tap on the connected network offers "Share as a QR code": Omarchy's own card (`omarchy.wifiqr`, needs `qrencode`), through `wifi-share.sh`: only unlocked, gone when the phone locks or the screen turns off, and after two minutes |
+| Timer | Opens its page: a tap on 1 to 60 minutes starts, then one minute more or Stop. It is a `mobile-os alarm` with the id `timer`, so it rings and wakes the phone as an alarm does and shows in the Alarms page; its file is the only state (`TimerModel.js`). A chip in the bar shows the time left; a tap on it opens the page. "Not installed" without `mobile-os` |
 | Location | `omamobile-gnss on` and `off` (omamobile-gnss), through polkit; "In use" while the receiver runs, "No GNSS" without the command or the vendor files |
 | NFC | the controller's rfkill switch (`rfkill block nfc`, `rfkill unblock nfc`); "No NFC" until a controller probes (RADIOS-CAMERA-PLAN section 3) |
 | Rotation lock | `omamobile-autorotate` (omamobile-sensors): locked by `~/.local/state/omamobile/rotation-lock`; unlocking also enables the service. "No sensor" while the sensor proxy has no accelerometer |
@@ -613,15 +616,24 @@ wallpaper, swiped sideways, with page dots above the dock.
 | Note | 1x1-4x6 | Your text, kept in `home.json`; tap to edit |
 | Quick toggles | 2x1-4x2 | Wi-Fi, Bluetooth, do-not-disturb (quick settings' own `toggleTile`) and More |
 | Text or command | 1x1-4x6 | Fixed text, or the first lines of a command run every N s (at least 30, killed after 10 s); optional tap command |
+| Agent limits | 3x1-4x3 | Off until turned on; then the 5-hour and weekly limits of Claude Code and Codex when signed in on the phone, drawn as Omarchy's Agents panel does |
 
-Privacy. Only the weather widget uses the network, and only after you turn
-it on in its settings: it asks Open-Meteo's geocoder for the place's
+Privacy. Only the weather and agent limits widgets use the network, and only
+after you turn them on in their settings. Weather asks Open-Meteo's geocoder for the place's
 coordinates once, then for that point's forecast every 30 minutes, with the
 coordinates rounded to about 1 km. No key or account. Location from GeoClue
 (`omamobile-gnss`) is not used: a typed place needs no location permission
 and no GNSS power. The calendar reads khal's local store; syncing it is
 vdirsyncer's job. The text/command widget runs only what you typed into your
 own `home.json`.
+
+Agent limits. `AgentUsage.qml` runs Omarchy's `omarchy-agent-usage-claude` and
+`omarchy-agent-usage-codex` with `--limits-only`, at most every 5 minutes and
+only while the widget can be seen. They ask the agent's own service with the
+sign-in already on the phone and print limits and a status, never a token. They
+don't renew a sign-in, and neither do we: Claude Code's lapses some hours after
+it last ran, and then the last numbers stay, fainter and with their age, with a
+line saying to start it. A limit that has started over since shows a dash.
 
 Idle. Widgets run only while someone can see them: their page is the one on
 screen (the neighbours too while you swipe), the screen is on, and no app,
@@ -874,6 +886,15 @@ folds the keyboard on demand (showing closes the sheet).
 IPC: `omarchy-shell shell call omamobile.keyboard showKeyboard|hideKeyboard|toggleKeyboard|state ''`
 (not `show`/`hide`: the IPC command line takes `show` for itself).
 
+**A code from an SMS** (`bin/omamobile-sms-code`, a user service): when
+omatel announces a message that carries a sign-in code, the service writes
+`$XDG_RUNTIME_DIR/omamobile-sms-code/offer`, `{"code", "expires" (unix
+seconds), "id"}`, mode 0600. The keyboard watches the folder, shows the code
+above its keys, types it on a tap and removes the file. It goes after 3
+minutes or with a newer code. It isn't shown on the lock screen, and neither
+side logs, learns or copies it. The service runs only with a keyboard whose
+package has `/usr/share/omamobile/keyboard-sms-code`.
+
 **The language sheet** (0.2.65): the one thing it draws, and only when
 asked. squeekboard's globe key opened its own GTK popover, drawn at mouse
 size, sticking out above the keyboard's surface where taps didn't land, with
@@ -907,6 +928,9 @@ dialog, menu or popover, a terminal app, or a shell sheet or the drawer.
 Before that it puts the on-screen keyboard away, or closes the topmost shell
 surface that doesn't take the keyboard (below).
 
+`PageEdge.qml` is the bottom edge of a full-screen page: a swipe up closes the
+page. A new page loads it as `mobilenetwork` does.
+
 Each edge is a 14 px strip on the overlay layer, masked like the home pill,
 in a window wide enough to draw the arrow that follows the finger. Normal
 exclusion keeps the strips between the status bar and the on-screen keyboard
@@ -931,6 +955,7 @@ back instead; start it further in.
    | Surface | Back |
    | --- | --- |
    | Permission sheet (`omamobile.access`) | Closes the request unanswered: nothing is remembered and the app asks again. Only a button allows or refuses for good |
+   | Share sheet (`omamobile.share`) | Closes it; nothing is shared |
    | Fingerprint setup (`omamobile.fingerprint`) | Its Cancel (stops a running enrollment), or Done after one. Not while polkit asks |
    | Voice settings; the voice bar's check before Ask, and its error (`omamobile.voice`) | Closes; the check's text is discarded, as its Discard |
    | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |

@@ -34,10 +34,12 @@ var REGISTRY = {
   notes:   { name: "Note",           icon: "󰎚", min: [1, 1], max: [4, 6], size: [2, 2], network: false, config: { text: "" } },
   toggles: { name: "Quick toggles",  icon: "󰔡", min: [2, 1], max: [4, 2], size: [4, 1], network: false, config: {} },
   command: { name: "Text or command", icon: "󰆍", min: [1, 1], max: [4, 6], size: [2, 1], network: false,
-             config: { title: "", text: "", command: "", interval: 300, tap: "" } }
+             config: { title: "", text: "", command: "", interval: 300, tap: "" } },
+  agentLimits: { name: "Agent limits", icon: "󰚩", min: [3, 1], max: [4, 3], size: [4, 2], network: true, config: { enabled: false },
+             schema: [{ key: "enabled", type: "boolean", label: "Use the internet", description: "Off until you turn it on" }] }
 }
 
-var WIDGET_ORDER = ["clock", "weather", "battery", "media", "agenda", "notes", "toggles", "command"]
+var WIDGET_ORDER = ["clock", "weather", "battery", "media", "agenda", "notes", "toggles", "command", "agentLimits"]
 
 // Built-ins from Simon Schubert's omarchy-widgets
 // (https://github.com/SimonSchubert/omarchy-widgets, widgets/simonschubert/;
@@ -1033,6 +1035,9 @@ function drawerSwipeAllowed(appOnScreen, editing, sheet) {
 // through the host when the finger lets go: a fling up, or 80 px up.
 var DRAWER_FALLBACK_PX = 80
 var DRAWER_FALLBACK_FLING = 350
+// How far down (logical px) a swipe on the home screen opens the shade.
+var SHADE_TRAVEL = 48
+
 function drawerFallbackOpens(travel, speed) {
   var v = Number(speed) || 0
   if (v >= DRAWER_FALLBACK_FLING) return false
@@ -1047,7 +1052,7 @@ function drawerFallbackOpens(travel, speed) {
 // is), the fingerprint target, the call strip, the voice bar, toasts, the
 // volume display and the on-screen keyboard (Back's own first stop).
 var BACK_FURNITURE = ["omarchy-background", "omarchy-bar", "omarchy-notifications", "omarchy-osd",
-                      "omamobile-home", "omamobile-dock", "omamobile-home-strip", "omamobile-back", "omamobile-launcher",
+                      "omamobile-home", "omamobile-dock", "omamobile-home-strip", "omamobile-back", "omamobile-back-over", "omamobile-launcher",
                       "omamobile-fingerprint", "omamobile-fingerprint-guard", "omamobile-call-top", "omamobile-voice-bar", "osk"]
 
 // Everything else mapped over the home screen after one Hyprland event
@@ -1109,7 +1114,7 @@ if (typeof module !== "undefined") {
     backLevel: backLevel, sheetBack: sheetBack, settingsChanged: settingsChanged,
     BACK_FURNITURE: BACK_FURNITURE, overAfter: overAfter, homeTakesBack: homeTakesBack,
     PAGE_FLING: PAGE_FLING, PAGE_FLING_MIN: PAGE_FLING_MIN, pageAfterSwipe: pageAfterSwipe, settleMs: settleMs,
-    addSample: addSample, speedOf: speedOf, drawerSwipeAllowed: drawerSwipeAllowed, drawerFallbackOpens: drawerFallbackOpens,
+    addSample: addSample, speedOf: speedOf, drawerSwipeAllowed: drawerSwipeAllowed, drawerFallbackOpens: drawerFallbackOpens, SHADE_TRAVEL: SHADE_TRAVEL,
     LAUNCH: LAUNCH, appLaunchArgv: appLaunchArgv, commandLaunchArgv: commandLaunchArgv, urlLaunchArgv: urlLaunchArgv,
     VERSION: VERSION, GRID: GRID, LIMITS: LIMITS, REGISTRY: REGISTRY, DEFAULT_APPS: DEFAULT_APPS,
     WIDGET_ORDER: WIDGET_ORDER, PORTED: PORTED, PORTED_ORDER: PORTED_ORDER,

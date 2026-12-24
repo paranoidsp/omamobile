@@ -21,6 +21,7 @@ while IFS= read -r -d '' file; do
 done < <(find widgets/template widgets/examples -type f -print0)
 install -Dm644 environment.d/20-omamobile-osk.conf "$destination/usr/lib/environment.d/20-omamobile-osk.conf"
 install -Dm644 environment.d/30-omamobile-screenshot.conf "$destination/usr/lib/environment.d/30-omamobile-screenshot.conf"
+install -Dm644 environment.d/40-omamobile-flutter.conf "$destination/usr/lib/environment.d/40-omamobile-flutter.conf"
 install -Dm644 shell-env.d/10-omamobile-touch-only.conf "$destination/usr/lib/omamobile/shell-env.d/10-omamobile-touch-only.conf"
 # squeekboard's layouts with our action row (GPL-3.0-or-later, from
 # squeekboard): the terminal layout by hand, every language's made by
@@ -32,6 +33,7 @@ done < <(find squeekboard/keyboards -type f -name '*.yaml' -print0)
 # Omarchy hook scripts that omamobile-setup-user links into the user's
 # ~/.config/omarchy/hooks/ (the keyboard's theme-set hook)
 for f in settings.d/*.toml; do install -Dm644 "$f" "$destination/usr/share/omamobile/settings.d/${f##*/}"; done
+for f in settings-root.d/*.conf; do install -Dm644 "$f" "$destination/usr/share/omamobile/settings-root.d/${f##*/}"; done
 install -Dm755 hooks/theme-set-keyboard "$destination/usr/share/omamobile/shell/hooks/theme-set-keyboard"
 install -Dm644 systemd/omamobile-nfc-open.service "$destination/usr/lib/systemd/system/omamobile-nfc-open.service"
 install -Dm644 systemd/user/omarchy-fcitx5-omamobile.conf "$destination/usr/lib/systemd/user/omarchy-fcitx5.service.d/omamobile.conf"
@@ -64,11 +66,21 @@ ln -sfn ../omamobile-sleepd.service "$destination/usr/lib/systemd/user/graphical
 # every user's graphical session.
 install -Dm644 systemd/user/omamobile-doubletap.service "$destination/usr/lib/systemd/user/omamobile-doubletap.service"
 ln -sfn ../omamobile-doubletap.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-doubletap.service"
+# Wi-Fi with a login page: the notice and what a tap on it does.
+install -Dm644 systemd/user/omamobile-wifi-login.service "$destination/usr/lib/systemd/user/omamobile-wifi-login.service"
+ln -sfn ../omamobile-wifi-login.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-wifi-login.service"
 # Long press for the context menu in Chromium-family browsers, for every
 # user's graphical session; it runs only once the owner turns it on in
 # Settings > Accessibility (its toggle file).
 install -Dm644 systemd/user/omamobile-longpress-menu.service "$destination/usr/lib/systemd/user/omamobile-longpress-menu.service"
 ln -sfn ../omamobile-longpress-menu.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-longpress-menu.service"
+# The screen off at the ear in calls, for every user's session.
+install -Dm644 systemd/user/omamobile-call-proximity.service "$destination/usr/lib/systemd/user/omamobile-call-proximity.service"
+ln -sfn ../omamobile-call-proximity.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-call-proximity.service"
+# Codes from messages for the keyboard, for every user's session; off without
+# a keyboard that shows them (the unit's condition).
+install -Dm644 systemd/user/omamobile-sms-code.service "$destination/usr/lib/systemd/user/omamobile-sms-code.service"
+ln -sfn ../omamobile-sms-code.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-sms-code.service"
 # The lock screen's weather, at login and every 30 minutes, for every user's
 # graphical session; it fetches nothing until a place is set.
 install -Dm644 systemd/user/omamobile-weather.service "$destination/usr/lib/systemd/user/omamobile-weather.service"
@@ -77,11 +89,19 @@ ln -sfn ../omamobile-weather.timer "$destination/usr/lib/systemd/user/graphical-
 # The file chooser: xdg-desktop-portal-gnome on plain Wayland (its drop-in).
 install -Dm644 systemd/user/xdg-desktop-portal-gnome-omamobile.conf \
   "$destination/usr/lib/systemd/user/xdg-desktop-portal-gnome.service.d/omamobile.conf"
+# Share, to an own computer: Tailscale takes files from root only (libexec/omamobile-share-send).
+install -Dm755 libexec/omamobile-share-send "$destination/usr/lib/omamobile/omamobile-share-send"
+install -Dm644 systemd/omamobile-share-send.socket "$destination/usr/lib/systemd/system/omamobile-share-send.socket"
+install -Dm644 systemd/omamobile-share-send@.service "$destination/usr/lib/systemd/system/omamobile-share-send@.service"
+install -d "$destination/usr/lib/systemd/system/sockets.target.wants"
+ln -sfn ../omamobile-share-send.socket "$destination/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket"
 install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polkit-1/rules.d/49-omamobile-admin-self.rules"
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"
+install -Dm644 applications/omamobile-share.desktop "$destination/usr/share/applications/omamobile-share.desktop"
 install -Dm644 applications/omamobile-update.desktop "$destination/usr/share/applications/omamobile-update.desktop"
 install -Dm644 applications/omamobile-sysmon.desktop "$destination/usr/share/applications/omamobile-sysmon.desktop"
+install -Dm644 applications/omamobile-battery.desktop "$destination/usr/share/applications/omamobile-battery.desktop"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-shell/LICENSE"
 # OWL.md is Simon Schubert's OWL guide (MIT). The built-in widgets themselves
 # come from omamobile-owl-widgets, which ships the store's licence.

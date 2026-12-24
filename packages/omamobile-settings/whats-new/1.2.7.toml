@@ -1,0 +1,32 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.7"
+
+[[feature]]
+id = "keyboard-accents"
+text = "Hold a letter and slide to an accent."
+how = "In a text box, hold e, slide to é and let go."
+
+[[feature]]
+id = "keyboard-copied"
+text = "Paste what you copied from the row above the keys."
+how = "Copy a line of text, then open the keyboard in another text box."
+
+[[feature]]
+id = "timer"
+text = "Set a timer."
+how = "Quick settings, Edit, add the Timer tile and tap it."
+
+[[feature]]
+id = "share-computer"
+text = "Share a picture or text to your own computer."
+how = "Tap Share on a screenshot's notice and choose the computer."
+
+[[feature]]
+id = "history"
+text = "See where battery and data went, by day, week and month."
+how = "Open the System monitor and choose History. Tap an app for its own page."
+
+[[feature]]
+id = "wifi-qr"
+text = "Share your Wi-Fi with a guest as a code to scan."
+how = "Quick settings, Wi-Fi: tap the connected network, then Share as a QR code."

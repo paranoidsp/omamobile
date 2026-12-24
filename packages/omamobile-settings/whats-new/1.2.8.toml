@@ -1,0 +1,7 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.2.8"
+
+[[feature]]
+id = "app-follows"
+text = "The app follows your finger as you swipe."
+how = "Open an app, then swipe slowly up or sideways from the pill."

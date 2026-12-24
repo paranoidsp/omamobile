@@ -59,6 +59,8 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     m_passwordCli = env.value("OMAMOBILE_PASSWORD_CLI", "/usr/bin/omamobile-password");
     m_passwordSock = env.value("OMAMOBILE_PASSWORD_SOCK", "/run/omamobile/password.sock");
     m_patternCli = env.value("OMAMOBILE_PATTERN_CLI", "/usr/bin/omamobile-pattern");
+    m_rootAction = env.value("OMAMOBILE_ROOT_ACTION", "/usr/lib/omamobile-settings/backends/root.sh");
+    m_rootActions = env.value("OMAMOBILE_ROOT_ACTIONS", "/usr/share/omamobile/settings-root.d");
     m_pkexec = env.value("OMAMOBILE_PKEXEC", "/usr/bin/pkexec");
     m_shotFile = env.value("OMAMOBILE_SETTINGS_SHOT");
     m_shotRoute = env.value("OMAMOBILE_SETTINGS_SHOT_ROUTE", "home");
@@ -356,6 +358,25 @@ bool SettingsStore::passwordChangeable() const {
     return QFileInfo(m_passwordCli).isExecutable() && QFileInfo::exists(m_passwordSock);
 }
 
+// Only with a recorder that can do it (omamobile-battery-stats 0.5): its package declares the root action.
+bool SettingsStore::historyDeletable() const {
+    QFile f(m_rootActions + "/50-battery-history.conf");
+    return f.open(QIODevice::ReadOnly) && f.readAll().contains("\nbattery_history_delete ");
+}
+
+// Only with a keyboard that reads them (squeekboard-omamobile 1.43.1-24 has this file)
+bool SettingsStore::keyboardWords() const {
+    return QFileInfo::exists(qEnvironmentVariable("OMAMOBILE_KEYBOARD_WORDS", QStringLiteral("/usr/share/omamobile/keyboard-words")));
+}
+
+// Not a setting: there is nothing to undo, so it leaves no entry in Recent changes.
+void SettingsStore::deleteHistory() {
+    run({"battery_history_delete", "yes"}, [this](int code, const QByteArray &out, const QByteArray &) {
+        const auto why = QJsonDocument::fromJson(out).object().value("error").toString();
+        emit historyDeleted(code == 0, code == 0 ? QString() : why.isEmpty() ? tr("It did not work.") : why);
+    }, m_rootAction, {}, 60000);
+}
+
 void SettingsStore::changePassword(const QString &current, const QString &next) {
     if (current.contains(QChar(0)) || next.contains(QChar(0))) {   // it ends each password on the pipe
         emit passwordDone({{"ok", false}, {"changed", false}, {"error", tr("The new password has a character that can't be used.")}});
@@ -575,9 +596,9 @@ QString SettingsStore::display(const QVariant &value, const QString &id) const {
     if (value.typeId() == QMetaType::Bool) return value.toBool() ? tr("On") : tr("Off");
     if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 4);
     else text = value.toString();
-    if (text == "on" || text == "off") return text == "on" ? tr("On") : tr("Off");
     const auto labels = s.value("labels").toMap();   // human words for enum values ("0x35" -> "bottom speaker off")
     if (labels.contains(text)) return labels.value(text).toString();
+    if (text == "on" || text == "off") return text == "on" ? tr("On") : tr("Off");
     const auto unit = s.value("unit").toString();
     if (!unit.isEmpty()) text += (unit == "%" ? "" : " ") + unit;
     return text;

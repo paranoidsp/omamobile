@@ -28,7 +28,7 @@ t = json.load(open(sys.argv[1]))
 assert t["name"] == "omamobile-settings" and t["parent-name"] == "default"
 fb = {f["event-name"]: f for f in t["profiles"][0]["feedbacks"]}
 assert fb["key-pressed"]["magnitudes"] == [0.6] and fb["button-pressed"]["durations"] == [11], fb["key-pressed"]
-assert fb["message-new-sms"]["magnitude"] == 0 and fb["notification-new-generic"]["magnitudes"] == [0, 0, 0]
+assert fb["message-new-sms"]["magnitude"] == 0 and fb["notification-new-generic"]["magnitude"] == 0
 P
 ok "the theme carries both strengths, parented on the default theme"
 python3 - "$t/conf/feedbackd/themes/omamobile-settings.json" <<'P'
@@ -75,6 +75,35 @@ cp ../omamobile-device-hotdogb/feedbackd/oneplus,hotdogb.json "$t/sys/" 2>/dev/n
 ok "taps follow the device theme's tuned tap, scaled by the setting"
 rm -f "$t/compat" "$t/sys/oneplus,hotdogb.json"; "$b" refresh >/dev/null
 ok "the parent is the installed device theme, else default"
+# Every sound mode has what it should for a call, a message, a notification and an alarm, through all three themes as
+# feedbackd merges them: ring has a sound and a buzz, vibrate a buzz, silent neither (alarms included). And no buzz is a
+# pattern whose last step buzzes: a late one leaves feedbackd's motor busy for good (OP7, 2026-12-23).
+for c in guacamoleb hotdogb; do
+  cp "$here/../omamobile-device-$c/feedbackd/oneplus,$c.json" "$t/sys/"; printf 'oneplus,%s\0qcom,sm8150\0' $c >"$t/compat"
+  "$b" set notification 70; "$b" set keypress 40
+  python3 - "$here/test/fixtures/feedbackd-default.json" "$t/sys/oneplus,$c.json" "$tf" <<'P' || no "every sound mode has its feedback ($c)"
+import json, sys
+def merged(files):
+    m = {}
+    for f in files:
+        for p in json.load(open(f))["profiles"]:
+            m.setdefault(p["name"], {}).update({x["event-name"]: x for x in p["feedbacks"]})
+    return m
+def level(m, event, mode):      # fbd_feedback_theme_lookup_feedback: this mode's own and all below it
+    return {x["type"][:5] for p in {"full": ("full", "quiet", "silent"), "quiet": ("quiet", "silent"), "silent": ("silent",)}[mode]
+            for x in [m[p].get(event)] if x and x["type"] in ("Sound", "VibraPattern", "VibraRumble", "VibraPeriodic")}
+want = {"full": {"Sound", "Vibra"}, "quiet": {"Vibra"}, "silent": set()}
+for files in (sys.argv[1:], sys.argv[1:3]):      # with our theme, and before a strength was ever set
+    m = merged(files)
+    for mode in want:
+        for e in ("phone-incoming-call", "message-new-instant", "message-new-sms", "message-new-email", "notification-new-generic", "alarm-clock-elapsed"):
+            assert level(m, e, mode) == want[mode], (mode, e, level(m, e, mode))
+    for p in m.values():
+        for e, x in p.items():
+            assert x["type"] != "VibraPattern" or len(x["magnitudes"]) == 1 or x["magnitudes"][-1] == 0, (e, x)
+P
+done
+ok "ring, vibrate and silent have their feedback for calls, messages, notifications and alarms; none can block the motor"
 if command -v fbd-theme-validate >/dev/null; then
   fbd-theme-validate "$t/conf/feedbackd/themes/omamobile-settings.json" >/dev/null || no "fbd-theme-validate"
   ok "fbd-theme-validate accepts the theme"

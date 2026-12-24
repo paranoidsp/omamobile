@@ -1,0 +1,22 @@
+# What a person can try in this release, for Settings > What's new. One file per release; the format is in ../README.md.
+version = "1.3.0"
+
+[[feature]]
+id = "watts"
+text = "The Battery page shows how many watts the phone takes."
+how = "Open the system monitor, tab Battery: idle, average and now are at the top. Tap the line to see a day."
+
+[[feature]]
+id = "in-use-sign"
+text = "A green sign while an app uses the microphone or a camera."
+how = "Open Camera and look next to the clock. Tap the sign to see which app it is."
+
+[[feature]]
+id = "spoken-feedback"
+text = "Say feedback to the voice button and Claude Code opens with your words."
+how = "On the home screen hold the pill, say what you think and use the word feedback."
+
+[[feature]]
+id = "sleep-now"
+text = "Put the phone to sleep by hand, to save battery."
+how = "Settings > Power & Battery > Sleep now button, then hold the power key. On the OnePlus 7T a sleep can still end in a restart."

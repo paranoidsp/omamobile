@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Airplane mode was turned off (the settings' root action cellular_back): bring back what needs root. Mobile data, unless
+# it is switched off, and the phone's own checks (CELLULAR_BACK_UNITS in device.env; VoLTE on the OnePlus 7T).
+# Returns at once; the units wait for the network themselves.
+set -u
+for f in "${DEVICE_ENV:-/usr/share/omamobile/sm8150-oneplus/device.env}" /etc/omamobile/sm8150-oneplus.conf; do
+	# shellcheck source=/dev/null
+	[ -r "$f" ] && . "$f"
+done
+[ -e "${CELLULAR_MARK:-/etc/omamobile/sm8150-cellular}" ] || exit 0
+systemctl --no-block restart omamobile-sm8150-mobile-data.service
+# shellcheck disable=SC2086
+[ -z "${CELLULAR_BACK_UNITS:-}" ] || systemctl --no-block restart $CELLULAR_BACK_UNITS

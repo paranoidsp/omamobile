@@ -13,6 +13,9 @@ if [ "$part" != core ]; then
 install -Dm755 "$build_dir/omamobile-settings" "$dest/usr/bin/omamobile-settings"
 install -Dm644 "$source_dir/org.omamobile.Settings.desktop" "$dest/usr/share/applications/org.omamobile.Settings.desktop"
 install -Dm644 "$source_dir/org.omamobile.Settings.svg" "$dest/usr/share/icons/hicolor/scalable/apps/org.omamobile.Settings.svg"
+install -Dm755 "$source_dir/bin/omamobile-alarms" "$dest/usr/bin/omamobile-alarms"
+install -Dm644 "$source_dir/org.omamobile.Alarms.desktop" "$dest/usr/share/applications/org.omamobile.Alarms.desktop"
+install -Dm644 "$source_dir/org.omamobile.Alarms.svg" "$dest/usr/share/icons/hicolor/scalable/apps/org.omamobile.Alarms.svg"
 install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-settings-app/LICENSE"
 fi
 [ "$part" != app ] || exit 0
@@ -20,6 +23,16 @@ install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-setting
 install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settings/backends/display.sh"
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
+install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
+install -Dm755 "$source_dir/backends/alarms.sh" "$dest/usr/lib/omamobile-settings/backends/alarms.sh"
+install -Dm755 "$source_dir/backends/kbdwords.sh" "$dest/usr/lib/omamobile-settings/backends/kbdwords.sh"
+install -Dm755 "$source_dir/backends/kbdwords.py" "$dest/usr/lib/omamobile-settings/backends/kbdwords.py"
+install -Dm755 "$source_dir/backends/whatsnew.sh" "$dest/usr/lib/omamobile-settings/backends/whatsnew.sh"
+install -Dm755 "$source_dir/backends/whatsnew.py" "$dest/usr/lib/omamobile-settings/backends/whatsnew.py"
+for f in "$source_dir"/whats-new/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/whats-new/${f##*/}"; done
+install -Dm755 "$source_dir/backends/appmgr.sh" "$dest/usr/lib/omamobile-settings/backends/appmgr.sh"
+install -Dm755 "$source_dir/backends/apps.py" "$dest/usr/lib/omamobile-settings/backends/apps.py"
+install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-store.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-store.gschema.override"
 install -Dm755 "$source_dir/backends/omarchy.sh" "$dest/usr/lib/omamobile-settings/backends/omarchy.sh"
 install -Dm755 "$source_dir/backends/system.sh" "$dest/usr/lib/omamobile-settings/backends/system.sh"
 install -Dm755 "$source_dir/backends/haptics.py" "$dest/usr/lib/omamobile-settings/backends/haptics.py"
@@ -31,7 +44,9 @@ install -Dm755 "$source_dir/backends/root.sh" "$dest/usr/lib/omamobile-settings/
 install -Dm755 "$source_dir/libexec/root-helper" "$dest/usr/lib/omamobile-settings/root-helper"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-settings-root@.service" "$dest/usr/lib/systemd/system/omamobile-settings-root@.service"
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-settings-root.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-settings-root.rules"
-install -d "$dest/usr/share/omamobile/settings-root.d"
+install -Dm755 "$source_dir/backends/dns.sh" "$dest/usr/lib/omamobile-settings/backends/dns.sh"
+install -Dm755 "$source_dir/libexec/dns" "$dest/usr/lib/omamobile-settings/dns"
+install -Dm644 "$source_dir/settings-root.d/50-dns.conf" "$dest/usr/share/omamobile/settings-root.d/50-dns.conf"
 install -Dm755 "$source_dir/libexec/charge-limit" "$dest/usr/lib/omamobile-settings/charge-limit"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-charge-limit@.service" "$dest/usr/lib/systemd/system/omamobile-charge-limit@.service"
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-charge-limit.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-charge-limit.rules"
@@ -52,6 +67,9 @@ EOF
 chmod 755 "$dest/usr/bin/omamobile-set"
 install -Dm755 "$source_dir/bin/omamobile-version" "$dest/usr/bin/omamobile-version"
 install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
+install -Dm755 "$source_dir/bin/mobile-os" "$dest/usr/bin/mobile-os"
+install -Dm755 "$source_dir/bin/omamobile-alarm-ring" "$dest/usr/bin/omamobile-alarm-ring"
+install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-alarm.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-alarm.gschema.override"
 for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
 for u in omamobile-settings-restore.service omamobile-settings-tick.service omamobile-settings-tick.timer omamobile-autobrightness.service; do
   install -Dm644 "$source_dir/vendor/systemd/user/$u" "$dest/usr/lib/systemd/user/$u"

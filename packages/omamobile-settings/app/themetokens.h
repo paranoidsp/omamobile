@@ -80,6 +80,25 @@ inline QColor mix(const QColor &a, const QColor &b, double amount) {
                            a.greenF() * amount + b.greenF() * (1 - amount),
                            a.blueF() * amount + b.blueF() * (1 - amount));
 }
+// WCAG contrast of two opaque colours, 1 to 21
+inline double contrast(const QColor &a, const QColor &b) {
+    const auto light = [](const QColor &c) {
+        const auto part = [](double v) { return v <= .03928 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+        return .2126 * part(c.redF()) + .7152 * part(c.greenF()) + .0722 * part(c.blueF()) + .05;
+    };
+    const double x = light(a), y = light(b);
+    return x > y ? x / y : y / x;
+}
+// The colour, moved towards the foreground until small text in it reads at 4.5:1 on every one of the surfaces.
+inline QColor readable(const QColor &color, const QColor &foreground, const QList<QColor> &surfaces) {
+    for (int step = 0; step < 20; ++step) {
+        const auto tried = QColor(mix(foreground, color, step / 20.0).rgb());   // as it is drawn, in 8 bits
+        bool ok = true;
+        for (const auto &surface : surfaces) ok = ok && contrast(tried, surface) >= 4.5;
+        if (ok) return tried;
+    }
+    return foreground;
+}
 inline QColor knownColor(const QVariantMap &previous, const QString &key, const QColor &fallback) {
     const auto value=previous.value(key);
     return value.metaType().id()==QMetaType::QColor && value.value<QColor>().isValid()
@@ -95,9 +114,8 @@ inline QVariantMap tokens(const QByteArray &colors, const QByteArray &shell,
                                     number(values, "menu.background-alpha", 1, 0, 1));
     const QColor foreground = color(values, "menu.text", color(values, "foreground", knownColor(previous,"foreground",QColor("#cacccc"))));
     const QColor accent = color(values, "accent", knownColor(previous,"accent",foreground));
-    const QColor muted = mix(foreground, background, .64);
     QVariantMap out{{"background", background}, {"foreground", foreground}, {"accent", accent},
-                    {"muted", color(values, "muted", color(values, "color8", muted))},
+                    {"muted", mix(foreground, background, .72)},
                     {"error", color(values, "red", QColor("#a55555"))},
                     {"warning", color(values, "yellow", accent)},
                     {"success", color(values, "green", accent)},
@@ -126,6 +144,12 @@ inline QVariantMap tokens(const QByteArray &colors, const QByteArray &shell,
                                        number(values, prefix + "-border-alpha", i == 0 ? .4 : .25, 0, 1));
         out[state + "BorderWidth"] = number(values, prefix + "-border-width", i == 3 ? 0 : 1, 0, 4);
     }
+    // Text in these colours is small, on the page and on its rows. Few themes' own grey (muted, color8) can be read there,
+    // 1.4:1 to 3:1 in most, so the grey is the faded foreground; and in light themes red, yellow and green need help too.
+    const auto page = alpha(background, 1), rowFill = out["normalFill"].value<QColor>();
+    const QList<QColor> surfaces{page, mix(alpha(rowFill, 1), page, rowFill.alphaF())};
+    for (const char *role : {"muted", "error", "warning", "success"})
+        out[role] = readable(out[role].value<QColor>(), foreground, surfaces);
     out["selection"] = alpha(color(values, "controls.selection-color", accent),
                               number(values, "controls.selection-fill-alpha", .35, 0, 1));
     return out;

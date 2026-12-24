@@ -106,7 +106,7 @@ test("parseList takes JSON or space- and comma-separated ids", () => {
 
 test("available lists the hidden tiles in catalog order", () => {
   const spare = M.available(M.defaults())
-  assert.deepStrictEqual(spare, ["hotspot", "sound", "stay-awake", "mic", "screenshot", "screen-record", "sysmon"])
+  assert.deepStrictEqual(spare, ["hotspot", "tailscale", "sound", "stay-awake", "mic", "screenshot", "screen-record", "sysmon", "timer", "sleep-now"])
   assert.strictEqual(M.available([]).length, M.CATALOG.length)
   assert.deepStrictEqual(M.available(M.CATALOG.map((t) => t.id)), [])
 })
@@ -175,6 +175,8 @@ test("Sound mode: a tile, its status words, and parseProbe reads the mode", () =
   assert.ok(M.known("sound"))
   assert.deepStrictEqual([M.soundStatus("ring"), M.soundStatus("vibrate"), M.soundStatus("silent"), M.soundStatus("")],
                          ["Ring", "Vibrate", "Silent", "No sound profile"])
+  assert.deepStrictEqual([[true, "off"], [true, "loud"], [true, "vibrate"], [true, undefined], [false, "off"]].map(a => M.dndStatus(...a)),
+    ["On, no alarms", "On, alarms ring", "On, alarms vibrate", "On", "Off"])
   assert.strictEqual(M.parseProbe("sound=on\nsound_mode=silent\n").sound_mode, "silent")
 })
 

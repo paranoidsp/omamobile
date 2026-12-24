@@ -54,34 +54,86 @@ for theme in tokyo-night catppuccin-latte; do
   mkdir -p "$home/.local/state/omarchy/current"
   ln -sfn "$themes_dir/$theme" "$home/.local/state/omarchy/current/theme"
   python3 - "$out" "$theme" "$here/fixtures" > "$h/job-$theme.json" <<'PY'
-import json, sys
+import json, os, sys
 out, theme, fx = sys.argv[1:]
 def load(n): return json.load(open("%s/%s.json" % (fx, n)))
 def shot(name, w, h, sample, **extra):
     s = {"name": name, "png": "%s/sysmon-%s-%s.png" % (out, name, theme), "w": w, "h": h, "sample": sample}
     s.update(extra)
     return s
-print(json.dumps({"phone": load("sysmon-phone"), "minimal": load("sysmon-minimal"), "apps": load("sysmon-apps"), "shots": [
-    shot("portrait", 480, 1040, "phone", apps=True),
+phone = load("sysmon-phone")
+def big(name):          # too big for a fixture: made with the recorder's test/synth.py
+    return json.load(open(os.environ[name])) if os.environ.get(name) else None
+month, year = big("OMAMOBILE_BATTERY_MONTH"), big("OMAMOBILE_BATTERY_YEAR")
+day, charging = load("battery-day"), load("battery-charging")
+def on(base, level, ma, plugged=True, **now):
+    """The same history, with another battery state right now."""
+    t = json.loads(json.dumps(base))
+    t["now"].update(capacity=level, plugged=plugged, flow_mA=ma, **now)
+    t["level"][-1][1] = level
+    return t
+def live(t):
+    n = t["now"]
+    return dict(phone, battery={"capacity": n["capacity"], "status": "", "plugged": n["plugged"], "flow_ma": n["flow_mA"], "current_ma": abs(n["flow_mA"]),
+                                "power_w": 1, "volt_v": n["voltage_V"], "temp_c": n["temp_C"]})
+limited = on(charging, 55, 1640, limit=80, can_limit=True)
+held = on(charging, 78, -240, plugged=False, limit=80, can_limit=True, held=True)     # the limit is kept by switching the input off
+weak = on(charging, 55, -180)
+filled = on(charging, 100, 0)
+phone["battery"].update(live(day)["battery"], status="Discharging")
+print(json.dumps({"phone": phone, "on-charging": live(charging), "on-held": live(held), "on-weak": live(weak), "on-full": live(filled), "limited": limited, "held": held, "weak": weak, "full": filled, "minimal": load("sysmon-minimal"), "day": day, "apps": load("battery-apps"), "week": load("battery-week"), "month": month, "year": year, "charging": charging, "h-day": load("history-day"), "power": load("power"), "power-none": dict(load("power"), since=None, idle=None, best=None, worst=None, days=[]), "h-week": load("history-week"), "h-month": load("history-month"), "shots": [
+    shot("portrait", 480, 1040, "phone"),
     shot("portrait-mem", 480, 1040, "phone", sort="mem", confirm=1111),
-    shot("landscape", 1040, 480, "phone", apps=True),
+    shot("landscape", 1040, 480, "phone"),
     shot("landscape-confirm", 1040, 480, "phone", confirm=1000),
     shot("portrait-minimal", 480, 1040, "minimal"),
-]}))
+    shot("battery-day", 480, 1040, "phone", tab="battery", timeline="day"),
+    shot("battery-watts", 480, 1040, "phone", tab="battery", timeline="day", power="power"),
+    shot("battery-watts-none", 480, 1040, "on-charging", tab="battery", timeline="charging", power="power-none"),
+    shot("battery-watts-landscape", 1040, 480, "phone", tab="battery", timeline="day", power="power"),
+    shot("battery-tap", 480, 1040, "phone", tab="battery", timeline="day", tap=0.97),
+    shot("battery-drag", 480, 1040, "phone", tab="battery", timeline="day", drag=[0.8, 0.9], list="apps", scroll=1),
+    shot("battery-app", 480, 1040, "phone", tab="battery", timeline="day", list="apps", open="apps:com.anthropic.Claude", scroll=1),
+    shot("battery-part", 480, 1040, "phone", tab="battery", timeline="day", open="parts:unexplained", scroll=1),
+    shot("battery-wakes", 480, 1040, "phone", tab="battery", timeline="apps", list="wakes", scroll=1),
+    shot("battery-data", 480, 1040, "phone", tab="battery", timeline="apps", list="data", open="data:org.chromium.Chromium", scroll=1),
+    shot("battery-data-old", 480, 1040, "phone", tab="battery", timeline="day", list="data", scroll=1),
+    shot("battery-week", 480, 1040, "phone", tab="battery", timeline="week", range="week"),
+    shot("battery-charging", 480, 1040, "on-charging", tab="battery", timeline="charging"),
+    shot("battery-limit", 480, 1040, "on-charging", tab="battery", timeline="limited"),
+    shot("battery-held", 480, 1040, "on-held", tab="battery", timeline="held"),
+    shot("battery-weak", 480, 1040, "on-weak", tab="battery", timeline="weak"),
+    shot("battery-full", 480, 1040, "on-full", tab="battery", timeline="full"),
+    shot("battery-landscape", 1040, 480, "phone", tab="battery", timeline="day"),
+    shot("battery-missing", 480, 1040, "phone", tab="battery"),
+    shot("history-day", 480, 1040, "phone", tab="history", history="h-day"),
+    shot("history-week", 480, 1040, "phone", tab="history", history="h-week", range="week"),
+    shot("history-week-one", 480, 1040, "phone", tab="history", history="h-week", range="week", metric="battery", slot=3),
+    shot("history-month", 480, 1040, "phone", tab="history", history="h-month", range="month", metric="data"),
+    shot("history-wakes", 480, 1040, "phone", tab="history", history="h-week", range="week", metric="wakes"),
+    shot("history-end", 480, 1040, "phone", tab="history", history="h-week", range="week", scroll=1),
+    shot("history-app", 480, 1040, "phone", tab="history", history="h-week", range="week", app="org.chromium.Chromium"),
+    shot("history-system", 480, 1040, "phone", tab="history", history="h-week", range="week", app="system"),
+    shot("history-app-end", 480, 1040, "phone", tab="history", history="h-week", range="week", app="org.chromium.Chromium", scroll=1),
+    shot("history-landscape", 1040, 480, "phone", tab="history", history="h-week", range="week"),
+    shot("history-missing", 480, 1040, "phone", tab="history"),
+]+ ([shot("battery-month", 480, 1040, "phone", tab="battery", timeline="month", range="month")] if month else [])
++ ([shot("battery-year", 480, 1040, "phone", tab="battery", timeline="year", range="year")] if year else [])}))
 PY
-  HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
+  HOME=$home QT_SCALE_FACTOR=3 SYSMON_JOB="$h/job-$theme.json" timeout 300 env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DBUS_SESSION_BUS_ADDRESS quickshell -p "$h/sysmon-render.qml" > "$h/log-$theme" 2>&1 || true
   grep -E "shot |geometry |Error|TypeError|ReferenceError" "$h/log-$theme" | grep -vE "hyprctl|delayed function evaluation" | sed -E 's/^.*(shot |geometry |Error|TypeError|ReferenceError)/\1/' >> "$out/sysmon-render.txt" || true
   python3 - "$h/log-$theme" "$theme" <<'PY' || status=1
 import json, re, sys
 log, theme = sys.argv[1:]
 text = open(log).read()
-bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l) and "hyprctl" not in l and "delayed function evaluation" not in l]
+bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:|caused by|Binding loop)", l) and "hyprctl" not in l and "delayed function evaluation" not in l]
 geo = {}
 for n, w, h, g in re.findall(r"geometry (\S+) (\d+)x(\d+) (\{.*\})", text):
     geo[n] = dict(json.loads(g), screen={"x": 0, "y": 0, "w": int(w), "h": int(h)})
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
-ok = not bad and len(geo) == 5
-if len(geo) != 5: print("not ok - %s: %d of 5 shots taken" % (theme, len(geo)))
+total = len(json.load(open(log.replace("log-", "job-") + ".json"))["shots"])
+ok = not bad and len(geo) == total
+if len(geo) != total: print("not ok - %s: %d of %d shots taken" % (theme, len(geo), total))
 for l in bad: print("  " + l[:200])
 def check(name, good, why=""):
     global ok
@@ -92,13 +144,27 @@ for name, g in geo.items():
     card = parts.get("sysmonCard")
     check(name + ": the card fills the screen", card is not None and inside(card, screen, 1), json.dumps(card))
     check(name + ": the close button is on screen, at least 44 px", "close" in parts and inside(parts["close"], screen) and parts["close"]["h"] >= 44)
-    check(name + ": every button is on the card, at least 44 px", all(inside(b, card, 1) and b["h"] >= 44 for b in buttons) if card else False,
-          json.dumps([b for b in buttons if not (card and inside(b, card, 1) and b["h"] >= 44)][:3]))
+    # A page scrolls: a button above or below the fold isn't out of place, one past a side is.
+    check(name + ": every button is within the card's sides, at least 44 px", all(card["x"] <= b["x"] and b["x"] + b["w"] <= card["x"] + card["w"] and b["h"] >= 44 for b in buttons) if card else False,
+          json.dumps([b for b in buttons if not (card and card["x"] <= b["x"] and b["x"] + b["w"] <= card["x"] + card["w"] and b["h"] >= 44)][:3]))
     labels = [b["label"] for b in buttons]
     if name.endswith("confirm") or name == "portrait-mem":
         check(name + ": the confirm row offers End, Keep and Force", all(l in labels for l in ("End", "Keep", "Force")), json.dumps(labels))
     if name == "portrait-minimal":
         check(name + ": sections the hardware lacks are hidden", not any(k in parts for k in ("gpu", "battery")) and "mem-RAM" in parts, json.dumps(sorted(parts)))
+    top = g.get("now", "")
+    want = {"battery-day": " left", "battery-charging": "Full in about ", "battery-limit": "80% in about ", "battery-held": "Held at 80%",
+            "battery-weak": "Draining on the cable", "battery-full": "Full"}.get(name)
+    if want:
+        check(name + ": the top line says '%s'" % want.strip(), want in top, top)
+    if name == "battery-day":
+        rows = sorted((p["y"], n) for n, p in parts.items() if n.startswith("row-"))
+        shown = [n for y, n in rows if y + 48 <= card["y"] + card["h"]]
+        check(name + ": the level, the graph and the first three sources share one screen", len(shown) >= 3 and "batteryNow" in parts and "batteryGraph" in parts, json.dumps(rows))
+    if name == "battery-watts":
+        check(name + ": the watts, their days and the graph share one screen", all(k in parts and inside(parts[k], card, 1) for k in ("batteryNow", "powerTop", "powerStates", "powerDays", "batteryGraph")), json.dumps(parts))
+    if name == "battery-day":
+        check(name + ": no watts from battery stats that don't know them", "powerTop" not in parts, json.dumps(sorted(parts)))
     if name == "portrait":
         check(name + ": every cluster, the GPU and the battery are shown", all(k in parts for k in ("cpu-Little", "cpu-Big", "cpu-Prime", "gpu", "battery")), json.dumps(sorted(parts)))
 sys.exit(0 if ok else 1)

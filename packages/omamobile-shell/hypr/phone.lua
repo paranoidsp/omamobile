@@ -75,6 +75,13 @@ hl.window_rule({
 -- canvas gets the screen and fits the image to it.
 hl.window_rule({ match = { class = "^dev.tensaku.Tensaku$" }, float = false, maximize = true })
 
+-- Android (Waydroid) draws at the size its windows are given, one size for all of
+-- them. As tiles behind each other a hidden one was told half the screen, and
+-- the app in front was then drawn in the top half (OnePlus 7, 2026-12-23). On a
+-- workspace of their own in the monocle layout each always gets all of it.
+hl.workspace_rule({ workspace = "name:android", layout = "monocle" })
+hl.window_rule({ match = { class = "^([Ww]aydroid|waydroid\\..+)$" }, workspace = "name:android" })
+
 -- Picture-in-picture (TOUCH-PLAN 3.5): Omarchy floats it, pinned, at 600x338,
 -- wider than the screen, and the maximize rule above made it fill the
 -- screen. A small window in the top-right corner, below the bar, instead.
@@ -178,6 +185,9 @@ hl.layer_rule({ match = { namespace = "^omamobile-fingerprint$" }, above_lock = 
 -- order is further down, for drawing and for touch): the screen agent bubble
 -- tucks into the same edge, and a tap there is for the bubble.
 hl.layer_rule({ match = { namespace = "^omamobile-back$" }, order = 1 })
+-- Their second pair, there only while quick settings or another full-screen
+-- sheet of this layer is open, over that sheet.
+hl.layer_rule({ match = { namespace = "^omamobile-back-over$" }, order = -1 })
 
 -- The on-screen keyboard (squeekboard, namespace "osk") above the lock screen
 -- too, taking touches (2): a password user's lock opens on the text field
@@ -189,6 +199,10 @@ hl.layer_rule({ match = { namespace = "^osk$" }, above_lock = 2 })
 -- call is answered from the lock screen, and the in-call controls stay
 -- reachable while it's locked. The card offers call actions only.
 hl.layer_rule({ match = { namespace = "^omamobile-call(-top)?$" }, above_lock = 2 })
+
+-- The microphone and camera sign (omamobile.bar) above the lock as well, no
+-- touches (1). Its card with the programs' names stays below.
+hl.layer_rule({ match = { namespace = "^omamobile-in-use$" }, above_lock = 1, no_anim = true })
 
 -- The on-screen keyboard's own keys (squeekboard/keyboards/: the action row
 -- Mic, Paste, Emoji and Hide, and the globe). squeekboard can't run a command, so

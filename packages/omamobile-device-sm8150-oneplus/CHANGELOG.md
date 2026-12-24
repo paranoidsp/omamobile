@@ -3,9 +3,33 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
-## 0.3.0 (unreleased)
+## 0.5.0 (unreleased)
 
 - New: Location can get a position from the phone's own GPS, once omamobile-gnss is installed and Location is on. It is off until you turn it on. The first position needs open sky. The old GPS service, which could never give a position, is gone.
+- Location uses satellites only. No list of nearby Wi-Fi networks, no mobile cell and no address lookup goes to a location service.
+
+## 0.4.1 (unreleased)
+
+- The phone never goes to sleep without a wake clock of 75 minutes at most. If that can't be set, it stays awake.
+- While it charges through the cable, the phone stays awake.
+
+## 0.4.0 (unreleased)
+
+- A Wi-Fi that is connected but has no internet is noticed within about a minute (before: over five). Mobile data carries on until the Wi-Fi works again. While Wi-Fi works, this uses no mobile data.
+- When Wi-Fi has no internet for a while, the phone moves to another saved network in range that has it. It stays away from the bad one for 10 minutes or more, and does not jump back and forth. A network you picked yourself is only left if it had internet and lost it; pick it again and the phone stays there.
+- New: Settings > Connectivity > Leave Wi-Fi without internet, on by default. Off, the phone stays on such a Wi-Fi and does not use mobile data instead, which can cost money. Away from Wi-Fi mobile data works as always.
+- On a Wi-Fi with several access points, the phone no longer wastes seconds on ones that never let it in. It still moves to a better one.
+
+## 0.3.0 (unreleased)
+
+- New: Settings > Connectivity > USB connection. Network is how the phone always starts. Network and console adds a text login over the cable that asks for your password. Charging only shows the computer nothing.
+- After every restart it is Network again. Charging only is refused when the cable is the only way to reach the phone, and ends by itself when Wi-Fi and Tailscale are both gone for 3 minutes.
+
+## 0.2.2 (unreleased)
+
+- The parts of the flash that hold the modem's calibration (IMEI), the bootloaders and Android are read-only while the phone runs, so a wrong command can't erase them. Active after the next restart.
+- Airplane mode lasts over a restart: the phone starts without sending anything on the mobile network. Calls and texts work again up to a minute after you turn it off.
+- Mobile data that you switched off stays off after a restart. Before, it came back.
 
 ## 0.2.1 (unreleased)
 

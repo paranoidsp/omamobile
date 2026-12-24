@@ -16,7 +16,7 @@ function edgeOf(x, size, width) {
 
 // The dismiss zone: a circle near the bottom edge, shown while the bubble is
 // dragged. Dropping the bubble with its centre inside it hides the bubble
-// for the session (KV, 2026-12-21: long press must not dismiss).
+// for the session (a long press must not dismiss).
 function dismissZone(width, height, size, margin) {
   var r = Math.round(size * 1.1)
   return { cx: width / 2, cy: height - margin - Math.round(size * 0.9), r: r }

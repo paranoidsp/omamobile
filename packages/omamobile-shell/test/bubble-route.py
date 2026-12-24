@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Tests for bin/omamobile-bubble-route (bubble v2): classification fixtures on the mock backend, the
 # scrubber, contact resolution (never acting on an ambiguous contact), the phone tool set in dry run with
-# fake busctl/omamobile-set that would record any real call, the feedback repo pin, and gh vs daresso.
+# fake busctl/omamobile-set that would record any real call, the feedback repo pin, and gh on the phone or the work host.
 # Run by test/all; needs only python3. `--live` runs the fixtures against the real model instead
 # (a phone signed in to Claude Code; prints a score, doesn't fail test/all).
 import importlib.machinery
@@ -197,7 +197,7 @@ check("dryRun in bubble.json: a confirmed call still dials nothing", rc == 0 and
 with open(cfg, "w") as f:
     json.dump({"llm": "mock", "workHost": "daresso"}, f)
 
-# ---------------------------------------------------------------- work: daresso, Opus, silent window
+# ---------------------------------------------------------------- work: the work host, Opus, silent window
 reset_log()
 rc, p = plan_of("Debug why the Wi-Fi drops after suspend")
 rc, so, _ = tool("run", json.dumps(p))
@@ -242,7 +242,7 @@ check("the filed body is scrubbed", "98450" not in filed and "Ramya" not in file
 for repo in ("paranoidsp/omamobile", "omamobile/omamobile", "", None):
     rc, so, _ = tool("file", json.dumps(dict(dr, repo=repo)))
     check("filing to %r is refused" % repo, rc == 4, so)
-# With no gh sign-in on the phone, the same command runs on daresso.
+# With no gh sign-in on the phone, the same command runs on the work host.
 reset_log()
 rc, so, _ = tool("run", json.dumps(p), "--confirmed", env={"FAKE_GH_AUTH": "1"})
 l = logged()
@@ -297,7 +297,7 @@ fake("claude", "echo 'Not logged in' >&2; exit 1\n")
 rc, p = plan_of("turn on wifi", env={"OMAMOBILE_BUBBLE_LLM": "claude"})
 check("no Claude login: a clear error, nothing run", rc == 1 and "signed in" in p.get("error", ""), json.dumps(p))
 
-# Ask Claude must never hang (KV 2026-12-21 19:20): a hard limit, the whole claude process group killed,
+# Ask Claude must never hang: a hard limit, the whole claude process group killed,
 # and the popup's Stop (SIGTERM) ends claude too instead of orphaning it. Regression bubble-ask-hang.
 import signal as _signal
 pidf = os.path.join(t, "claude.pids")

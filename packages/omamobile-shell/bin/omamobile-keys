@@ -28,6 +28,9 @@
 #                       (~/.config/omamobile/voice.json powerVolumeUp, off by
 #                       default): push-to-talk through omamobile.voice until
 #                       volume up is let go; never on the lock screen
+#   either volume key while an alarm rings: it snoozes the alarm, locked or
+#                       not, dark or lit, and changes no volume; the rest of
+#                       a held press does nothing
 #   either volume key while the Camera app (omacam) is in front and the phone
 #                       is unlocked: take a photo (omacam --remote shutter),
 #                       as Android's camera does; held keys take one photo
@@ -99,6 +102,8 @@ screensaver_up() {
 # display itself, because on tegu that wake reports ok without powering the
 # panel back on. The brightness is put back if it was saved as 0.
 wake_locked() {
+  # Woken by hand: "Sleep now" is over (omamobile-sleepd once).
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now"
   # The panel first: it takes about 270 ms to come on (measured on the
   # Pixel 7), and the lock's wake happens meanwhile. The lock's wake
   # restarts its blank timer, but on tegu it reports "ok" without powering
@@ -175,6 +180,22 @@ volume_step() { # raise|lower
   fi
 }
 
+# An alarm that can be heard or felt says so in a file (`mobile-os`), and a
+# volume key snoozes it: half asleep, nobody finds a button. Key repeat goes
+# on after the alarm has stopped, so the rest of that press is ours as well.
+snoozes_alarm() {
+  local last
+  last=$(cat "$state/alarm-key" 2>/dev/null || echo 0)
+  if (($(now) - last < 700)); then
+    now >"$state/alarm-key"
+    return 0
+  fi
+  [[ -e ${XDG_RUNTIME_DIR:-/tmp}/omamobile-alarm.json ]] || return 1
+  mobile-os alarm answer snooze >/dev/null 2>&1 || return 1
+  now >"$state/alarm-key"
+  omarchy-osd -i alarm -m "Alarm snoozed" >/dev/null 2>&1 &
+}
+
 in_chord() {
   [[ -f $state/chord ]] && (($(now) - $(stat -c %Y "$state/chord") * 1000 < 3000))
 }
@@ -197,6 +218,16 @@ chord() {
     fi
     screen_off || omarchy-capture-screenshot fullscreen
   ) >/dev/null 2>&1 &
+}
+
+# omamobile-call-proximity has the panel off for the ear: its marker exists
+# and the tool holds the lock on it. A marker whose owner was killed is
+# believed no longer, since the lock died with it; opened for reading only,
+# so a missing marker is never created here.
+call_proximity_holds() {
+  local marker=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-call-proximity
+  [[ -e $marker ]] || return 1
+  { ! flock -n -s 9; } 2>/dev/null 9<"$marker"
 }
 
 # The locked screen is going dark: the lock goes back to its glance view, so
@@ -396,6 +427,8 @@ if [[ $android_power != 1 ]]; then
 serially() { "$@"; }
 
 wake_locked() {
+  # Woken by hand: "Sleep now" is over (omamobile-sleepd once).
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-now"
   # The lock's wake restarts its blank timer, but on tegu it reports "ok"
   # without powering the panel back on, so always turn the display on too.
   omarchy-shell lock wake >/dev/null 2>&1
@@ -509,7 +542,7 @@ case "${1:-}" in
     echo "$press" >"$state/volume-up"
     touch "$state/volume-up-held"
     # Push-to-talk under way: key repeat while held does nothing.
-    if [[ -f $state/ptt ]]; then
+    if [[ -f $state/ptt ]] || snoozes_alarm; then
       :
     # Power held: the voice chord, when it is turned on.
     elif [[ -f $state/power ]] && voice_ptt_enabled; then
@@ -525,8 +558,10 @@ case "${1:-}" in
     press=$(now)
     previous=$(cat "$state/volume-down" 2>/dev/null || echo 0)
     echo "$press" >"$state/volume-down"
+    if snoozes_alarm; then
+      :
     # Power still held, or pressed just before: the screenshot chord.
-    if [[ -f $state/power ]]; then
+    elif [[ -f $state/power ]]; then
       chord
     # The Camera app in front: a photo, once per press.
     elif camera_in_front; then
@@ -611,6 +646,9 @@ case "${1:-}" in
     # surface takes those touches (omamobile/omamobile#420's review).
     locked && exit 0
     screen_off || exit 0
+    # Dark for the ear in a call (omamobile-call-proximity): stays unlocked,
+    # as on Android; that tool keeps the touchscreen to itself meanwhile.
+    call_proximity_holds && exit 0
     omarchy-system-lock
     lock_dark
     ;;

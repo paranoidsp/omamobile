@@ -1,0 +1,46 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The storage guard's list and its tool, on an imitation of the phone's flash.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - storage guard: %s\n' "$1" >&2; exit 1; }
+rule=vendor/udev/rules.d/61-omamobile-sm8150-storage.rules
+! command -v udevadm >/dev/null || udevadm verify --resolve-names=never "$rule" >/dev/null || fail "the rule verifies"
+[[ $(grep -c -- '--setro' "$rule") == 2 && $(grep -c -- '--setrw' "$rule") == 0 ]] || fail "two lines close, none opens"
+grep -qF 'ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata|boot_b", RUN+="/usr/bin/blockdev --setro $devnode"' "$rule" ||
+  fail "writable partitions are exactly userdata and boot_b"
+# sda (LUN 0: the root) and sde (LUN 4: boot_b) must never be closed as disks: no root, no kernel update, no slot mark
+disks=$(grep 'ENV{DEVTYPE}=="disk"' "$rule" | grep -o ':0:0:[0-9]*/' | tr -dc '0-9\n' | sed 's/^00//' | paste -sd' ')
+[[ $disks == "1 2 3 5" ]] || fail "only LUNs 1, 2, 3 and 5 are closed as disks (got $disks)"
+
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/b" "$t/bin"
+part() { # lun node name ro
+  local d=$t/devices/1d84000.ufshc/host0/target0:0:0/0:0:0:$1/block/${2%%[0-9]*}
+  mkdir -p "$d/$2"; echo "$4" > "$d/$2/ro"; echo 5 > "$d/$2/partition"; printf 'DEVTYPE=partition\nPARTNAME=%s\n' "$3" > "$d/$2/uevent"
+  [[ -e $d/ro ]] || { echo 0 > "$d/ro"; ln -s "$d" "$t/b/${2%%[0-9]*}"; }
+  ln -s "$d/$2" "$t/b/$2"
+}
+part 0 sda5 persist 1; part 0 sda22 userdata 0; part 4 sde8 boot_a 1; part 4 sde39 boot_b 0; part 4 sde40 dtbo_b 1; part 5 sdf2 modemst1 1
+echo 1 > "$(readlink -f "$t/b/sdf")/ro"
+mkdir -p "$t/devices/usb1/sdg/sdg1"; echo 0 > "$t/devices/usb1/sdg/sdg1/ro"; echo 1 > "$t/devices/usb1/sdg/sdg1/partition"
+echo PARTNAME=stick > "$t/devices/usb1/sdg/sdg1/uevent"; ln -s "$t/devices/usb1/sdg/sdg1" "$t/b/sdg1"
+for c in blockdev logger udevadm; do printf '#!/bin/sh\necho "%s $*" >> %s/calls\n' "$c" "$t" > "$t/bin/$c"; chmod +x "$t/bin/$c"; done
+g() { : > "$t/calls"; OMAMOBILE_SYS_BLOCK=$t/b PATH=$t/bin:$PATH bin/omamobile-sm8150-storage-guard "$@"; }
+refused() { local w=$1; shift; if g "$@" >/dev/null 2>&1; then fail "refuses $w"; fi; [[ ! -s $t/calls ]] || fail "touches nothing for $w"; }
+
+[[ $(g status) == "writable: boot_b userdata (of 6 partitions)" ]] || fail "status: the two, a USB stick isn't counted"
+echo 0 > "$t/b/sda5/ro"; if g status >/dev/null; then fail "status fails with persist open"; fi; echo 1 > "$t/b/sda5/ro"
+refused "no reason" open dtbo_b
+refused "an empty reason" open dtbo_b --why
+refused "an unknown partition" open nothere --why test
+refused "a path" open /dev/sda5 --why test
+refused "calibration without a backup" open modemst1 --why test
+refused "persist without a backup" open persist --why test
+g open dtbo_b --why "new overlay" >/dev/null
+grep -q 'logger .*opened dtbo_b (sde40).*new overlay' "$t/calls" || fail "the reason is logged"
+[[ $(grep blockdev "$t/calls") == "blockdev --setrw /dev/sde40" ]] || fail "opens that partition only"
+g open modemst1 --why restore --i-have-a-backup >/dev/null
+[[ $(grep blockdev "$t/calls" | paste -sd,) == "blockdev --setrw /dev/sdf,blockdev --setrw /dev/sdf2" ]] || fail "opens the disk above it too"
+g close >/dev/null
+grep -q '^udevadm trigger --action=add --settle .*/sys/class/block/sda5 .*/sys/class/block/sdf' "$t/calls" && ! grep -q sdg "$t/calls" || fail "close runs the rule again, for the phone's flash only"

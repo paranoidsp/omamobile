@@ -105,6 +105,14 @@ Item {
   function widgetCache(id) { return cache[id] || null }
   function setWidgetCache(id, value) { cache[id] = value }
 
+  // The agent limits widget's numbers, only while the layout has one.
+  readonly property var agentUsage: agentUsageLoader.item
+  Loader {
+    id: agentUsageLoader
+    active: root.layout.pages.some(function(p) { return p.items.some(function(i) { return i.type === "agentLimits" }) })
+    source: Qt.resolvedUrl("AgentUsage.qml")
+  }
+
   // ---------------------------------------------------------------- storage
 
   readonly property string configDir: Quickshell.env("HOME") + "/.config/omamobile"
@@ -628,6 +636,18 @@ Item {
       }
     }
   }
+  Loader {
+    id: wakeLink
+    source: Qt.resolvedUrl("../omamobile.bar/WakeLinkClient.qml")
+  }
+  readonly property bool wakeWaking: !!(wakeLink.item && wakeLink.item.waking)
+  Connections {
+    target: wakeLink.item
+    function onWakingChanged() {
+      if (wakeLink.item && wakeLink.item.waking) blPower.reload()
+    }
+  }
+
   // The app drawer covers it once fully open (on GPU backends its surface
   // stays mapped, while under software rendering it maps on warm/gesture;
   // either way it has no openlayer event to go by; drawerProgress below).
@@ -1387,6 +1407,11 @@ Item {
         // The drawer out of reach (DrawerLink.js): open it through the
         // host, without the keyboard, as a swipe opens it.
         onFallbackOpen: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.launcher", "{\"gesture\":true}"])
+        // The shade, as a pull on the status bar opens it.
+        onShade: {
+          Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+          Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{}"])
+        }
       }
 
       // ---------- a short notice, with Undo after a remove
@@ -1606,8 +1631,10 @@ Item {
         item.home = root
         item.entry = Qt.binding(function() { return cell.modelData })
         item.editing = Qt.binding(function() { return root.editing })
-        // Widgets stop their timers while nobody can see them.
-        if ("shown" in item) item.shown = Qt.binding(function() { return cell.shown })
+        // Widgets stop their timers while nobody can see them, and pulse off
+        // on logind wake so SystemClock re-reads wall time without dropping
+        // Home's Back handler or pausing Owl.
+        if ("shown" in item) item.shown = Qt.binding(function() { return cell.shown && !root.wakeWaking })
       }
     }
 

@@ -182,6 +182,47 @@ function speedOf(samples, now) {
   return dt >= 8 ? (b.pos - a.pos) / dt * 1000 : 0
 }
 
+// Slides along the home pill (LastApps.qml): every open window by last use,
+// also those that share a screen. A window the shell hasn't seen in use comes
+// last, the newest first.
+function appRun(open, used) {
+  var rest = open.filter(function(w) { return used.indexOf(w) < 0 }).reverse()
+  return used.filter(function(w) { return open.indexOf(w) >= 0 }).concat(rest)
+}
+
+// How far and how fast, after Android's Launcher3 (quickstep's dimens.xml,
+// AbsSwipeUpHandler, PagedView), whose dp is about 1.12 px here (402 dpi,
+// scale 2.25): a flick is 500 dp/s; a slow slide changes apps past 0.4 of
+// the width, where the next one takes over; recent apps want 36 dp of way.
+var FLICK = 560
+var SLIDE_PART = 0.4
+var REST_FROM = 40
+// A slide where no app moves along (the dock): this far is enough.
+var SLIDE = 48
+
+// A slide of x px, clearly sideways (a thumb's way up is never quite
+// straight), at its last speed in px/s, over `width` px (0: the dock).
+// 1: to the app used before (a slide to the right), -1: forward again, 0: none.
+function slideStep(x, y, speed, width) {
+  if (Math.abs(x) <= 1.5 * Math.abs(y)) return 0
+  var way = x > 0 ? 1 : -1
+  var toward = (speed || 0) * way
+  if (width && toward < -FLICK) return 0
+  if (width && Math.abs(x) >= 24 && toward > FLICK) return way
+  return Math.abs(x) >= (width ? SLIDE_PART * width : SLIDE) ? way : 0
+}
+
+// Letting go of a swipe up over an app: home, or back in place. y is the
+// finger's way (up is negative), speed its last px/s. As on Android a finger
+// on its way down again is never home, and a flick up is from the first 24 px
+// on. A slow one is home there while it still moves up; here from 48 px, also
+// at a stop, since the wait for recent apps is about to end then anyway.
+var HOME_AT = 48
+function goesHome(y, speed) {
+  if (y >= -24 || speed > 60) return false
+  return speed < -FLICK || y <= -HOME_AT
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     cornerRadius: cornerRadius,
@@ -204,6 +245,12 @@ if (typeof module !== "undefined") {
     drawerEndsOpen: drawerEndsOpen,
     settleMs: settleMs,
     addSample: addSample,
-    speedOf: speedOf
+    speedOf: speedOf,
+    appRun: appRun,
+    SLIDE: SLIDE,
+    slideStep: slideStep,
+    FLICK: FLICK,
+    REST_FROM: REST_FROM,
+    goesHome: goesHome
   }
 }

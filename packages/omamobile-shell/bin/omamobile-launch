@@ -50,7 +50,8 @@ SKIP_CLASSES = {"org.omarchy.screensaver"}
 # Launchers in a desktop entry's Exec that say nothing about the window class.
 WRAPPERS = {"env", "sh", "bash", "setsid", "nohup", "uwsm-app", "uwsm", "systemd-run", "gtk-launch",
             "python", "python3", "flatpak", "xdg-terminal-exec", "omarchy-launch-tui",
-            "omarchy-launch-or-focus", "omarchy-launch-or-focus-tui", "omarchy-launch-webapp"}
+            "omarchy-launch-or-focus", "omarchy-launch-or-focus-tui", "omarchy-launch-webapp",
+            "waydroid"}  # every Android app: its class is waydroid.<package>, "Waydroid" is the whole Android
 # Last parts of reverse-DNS ids too generic to stand for an app's window class.
 GENERIC = {"desktop", "app", "application", "client", "gui", "main", "launcher"}
 
@@ -165,14 +166,17 @@ def ensure_empty_screen():
 def shell_command(argv):
     """argv for Hyprland's exec (sh -c), run as if from here: Hyprland's own
     directory and PATH aren't the caller's (a login shell's ~/.local/bin, a
-    widget's folder)."""
+    widget's folder), nor is where it looks for apps (Settings adds flatpak's
+    folders, which a desktop older than the first Flatpak doesn't have)."""
     parts = []
     try:
         parts.append("cd -- %s 2>/dev/null;" % shlex.quote(os.getcwd()))
     except OSError:
         pass
-    parts.append("exec env -- %s %s" % (shlex.quote("PATH=" + os.environ.get("PATH", "/usr/bin:/bin")),
-                                         shlex.join(argv)))
+    env = ["PATH=" + os.environ.get("PATH", "/usr/bin:/bin")]
+    if os.environ.get("XDG_DATA_DIRS"):
+        env.append("XDG_DATA_DIRS=" + os.environ["XDG_DATA_DIRS"])
+    parts.append("exec env -- %s %s" % (shlex.join(env), shlex.join(argv)))
     return " ".join(parts)
 
 

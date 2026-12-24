@@ -3,6 +3,10 @@
 # Offline tests for the OnePlus SM8150 device packages (omamobile-device-
 # guacamoleb, omamobile-device-hotdogb: the same checks, then each phone's
 # own values in test/device).
+# Fork only: started by an agent on the laptop, run where the desktop can't be reached (mobile-os tools/sandbox-run).
+if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobile-os/tools/sandbox-run" ]; then
+  exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
+fi
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }

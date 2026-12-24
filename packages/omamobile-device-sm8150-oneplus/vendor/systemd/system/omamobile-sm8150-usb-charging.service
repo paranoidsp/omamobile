@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Runs during every switch of "USB connection" and while it is "Charging only": puts the port back when a switch is
+# killed halfway, or when the phone can't be reached another way for 3 minutes. Started by omamobile-sm8150-usb-mode,
+# ends by itself, never enabled. However it ends, the port is on afterwards.
+[Unit]
+Description=USB connection: brings the cable link back when a switch breaks or nothing else reaches the phone
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/omamobile-sm8150-usb-mode watch
+ExecStopPost=/usr/bin/omamobile-sm8150-usb-mode unwatched
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=10

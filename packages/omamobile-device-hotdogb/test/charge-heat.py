@@ -299,6 +299,84 @@ class Sim(unittest.TestCase):
         self.assertTrue(ch.judge(65535, 4000, 60, 62, 4_010_000))
 
 
+class Notice(unittest.TestCase):
+    """notify-send and busctl are stand-ins; the notification service is a folder with one file per notice."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        for d in ('bin', 'shown', 'run', 'user/1000'):
+            os.makedirs(self.d + '/' + d)
+        self.program('setpriv', 'while [ "$1" != env ]; do shift; done; exec "$@"')
+        # as the real service: a live id is replaced, any other gets a new number
+        self.program('notify-send', 'echo "$*" >>DIR/args; r=; [ "$2" != -r ] || r=$3; for t; do :; done; '
+                     'if [ -n "$r" ] && [ -e DIR/shown/$r ]; then n=$r; else n=$(($(cat DIR/n) + 1)); echo $n >DIR/n; fi; '
+                     'echo $n; echo "$t" >DIR/shown/$n')
+        self.program('busctl', 'case "$*" in *GetNameOwner*) cat DIR/owner ;; *) echo "$*" >>DIR/args ;; esac')
+        self.put('n', '0')
+        self.put('owner', 's ":1.42"')
+        self.put('user/1000/bus', '')
+        self.swap(ch, 'BUSES', self.d + '/user/*/bus')
+        self.swap(ch, 'RUN', self.d + '/run')
+        self.swap(ch.pwd, 'getpwuid', lambda uid: type('P', (), {'pw_gid': uid}))
+        self.addCleanup(os.environ.__setitem__, 'PATH', os.environ['PATH'])
+        os.environ['PATH'] = self.d + '/bin:' + os.environ['PATH']
+
+    def swap(self, where, name, value):
+        self.addCleanup(setattr, where, name, getattr(where, name))
+        setattr(where, name, value)
+
+    def put(self, name, text):
+        with open(self.d + '/' + name, 'w') as f:
+            f.write(text + '\n')
+
+    def program(self, name, script):
+        self.put('bin/' + name, '#!/bin/sh\n' + script.replace('DIR', self.d))
+        os.chmod(self.d + '/bin/' + name, 0o755)
+
+    def send(self, text):
+        self.assertTrue(ch.System.notice(ch.System.__new__(ch.System), text))    # a new guard each time, as after a restart
+
+    def shown(self):
+        out = []
+        for n in sorted(os.listdir(self.d + '/shown')):
+            with open(self.d + '/shown/' + n) as f:
+                out.append(f.read().strip())
+        return out
+
+    def test_one_at_a_time(self):
+        for text in ('hot', 'failed', 'hot again'):
+            self.send(text)
+            self.assertEqual(self.shown(), [text])
+        with open(self.d + '/args') as f:
+            calls = f.read().splitlines()
+        self.assertEqual(len(calls), 3, 'nothing is closed: the shell would keep the card')
+        self.assertTrue(all('x-omamobile-alert:true' in c for c in calls), 'every one makes its sound')
+
+    def test_a_damaged_note_is_no_trouble(self):
+        for bad in ('', 'junk', '[]', '{}', '{"service": null, "id": 1}'):
+            self.put('run/notice.json', bad)
+            self.send('hot')
+
+    def test_a_dismissed_one_is_no_trouble(self):
+        self.send('hot')
+        os.unlink(self.d + '/shown/1')
+        self.send('failed')
+        self.assertEqual(self.shown(), ['failed'])
+
+    def test_never_somebody_elses(self):
+        self.send('hot')
+        self.put('owner', 's ":1.77"')         # the shell was restarted: number 1 is another program's now
+        self.send('failed')
+        self.assertEqual(self.shown(), ['hot', 'failed'])
+
+    def test_without_busctl_it_is_still_shown(self):
+        self.program('busctl', 'exit 1')
+        self.send('hot')
+        self.send('failed')
+        self.assertEqual(self.shown(), ['hot', 'failed'])
+
+
 class Program(unittest.TestCase):
     """The real program and a fake sysfs."""
 

@@ -2,6 +2,84 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-53 (unreleased)
+
+- New: Settings > Power & Battery > Sleep now button. It shows or hides the tile and the power menu entry. Off on the OnePlus 7T, where a sleep can still end in a restart.
+- What's new has the things to try in v1.2.9 and v1.3.0.
+- Sleep when the screen is off says in plain words what wakes the phone and what keeps it awake.
+
+## 0.2.0-50 (unreleased)
+
+- Short forms: what a short form stands for no longer gets a capital by itself (with keyboard 1.43.1-25).
+
+## 0.2.0-49 (unreleased)
+
+- Settings > System > Keyboard > Short forms and hidden words: add, change and delete your own short forms, and let a word you hid be suggested again. The row needs keyboard 1.43.1-24.
+
+## 0.2.0-48 (unreleased)
+
+- After Dismiss or Snooze on the lock screen, the alarm's notice no longer stays on top.
+
+## 0.2.0-47 (unreleased)
+
+- Settings > Power & Battery > Battery history: Delete history. It asks first and says what goes, what stays, and that a copy on another computer isn't touched. The row needs omamobile-battery-stats 0.5.
+
+## 0.2.0-44 (unreleased)
+
+- A note on What's new can't be read by other programs while it is saved.
+
+## 0.2.0-42 (unreleased)
+
+- `omamobile-settings --page keyboard` opens the keyboard's settings and nothing else. The menu of a held comma key uses it.
+- What's new has a sparkle as its icon, not a lock.
+
+## 0.2.0-40 (unreleased)
+
+- Settings > System > Keyboard: the height of the keys and the one-handed keyboard can be chosen. Before, they were refused.
+
+## 0.2.0-39 (unreleased)
+
+- New: Settings > What's new. Each feature of the release has one line, with a way to try it. You can mark it good or not good and add a note.
+- New: Alarms, in Settings and as an app of its own. See when each alarm rings, add, change or turn one off, delete it with Undo.
+- New: Settings > Connectivity > DNS server. Automatic as before, or Cloudflare or Google (encrypted where the network allows it) or your own server. Works on mobile data too, and your own devices stay reachable by name over Tailscale.
+- Settings > Apps can stop an app that is running.
+
+## 0.2.0-35 (unreleased)
+
+- An alarm whose file got damaged still rings, as a plain alarm. Before, its timer was removed and it stayed silent. `mobile-os alarm list` shows it as damaged, with the command that deletes it.
+- Small text in Settings can be read in every theme.
+
+## 0.2.0-32 (unreleased)
+
+- New: Settings > Apps. Every app from the store with its size, who published it, whether Flathub verified them ("Not verified" in plain words) and what it may use. Open and remove from there.
+- The app store shows only apps with a verified publisher. A switch on the Apps page turns that off.
+- Do not disturb has its own row under Alarms: while it is on alarms stay off, unless you choose otherwise. The alert slider's silent follows the row for silent.
+- An alarm nobody answers for 5 minutes leaves "Missed alarm" instead of a card whose buttons do nothing.
+- A row says "Stay off" where it said "Off".
+
+## 0.2.0-30 (2026-12-23)
+
+- Snooze also works on an alarm that has rung for more than a minute and a half. Before, that snooze could be lost, and the alarm didn't ring again.
+
+## 0.2.0-29 (2026-12-23)
+
+- An alarm no longer goes quiet after a few seconds while Do not disturb is on or an app is in full screen. Only Dismiss or Snooze ends it: swiped away, or after a restart of the shell, it keeps ringing and comes back, for up to 5 minutes.
+
+## 0.2.0-28 (2026-12-23)
+
+- Vibration no longer stops for good after a notification that came while the phone was busy. It then stayed off for calls and messages too, until the next restart. A notification is now two short buzzes closer together.
+- Alarms: on vibrate they ring out loud, on silent they stay off. Both can be changed under Sound & Haptics, Alarms. They have the Alarms volume, whatever the ringer's is.
+- Alarms ring until you dismiss them and light the screen. One set for a time probably showed only its banner before, without a sound. Snooze works a second time, and for daily alarms. The alarm command `mobile-os` now comes with this package.
+
+## 0.2.0-27 (unreleased)
+
+- Airplane mode switched in Settings stays: it no longer goes back by itself after 15 seconds without a tap on Keep.
+- When the phone goes back to its last good settings after three bad starts, airplane mode, Wi-Fi, mobile data, location and the like stay as they are.
+- A theme or font chosen in Omarchy's own menu, or with the dark theme tile, stays after a restart, and Settings shows it.
+- The same for the power profile (battery saver tile, power card) and the window layout.
+- Choosing in Settings what a tile had switched away from works at the first tap.
+- After the keyboard's Hide key, tapping the same text field brings the keyboard back.
+
 ## 0.2.0-25 (unreleased)
 
 - Based on omamobile-settings 0.1.8: a switch for the long press that opens the context menu in Chromium browsers.

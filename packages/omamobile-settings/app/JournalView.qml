@@ -12,6 +12,9 @@ Item {
     id: root
     property string query: ""
     signal aboutRequested()
+    signal appsRequested()
+    signal alarmsRequested()
+    signal whatsNewRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
     Timer {
@@ -28,10 +31,11 @@ Item {
         if (enrol.opened) { enrol.close(); return true }
         if (sheet.opened) { sheet.close(); return true }
         if (query !== "") { search.clear(); query = ""; return true }
+        if (stack.currentItem && stack.currentItem.inner === true) return stack.currentItem.back()
         if (stack.depth > 1) { stack.pop(); return true }
         return false
     }
-    function openCategory(name) { stack.push(categoryPage, { category: name }) }
+    function openCategory(name, only) { stack.push(categoryPage, { category: name, only: only || "" }) }
     // --page and D-Bus Open() (Main.qml routes them here): back to the home page, then the category on top of it
     function home() {
         if (passwordBusy) return
@@ -40,12 +44,14 @@ Item {
         if (query !== "") { search.clear(); query = "" }
         if (stack.depth > 1) stack.pop(null)
     }
-    function showCategory(name) { if (passwordBusy) return; home(); openCategory(name) }
+    function showCategory(name, only) { if (passwordBusy) return; home(); openCategory(name, only) }
     // what the stack draws, for backend.shown: the category on top, "home", or another view
     readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
                                     : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openPassword() { stack.push(passwordPage) }
+    function openKeyboardWords() { stack.push(keyboardWordsPage) }
+    function openDeleteHistory() { stack.push(deleteHistoryPage) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
 
@@ -67,10 +73,8 @@ Item {
 
     // ---- shared look ---------------------------------------------------------------------------------------
     readonly property color fg: SettingsStyle.foreground
-    // muted text is read on a phone in daylight: faded foreground at 4.5:1 or better, not a theme token that can sit near 2:1
-    readonly property color muted: Qt.rgba(SettingsStyle.foreground.r, SettingsStyle.foreground.g, SettingsStyle.foreground.b, .72)
-    // secondary text: the foreground faded, which reads better than some themes' muted on dark backgrounds
-    readonly property color soft: Qt.rgba(fg.r, fg.g, fg.b, .72)
+    readonly property color muted: SettingsStyle.muted      // readable in every theme (themetokens.h)
+    readonly property color soft: muted
     readonly property color accent: SettingsStyle.accent
     function layerLabel(l) { return ({ phone: qsTr("this phone"), profile: qsTr("profile"), common: qsTr("all phones") })[l] || "" }
     function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
@@ -338,6 +342,21 @@ Item {
                     }
                 }
 
+                SettingsItemDelegate {
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, news.implicitHeight + 24)
+                    onClicked: root.whatsNewRequested()
+                    contentItem: RowLayout {
+                        id: news
+                        spacing: 14
+                        Icon { name: "new" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("What's new"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                            SettingsLabel { text: qsTr("Try what this release brought and say how it is"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
                 Caption { text: qsTr("Categories") }
                 Repeater {
                     model: root.split(hp.categoryKey)
@@ -369,6 +388,27 @@ Item {
                     }
                 }
 
+                Repeater {      // pages of their own, not settings with a history
+                    model: [{ id: "alarms", icon: "alarm", title: qsTr("Alarms"), detail: qsTr("Set, change and turn off alarms") },
+                            { id: "apps", icon: "apps", title: qsTr("Apps"), detail: qsTr("App store, who made an app, what it may use, remove") }]
+                    delegate: SettingsItemDelegate {
+                        id: ownPage
+                        required property var modelData
+                        Layout.fillWidth: true; implicitHeight: Math.max(72, ownRow.implicitHeight + 24)
+                        onClicked: if (modelData.id === "alarms") root.alarmsRequested(); else root.appsRequested()
+                        contentItem: RowLayout {
+                            id: ownRow
+                            spacing: 14
+                            Icon { name: ownPage.modelData.icon }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: ownPage.modelData.title; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); Layout.fillWidth: true }
+                                SettingsLabel { text: ownPage.modelData.detail; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                        }
+                    }
+                }
                 Caption { text: qsTr("Your changes") }
                 SettingsItemDelegate {
                     Layout.fillWidth: true; implicitHeight: Math.max(72, rec.implicitHeight + 24)
@@ -434,11 +474,12 @@ Item {
         PageScroll {
             id: cp
             property string category
+            property string only: ""      // one section of it and nothing else (the keyboard's own menu opens that)
             readonly property string scope: "category:" + category
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
+            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet) && (only === "" || s.section === only))
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
@@ -446,7 +487,7 @@ Item {
             }
             readonly property string sectionKey: sections.join("\n")
             readonly property var info: (store.revision, store.category(category))
-            PageHeader { title: cp.category; subtitle: cp.info.checking ? "…" : cp.info.glance || "" }
+            PageHeader { title: cp.only || cp.category; subtitle: cp.info.checking ? "…" : cp.only ? "" : cp.info.glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
                 visible: cp.lockPage
@@ -489,15 +530,51 @@ Item {
                     readonly property string rowKey: root.ids(cp.rows.filter(s => (s.section || "") === modelData))
                     id: section
                     Layout.fillWidth: true; spacing: 8
-                    Caption { visible: modelData !== ""; text: modelData }
+                    Caption { visible: modelData !== "" && modelData !== cp.only; text: modelData }
                     Repeater {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
+                    }
+                    SettingsItemDelegate {
+                        objectName: "keyboardWords"
+                        visible: cp.category === "System" && section.modelData === "Keyboard" && (store.revision, store.keyboardWords)
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, wordsBody.implicitHeight + 24)
+                        onClicked: root.openKeyboardWords()
+                        contentItem: RowLayout {
+                            id: wordsBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Short forms and hidden words"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("omw for On my way; words never to suggest"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
+                    }
+                    SettingsItemDelegate {
+                        objectName: "deleteHistory"
+                        visible: cp.category === "Power & Battery" && section.modelData === "Battery history" && (store.revision, store.historyDeletable)
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, deleteBody.implicitHeight + 24)
+                        onClicked: root.openDeleteHistory()
+                        contentItem: RowLayout {
+                            id: deleteBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Delete history"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("Battery, screen time and data use. It asks first."); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
                     }
                 }
             }
         }
     }
+
+    Component { id: keyboardWordsPage; KeyboardWordsPage {} }
 
     // ---- one setting -----------------------------------------------------------------------------------------------
     Component {
@@ -730,6 +807,55 @@ Item {
             Repeater {
                 model: root.split(ap.rowKey)
                 delegate: SettingRow { required property var modelData; settingId: modelData; raw: true }
+            }
+        }
+    }
+
+    // ---- delete the battery history ---------------------------------------------------------------------------------
+    Component {
+        id: deleteHistoryPage
+        PageScroll {
+            id: dh
+            objectName: "deleteHistoryPage"
+            readonly property string scope: "category:Power & Battery"
+            property bool working: false
+            property bool finished: false
+            property string problem: ""
+            Connections {
+                target: store
+                function onHistoryDeleted(ok, why) { dh.working = false; dh.finished = ok; dh.problem = why }
+            }
+            PageHeader { title: dh.finished ? qsTr("History deleted") : qsTr("Delete the whole history?") }
+            SettingsLabel { visible: dh.problem !== ""; text: dh.problem; color: SettingsStyle.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Card {
+                visible: !dh.finished
+                spacing: 10
+                Repeater {
+                    model: [qsTr("This deletes everything recorded on this phone: battery and charges, and for each app screen time, battery, data, memory and wake-ups. It can't be undone."),
+                            qsTr("If a copy was sent to another computer, it isn't touched. A system snapshot made earlier can still hold the history until that snapshot is removed."),
+                            qsTr("What the phone learned about its battery stays, so time left stays right. Recording goes on, from zero.")]
+                    delegate: SettingsLabel { required property string modelData; text: modelData; color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                }
+            }
+            SettingsLabel {
+                visible: dh.finished
+                text: qsTr("Recording has started again from zero. If a copy was sent to another computer, it is still there.")
+                color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
+            }
+            SettingsButton {
+                objectName: "deleteHistoryNo"
+                Layout.fillWidth: true; Layout.preferredHeight: 52
+                highlighted: true; enabled: !dh.working
+                text: dh.finished ? qsTr("Done") : qsTr("Keep it")
+                onClicked: root.back()
+            }
+            SettingsButton {
+                objectName: "deleteHistoryYes"
+                visible: !dh.finished
+                Layout.fillWidth: true; Layout.preferredHeight: 52
+                enabled: !dh.working
+                text: dh.working ? qsTr("Deleting…") : qsTr("Delete everything")
+                onClicked: { dh.problem = ""; dh.working = true; store.deleteHistory() }
             }
         }
     }
@@ -1045,7 +1171,8 @@ Item {
         id: shotTimer
         interval: 1200
         onTriggered: {
-            const target = root.parent && root.parent.parent ? root.parent.parent : root   // Main's full-window canvas
+            const canvas = root.parent && root.parent.parent ? root.parent.parent : root   // Main's full-window canvas
+            const target = canvas.visible ? canvas : Array.from(canvas.parent.children).find(c => c.visible && c.height > 100)   // hidden: a page of its own is open
             const ok = target.grabToImage(r => { console.info("shot", store.shotFile, r.saveToFile(store.shotFile)); Qt.quit() })
             if (!ok) { console.warn("shot: grab failed"); Qt.quit() }
         }
@@ -1060,6 +1187,9 @@ Item {
             if (r.startsWith("category:")) root.openCategory(arg)
             else if (r.startsWith("detail:")) root.openSetting(arg)
             else if (r === "recent") root.openRecent()
+            else if (r === "apps") root.appsRequested()
+            else if (r === "alarms") root.alarmsRequested()
+            else if (r === "keyboardwords") { root.openCategory("System", "Keyboard"); root.openKeyboardWords() }
             else if (r === "advanced") root.openAdvanced()
             else if (r.startsWith("search:")) { root.query = arg; if (root.searchField) root.searchField.text = arg }
             else if (r.startsWith("password")) {   // review render: filled in with made-up text, shown or done
@@ -1071,6 +1201,10 @@ Item {
                     names.forEach((n, i) => { find(page.contentItem, n).text = w[i] })
                     if (w[3] === "go") page.submit(); else page.shown = w[3] !== "masked"
                 }
+            }
+            else if (r.startsWith("delete-history")) {   // review render: the question, or after a yes (:go)
+                root.openCategory("Power & Battery"); root.openDeleteHistory()
+                if (arg === "go") { stack.currentItem.working = true; store.deleteHistory() }
             }
             else if (r === "profile") sheet.open()
             else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching

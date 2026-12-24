@@ -67,6 +67,25 @@ echo true >"$t/locked"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "a locked phone changes the volume, never takes a photo"
 echo "ok - volume keys: camera shutter in front, volume otherwise"
 
+# An alarm that rings: either volume key snoozes it, once, whatever is in front, and the volume stays
+cat >"$t/bin/mobile-os" <<STUB
+#!/bin/bash
+echo "mobile-os \$*" >>"$log"
+[[ -s "$t/run/omamobile-alarm.json" ]] || exit 1
+rm "$t/run/omamobile-alarm.json"
+STUB
+printf '#!/bin/bash\n' >"$t/bin/omarchy-osd"; chmod +x "$t/bin/mobile-os" "$t/bin/omarchy-osd"
+for c in foot omacam; do for l in true false; do for k in volume-up volume-down; do
+  echo $c >"$t/class"; echo $l >"$t/locked"; reset; echo '{}' >"$t/run/omamobile-alarm.json"
+  keys $k; [[ $qemu ]] || keys $k; sleep 0.3
+  [[ $(cat "$log") == "mobile-os alarm answer snooze" ]] || fail "$k snoozes a ringing alarm, and only that ($c, locked $l)"
+done; done; done
+[[ $qemu ]] || { sleep 0.8; echo foot >"$t/class"; : >"$log"; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "the next press changes the volume again"; }
+reset; : >"$t/run/omamobile-alarm.json"; keys volume-up
+[[ $(tail -1 "$log") == "volume raise" ]] || fail "a file left by an alarm that is over doesn't take the volume keys"
+rm -f "$t/run/omamobile-alarm.json"; echo true >"$t/locked"
+echo "ok - volume keys: a ringing alarm is snoozed, and nothing else"
+
 # The power key's short press, by lock state and screen state. hyprctl answers
 # both the window class and the monitors' dpmsStatus; the backlight tools are
 # stubs, and with no backlight device name (omarchy-hw-display answers nothing)
@@ -262,7 +281,24 @@ echo false >"$t/locked"; echo true >"$t/dpms"
 darku; [[ ! -s $log ]] || fail "lit and unlocked: dark-unlocked does nothing"
 echo true >"$t/locked"; echo false >"$t/dpms"
 darku; [[ ! -s $log ]] || fail "dark and locked: dark-unlocked does nothing"
-echo "ok - a screen gone dark while unlocked locks, as on Android"
+# omamobile-call-proximity's marker counts only while a live process holds
+# the lock on it: a stand-in holder here, then killed as a SIGKILL would.
+marker=$t/run/omamobile-call-proximity
+echo false >"$t/locked"; echo false >"$t/dpms"; mkdir -p "$t/run"
+flock -o "$marker" sleep 30 & holder=$!   # -o: the lock is the flock process's alone
+for _ in $(seq 50); do flock -n "$marker" true 2>/dev/null || break; sleep 0.05; done
+darku; [[ ! -s $log ]] || fail "dark for the ear in a call (the marker held): dark-unlocked leaves it unlocked"
+child=$(pgrep -P "$holder" || true)
+kill -KILL "$holder"; wait "$holder" 2>/dev/null || true; [[ -z $child ]] || kill "$child" 2>/dev/null || true
+for _ in $(seq 50); do flock -n "$marker" true 2>/dev/null && break; sleep 0.05; done
+[[ -e $marker ]] || fail "the killed holder's marker is still there for this check"
+darku; before "omarchy-system-lock" "omarchy-shell lock dark" || fail "a marker whose holder was killed is not believed: it locks"
+rm -f "$marker"; echo 4242 >"$marker"
+darku; before "omarchy-system-lock" "omarchy-shell lock dark" || fail "a stale marker no one holds is not believed: it locks"
+rm -f "$marker"
+darku; before "omarchy-system-lock" "omarchy-shell lock dark" || fail "no marker: it locks"
+[[ ! -e $marker ]] || fail "dark-unlocked never creates the marker"
+echo "ok - a screen gone dark while unlocked locks, as on Android, except at the ear in a call (a held marker only)"
 
 # A lock slower than the long-press timer (it takes about a second on the
 # phone) must not turn the short press into a long one that wakes the lock.

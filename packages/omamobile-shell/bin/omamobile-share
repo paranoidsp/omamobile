@@ -1,0 +1,622 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Share a file, a text or the clipboard from the phone.
+
+  omamobile-share FILE...            opens the share sheet for the files
+  omamobile-share --text TEXT        ... for a text or a link; "-" reads it
+                                     from standard input
+  omamobile-share --clipboard        ... for what is on the clipboard
+  omamobile-share --history N        ... for entry N of the clipboard page
+  omamobile-share do ID ACTION [--to MACHINE] [--keep-place]
+                                     what a tap in the sheet runs:
+                                     copy, send, message, nearby, read
+                                     (the text in a picture), qr, or open
+                                     (the link in a QR code)
+  omamobile-share close ID           the sheet was closed without a tap
+  omamobile-share sweep              removes what was left behind
+
+Opening the sheet sends nothing. Each row that sends names its receiver: an
+own computer (Tailscale's Taildrop) by name, a new message where one picks
+the person, LocalSend's window with its list of devices.
+
+The place, and everything else a camera writes beside the picture, is taken
+out of photos and videos, except for the owner's own computers. The original
+stays as it is. A file that can't be cleaned isn't shared that way.
+Files that are neither pictures nor videos go as they are.
+
+A text can be a password, and a copied picture can show one. They are in
+private files in memory while the sheet is open and gone before the tap's
+action has ended; the shell is told only the number of the job. LocalSend
+reads its file later, so that one stays in memory for 15 minutes. A timer set
+beforehand removes all of them if this program or the shell dies. Only Message
+and Open link put a text on a command line, after a tap.
+
+The text in a picture and a QR code are read on the phone. A QR code is only
+shown: a second sheet has what is in it, and its link opens with a tap there.
+"""
+
+import base64
+import json
+import mimetypes
+import os
+import secrets
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import xml.etree.ElementTree
+
+PLUGIN = "omamobile.share"
+SENDER = os.environ.get("OMAMOBILE_SHARE_SENDER") or "/run/omamobile-share-send.sock"
+MAX_FILES = 50
+MAX_TEXT = 10000
+COPY_SIZE = 2560      # the longest side of a copied picture, px
+KEEP_TEXT = 900       # how long a text can wait for a tap or for LocalSend, s
+TARGETS = 4           # own computers in the sheet
+VIDEO = {".mp4": "mp4", ".m4v": "mp4", ".mov": "mov", ".mkv": "matroska", ".webm": "webm"}
+
+
+class Problem(Exception):
+    """Said to the user as it is."""
+
+
+def run_dir():
+    d = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-share")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    d = os.path.join(base, "omamobile-share")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def tidy():
+    """Clean copies stay for a day: LocalSend reads them after this has ended. Texts go sooner."""
+    for folder, age in (cache_dir(), 86400), (run_dir(), KEEP_TEXT - 60):
+        for name in os.listdir(folder):
+            p = os.path.join(folder, name)
+            try:
+                if time.time() - os.lstat(p).st_mtime > age:
+                    if os.path.isdir(p):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.unlink(p)
+            except FileNotFoundError:
+                pass        # the timer's clean-up and a new share can meet here
+
+
+def sweep_later():
+    """Before a text is written: its end, whatever happens to this program."""
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--on-active=%d" % KEEP_TEXT, "omamobile-share", "sweep"], check=True)
+
+
+def notify(title, body=""):
+    subprocess.run(["omarchy-notification-send", "-g", "󰒗", title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def unlocked():
+    try:
+        r = subprocess.run(["omarchy-shell", "lock", "isLocked"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "false"
+
+
+# ------------------------------------------------------------ what is shared
+
+def kind_of(path):
+    """picture, video or file, by what is in it; the name only decides for videos."""
+    with open(path, "rb") as f:
+        head = f.read(32)
+    # A raw photo is a TIFF inside, or its maker's own kind.
+    if head[:4] in (b"II*\0", b"MM\0*", b"IIU\0", b"IIRO", b"IIRS", b"MMOR") or head[:8] == b"FUJIFILM" or head[4:12] == b"ftypcrx ":
+        return "picture"
+    if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n" or head[:6] in (b"GIF87a", b"GIF89a") or head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "picture"
+    if head[4:8] == b"ftyp":
+        return "picture" if head[8:12] in (b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis") else "video"
+    guess = (mimetypes.guess_type(path)[0] or "").split("/")[0]
+    return {"image": "picture", "video": "video"}.get(guess, "file")
+
+
+def local_file(name):
+    if name.startswith("file://"):
+        name = urllib.parse.unquote(urllib.parse.urlparse(name).path)
+    path = os.path.realpath(name)
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode) or not os.access(path, os.R_OK):
+            raise Problem("%s can't be shared: only files can." % os.path.basename(name))
+    except OSError:
+        raise Problem("%s isn't there any more." % os.path.basename(name))
+    return path
+
+
+def clipboard():
+    """The clipboard as (files, text, the folder made for it)."""
+    types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True).stdout.split("\n")
+    if "image/png" in types:
+        path = os.path.join(tempfile.mkdtemp(dir=run_dir()), "clipboard.png")
+        with open(path, "wb") as f:
+            subprocess.run(["wl-paste", "--type", "image/png"], stdout=f)
+        return [path], "", os.path.dirname(path)
+    text = subprocess.run(["wl-paste", "--no-newline", "--type", "text"], capture_output=True, text=True, errors="replace").stdout
+    return [], text, ""
+
+
+def history(index):
+    """Entry `index` of Omarchy's clipboard page as (files, text)."""
+    try:
+        with open(os.path.expanduser("~/.local/state/omarchy/clipboard-history.json")) as f:
+            entry = json.load(f)[index]
+        if entry["type"] == "image":
+            return [str(entry["path"])], ""
+        text = str(entry["text"])
+    except (OSError, ValueError, LookupError, TypeError):
+        raise Problem("It isn't on the clipboard page any more.")
+    lines = text.split()
+    if lines and all(line.startswith("file:///") for line in lines):
+        return lines, ""
+    return [], text
+
+
+# ------------------------------------------------------------ own computers
+
+def own_computers(status, last=""):
+    """The owner's machines that are on and take files, the last used first."""
+    me = status.get("Self") or {}
+    if "https://tailscale.com/cap/file-sharing" not in (me.get("CapMap") or {}) and \
+       "https://tailscale.com/cap/file-sharing" not in (me.get("Capabilities") or []):
+        return []
+    found = []
+    for peer in (status.get("Peer") or {}).values():
+        # 0: an older Tailscale that doesn't say; 1: takes files
+        if not peer.get("Online") or peer.get("UserID") != me.get("UserID") or peer.get("Tags") or peer.get("TaildropTarget", 0) not in (0, 1):
+            continue
+        dns = str(peer.get("DNSName") or "").rstrip(".")
+        if dns:
+            found.append({"name": dns.split(".")[0], "to": dns})
+    found.sort(key=lambda p: (p["to"] != last, p["name"]))
+    return found[:TARGETS]
+
+
+def last_file():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local/state")
+    return os.path.join(base, "omamobile", "share-last")
+
+
+def last_used():
+    try:
+        with open(last_file()) as f:
+            return f.read(300).strip()
+    except OSError:
+        return ""
+
+
+def tailscale_json(*args):
+    try:
+        found = json.loads(subprocess.run(["tailscale", *args], capture_output=True, text=True, timeout=4).stdout)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+
+
+def send(path, to):
+    """One file, through libexec/omamobile-share-send: it gets the opened file, not the path. "" or why not."""
+    with open(path, "rb") as f, socket.socket(socket.AF_UNIX) as s:
+        s.connect(SENDER)
+        socket.send_fds(s, [json.dumps({"to": to, "name": os.path.basename(path)}).encode()], [f.fileno()])
+        answer = b""
+        while part := s.recv(1000):
+            answer += part
+    return "" if answer == b"ok" else answer.decode(errors="replace") or "The transfer failed."
+
+
+def tailscale_status():
+    """Empty when nothing here can send: Tailscale takes files from root only, so a helper does it."""
+    if not os.access(SENDER, os.W_OK):
+        return {}
+    return tailscale_json("status", "--json")
+
+
+# ------------------------------------------------------------ taking the place out
+
+def clean_jpeg(data):
+    """Keeps the picture, its colours and which way is up. The main picture
+    only: phones put a second picture or a video, with its own place, after it."""
+    out, pos, way = [b"\xff\xd8"], 2, 1
+    while True:
+        if data[pos:pos + 1] != b"\xff":
+            raise ValueError("no marker")
+        while data[pos + 1:pos + 2] == b"\xff":
+            pos += 1
+        marker = data[pos + 1]
+        if marker == 0xD9:
+            break
+        size = struct.unpack(">H", data[pos + 2:pos + 4])[0]
+        part = data[pos:pos + 2 + size]
+        if len(part) != size + 2 or size < 2:
+            raise ValueError("cut short")
+        body = part[4:]
+        pos += 2 + size
+        if marker == 0xE1 and body[:6] == b"Exif\0\0":
+            way = orientation(body[6:]) or way
+        elif marker in (0xE0, 0xEE) or marker == 0xE2 and body[:12] == b"ICC_PROFILE\0" or not (0xE0 <= marker <= 0xEF or marker == 0xFE):
+            out.append(part)
+        if marker == 0xDA:      # the picture's data, up to the next marker
+            start = pos
+            while True:
+                pos = data.index(b"\xff", pos)
+                if data[pos + 1] == 0 or 0xD0 <= data[pos + 1] <= 0xD7:
+                    pos += 2
+                elif data[pos + 1] == 0xFF:
+                    pos += 1
+                else:
+                    break
+            out.append(data[start:pos])
+    out.append(b"\xff\xd9")
+    if way != 1:
+        tiff = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + struct.pack(">HH", way, 0) + b"\0\0\0\0"
+        out.insert(1, b"\xff\xe1" + struct.pack(">H", len(tiff) + 8) + b"Exif\0\0" + tiff)
+    return b"".join(out)
+
+
+def orientation(tiff):
+    order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+    try:
+        at = struct.unpack(order + "I", tiff[4:8])[0]
+        for i in range(struct.unpack(order + "H", tiff[at:at + 2])[0]):
+            e = tiff[at + 2 + 12 * i:at + 14 + 12 * i]
+            if struct.unpack(order + "H", e[:2])[0] == 0x112:
+                way = struct.unpack(order + "H", e[8:10])[0]
+                return way if 1 <= way <= 8 else None
+    except (TypeError, struct.error):
+        pass
+    return None
+
+
+def clean_png(data):
+    out, pos = [data[:8]], 8
+    keep = (b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB", b"cICP", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT")
+    while True:
+        size, name = struct.unpack(">I4s", data[pos:pos + 8])
+        part = data[pos:pos + 12 + size]
+        if len(part) != size + 12:
+            raise ValueError("cut short")
+        if name in keep:
+            out.append(part)
+        pos += 12 + size
+        if name == b"IEND":
+            return b"".join(out)
+
+
+def clean(path, folder):
+    """A copy of the picture or video without the place, in `folder`."""
+    kind, name = kind_of(path), os.path.basename(path)
+    if kind == "file":
+        return path
+
+    def free(name):
+        out, n = os.path.join(folder, name), 1
+        while os.path.exists(out):
+            n += 1
+            out = os.path.join(folder, "%d-%s" % (n, name))
+        return out
+
+    out = free(name)
+    try:
+        if kind == "video":
+            ext = os.path.splitext(name)[1].lower()
+            cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:v", "-map", "0:a?", "-c", "copy",
+                   "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-f", VIDEO[ext], out]
+        else:
+            with open(path, "rb") as f:
+                head = f.read(8)
+                fix = clean_jpeg if head[:3] == b"\xff\xd8\xff" else clean_png if head == b"\x89PNG\r\n\x1a\n" else None
+                if fix:
+                    f.seek(0)
+                    data = fix(f.read())
+                    with open(out, "xb") as g:
+                        g.write(data)
+                    return out
+            out = free(os.path.splitext(name)[0] + ".jpg")      # HEIC, WebP and others: drawn anew
+            cmd = ["magick", path + "[0]", "-auto-orient", "-strip", "-quality", "92", "jpg:" + out]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+        if os.path.getsize(out) == 0:
+            raise ValueError("empty")
+        return out
+    except (OSError, ValueError, KeyError, IndexError, struct.error, subprocess.SubprocessError):
+        if os.path.exists(out):
+            os.unlink(out)
+        raise Problem("The location can't be removed from %s, so it wasn't shared." % name)
+
+
+# ------------------------------------------------------------ what a picture says
+
+def upright(path, *more):
+    """The picture as PNG, the right way up."""
+    r = subprocess.run(["magick", path + "[0]", "-auto-orient", "-strip", *more, "png:-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+    if r.returncode or not r.stdout:
+        raise Problem("The picture couldn't be read.")
+    return r.stdout
+
+
+def text_in(path):
+    r = subprocess.run(["tesseract", "stdin", "stdout", "--oem", "1", "--psm", "3", "-l", os.environ.get("OMARCHY_OCR_LANGS") or "eng", "--dpi", "300"],
+                       input=upright(path, "-colorspace", "Gray"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+                       # One thread: on a busy machine its threads wait on each other, up to minutes for a second's work.
+                       env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+    text = r.stdout.decode("utf-8", "replace").replace("\f", "").strip()
+    if r.returncode or not text:
+        raise Problem("There is no text to read in this picture.")
+    return text
+
+
+def codes_in(path):
+    """What the QR codes in the picture say. A close photo is often found only when it is smaller."""
+    for more in [], ["-resize", "1200x1200>"]:
+        # binary: else zbar guesses the alphabet, and "är" can become a Chinese sign
+        r = subprocess.run(["zbarimg", "-q", "--xml", "-Sdisable", "-Sqrcode.enable", "-Sqrcode.binary", "-"],
+                           input=upright(path, *more), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        found = []
+        try:
+            for data in xml.etree.ElementTree.fromstring(r.stdout).iter():
+                if data.tag.split("}")[-1] == "data":
+                    raw = data.text or ""
+                    found.append(base64.b64decode(raw).decode("utf-8", "replace") if data.get("encoding") == "base64" or data.get("format") == "base64" else raw)
+        except (xml.etree.ElementTree.ParseError, ValueError):
+            pass
+        if found:
+            return sorted(set(found))
+    return []
+
+
+def web_link(text):
+    """(host, address) of a web link, or ("", ""). The address has the host as it
+    is shown, so that the browser can't make another one of it."""
+    if len(text) > 2000 or not text.isprintable() or " " in text or "\\" in text:
+        return "", ""
+    try:
+        url = urllib.parse.urlsplit(text)
+        host = url.hostname or ""
+        url.port
+        if url.scheme not in ("http", "https") or not host:
+            return "", ""
+        if host.isascii():
+            return host, text
+        if "\u00df" in host or "\u1e9e" in host or "\u03c2" in host:
+            return "", ""        # sharp s, final sigma: "idna" here is the older one and makes another name of them
+        name = host.encode("idna").decode()
+        return name, url._replace(netloc=name + (":%d" % url.port if url.port else "")).geturl()
+    except (ValueError, UnicodeError):
+        return "", ""
+
+
+# ------------------------------------------------------------ the sheet
+
+def summary(job, status):
+    """What the sheet shows. No text or path that it doesn't need."""
+    files, text = job["files"], job["text"]
+    if job.get("code"):
+        # The secret of a two-factor setup isn't put on the screen.
+        shown = "A two-factor setup code" if text.lower().startswith("otpauth") else "".join(c if c.isprintable() else " " for c in text[:300])
+        return {"id": job["id"], "title": shown, "code": True, "link": web_link(text)[0]}
+    kinds = [kind_of(f) for f in files]
+    if files:
+        title = os.path.basename(files[0]) if len(files) == 1 else "%d files" % len(files)
+    else:
+        title = " ".join(text.split())[:200]
+    return {
+        "id": job["id"],
+        "title": title,
+        "picture": files[0] if len(files) == 1 and kinds[0] == "picture" else "",
+        "read": len(files) == 1 and kinds[0] == "picture" and bool(shutil.which("tesseract")),
+        "qr": len(files) == 1 and kinds[0] == "picture" and bool(shutil.which("zbarimg")),
+        "copy": "text" if text else "picture" if len(files) == 1 and kinds[0] == "picture" else "",
+        "computers": own_computers(status, last_used()),
+        "message": bool(text),
+        "nearby": bool(shutil.which("localsend")),
+        "place": any(k != "file" for k in kinds),
+    }
+
+
+def job_file():
+    return os.path.join(run_dir(), "job.json")
+
+
+def read_job():
+    try:
+        with open(job_file()) as f:
+            job = json.load(f)
+        return job if isinstance(job, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def drop(job, files_too=True):
+    """The job is over. A picture that was only on the clipboard goes with it."""
+    for name in job_file(), job_file() + ".new":
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass
+    if files_too and job.get("own"):
+        shutil.rmtree(job["own"], ignore_errors=True)
+
+
+def close(job_id):
+    job = read_job()
+    if job.get("id") == job_id:
+        drop(job)
+    return 0
+
+
+def show(files, text, own="", code=False):
+    """Opens the sheet. `own`: a folder made for this, with the picture from the clipboard."""
+    job, opened = {"own": own}, False
+    try:
+        if not files and not text.strip():
+            raise Problem("There is nothing to share.")
+        if len(files) > MAX_FILES:
+            raise Problem("At most %d files at once." % MAX_FILES)
+        if len(text) > MAX_TEXT:
+            raise Problem("The text is too long to share.")
+        if not unlocked():
+            return 1
+        tidy()
+        job.update(id=secrets.token_hex(8), files=[local_file(f) for f in files], text=text, code=code)
+        job["sheet"] = summary(job, tailscale_status())
+        if text or own:
+            sweep_later()
+        drop(read_job())
+        fd = os.open(job_file() + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(job, f)
+        os.replace(job_file() + ".new", job_file())
+        r = subprocess.run(["omarchy-shell", "shell", "call", PLUGIN, "show", job["id"]], capture_output=True, text=True)
+        opened = r.returncode == 0 and r.stdout.strip() in ("", "ok")
+        return 0 if opened else 1
+    finally:
+        if not opened:
+            if read_job().get("id") == job.get("id"):
+                drop(job)
+            elif own:
+                shutil.rmtree(own, ignore_errors=True)
+
+
+def do(job_id, action, to="", keep_place=False):
+    job = read_job()
+    if job.get("id") != job_id:
+        raise Problem("That was already shared or replaced. Share it again.")
+    drop(job, False)       # first, so that nothing below can leave it behind
+    text, own = job["text"], job.get("own", "")
+    # LocalSend reads its files after this has ended; all others are done with them.
+    later, folder = False, ""
+    try:
+        if not unlocked():
+            return 1
+        files = [local_file(f) for f in job["files"]]
+        private = bool(text and action in ("send", "nearby") or own)
+        if private:
+            sweep_later()
+        folder = tempfile.mkdtemp(dir=run_dir() if private else cache_dir())
+        if bool(job.get("code")) != (action == "open") and action != "copy":
+            raise Problem("That can't be shared this way.")
+        if action == "copy" and job.get("code"):
+            # Marked, so that the clipboard page doesn't keep it.
+            subprocess.run(["wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8"], input=text.encode(), check=True)
+            notify("Copied")
+            return 0
+        later = act(action, files, text, folder, to, keep_place)
+        return 0 if later is not None else 1
+    finally:
+        if not later:
+            for d in folder, own:
+                if d:
+                    shutil.rmtree(d, ignore_errors=True)
+
+
+def act(action, files, text, folder, to, keep_place):
+    """What was tapped. True: the files are still needed. None: it didn't work, and that was said."""
+    if text and action in ("send", "nearby"):
+        files = [os.path.join(folder, "shared.txt")]
+        with open(os.open(files[0], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(text)
+    if action == "copy" and text:
+        subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode(), check=True)
+        notify("Copied")
+    elif action == "copy" and len(files) == 1 and kind_of(files[0]) == "picture":
+        # Browsers paste PNG only. Drawn anew: nothing of the camera is left.
+        out = os.path.join(folder, "copy.png")
+        r = subprocess.run(["magick", files[0] + "[0]", "-auto-orient", "-strip", "-resize", "%dx%d>" % (COPY_SIZE, COPY_SIZE), "png:" + out],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode or not os.path.exists(out):
+            raise Problem("The picture couldn't be copied.")
+        with open(out, "rb") as f:
+            subprocess.run(["wl-copy", "--type", "image/png"], stdin=f, check=True)
+        notify("Picture copied", "Paste it in the chat.")
+    elif action == "send":
+        # Asked again: only a machine that is still the owner's own, by its full name.
+        match = [c for c in own_computers(tailscale_status()) if c["to"] == to]
+        if not match:
+            raise Problem("%s can't be reached now." % (to.split(".")[0] or "It"))
+        for n, path in enumerate(files):
+            why = send(path, to)
+            if why:
+                notify("Couldn't send to %s" % match[0]["name"], why if len(files) == 1 else "%s: %s %d of %d sent." % (os.path.basename(path), why, n, len(files)))
+                return None
+        notify("Sent to %s" % match[0]["name"], os.path.basename(files[0]) if len(files) == 1 else "%d files" % len(files))
+        os.makedirs(os.path.dirname(last_file()), exist_ok=True)
+        with open(last_file(), "w") as f:
+            f.write(to + "\n")
+    elif action == "open" and web_link(text)[0]:
+        subprocess.run(["xdg-open", web_link(text)[1]], check=True)
+    elif action in ("read", "qr") and len(files) == 1 and kind_of(files[0]) == "picture":
+        if action == "read":
+            found = text_in(files[0])
+            subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=found.encode(), check=True)
+            words = len(found.split())
+            notify("Text copied", "%d word%s" % (words, "" if words == 1 else "s"))
+        else:
+            codes = codes_in(files[0])
+            if len(codes) != 1:
+                raise Problem("There are %d QR codes in this picture. Cut it down to one." % len(codes) if codes else "There is no QR code to read in this picture.")
+            return None if show([], codes[0], code=True) else False
+    elif action == "message" and text:
+        subprocess.run(["xdg-open", "sms:?body=" + urllib.parse.quote(text, safe="")], check=True)
+    elif action == "nearby":
+        if not text and not keep_place:
+            files = [clean(f, folder) for f in files]
+        # Its window with the devices around: the tap there sends.
+        # Drawn by the CPU: on some phones' GPU drivers Flutter's window stays black.
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--setenv=FLUTTER_LINUX_RENDERER=software", "localsend", *files], check=True)
+        return True
+    else:
+        raise Problem("That can't be shared this way.")
+    return False
+
+
+def main(argv):
+    try:
+        if argv[:1] == ["do"]:
+            rest, to = argv[3:], ""
+            keep = "--keep-place" in rest
+            rest = [a for a in rest if a != "--keep-place"]
+            if rest[:1] == ["--to"] and len(rest) == 2:
+                to, rest = rest[1], []
+            if len(argv) >= 3 and not rest:
+                return do(argv[1], argv[2], to, keep)
+        elif argv == ["--clipboard"]:
+            return show(*clipboard())
+        elif argv[:1] == ["--history"] and len(argv) == 2 and argv[1].isdecimal():
+            return show(*history(int(argv[1])))
+        elif argv[:1] == ["--text"] and len(argv) == 2:
+            return show([], sys.stdin.read(MAX_TEXT + 1) if argv[1] == "-" else argv[1])
+        elif argv[:1] == ["close"] and len(argv) == 2:
+            return close(argv[1])
+        elif argv == ["sweep"]:
+            tidy()
+            return 0
+        elif argv and not argv[0].startswith("-"):
+            return show(argv, "")
+    except Problem as e:
+        notify("Not shared", str(e))
+        print("omamobile-share: %s" % e, file=sys.stderr)
+        return 1
+    except (OSError, subprocess.SubprocessError) as e:
+        notify("Not shared", "Something went wrong.")
+        print("omamobile-share: %s" % type(e).__name__, file=sys.stderr)
+        return 1
+    print("usage: omamobile-share FILE... | --text TEXT | --clipboard | --history N", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

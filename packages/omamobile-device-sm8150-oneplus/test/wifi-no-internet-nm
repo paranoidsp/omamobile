@@ -1,0 +1,137 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# wifi-no-internet against the real NetworkManager in a private user + network
+# namespace: it hears the internet check fail, and tells what is done by hand
+# from its own joins. Then with "cell0" as mobile data and the shipped settings:
+# traffic moves there and back, and nothing is asked over it while Wi-Fi works.
+# The links are veth pairs, so nothing here is Wi-Fi itself.
+# Skips (exit 0, says so) without NetworkManager or user namespaces, and inside
+# a sandbox that has no /sys of its own.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+me=test/wifi-no-internet-nm
+if [[ -z ${_IN_NS:-} ]]; then
+  for c in NetworkManager nmcli curl busctl dbus-daemon unshare ip python3; do
+    command -v "$c" >/dev/null || { echo "skip - $me: no $c"; exit 0; }
+  done
+  unshare -Urnm --pid --fork --mount-proc mount -t sysfs -o ro s /sys 2>/dev/null || { echo "skip - $me: no user namespaces or no private /sys here"; exit 0; }
+  _IN_NS=1 exec unshare -Urnm --pid --fork --mount-proc --kill-child bash "$PWD/$me"
+fi
+t=$(mktemp -d); trap 'rm -rf "$t" 2>/dev/null || true' EXIT
+mount -t tmpfs t "$t"; mount -t sysfs -o ro s /sys   # read-only: NetworkManager then does not wait for udev
+mount -t tmpfs t /run; mkdir -p "$t/lib" /run/{netns,dbus,NetworkManager}
+mount -t tmpfs t /var/lib/NetworkManager 2>/dev/null || true
+mount -t tmpfs t /etc/NetworkManager; mkdir -p /etc/NetworkManager/system-connections
+cat >/etc/NetworkManager/NetworkManager.conf <<'C'
+[main]
+plugins=keyfile
+dns=none
+rc-manager=unmanaged
+no-auto-default=*
+[connectivity]
+uri=http://203.0.113.1/nm-check.txt
+response=
+interval=3
+timeout=2
+C
+ip link set lo up; ip netns add net
+ip link add wifi0 type veth peer name r0 netns net
+ip -n net link set lo up; ip -n net addr add 192.168.50.1/24 dev r0; ip -n net link set r0 up; ip -n net addr add 203.0.113.1/32 dev lo
+cat >"$t/server.py" <<'S'
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        open('/run/seen', 'a').write(self.client_address[0] + '\n'); self.send_response(204); self.send_header('X-NetworkManager-Status', 'online'); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(('203.0.113.1', 80), H).serve_forever()
+S
+ip netns exec net python3 -I "$t/server.py" &
+cat >"$t/bus.conf" <<'C'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>system</type><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow user="*"/><allow own="*"/><allow send_type="method_call"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>
+C
+dbus-daemon --config-file="$t/bus.conf" --nofork --nopidfile &
+for _ in {1..50}; do [[ -S /run/dbus/system_bus_socket ]] && break; sleep .1; done
+NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm.log" 2>&1 &
+for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
+nmcli device set wifi0 managed yes
+for n in home other; do
+  nmcli connection add type ethernet ifname wifi0 con-name $n autoconnect no ipv4.method manual ipv4.addresses 192.168.50.2/24 \
+    ipv4.gateway 192.168.50.1 ipv6.method disabled >/dev/null
+done
+got=$(timeout 90 python3 -B - 2>&1 <<'P'
+import importlib.machinery as m, importlib.util as u, subprocess, time
+l = m.SourceFileLoader('w', 'libexec/wifi-no-internet'); w = u.module_from_spec(u.spec_from_loader('w', l)); l.exec_module(w)
+run = lambda *a: subprocess.run(a, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+nm = lambda *a: run('nmcli', '-w', '15', *a)
+x = w.Watch(w.System())
+x.path = nm('-g', 'GENERAL.DBUS-PATH', 'dev', 'show', 'wifi0')
+def until(want):                    # by the monitor alone: a wait that no signal ends would take 30 s
+    t0 = time.monotonic()
+    while nm('-g', 'GENERAL.IP4-CONNECTIVITY', 'dev', 'show', 'wifi0').startswith('4') != want:
+        x.s.wait(30)
+    return int(time.monotonic() - t0 < 20)
+nm('con', 'up', 'home'); print('internet', until(True))
+run('ip', '-n', 'net', 'addr', 'del', '203.0.113.1/32', 'dev', 'lo'); print('lost', until(False))
+time.sleep(1); x.by_hand()
+nm('con', 'up', 'other'); print('our own join', *map(int, (x.by_hand(1), x.replaced)))
+nm('con', 'up', 'home'); print('picked', *map(int, (x.by_hand(), x.replaced)))
+nm('con', 'up', 'home'); nm('con', 'up', 'other'); print('picked during our join', int(x.by_hand(1)))
+nm('con', 'down', 'other'); print('disconnected', *map(int, (x.by_hand(), x.replaced)))
+nm('con', 'up', 'home'); print('picked with nothing connected', *map(int, (x.by_hand(), x.replaced)))
+x.s.mon.terminate()
+P
+) || true
+want='internet 1
+lost 1
+our own join 0 0
+picked 1 1
+picked during our join 1
+disconnected 1 0
+picked with nothing connected 0 0'
+[[ $got == "$want" ]] || { diff <(echo "$want") <(echo "$got"); tail -5 "$t/nm.log"; echo "not ok - $me"; exit 1; } >&2
+echo "ok - wifi-no-internet follows the real NetworkManager"
+
+# the service itself, NetworkManager with the shipped wait and its own 5 minutes; nothing answers any more on wifi0, though its link is fine
+ip link add cell0 type veth peer name r1 netns net; ip -n net addr add 100.70.0.1/24 dev r1; ip -n net link set r1 up
+sed -i '/^interval=/d;/^timeout=/d' /etc/NetworkManager/NetworkManager.conf; mkdir -p "$t/conf"
+cp vendor/NetworkManager/conf.d/92-omamobile-sm8150-connectivity.conf "$t/lib/"
+kill %3; wait %3 2>/dev/null || true
+NetworkManager --no-daemon --config-dir="$t/lib" --log-level=WARN >"$t/nm2.log" 2>&1 & 
+for _ in {1..100}; do nmcli -t -f RUNNING general 2>/dev/null | grep -cx running >/dev/null && break; sleep .1; done
+nmcli device set wifi0 managed yes; nmcli device set cell0 managed yes
+nmcli connection modify home ipv4.route-metric 600
+nmcli connection add type ethernet ifname cell0 con-name cell autoconnect no ipv4.method manual ipv4.addresses 100.70.0.2/24 ipv4.gateway 100.70.0.1 ipv4.route-metric 700 ipv6.method disabled >/dev/null
+ip -n net addr add 203.0.113.1/32 dev lo 2>/dev/null || true
+nmcli -w 15 connection up home >/dev/null; nmcli -w 15 connection up cell >/dev/null
+mkdir "$t/bin"; printf '#!/bin/bash\n%s "$@" | sed "s/^GENERAL.TYPE:ethernet/GENERAL.TYPE:wifi/;/^GENERAL.DEVICE:cell0/,/^$/d"\n' "$(command -v nmcli)" >"$t/bin/nmcli"; chmod +x "$t/bin/nmcli"
+PATH=$t/bin:$PATH python3 -B - >"$t/svc.log" 2>&1 <<'P' &
+import importlib.machinery as m, importlib.util as u
+l = m.SourceFileLoader('w', 'libexec/wifi-no-internet'); w = u.module_from_spec(u.spec_from_loader('w', l)); l.exec_module(w)
+w.EVERY = 4                         # seconds, not a minute
+w.main()
+P
+via() { ip route get 203.0.113.1 | grep -o 'dev [a-z0-9]*'; }
+until_via() { for ((i = 0; i < $2; i++)); do [[ $(via) == "dev $1" ]] && return; sleep 1; done; echo "not ok - $me: not on $1 after $2 s"; cat "$t/svc.log"; nmcli dev show | grep -E 'DEVICE|IP4-CONN'; exit 1; } >&2
+until_via wifi0 15; sleep 3; : >/run/seen; sleep 14
+[[ $(grep -c 192.168.50.2 /run/seen) -ge 2 && $(grep -c 100.70.0.2 /run/seen) == 0 ]] || { echo "not ok - $me: while Wi-Fi works it is asked, mobile data isn't: $(sort /run/seen | uniq -c | xargs)" >&2; exit 1; }
+ip -n net route add blackhole 192.168.50.2/32; until_via cell0 35
+ip -n net route del blackhole 192.168.50.2/32; until_via wifi0 35
+kill $! 2>/dev/null; wait $! 2>/dev/null || true
+# the switch: a dead Wi-Fi keeps the traffic, a live one too, and only without Wi-Fi mobile data carries it; back on, it takes over again
+printf '#!/bin/bash\n%s "$@" | sed "/cell0/s/:802-3-ethernet:/:gsm:/"\n' "$(command -v nmcli)" >"$t/bin/nmcli"
+behind() { PATH=$t/bin:$PATH python3 -B - "$1" <<'P'
+import importlib.machinery as m, importlib.util as u, sys
+l = m.SourceFileLoader('w', 'libexec/wifi-no-internet'); w = u.module_from_spec(u.spec_from_loader('w', l)); l.exec_module(w)
+s = w.System(); ok = w.mobile_data(s, sys.argv[1] == 'off'); s.mon.terminate(); sys.exit(0 if ok else 1)
+P
+}
+ask() { busctl --system --timeout=40 call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager CheckConnectivity >/dev/null; sleep 1; }
+behind off || { echo "not ok - $me: the live connection did not take it" >&2; exit 1; }
+sleep 1; [[ $(via) == "dev wifi0" ]]; ip -n net route add blackhole 192.168.50.2/32; ask
+[[ $(via) == "dev wifi0" ]] || { echo "not ok - $me: switched off, a dead Wi-Fi still went to mobile data" >&2; ip route >&2; exit 1; }
+grep -qx route-metric=700 /etc/NetworkManager/system-connections/cell.nmconnection || { echo "not ok - $me: the saved profile was changed" >&2; exit 1; }
+nmcli -w 15 connection down home >/dev/null; until_via cell0 10; nmcli -w 15 connection up home >/dev/null; ask; until_via wifi0 5
+behind on; until_via cell0 10; echo "ok - switched off, mobile data waits behind a dead Wi-Fi and works without one; on, it takes over again"
+echo "ok - mobile data takes over from a Wi-Fi without internet and gives back, with nothing asked over it meanwhile"

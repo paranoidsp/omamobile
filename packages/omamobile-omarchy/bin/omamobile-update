@@ -14,7 +14,8 @@
   omamobile-update status [--json]   running or not, and the last result
   omamobile-update ack           the sheet has shown the last result
   omamobile-update notify-check  toast once per new Omarchy release (the shell
-                                 runs this every few hours)
+                                 runs this every few hours); not on mobile data
+                                 or a metered Wi-Fi: it loads about 12 MB
   omamobile-update run-migration NAME   run one migration the update held
   omamobile-update channel [stable|development|local] [--json]
                                  which [omamobile] channel the phone follows,
@@ -127,6 +128,7 @@ LOCAL_REPO = os.environ.get("OMAMOBILE_LOCAL_REPO", "/var/lib/omamobile/repo")
 PACMAN_SYNC = os.environ.get("OMAMOBILE_PACMAN_SYNC", "/var/lib/pacman/sync")
 CHECKUP_DBS = os.environ.get("OMAMOBILE_CHECKUP_DBS", "/tmp/checkup-db-*")
 PATCH_STATUS = os.environ.get("OMAMOBILE_PATCH_STATUS", "/var/lib/omamobile/omarchy-patches/status.json")
+BUSCTL = os.environ.get("OMAMOBILE_BUSCTL", "busctl")
 NOTIFY = os.environ.get("OMAMOBILE_NOTIFY", "omarchy-notification-send")
 OMARCHY_PATH = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
 MIN_BATTERY = int(os.environ.get("OMAMOBILE_MIN_BATTERY", "30"))
@@ -1055,8 +1057,24 @@ def ack(_args):
     return 0
 
 
+def costs_money():
+    """The internet comes over mobile data, or over a Wi-Fi marked or recognized as metered (a phone's hotspot)."""
+    nm = "org.freedesktop.NetworkManager"
+    try:
+        out = subprocess.run([BUSCTL, "--system", "get-property", nm, "/org/freedesktop/NetworkManager", nm,
+                              "PrimaryConnectionType", "Metered"], capture_output=True, text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # s "gsm" / u 1: metered 1 is yes, 3 is NetworkManager's guess of yes
+    return len(out) == 4 and (out[1] in ('"gsm"', '"cdma"') or out[3] in ("1", "3"))
+
+
 def notify_check(_args):
     """Toast once per new Omarchy release; tapping it opens the sheet."""
+    # every package list is loaded anew after a restart (checkupdates keeps them in /tmp)
+    if costs_money():
+        print("not checked on mobile data")
+        return 0
     try:
         out = subprocess.run(["omarchy-update-available"], capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.TimeoutExpired):

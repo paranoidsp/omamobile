@@ -4,13 +4,17 @@
 # the staged layout and hook, the re-patch tool against synthetic Omarchy
 # trees (and the real aarch64 omarchy package when the root image build's
 # pacman cache or OMARCHY_PKG has one), and omamobile-update against fakes.
+# Fork only: started by an agent on the laptop, run where the desktop can't be reached (mobile-os tools/sandbox-run).
+if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobile-os/tools/sandbox-run" ]; then
+  exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
+fi
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile test/update.sh \
-         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/modules-cleanup.sh test/zram.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
+         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
 for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py; do
@@ -130,7 +134,8 @@ pkg=${OMARCHY_PKG:-$(ls ~/.cache/omamobile-rootfs/pkg/omarchy-[0-9]*-aarch64.pkg
 if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   mkdir -p "$t/omarchy-pkg"
   bsdtar -xf "$pkg" -C "$t/omarchy-pkg" .PKGINFO usr/bin/omarchy-apply-lock usr/bin/omarchy-system-sleep-lock \
-    usr/bin/omarchy-launch-shell usr/bin/omarchy-hyprland-session-lock-stranded
+    usr/bin/omarchy-launch-shell usr/bin/omarchy-hyprland-session-lock-stranded \
+    usr/bin/omarchy-crash-watch usr/bin/omarchy-agent-crash
   # The packaged source alias is absolute /usr/bin. Normalize this one test
   # input inside the fake root; never follow it into the host's installed tree.
   install -Dm755 "$t/omarchy-pkg/usr/bin/omarchy-system-sleep-lock" "$t/omarchy-pkg/usr/share/omarchy/bin/omarchy-system-sleep-lock"
@@ -142,12 +147,15 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/launch-shell-env.sh || fail "launch-shell-env"
   # Patch 0037 run against the real stranded-lock helper, with real processes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/stranded-lock.sh || fail "stranded-lock"
+  # Patch 0064 run against the real crash watcher, with fakes.
+  OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/crash-notice.sh || fail "crash-notice"
 else
   bash test/lock-pam.sh || fail "lock-pam"
   pass "lock-pam against the real omarchy-apply-lock # SKIP no omarchy package or bsdtar"
   pass "the sleep lock turns the display off (0021) # SKIP no omarchy package or bsdtar"
   pass "the shell's device environment (0034) # SKIP no omarchy package or bsdtar"
   pass "a stranded lock is recovered after a shell crash (0037) # SKIP no omarchy package or bsdtar"
+  pass "the crash notice (0064) # SKIP no omarchy package or bsdtar"
 fi
 [[ $(grep -cx '  /usr/lib/omamobile-omarchy/lock-pam || true' omamobile-omarchy.install) == 2 ]] \
   || fail "install and upgrade write the lock's PAM file"
@@ -165,4 +173,5 @@ if [[ -n ${OMAMOBILE_NOTIFY_TEST:-} ]]; then
   pass "inline reply end to end"
 fi
 
+python3 -B test/lock-text.py || fail "the setting that hides notification text on the lock"
 python3 -I test/source-family.py || fail "source-family selection"

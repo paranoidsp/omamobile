@@ -138,7 +138,7 @@ def now_iso():
 # ---------- schema ----------
 
 BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
-                "choices_from", "enforce", "user_data")
+                "choices_from", "enforce", "user_data", "confirm")
 PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
 SCHEMA_ERRORS = []
 
@@ -266,6 +266,10 @@ def schema_error(s):
         return f"widget must be one of {WIDGETS}"
     if s.get("risk", "safe") not in ("safe", "lockout", "hardware"):
         return "risk must be safe, lockout or hardware"
+    if s.get("confirm", "always") not in ("always", "remote"):
+        return "confirm must be always or remote"
+    if s.get("enforce", True) not in (True, False, "once"):
+        return 'enforce must be true, false or "once"'
     if s.get("scope", "user") not in ("user", "system"):
         return "scope must be user or system"
     if "default" in s:
@@ -737,6 +741,32 @@ def apply_one(s, v):
             raise Fail(f"{s['id']}: set {fmt(v)} but it reads back {fmt(got)}")
 
 
+def once_path():
+    return os.path.join(STATE, "applied-once.json")
+
+
+def once_load():
+    """{id: the journal's value last applied} for enforce = "once"; None when there is no usable file."""
+    try:
+        d = json.load(open(once_path()))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def once_save(d):
+    with open(once_path() + ".tmp", "w") as f:
+        json.dump(d, f)
+    os.replace(once_path() + ".tmp", once_path())
+
+
+def once_note(schema, values):
+    """Remember what was just applied, so that a session start leaves it alone from now on."""
+    new = {i: v for i, v in values.items() if schema[i].get("enforce") == "once"}
+    if new:
+        once_save({**(once_load() or {}), **new})
+
+
 def apply_changes(schema, before, after):
     """before/after: {id: value}. Applies changed ids in order; on failure restores what it already applied."""
     done = []
@@ -761,6 +791,7 @@ def apply_changes(schema, before, after):
                 except Fail as e2:
                     print(f"omamobile-set: could not restore {d}: {e2}", file=sys.stderr)
             raise
+    once_note(schema, {i: after[i] for i in done})
     return done
 
 
@@ -838,6 +869,8 @@ def commit_world(ctx, w_old, w_new, subject, actor, reason, extra=None):
     msg = f"{subject}\n\n" + "\n".join(trailers) + "\n"
     files = w_new.texts()
     sha = ctx.repo.commit(files, msg, actor)
+    for i in {i for _sc, i, _o, _n in changes}:
+        drop_question(i)
     if sha:
         run_hooks(eff, actor)
     return sha, eff
@@ -867,6 +900,27 @@ def pending_path(sid):
     return os.path.join(STATE, "pending", sid + ".json")
 
 
+def drop_question(sid):
+    """A newer change answers an open "Keep this?": without its file the timer that would take the value back does nothing."""
+    try:
+        os.unlink(pending_path(sid))
+    except FileNotFoundError:
+        pass
+
+
+def asks_from_afar(ctx, sid, a, actor):
+    """confirm = "remote" and this caller isn't at the screen: undo asks as a set does, a rollback leaves it alone."""
+    s = ctx.schema.get(sid) or {}
+    return s.get("confirm") == "remote" and asks_to_keep(s, a, actor)
+
+
+def asks_to_keep(s, a, actor):
+    """A change that could lock someone out goes back unless it is confirmed. With confirm = "remote" not for a tap in
+    Settings: whoever is at the screen isn't cut off by it (airplane mode must not end by itself on a plane)."""
+    return (s.get("risk", "safe") == "lockout" and not a.get("no_confirm")
+            and not (s.get("confirm") == "remote" and actor == "ui"))
+
+
 def cmd_set(ctx, a, reset=False):
     sid = a["pos"][0]
     s = need(ctx, sid)
@@ -890,10 +944,21 @@ def cmd_set(ctx, a, reset=False):
                 raise Fail(f"{sid} is secret and is not journaled; use its own tool", 2)
             n.layers[sc][sid] = v
         if w.effective(sid) == n.effective(sid) and w.layers[sc].get(sid, DEFAULT) == n.layers[sc].get(sid, DEFAULT):
+            v = n.effective(sid)
+            live = v if reset else live_elsewhere(s, v)
+            if live != v:   # changed outside Settings (a tile, Omarchy's menu): the journal is right, the phone isn't
+                if asks_to_keep(s, a, actor):
+                    return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+                apply_one(s, v)
+                drop_question(sid)
+                once_note(ctx.schema, {sid: v})
+                print(json.dumps({"id": sid, "value": v, "changed": True}))
+                return 0
+            if not asks_to_keep(s, a, actor):
+                drop_question(sid)
             print(json.dumps({"id": sid, "value": w.effective(sid), "changed": False}))
             return 0
-        risky = s.get("risk", "safe") == "lockout" and not a.get("no_confirm") and not reset
-        if risky:
+        if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
@@ -902,9 +967,21 @@ def cmd_set(ctx, a, reset=False):
         return 0
 
 
+def live_elsewhere(s, v):
+    """The live value of a setting that is also changed outside Settings; v where that can't be or isn't known."""
+    if s.get("enforce") not in (False, "once") or s.get("user_data") is True or not ("get" in s or "toggle" in s) or not available(s):
+        return v
+    try:
+        return live_get(s)
+    except Fail:
+        return v
+
+
 def start_pending(ctx, s, w, n, sc, actor, reason):
     sid = s["id"]
     old, new = w.effective(sid), n.effective(sid)
+    if old == new:
+        old = live_elsewhere(s, new)   # the journal has it already, the phone was changed since
     # what an unconfirmed change goes back to: the journal's value, or, when the journal has none (never set, no
     # default), the live value read from the backend before the change; else the phone would stay on the new value
     restore = old
@@ -1055,12 +1132,14 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
     if not full:
         raise Fail(f"no commit {sha}", 2)
     parent = r.rev(full + "^")
+    actor = actor or ctx.args.get("actor") or guess_actor()
+    reason = reason or ctx.args.get("reason")
     with ctx.lock():
         w = ctx.world()
         n = clone_world(w)
         then_old = World(r, parent, ctx.profile, ctx.schema) if parent else World(r, None, ctx.profile, ctx.schema)
         then_new = World(r, full, ctx.profile, ctx.schema)
-        touched, kept = 0, set()
+        touched, kept, asks = 0, set(), {}
         for sc in SCOPES:
             for i in set(then_old.layers[sc]) | set(then_new.layers[sc]):
                 if only and i != only:
@@ -1076,13 +1155,25 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
                     n.layers[sc].pop(i, None)
                 else:
                     n.layers[sc][i] = o
+                if asks_from_afar(ctx, i, ctx.args, actor):
+                    asks[i] = sc
         if kept and not touched:
             raise Fail(f"{', '.join(sorted(kept))} can't be undone: change it on its own page", 2)
         if not touched:
             raise Fail(f"{full[:10]} changed no setting" + (f" {only}" if only else ""), 2)
+        # no value to go back to, or the same one: nothing reaches the phone, so nothing to ask
+        asks = {i: sc for i, sc in asks.items() if n.effective(i) not in (None, w.effective(i))}
+        if asks and touched == 1:
+            i, sc = asks.popitem()
+            return start_pending(ctx, ctx.schema[i], w, n, sc, actor, reason)
+        for i in asks:
+            for sc in SCOPES:
+                n.layers[sc].pop(i, None)
+                if i in w.layers[sc]:
+                    n.layers[sc][i] = w.layers[sc][i]
+            print(f"omamobile-set: {i} stays as it is; undo it by its name", file=sys.stderr)
         sha2, eff = commit_world(ctx, w, n, subject or f"settings: revert {full[:10]}",
-                                 actor or ctx.args.get("actor") or guess_actor(), reason or ctx.args.get("reason"),
-                                 [f"Reverts: {full}"])
+                                 actor, reason, [f"Reverts: {full}"])
         print(json.dumps({"commit": sha2, "reverts": full,
                           "changed": {i: nv for i, _o, nv in eff}}))
         return 0
@@ -1127,14 +1218,24 @@ def cmd_rollback(ctx, a):
         raise Fail("usage: omamobile-set rollback --to TIME|TAG|COMMIT [--scope phone|profile|common|all]", 2)
     rev = resolve_point(ctx, to)
     scopes = SCOPES if a.get("scope") in (None, "all") else (a["scope"],)
+    # The fallback of a session start is no one's wish: like every other start it leaves alone what it never puts back
+    # (enforce = false: airplane mode, the radios, the USB mode). A rollback someone asks for restores those too.
+    # From elsewhere (ssh, an agent) it leaves what a set would ask about there (confirm = "remote").
+    actor = a.get("actor") or guess_actor()
+    guard = actor == "guard"
+
+    def stays(i):
+        return (is_user_data(ctx.schema, i) or asks_from_afar(ctx, i, a, actor)
+                or guard and (ctx.schema.get(i) or {}).get("enforce") is False)
+
     with ctx.lock():
         w = ctx.world()
         then = ctx.world(rev)
         n = clone_world(w)
         for sc in scopes:
-            n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not is_user_data(ctx.schema, i)}
-            n.layers[sc].update({i: x for i, x in w.layers[sc].items() if is_user_data(ctx.schema, i)})
-        sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", a.get("actor") or guess_actor(),
+            n.layers[sc] = {i: x for i, x in then.layers[sc].items() if not stays(i)}
+            n.layers[sc].update({i: x for i, x in w.layers[sc].items() if stays(i)})
+        sha, eff = commit_world(ctx, w, n, f"settings: rollback to {to}", actor,
                                 a.get("reason"), [f"Rollback-To: {rev}"])
         print(json.dumps({"commit": sha, "to": rev, "changed": {i: nv for i, _o, nv in eff}}))
         return 0
@@ -1173,6 +1274,16 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
         w = ctx.world()
         failed = []
         applied = []
+        once, once_now = once_load() or {}, {}
+        # A setting without a record (from before "once" existed): if the last start already applied this same value,
+        # what differs now was changed by the owner since, so keep it.
+        last = None
+        try:
+            d = json.load(open(os.path.join(STATE, "applied.json")))
+            if d["profile"] == ctx.profile and d["head"]:
+                last = World(ctx.repo, d["head"], ctx.profile, ctx.schema)
+        except (OSError, ValueError, KeyError, TypeError, Fail):
+            pass
         for i in sorted(w.ids()):
             s = ctx.schema.get(i)
             if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
@@ -1180,6 +1291,11 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             if s.get("enforce") is False or is_user_data(ctx.schema, i):
                 continue   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
             v = w.effective(i)
+            if s.get("enforce") == "once" and v is not None:
+                if (once[i] if i in once else last and last.effective(i)) == v:
+                    once_now[i] = v
+                    if i not in w.locks:
+                        continue   # applied before; what the phone shows now was chosen elsewhere since
             if v is None or not available(s):
                 continue
             try:
@@ -1187,12 +1303,17 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
             except Fail:
                 cur = DEFAULT
             if cur == v:
+                once_now[i] = v
                 continue
             try:
                 apply_one(s, v)
                 applied.append(i)
+                once_now[i] = v
             except Fail as e:
                 failed.append(f"{i}: {e}")
+        once_now = {i: v for i, v in once_now.items() if ctx.schema[i].get("enforce") == "once"}
+        if once_now != once:
+            once_save(once_now)
         main = ctx.repo.rev("refs/heads/main")
         rec = f"profile = {json.dumps(ctx.profile or '')}\nmain = {json.dumps(main or '')}\n"
         sha = None
@@ -1385,7 +1506,7 @@ def build_row(w, i, s):
 
 def wants_live(s, layer):
     """The real state counts wherever the journal has no say: nothing set, or a state the quick settings change too."""
-    return (layer == "default" or s.get("enforce") is False or s.get("user_data") is True) and ("get" in s or "toggle" in s)
+    return (layer == "default" or s.get("enforce") in (False, "once") or s.get("user_data") is True) and ("get" in s or "toggle" in s)
 
 
 def build_doc(ctx, w, rows, errors, warnings):

@@ -48,7 +48,9 @@ function signalBucket(percent) {
   return Math.max(0, Math.min(4, Math.ceil(value / 20) - 1))
 }
 
-function wifiIcon(percent) {
+// trouble: "none" or "portal" gives the bars the font's warning mark.
+function wifiIcon(percent, trouble) {
+  if (trouble) return String.fromCodePoint([0xF092B, 0xF0920, 0xF0923, 0xF0926, 0xF0929][signalBucket(percent)])
   return ICONS[signalBucket(percent)]
 }
 
@@ -167,13 +169,13 @@ function longPressActions(row) {
   return actions
 }
 
-function rowStatus(row, busyKind, failure) {
+function rowStatus(row, busyKind, failure, trouble) {
   if (!row) return ""
   if (failure) return failure
   if (busyKind === "connect") return "Connecting…"
   if (busyKind === "disconnect") return "Disconnecting…"
   if (busyKind === "forget") return "Forgetting…"
-  if (row.connected) return "Connected"
+  if (row.connected) return trouble === "portal" ? "Connected, asks to sign in" : trouble ? "Connected, no internet" : "Connected"
   if (row.known) return "Saved"
   return row.secured ? "Secured" : "Open"
 }

@@ -279,6 +279,8 @@ def a_new_app_gets_an_empty_workspace_through_an_exec_rule():
         assert acts[1][0] == "eval" and len(acts) == 2, acts
         assert acts[1][1].startswith("hl.exec_cmd(") and acts[1][1].endswith(', { workspace = "empty" })'), acts
         assert "exec env -- " in acts[1][1] and "uwsm-app -a org.gnome.Nautilus -- gtk-launch org.gnome.Nautilus.desktop" in acts[1][1], acts
+        dirs = s.env.get("XDG_DATA_DIRS")
+        assert dirs and "XDG_DATA_DIRS=" + dirs + " uwsm-app" in acts[1][1], acts   # gtk-launch looks where we looked
         if LUA:
             name, args = lua_run("eval", acts[1][1])
             assert name == "exec_cmd" and args["rule.workspace"] == "empty", args
@@ -314,6 +316,18 @@ def terminals_and_new_always_start_a_window():
         evals = [a for a in s.actions() if a[0] == "eval"]
         assert len(evals) == 2 and "gtk-launch foot.desktop" in evals[0][1], s.actions()
         assert not any("focus({ window" in a[1] for a in s.actions()), s.actions()
+
+
+@test
+def an_android_app_starts_while_android_itself_is_open():
+    windows = [client("0x1", "Waydroid"), client("0x2", "waydroid.org.example.books")]
+    with Sandbox(windows) as s:
+        for app in ("dice", "books"):
+            s.desktop("waydroid.org.example." + app, Exec="waydroid app launch org.example." + app)
+        assert s.run("app", "waydroid.org.example.dice").returncode == 0
+        assert not any("focus({ window" in a[1] for a in s.actions()) and "example.dice" in s.actions()[-1][1], s.actions()
+        assert s.run("app", "waydroid.org.example.books").returncode == 0
+        assert "address:0x2" in s.actions()[-1][1], s.actions()
 
 
 @test

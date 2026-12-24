@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marsel Nenaj
 #include "backend.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -100,6 +102,12 @@ bool Backend::Open(const QString &page) {
 void Backend::search(const QString &query) {
     m_query = query.trimmed().left(160);
     rebuild();
+}
+void Backend::showKeyboard() {
+    auto call = QDBusMessage::createMethodCall("sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "SetVisible");
+    call << true;
+    call.setAutoStartService(false);
+    QDBusConnection::sessionBus().send(call);
 }
 void Backend::back() {
     if (searching()) { search({}); return; }

@@ -9,7 +9,7 @@
   omamobile-bubble-route ask TEXT                     the explicit cloud step ("Ask Claude"): classify with
                                                       the small model (`claude -p`, the owner's plan), prints a plan
   omamobile-bubble-route grammar                      the local grammar table (name, examples) as JSON
-  omamobile-bubble-route run PLAN_JSON [--confirmed]  carry the plan out: phone action, daresso session,
+  omamobile-bubble-route run PLAN_JSON [--confirmed]  carry the plan out: phone action, work session,
                                                       feedback draft, or the on-phone agent
   omamobile-bubble-route file DRAFT_JSON              file a feedback draft as a GitHub issue (paranoidsp/mobile-os)
   omamobile-bubble-route draft TEXT                   the feedback issue draft for TEXT (scrubbed), as JSON
@@ -26,7 +26,7 @@ Categories (for `ask`: Claude Haiku 5.5 through the phone's own Claude Code logi
   phone     simple phone control, done here with a fixed tool set: call, sms, setting, open_app, alarm.
             A call or an SMS always needs --confirmed (the popup shows the resolved contact and number first);
             an ambiguous contact is never acted on.
-  work      complex work ("debug the Wi-Fi"): a Claude Code session with Opus 5.5 on daresso over ssh,
+  work      complex work ("debug the Wi-Fi"): a Claude Code session with Opus 5.5 on your computer over ssh,
             in a new foot window that doesn't take the focus.
   feedback  feedback about the phone or the OS: a GitHub issue draft, scrubbed of personal data, shown
             in the popup and filed on one tap to paranoidsp/mobile-os only.
@@ -54,7 +54,7 @@ import time
 
 CLASSIFY_MODEL = "claude-haiku-5-5"
 WORK_MODEL = "claude-opus-5-5"
-# Feedback goes here and nowhere else: KV's private repo. Never a fork (a fork's gh default can resolve to
+# Feedback goes here and nowhere else: one private repo. Never a fork (a fork's gh default can resolve to
 # its upstream parent) and never upstream. Every gh call names it with -R.
 FEEDBACK_REPO = "paranoidsp/mobile-os"
 FEEDBACK_LABEL = "feedback"
@@ -357,7 +357,7 @@ def mock_classify(text):
         return {"category": "phone", "tool": "alarm", "when": m.group(1).strip(" ."), "label": "Alarm",
                 "reply": "Setting an alarm."}
     if re.search(r"\b(debug|fix|investigate|build|refactor|implement|why does|figure out|look into)\b", tl):
-        return {"category": "work", "tool": "none", "reply": "Starting a session on daresso."}
+        return {"category": "work", "tool": "none", "reply": "Starting a session on your computer."}
     if re.search(r"\b(feedback|annoying|bug|broken|doesn't work|does not work|too (small|big|slow|loud)|"
                  r"would be nice|i wish|should be|keeps)\b", tl):
         title = re.sub(r"^(feedback|some feedback)[:,]?\s*", "", t, flags=re.I)
@@ -377,7 +377,7 @@ def claude_bin():
     return ""
 
 
-# Ask Claude (2026-12-21, KV "our ask claude option actually seems to just hang"): `claude -p` cold-starts in
+# Ask Claude: `claude -p` cold-starts in
 # tens of seconds on a phone, so the popup shows a counter and a Stop button, and the call has a hard limit.
 # The call runs in its own process group: a timeout or the popup's Stop (SIGTERM to this process) ends claude
 # and anything it started, instead of leaving it orphaned and still spending the plan (seen on the 7T 18:55).
@@ -923,7 +923,7 @@ def gh_ready():
 
 
 def file_issue(d):
-    """gh on the phone (its own token) if it is signed in, else the same gh command on daresso over ssh.
+    """gh on the phone (its own token) if it is signed in, else the same gh command on the work host over ssh.
     Always -R FEEDBACK_REPO: never gh's default repo, which in a fork's clone is the upstream parent."""
     if not isinstance(d, dict) or d.get("repo") != FEEDBACK_REPO:
         return 4, "", "feedback is filed only to %s" % FEEDBACK_REPO
@@ -956,12 +956,14 @@ def file_issue(d):
 def alarm_argv(when, label):
     if shutil.which("mobile-os"):
         return ["mobile-os", "alarm", "add", when, label]
-    # A user timer that wakes the phone (WakeSystem) and rings through feedbackd, with a notification.
+    # A user timer that wakes the phone (WakeSystem) and rings through feedbackd, with a notification. The screen lights
+    # as for a call: a dark phone would go back to sleep 5 s later, in the middle of the ringing.
     m = re.fullmatch(r"\+(\d+)\s*([smh])", when.replace(" ", ""))
     timing = (["--on-active=%s%s" % (m.group(1), {"s": "s", "m": "min", "h": "h"}[m.group(2)])] if m
               else ["--on-calendar=" + when])
     return ["systemd-run", "--user", "--collect", "--unit=omamobile-alarm-%d" % int(time.time()),
             "--timer-property=WakeSystem=true", *timing, "--", "sh", "-c",
+            '[ "$(omarchy-shell lock wake 2>/dev/null)" = ok ] || omarchy-brightness-display on >/dev/null 2>&1; '
             'notify-send -u critical -a Alarm "$1"; command -v fbcli >/dev/null && fbcli -E alarm-clock-elapsed',
             "alarm", label]
 

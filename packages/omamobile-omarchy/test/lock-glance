@@ -28,7 +28,7 @@ cp "$here/lock-glance.qml" "$work/tst_lock_glance.qml"
 if ! grep -q "notifications/quiet.json" "$shell/plugins/lock/LockGlance.qml"; then
   sed -i "s|notifications/quiet.json|notifications.json|g" "$work/tst_lock_glance.qml"
 fi
-printf '.pragma library\nvar HOME = "%s"\n' "$work/home" > "$work/TestEnv.js"
+printf '.pragma library\nvar HOME = "%s"\nvar SHOTS = "%s"\n' "$work/home" "${LOCK_GLANCE_SHOTS:-}" > "$work/TestEnv.js"
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
 export QML_XHR_ALLOW_FILE_READ=1

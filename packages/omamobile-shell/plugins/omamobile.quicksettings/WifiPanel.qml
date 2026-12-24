@@ -34,6 +34,7 @@ Item {
 
   property bool opened: false
   property var device: null
+  property string trouble: ""        // of the connected network: "", "none" or "portal"
   property color foreground: Commons.Color.popups.text
 
   // The back glyph: the owner closes this and brings quick settings back.
@@ -71,6 +72,7 @@ Item {
       opened: opened,
       device: device ? device.name : null,
       enabled: wifiOn,
+      trouble: trouble,
       connected: rows.connected ? rows.connected.ssid : null,
       available: rows.available.map(function(row) { return { ssid: row.ssid, signal: row.signal, secured: row.secured, known: row.known } }),
       savedOutOfRange: savedRows.map(function(profile) { return profile.name }),
@@ -111,6 +113,10 @@ Item {
   property bool sheetConnected: false
   property bool sheetKnown: false
   property string sheetError: ""
+  // A tap beside the sheet keeps a typed password: the keyboard is close by,
+  // and a finger that misses it would throw the password away. Cancel, Back
+  // and Escape still do.
+  readonly property bool typed: sheet === "password" && passwordField.text.length > 0
   property bool showPassword: false
 
   property bool scanning: false
@@ -433,9 +439,35 @@ Item {
       opacity: root.reveal
     }
 
-    MouseArea {
+    ScrimTap {
       anchors.fill: parent
-      onClicked: root.close()
+      onTapped: if (!root.typed) root.close()
+    }
+
+    // Swipe up from the bottom edge closes the panel. Full screen on the
+    // home screen, it covers the dock that takes that swipe there, so
+    // without this only the back arrow got out. The page's body ends
+    // above the strip, so it never lies over the end of the list, where a
+    // scroll would close the page instead. (The panel's bottom inset alone
+    // was too thin to hit: the phone has no outer gap.) The strip is as
+    // tall as the launcher's home strip (Launcher.qml's touch), so the
+    // band that closes the page is the same with the home strip up or not.
+    Item {
+      id: swipeStrip
+      z: 100
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      height: Math.max(56, Style.space(56))
+
+      DragHandler {
+        target: null
+        xAxis.enabled: false
+        property real swipeY: 0
+        onActiveTranslationChanged: swipeY = activeTranslation.y
+        onActiveChanged: {
+          if (active) swipeY = 0
+          else if (swipeY < -24) root.close()
+        }
+      }
     }
 
     BorderSurface {
@@ -467,7 +499,7 @@ Item {
         anchors.fill: parent
         anchors.topMargin: panel.contentTopInset
         anchors.rightMargin: panel.contentRightInset
-        anchors.bottomMargin: panel.contentBottomInset
+        anchors.bottomMargin: Math.max(panel.contentBottomInset, swipeStrip.height)
         anchors.leftMargin: panel.contentLeftInset
 
         // ---------- Header: back, title, rescan
@@ -697,7 +729,7 @@ Item {
                 width: Style.font.display
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
-                text: entryItem.isSaved ? "󰤮" : WifiModel.wifiIcon(entryItem.row.signal)
+                text: entryItem.isSaved ? "󰤮" : WifiModel.wifiIcon(entryItem.row.signal, entryItem.row.connected ? root.trouble : "")
                 color: entryItem.row.connected ? Commons.Color.accent : root.foreground
                 opacity: entryItem.isSaved ? 0.5 : 1
                 font.family: Style.font.family
@@ -727,7 +759,7 @@ Item {
                   width: parent.width
                   textFormat: Text.PlainText
                   text: entryItem.isSaved ? (entryItem.failure || "Saved")
-                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure)
+                    : WifiModel.rowStatus(entryItem.row, entryItem.busy ? root.actionKind : "", entryItem.failure, root.trouble)
                   color: entryItem.failure ? Commons.Color.urgent : Qt.darker(root.foreground, 1.4)
                   font.family: Style.font.family
                   font.pixelSize: Readable.px(Style.font.caption)
@@ -769,9 +801,9 @@ Item {
           visible: root.sheet !== ""
           color: Commons.Color.menu.scrim
 
-          MouseArea {
+          ScrimTap {
             anchors.fill: parent
-            onClicked: root.cancelSheet()
+            onTapped: if (!root.typed) root.cancelSheet()
           }
         }
 
@@ -875,7 +907,19 @@ Item {
               }
             }
 
-            // Actions: Disconnect / Forget / Cancel.
+            // Actions: Share / Disconnect / Forget / Cancel.
+            SheetButton {
+              objectName: "wifiShare"
+              visible: root.sheet === "actions" && root.sheetConnected && !!root.device
+              width: parent.width
+              label: "Share as a QR code"
+              onTapped: {
+                Quickshell.execDetached(["sh", decodeURIComponent(String(Qt.resolvedUrl("wifi-share.sh")).replace(/^file:\/\//, "")), root.device.name])
+                root.cancelSheet()
+                root.close()
+              }
+            }
+
             SheetButton {
               visible: root.sheet === "actions" && root.sheetConnected
               width: parent.width
@@ -898,6 +942,48 @@ Item {
               onTapped: root.cancelSheet()
             }
           }
+        }
+      }
+    }
+  }
+
+  // Over an app the window above fits inside the home strip's reserved zone
+  // (ExclusionMode.Normal), so the bottommost rows of the screen still
+  // belonged to the strip: a swipe up there opened Recents over the page
+  // instead of closing it. While the page is up this window ignores that
+  // zone and takes the same band as the page's strip at the true bottom
+  // edge, and closes the page the same way. The strip is the home strip's
+  // own height, so over an app this window covers all of the zone the home
+  // strip reserves; on the home screen, where the page already reaches the
+  // bottom, it lies right over the page's own strip and never reaches the
+  // end of the list. While a sheet is up it
+  // steps back: the password sheet brings the on-screen keyboard, and the
+  // home strip is the keyboard's strip then.
+  PanelWindow {
+    visible: root.opened && root.sheet === ""
+    anchors { left: true; right: true; bottom: true }
+    implicitHeight: swipeStrip.height
+    exclusionMode: ExclusionMode.Ignore
+    color: "transparent"
+    WlrLayershell.namespace: "omamobile-wifi-edge"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    // On an Item: pointer handlers straight on a window get no events.
+    Item {
+      anchors.fill: parent
+
+      // A tap out here is a tap outside the panel: close, like the scrim.
+      MouseArea { anchors.fill: parent; onClicked: root.close() }
+
+      DragHandler {
+        target: null
+        xAxis.enabled: false
+        property real swipeY: 0
+        onActiveTranslationChanged: swipeY = activeTranslation.y
+        onActiveChanged: {
+          if (active) swipeY = 0
+          else if (swipeY < -24) root.close()
         }
       }
     }

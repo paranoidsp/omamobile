@@ -5,6 +5,8 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Wayland
 import qs.Commons
 import "launcher"
 
@@ -139,7 +141,43 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 1, "the hold took: " + JSON.stringify(Quickshell.executed))
+      compare(voiceCalls("cancel"), 1, "the swipe takes the voice bar back")
       compare(calls("hl.dsp.focus"), 1, "and the swipe still goes home")
+    }
+
+    // Down, then up by `px` in even steps over `ms`, then off.
+    function pull(item, px, ms) {
+      var x = item.width / 2, y = item.height / 2, t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 14; i++) { wait(ms / 14); t.move(0, item, x, y - px * i / 14).commit() }
+      t.release(0, item, x, y - px).commit()
+      wait(30)
+    }
+    // Still within the slop when the hold takes, past it soon after.
+    function test_a_slow_small_pull_leaves_no_microphone_on() {
+      var places = ["pillStrip", "keyboardStrip", "dock"]
+      for (var i = 0; i < places.length; i++) {
+        Quickshell.executed = []
+        pull(find(harness, places[i]), 14, 800)
+        compare(voiceCalls("start"), voiceCalls("cancel"), places[i] + ": " + JSON.stringify(Quickshell.executed))
+        wait(600)
+      }
+    }
+    function test_a_thumb_that_drifts_while_talking_keeps_the_voice_bar() {
+      var strip = find(harness, "pillStrip"), x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      wait(1800)
+      for (var d = 4; d <= 16; d += 4) { t.move(0, strip, x, y - d).commit(); wait(20) }
+      t.release(0, strip, x, y - 16).commit()
+      wait(30)
+      compare(voiceCalls("start"), 1); compare(voiceCalls("cancel"), 0)
+    }
+    function test_a_swipe_after_letting_go_of_a_hold_keeps_the_voice_bar() {
+      var strip = find(harness, "pillStrip")
+      hold(strip, strip.width / 2, strip.height / 2, 600)
+      pull(strip, 72, 60)
+      compare(voiceCalls("start"), 1); compare(voiceCalls("cancel"), 0)
     }
 
     function test_a_swipe_cancels_the_hold() {
@@ -156,7 +194,7 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 0, "moved past the threshold first: no voice, " + JSON.stringify(Quickshell.executed))
-      compare(ticks(), 0)
+      compare(ticks(), 1, "the one of recent apps, which opened at rest")
     }
 
     function test_a_tap_and_a_double_tap_never_open_voice() {
@@ -328,6 +366,134 @@ Item {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)
       compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    // `ms` between moves, then `rest` ms with the finger down, shaking a little.
+    function up(dy, ms, rest, moves) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      moves = moves || 12
+      for (var i = 1; i <= moves; i++) { t.move(0, item, x, y - dy * i / moves).commit(); wait(ms) }
+      for (var r = 0; r < rest; r += 40) { t.move(0, item, x, y - dy + (r / 40 % 2) * 3).commit(); wait(40) }
+      t.release(0, item, x, y - dy).commit()
+      wait(30)
+    }
+    function test_a_long_swipe_and_a_rest_open_recents() {
+      zones({ app: true })
+      up(280, 10, 0)
+      compare(calls("omamobile.switcher"), 1, "long: recent apps"); compare(calls("hl.dsp.focus"), 0)
+      Quickshell.executed = []
+      up(100, 10, 600)
+      compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
+    }
+
+    function test_letting_go_early_stays_and_a_flick_goes_home() {
+      zones({ app: true })
+      up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")
+      up(44, 5, 0, 3); compare(calls("hl.dsp.focus"), 1, "a flick, short too: home")
+      up(120, 8, 0); compare(calls("hl.dsp.focus"), 2)
+    }
+
+    // Open windows for the slides: a, then b, then c came to the front.
+    function openApps(names) {
+      ToplevelManager.activeToplevel = null
+      var list = names.map(function(n, i) {
+        var w = { appId: n }
+        w.activate = function() { ToplevelManager.activeToplevel = w; harness.appOnScreen = true }
+        return w
+      })
+      ToplevelManager.toplevels.values = list
+      Hyprland.toplevels.values = list.map(function(w, i) { return { wayland: w, workspace: { id: w.appId === "beside" ? 1 : i + 1 } } })
+      list.forEach(function(w) { ToplevelManager.activeToplevel = w })
+      return list
+    }
+    function front() { return ToplevelManager.activeToplevel ? ToplevelManager.activeToplevel.appId : "" }
+    function slide(name, dx, dy) {
+      var item = find(harness, name)
+      var x = item.width / 2 - dx / 2, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) { t.move(0, item, x + dx * i / 12, y + (dy || 0) * i / 12).commit(); wait(5) }
+      t.release(0, item, x + dx, y + (dy || 0)).commit()
+      wait(30)
+    }
+
+    function test_a_slide_goes_back_through_the_apps_and_forward_again() {
+      zones({ app: true })
+      openApps(["a", "b", "c"])
+      slide("pillStrip", 200); compare(front(), "b"); compare(ticks(), 1, "a tick")
+      slide("pillStrip", 200); compare(front(), "a", "the second slide goes further back")
+      slide("pillStrip", 200); compare(front(), "a", "there is no more"); compare(ticks(), 2, "and no tick for it")
+      slide("pillStrip", -200); compare(front(), "b")
+      slide("keyboardStrip", -200); compare(front(), "c", "under the keyboard too")
+      compare(calls("hl.dsp.focus"), 0, "never home"); compare(calls("omamobile.switcher"), 0)
+    }
+    // The still under the finger: `at` runs with the finger still down.
+    function drag(dx, dy, at) {
+      var item = find(harness, "pillStrip"), x = 200, y = item.height / 2, t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) {
+        t.move(0, item, x + dx * i / 12, y + dy * i / 12).commit()
+        if (i === 6) find(harness, "followStill").hasContent = !!find(harness, "followStill").captureSource
+        wait(5)
+      }
+      at(find(harness, "appFollow"), find(harness, "followStill"))
+      t.release(0, item, x + dx, y + dy).commit()
+    }
+    function test_the_app_follows_the_finger() {
+      zones({ app: true })
+      var w = openApps(["n", "o"])
+      Hyprland.focusedWorkspace = { toplevels: { values: [w[1]] } }
+      drag(0, -110, function(f, s) { verify(f.visible); verify(s.scale < 0.9, s.scale); compare(s.captureSource.appId, "o") })
+      compare(calls("hl.dsp.focus"), 0, "not before it is gone"); tryCompare(find(harness, "appFollow"), "visible", false); compare(calls("hl.dsp.focus"), 1)
+      drag(30, 0, function(f, s) { verify(f.visible); verify(s.x > 5, s.x); wait(200) })
+      compare(front(), "o", "too short"); tryCompare(find(harness, "appFollow"), "visible", false)
+      drag(120, 0, function(f, s) { verify(s.x > 60, s.x); compare(f.before.appId, "n") })
+      compare(front(), "o", "not before it is there"); tryCompare(find(harness, "appFollow"), "visible", false); compare(front(), "n")
+      compare(find(harness, "followStill").captureSource, null, "no still kept")
+      // Two apps on the screen: nothing to draw, and the swipe still works.
+      Quickshell.executed = []
+      Hyprland.focusedWorkspace = { toplevels: { values: w } }
+      drag(0, -110, function(f) { verify(!f.visible) })
+      compare(calls("hl.dsp.focus"), 1)
+      Hyprland.focusedWorkspace = { toplevels: { values: [] } }
+    }
+    function test_after_another_way_to_an_app_the_order_starts_over() {
+      zones({ app: true })
+      var w = openApps(["d", "e", "f"])
+      slide("pillStrip", 200); compare(front(), "e")
+      w[0].activate()
+      slide("pillStrip", 200); compare(front(), "e", "the app before d")
+    }
+    function test_short_or_slanted_is_no_slide() {
+      zones({ app: true })
+      openApps(["g", "h"])
+      slide("pillStrip", 20); compare(front(), "h")
+      slide("pillStrip", 60, -80); compare(front(), "h"); compare(calls("hl.dsp.focus"), 1, "a slanted swipe up goes home")
+    }
+    function test_a_slow_slide_needs_two_fifths_of_the_way() {
+      zones({ app: true })
+      openApps(["p", "q"])
+      drag(120, 0, function() { wait(200) }); compare(front(), "q", "slow and short: stays")
+      drag(200, 0, function() { wait(200) }); compare(front(), "p", "slow and far")
+    }
+    function test_apps_that_share_a_screen_count_each() {
+      zones({ app: true })
+      openApps(["i", "j", "beside", "k"])
+      var w = ToplevelManager.toplevels.values
+      w[0].activate()
+      slide("pillStrip", 200); compare(front(), "k")
+      slide("pillStrip", 200); compare(front(), "beside", "it shares i's screen")
+      slide("pillStrip", 200); compare(front(), "j")
+    }
+    function test_from_the_dock_to_the_last_app() {
+      openApps(["l", "m"])
+      zones({})
+      slide("dock", -120); compare(front(), "m"); compare(harness.appOnScreen, false, "left does nothing")
+      ToplevelManager.activeToplevel = null
+      slide("dock", 120); compare(front(), "m"); compare(calls("expand"), 0, "no tap")
+      zones({ app: true })
     }
   }
 }

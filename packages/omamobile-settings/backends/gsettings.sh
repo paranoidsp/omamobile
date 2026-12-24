@@ -5,7 +5,7 @@
 #   gsettings.sh get SCHEMA KEY
 #   gsettings.sh set SCHEMA KEY VALUE
 # Booleans read and write as on/off (the settings core's bool type); integers, doubles and
-# strings pass through (strings without their quotes). Other GVariant types are refused.
+# strings pass through (strings without their quotes; a key with fixed choices is one). Other GVariant types are refused.
 # GSETTINGS_FAKE (tests): a directory with a gsettings stand-in, put first on PATH.
 set -euo pipefail
 [[ -z ${GSETTINGS_FAKE:-} ]] || PATH=$GSETTINGS_FAKE:$PATH
@@ -13,7 +13,7 @@ verb=${1:-}; schema=${2:-}; key=${3:-}; value=${4:-}
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
 [[ -n $schema && -n $key ]] || fail "usage: gsettings.sh get|set SCHEMA KEY [VALUE]"
 [[ $schema =~ ^[A-Za-z0-9._-]+$ && $key =~ ^[A-Za-z0-9._-]+$ ]] || fail "bad schema or key"
-type=$(gsettings range "$schema" "$key" 2>/dev/null | sed -n '1s/^type //p') || true
+type=$(gsettings range "$schema" "$key" 2>/dev/null | sed -n '1{s/^type //p;s/^enum$/s/p}') || true
 [[ -n $type ]] || fail "$schema has no key $key"
 case "$verb $type" in
   "get b") [[ $(gsettings get "$schema" "$key") == true ]] && echo on || echo off ;;

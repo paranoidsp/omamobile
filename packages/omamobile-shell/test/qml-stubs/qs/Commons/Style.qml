@@ -11,8 +11,10 @@ QtObject {
     property int body: 14
     property int subtitle: 16
     property int title: 18
+    property int heading: 20
     property int iconLarge: 18
     property int display: 28
+    property int displayLarge: 36
   }
   property QtObject spacing: QtObject {
     property int xxs: 2
@@ -22,6 +24,8 @@ QtObject {
     property int lg: 12
     property int xl: 16
     property int xxl: 24
+    property int xxxl: 28
+    property int huge: 32
     property int panelPadding: 16
     property int controlPaddingX: 12
   }

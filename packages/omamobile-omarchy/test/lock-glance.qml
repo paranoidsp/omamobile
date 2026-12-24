@@ -167,8 +167,10 @@ Item {
       harness.supplies = "Battery\t1\t87\tDischarging\t\nUSB\t\t\tCharging\t1\n"
       harness.suppliesHang = false
       Mpris.players.values = []
-      Quickshell.vars = { HOME: harness.home, OMARCHY_PATH: harness.home + "/omarchy" }
+      Quickshell.vars = { HOME: harness.home, OMARCHY_PATH: harness.home + "/omarchy", XDG_RUNTIME_DIR: harness.home + "/run" }
       Quickshell.started = []
+      Quickshell.executed = []
+      writeFile("run/omamobile-alarm.json", "")
       Quickshell.responder = function(argv) {
         var cmd = argv.join(" ")
         // The notifications service's forget: the file goes.
@@ -219,6 +221,181 @@ Item {
       harness.view.blankSerial += 1
       harness.view.displayDark = true
       settle()
+    }
+
+    // A ringing alarm (patch 0058).
+    function ringing(label, seconds) {
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: label, at: "07:00",
+                                                             until: Date.now() / 1000 + (seconds || 300) }))
+      settle()
+      wait(750)     // a touch in the moment they appear doesn't count
+    }
+    function answers() {
+      return Quickshell.executed.filter(function(a) { return a[0] === "mobile-os" }).map(function(a) { return a.join(" ") })
+    }
+
+    function test_alarm_buttons_only_while_it_rings() {
+      harness.notificationsRaw = entry("Signal", 60000, 1, "Ann", "hello") + "\n"
+      show()
+      compare(one("lockAlarm").visible, false)
+      compare(visibleCards().length, 1)
+      ringing("Work")
+      verify(one("lockAlarm-snooze").visible && one("lockAlarm-dismiss").visible)
+      compare(one("lockAlarmTitle").text, "Alarm 07:00")
+      compare(one("lockAlarmLabel").text, "Work")
+      compare(visibleCards().length, 0, "the buttons take the cards' place")
+      compare(visiblePinParts(), [])
+      verify(topOf("lockAlarm-snooze") > topOf("lockAlarm-dismiss"), "Snooze is nearer to the thumb")
+      tapOn(one("lockAlarm-snooze"))
+      compare(answers(), ["mobile-os alarm answer snooze"])
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 1, "one answer at a time")
+      compare(glance().showing, true, "the lock stays as it is")
+      compare(harness.submitted, [])
+      writeFile("run/omamobile-alarm.json", "")
+      settle()
+      compare(one("lockAlarm").visible, false)
+      compare(visibleCards().length, 1, "the cards are back")
+      tapOn(one("lockAlarm-snooze"))
+      compare(answers().length, 1, "nothing to tap once it is over")
+    }
+
+    function test_alarm_dismiss() {
+      show()
+      ringing("")
+      compare(one("lockAlarmLabel").visible, false)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), ["mobile-os alarm answer dismiss"])
+      wait(3200)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 2, "still ringing after 3 s, it can be answered again")
+    }
+
+    function test_alarm_label_hidden_with_the_text() {
+      writeFile(".local/state/omarchy/toggles/lock-hide-notification-text", "1")
+      ringing("Doctor")
+      compare(one("lockAlarmLabel").visible, false)
+      compare(findAll(harness.view, function(i) { return String(i.text || "").indexOf("Doctor") >= 0 }), [])
+      verify(one("lockAlarm-snooze").visible, "the buttons stay")
+    }
+
+    function test_alarm_comes_over_the_pin_view_and_stays_lit() {
+      toPin()
+      compare(glance().showing, false)
+      ringing("Work")
+      compare(glance().showing, true, "an alarm brings its buttons up")
+      harness.wakes = 0
+      wait(4300)
+      verify(harness.wakes > 0, "the screen stays lit")
+      blank()
+      harness.wakes = 0
+      wait(4300)
+      compare(harness.wakes, 0, "but not once the power key has turned it off")
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), [], "a touch on the dark screen answers nothing")
+      show()
+      harness.view.displayDark = false
+      wait(500)
+      swipeUp(harness.view, 240, 300)
+      settle()
+      compare(glance().showing, false, "the PIN view can still be reached")
+      compare(findChild(glance(), "lockGlanceIdle").returnAfter, 8000)
+    }
+
+    // A finger that slides over a button and comes off it meant something else
+    // (a swipe for the PIN, or sideways as over a card): it answers nothing.
+    function test_alarm_a_swipe_is_no_answer() {
+      show()
+      ringing("Work")
+      var b = one("lockAlarm-dismiss"), p = b.mapToItem(harness.view, 40, b.height / 2)
+      drag(harness.view, p.x, p.y, 200, 0)
+      compare(answers(), [], "sideways over Dismiss")
+      p = b.mapToItem(harness.view, b.width / 2, b.height - 8)
+      drag(harness.view, p.x, p.y, 0, -(b.height - 16))
+      compare(answers(), [], "a short swipe up on Dismiss")
+    }
+
+    // The buttons come up under a finger that is busy with something else, such
+    // as the PIN's first digit: a touch at that moment was not for them.
+    function test_alarm_a_touch_as_it_appears_is_no_answer() {
+      toPin()
+      wait(500)
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: "Work", at: "07:00", until: Date.now() / 1000 + 300 }))
+      tryCompare(one("lockAlarm"), "visible", true, 3000)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), [], "Dismiss, in the moment it appears")
+      wait(1200)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), ["mobile-os alarm answer dismiss"], "a moment later it counts")
+    }
+
+    // Two alarms: the second one shows right after the first was answered. A
+    // second tap of the same thumb must not answer it unseen.
+    function test_alarm_the_next_one_is_not_answered_by_a_double_tap() {
+      show()
+      ringing("First")
+      tapOn(one("lockAlarm-dismiss"))
+      writeFile("run/omamobile-alarm.json", "")
+      tryCompare(one("lockAlarm"), "visible", false, 3000)
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 2, id: "b", label: "Second", at: "07:00", until: Date.now() / 1000 + 300 }))
+      tryCompare(one("lockAlarm"), "visible", true, 3000)
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers().length, 1)
+    }
+
+    // Afterwards nothing keeps the screen lit.
+    function test_alarm_over_the_screen_may_go_dark() {
+      show()
+      ringing("Work")
+      wait(4300)
+      verify(harness.wakes > 0)
+      writeFile("run/omamobile-alarm.json", "")
+      settle()
+      harness.wakes = 0
+      wait(4500)
+      compare(harness.wakes, 0)
+    }
+
+    function test_alarm_over_or_unreadable() {
+      ringing("Old", -5)
+      compare(one("lockAlarm").visible, false)
+      writeFile("run/omamobile-alarm.json", "{")
+      settle()
+      compare(one("lockAlarm").visible, false)
+      ringing("Work", 2)
+      compare(one("lockAlarm").visible, true)
+      tryCompare(one("lockAlarm"), "visible", false, 5000)
+    }
+
+    function test_alarm_not_on_a_computer_or_a_preview() {
+      harness.view.inputEnabled = false
+      ringing("Work")
+      compare(one("lockAlarm").visible, false, "the style preview's copy")
+      harness.view.inputEnabled = true
+      harness.view.keypad = false
+      settle()
+      compare(one("lockAlarm").visible, false, "a computer's lock")
+    }
+
+    function test_alarm_fits_data() {
+      return [{ tag: "small", w: 360, h: 640, s: "" }, { tag: "phone", w: 432, h: 960, s: "" },
+              { tag: "sensor", w: 432, h: 960, s: '{"x":540,"y":2005,"r":95,"w":1080,"h":2400}' }]
+    }
+    function test_alarm_fits(data) {
+      harness.width = data.w
+      harness.height = data.h
+      Quickshell.vars = Object.assign({}, Quickshell.vars, data.s ? { OMAMOBILE_LOCK_AROUND_SENSOR: "1" } : {})
+      setSensor(data.s)
+      harness.view.destroy()
+      harness.view = createTemporaryObject(lockComponent, harness)
+      writeFile(".local/state/omamobile/weather.json", JSON.stringify({ at: Date.now(), temperature: 12, text: "Rain" }))
+      ringing("Take the early train to the airport and don't forget the passport")
+      console.log(data.tag, "room", one("lockAlarm").room, "takes", one("lockAlarm").height)
+      verify(bottomOf("lockGlanceWeather") <= topOf("lockAlarm"), "below the date and the weather")
+      verify(bottomOf("lockAlarm-snooze") < topOf("lockGlanceHint"), "above the hint")
+      if (data.s) verify(bottomOf("lockAlarm-snooze") < glance().sensorTop, "above the fingerprint sensor")
+      verify(one("lockAlarm-snooze").height >= 60 && one("lockAlarm-snooze").width >= 300, "big")
+      if (TestEnv.SHOTS) grabImage(harness.view).save(TestEnv.SHOTS + "/alarm-" + data.tag + ".png")
     }
 
     function test_glance_first_and_alone() {
@@ -736,6 +913,64 @@ Item {
       writeFile(".local/state/omarchy/toggles/credential-password", "")
     }
 
+    // The keyboard is asked for through squeekboard's bus name
+    function keyboardAsks() {
+      return Quickshell.executed.filter(function(c) { return c.indexOf("SetVisible") >= 0 }).map(function(c) { return c[c.length - 1] })
+    }
+    function test_a_tap_brings_back_the_keyboard_for_a_password() {
+      if (harness.view.tapped === undefined) skip("4.0.6: without patch 0063")
+      writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
+      settle()
+      swipeUp(harness.view, 240, 900)
+      settle()
+      compare(glance().showing, false)
+      compare(keyboardAsks().pop(), "true", "it comes up with the field")
+      var field = findAll(harness.view, function(i) { return i.echoMode !== undefined })[0]
+      verify(field.activeFocus)
+      var box = one("lockPinField")
+      var lost = 0
+      function count() { if (!field.activeFocus) ++lost }
+      field.activeFocusChanged.connect(count)
+      for (var round = 0; round < 2; ++round) {          // the second time after the screen was off
+        Quickshell.executed = []
+        mouseClick(harness.view, 240, 900)
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a tap on the background")
+        Quickshell.executed = []
+        mouseClick(box, box.width / 2, box.height / 2)
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a tap in the box")
+        Quickshell.executed = []
+        var touch = touchEvent(box)
+        touch.press(1, box, box.width / 2, box.height / 2).commit()
+        touch.release(1, box, box.width / 2, box.height / 2).commit()
+        wait(50)
+        compare(keyboardAsks(), ["true"], "a finger in the box")
+        compare(lost, 0, "the field keeps its focus")
+        if (round) break
+        harness.view.displayDark = true
+        harness.view.blankSerial += 1
+        settle()
+        compare(glance().showing, true)
+        harness.view.displayDark = false
+        wait(1000)
+        swipeUp(harness.view, 240, 900)
+        settle()
+        compare(glance().showing, false)
+        lost = 0
+      }
+      field.activeFocusChanged.disconnect(count)
+      // with the number pad a tap never brings it up
+      mouseClick(one("inputSwitch"), 5, 5)
+      settle()
+      Quickshell.executed = []
+      mouseClick(harness.view, 240, 60)
+      mouseClick(box, box.width / 2, box.height / 2)
+      settle()
+      verify(keyboardAsks().indexOf("true") < 0, "not over the number pad")
+      writeFile(".local/state/omarchy/toggles/credential-password", "")
+    }
+
     function test_computer_lock_unchanged() {
       harness.view.keypad = false
       settle()
@@ -794,6 +1029,32 @@ Item {
       harness.supplies = "Battery\t1\t87\tDischarging\t\nUSB\t\t\tCharging\t1\n"
       one("lockBattery").refresh()
       tryCompare(one("lockBatteryIcon"), "text", "󰂋")
+    }
+
+    // Patch 0057: the current into the battery under the date while the
+    // battery says Charging. Gauges differ in sign, so the magnitude shows;
+    // nothing with the gauge discharging (a charge limit holding with the
+    // charger online), and nothing stale across a dark display.
+    function test_charging_current_line() {
+      var line = one("lockGlanceCharge")
+      verify(!line.visible, "the default supplies: the gauge says Discharging, no line")
+      harness.supplies = "Battery\t1\t81\tCharging\t\t\t1234567\nWireless\t\t\t\t1\t\t\n"
+      one("lockBattery").refresh()
+      tryCompare(line, "text", "Charging \u00b7 1,235 mA")
+      verify(line.visible)
+      var date = one("lockGlanceDate")
+      tryVerify(function() { return line.mapToItem(harness.view, 0, 0).y > date.mapToItem(harness.view, 0, 0).y },
+                2000, "under the date")
+      harness.supplies = "Battery\t1\t81\tCharging\t\t\t-950000\n"
+      one("lockBattery").refresh()
+      tryCompare(line, "text", "Charging \u00b7 950 mA")
+      blank()
+      compare(line.text, "", "dark: no current is kept for the next wake")
+      harness.supplies = "Battery\t1\t80\tDischarging\t\t\t-803125\nUSB\t\t\tCharging\t1\t\t\n"
+      show()
+      tryCompare(one("lockBatteryPercent"), "text", "80%")
+      compare(line.text, "", "a charger online with the gauge discharging shows no current")
+      verify(!line.visible)
     }
 
     // A reading that never comes back is not left up: the stale timer clears

@@ -2,6 +2,39 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.28 (unreleased)
+
+- The "Process crashed" notice goes away by itself, comes once a day per program, and asks before it starts an agent.
+
+## 0.1.66-1.27 (unreleased)
+
+- Lock screen: a tap in the password box, or beside it, always brings the keyboard up.
+
+## 0.1.66-1.25 (unreleased)
+
+- The clipboard page uses the whole width on an upright phone, so more of each entry can be read. The preview beside the list is only there when the phone is held sideways.
+
+## 0.1.66-1.24 (unreleased)
+
+- The lock screen ends a screen recording at once, and shows no pressed key, pattern line or keyboard until it has ended, so that no PIN is in a video.
+
+## 0.1.66-1.23 (unreleased)
+
+- A ringing alarm has two big buttons on the lock screen, Snooze and Dismiss: no need to unlock. The screen stays lit while it rings. With "Hide notification text" on, the alarm's name isn't shown.
+
+## 0.1.66-1.22 (unreleased)
+
+- Settings > Lock & Security > Hide notification text: the lock screen then shows which app has a message, but not the message, and no music titles. Off by default.
+- While the phone charges, the lock screen shows how fast, under the date: "Charging · 1,234 mA". A slow cable or charger is seen at once.
+
+## 0.1.66-1.20 (unreleased)
+
+- On the lock screen, "Enter your password once after a restart" no longer runs across the clock.
+
+## 0.1.66-1.17 (unreleased)
+
+- The phone no longer looks for updates by itself while on mobile data or a metered Wi-Fi. After each restart that loaded about 12 MB. Looking for updates by hand still works anywhere.
+
 ## 0.1.66-1.15 (unreleased)
 
 - A swipe pattern is still there after a restart. The settings used to turn it off again at every start.

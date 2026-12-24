@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Calls through a Bluetooth headset on the OnePlus 7T, the session's half:
+# opens the headset's call link through PipeWire. EXPERIMENTAL and off:
+# starts only after `op7t-call-audio setting bluetooth set on`, which the
+# kernel must support. See op7t-bt-call and README.md.
+[Unit]
+Description=OnePlus 7T calls through a Bluetooth headset (experimental)
+After=pipewire.service wireplumber.service
+ConditionPathExists=/etc/omamobile/sm8150-cellular
+
+[Service]
+ExecCondition=/usr/bin/grep -qx OP7T_CALL_BLUETOOTH=1 /etc/default/op7t-call
+ExecStart=/usr/lib/omamobile/hotdogb/op7t-bt-call
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

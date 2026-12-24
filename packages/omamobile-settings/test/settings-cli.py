@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLI = os.path.join(HERE, "..", "bin", "omamobile-set")
@@ -295,12 +296,27 @@ ok('"audio.volume"' not in git("show", "phone/op7:settings/common.toml") and val
    "rollback --scope common undoes common only; the profile change stays")
 
 # --- confirm or revert
+# The question's timeout follows the machine: 1 s where a call takes a moment, longer where it takes seconds, or the
+# answer comes too late and three checks fail that have nothing wrong (daresso under load, 2026-12-23).
+_t = time.monotonic()
+cli("pending")
+wait_s = max(1, round(6 * (time.monotonic() - _t)))
+ENV["OMAMOBILE_SETTINGS_CONFIRM_S"] = str(wait_s)
+
+
+def gone(done):                                    # the timeout, and time for the process that ends it
+    for _ in range(4 * (wait_s + 20)):
+        if done():
+            return
+        time.sleep(.25)
+
+
 cli("set", "display.scale", "2.0", "--no-confirm", check=0)
 head = tip()
 r = cli("set", "display.scale", "3.0", check=0)
 ok('"pending": true' in r.stdout and stored("scale") == "3.0", "risky change applied live and pending", r.stdout)
 ok(tip() == head and "display.scale" in cli("pending").stdout, "pending change not committed yet")
-time.sleep(2.5)
+gone(lambda: stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")))
 ok(stored("scale") == "2.0" and not os.listdir(os.path.join(state, "pending")),
    "unconfirmed change reverted itself after the timeout")
 ok(tip() == head, "a reverted change leaves no commit")
@@ -308,7 +324,7 @@ cli("set", "display.scale", "2.5", check=0)
 cli("confirm", "display.scale", check=0)
 ok(stored("scale") == "2.5" and "Confirmed: yes" in git("log", "-1", "--format=%B", "phone/op7"),
    "confirm keeps it and commits it")
-time.sleep(1.5)
+time.sleep(wait_s + .5)
 ok(stored("scale") == "2.5", "a confirmed change is not reverted later")
 
 # a risky setting the journal has never held (no default): an unconfirmed change goes back to the live value
@@ -317,7 +333,7 @@ open(os.path.join(fake, "zoom"), "w").write("2.25\n")
 r = cli("set", "display.zoom", "2.5", check=0)
 ok("goes back to 2.25" in r.stderr and "display.zoom 2.25 -> 2.5" in cli("pending").stdout,
    "a never-set risky change names the live value it goes back to", r.stderr)
-time.sleep(2.5)
+gone(lambda: stored("zoom") == "2.25")
 ok(stored("zoom") == "2.25", "an unconfirmed never-set change restores the live value", stored("zoom"))
 
 # --- last known good and the boot guard
@@ -353,6 +369,28 @@ for _ in range(3):
     cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "running"}, check=0)
     cli("restore", check=0)
 ok(val("audio.volume") == 90, "three starts after sessions that died (system still running) still roll back")
+# what a start never puts back (enforce = false: radios), its fallback leaves too; a rollback by hand restores it
+with open(os.path.join(schema, "35-tile.toml"), "w") as f:
+    be = os.path.join(fakebin, "fake-backend")
+    f.write(f'["radio.tile"]\ntype = "int"\nenforce = false\nset = ["{be}", "set", "tile", "{{value}}"]\nget = ["{be}", "get", "tile"]\nget_path = "v"\n')
+cli("set", "radio.tile", "1", check=0)
+time.sleep(1.1)                                    # tags have whole seconds
+cli("restore", env=H, check=0)
+good = json.loads(cli("tick", env=H, check=0).stdout).get("good", "")
+cli("set", "radio.tile", "2", check=0)
+cli("set", "audio.volume", "12", check=0)
+for how in ("three bad starts", "safe mode"):
+    open(os.path.join(fake, "tile"), "w").write("3\n")   # the tile, after Settings
+    if how == "safe mode":
+        cli("set", "audio.volume", "12", check=0)
+        open(os.path.join(state, "safe-mode"), "w").close()
+    for _ in range(1 if how == "safe mode" else 3):
+        cli("restore", check=0)
+    ok(val("audio.volume") == 90 and stored("tile") == "3" and val("radio.tile") == 2,
+       f"{how}: the others go back, a radio stays as it is", f'{val("audio.volume")} {stored("tile")} {val("radio.tile")}')
+cli("rollback", "--to", good, check=0)
+ok(stored("tile") == "1" and val("radio.tile") == 1, "a rollback asked for by hand restores it", stored("tile"))
+os.unlink(os.path.join(schema, "35-tile.toml"))
 
 # --- repo schema fragments, trust rule, and the build cache
 os.makedirs(os.path.join(repo, "settings/schema"), exist_ok=True)
@@ -472,6 +510,95 @@ ok(open(os.path.join(fake, "radio")).read().strip() == "0", "reapply leaves an e
 b = json.loads(cli("build", "--probe", "--out", "-").stdout)
 row = {x["id"]: x for x in b["settings"]}
 ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", str(row["radio.wifi"]))
+
+cli("set", "radio.wifi", "1", check=0)
+ok(open(os.path.join(fake, "radio")).read().strip() == "1", "choosing the recorded value again brings the phone to it")
+
+# --- enforce = "once": applied once per value; a change made outside Settings then stays (theme, font)
+def once_schema(enforce):
+    open(os.path.join(schema, "32-once.toml"), "w").write(
+        '["look.accent"]\ntype = "int"\n%sset = ["%s", "set", "accent", "{value}"]\nget = ["%s", "get", "accent"]\nget_path = "v"\n'
+        % (enforce, os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+
+
+def outside(v):
+    open(os.path.join(fake, "accent"), "w").write(f"{v}\n")
+
+
+def live_row():
+    return {x["id"]: x for x in json.loads(cli("build", "--probe", "--out", "-").stdout)["settings"]}["look.accent"]
+
+
+once_file = os.path.join(state, "applied-once.json")
+once_schema("")                                    # as before this change: applied at every start
+cli("set", "look.accent", "1", check=0)
+cli("reapply", "--actor", "boot", check=0)
+outside(2)
+once_schema('enforce = "once"\n')                  # the update arrives; the owner's change is older than it
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "2", "the first start after the update keeps a change made outside Settings", stored("accent"))
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "2" and live_row()["live"] == 2, "it stays, and Settings shows it", str(live_row()))
+r = cli("set", "look.accent", "1", check=0)
+ok(stored("accent") == "1" and '"changed": true' in r.stdout, "choosing the recorded one in Settings applies it", r.stdout)
+cli("set", "look.accent", "3", check=0)
+outside(4)
+cli("reapply", "--actor", "boot", check=0)
+ok(stored("accent") == "4", "set in Settings, then changed outside: the later one stays")
+cli("set", "look.accent", "5", "--scope", "profile", env=P, check=0)
+cli("set", "look.accent", "6", "--scope", "phone", check=0)
+cli("reset", "look.accent", "--scope", "phone", check=0)
+outside(4)
+cli("reapply", "--actor", "profile", env=P, check=0)
+ok(stored("accent") == "5", "a profile with a value of its own applies it", stored("accent"))
+outside(4)
+cli("reapply", "--actor", "profile", env=P, check=0)
+ok(stored("accent") == "4", "once: the next start of that profile leaves a change alone", stored("accent"))
+os.unlink(once_file)
+os.unlink(os.path.join(state, "applied.json"))
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "5", "a new phone gets the recorded value at its first start", stored("accent"))
+open(once_file, "w").write("not json")
+outside(4)
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "4" and json.load(open(once_file)).get("look.accent") == 5, "a damaged record keeps what the phone has")
+os.unlink(once_file)
+open(os.path.join(schema, "32-once.toml"), "w").write('["look.accent"]\ntype = "int"\n')
+cli("set", "look.accent", "7", env=P, check=0)     # recorded only
+once_schema('enforce = "once"\n')
+cli("reapply", "--actor", "boot", env=P, check=0)
+ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+# --- confirm = "remote": asked about over ssh, from an agent or the command line, not from the Settings app (airplane mode)
+def plane(confirm):
+    open(os.path.join(schema, "34-plane.toml"), "w").write(
+        '["radio.plane"]\ntype = "int"\nrisk = "lockout"\nenforce = false\n%sset = ["%s", "set", "plane", "{value}"]\nget = ["%s", "get", "plane"]\nget_path = "v"\n'
+        % (confirm, os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+
+
+plane('confirm = "remote"\n')
+r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
+ok('"commit"' in r.stdout and "pending" not in r.stdout and stored("plane") == "1", "switched on in Settings: done, no question", r.stdout)
+time.sleep(wait_s + .6)
+ok(stored("plane") == "1", "and it doesn't go back by itself", stored("plane"))
+open(os.path.join(fake, "plane"), "w").write("0\n")   # the tile switched it off
+r = cli("set", "radio.plane", "1", "--actor", "ui", check=0)
+ok("pending" not in r.stdout and stored("plane") == "1", "on again in Settings after the tile: no question either", r.stdout)
+r = cli("set", "radio.plane", "0", "--actor", "ssh", check=0)
+ok('"pending": true' in r.stdout, "over ssh it asks", r.stdout)
+gone(lambda: stored("plane") == "1")
+ok(stored("plane") == "1", "and goes back without an answer", stored("plane"))
+plane("")
+ok('"pending": true' in cli("set", "radio.plane", "0", "--actor", "ui", check=0).stdout, "the others still ask in Settings")
+cli("confirm", "radio.plane", check=0)
+plane('confirm = "sometimes"\n')
+ok("confirm must be" in cli("list").stderr + cli("build", "--out", "-").stderr, "an unknown confirm value is reported")
+os.unlink(os.path.join(schema, "34-plane.toml"))
+shipped = tomllib.load(open(os.path.join(HERE, "..", "settings.d/20-omarchy.toml"), "rb"))
+ok([i for i in shipped if shipped[i].get("enforce") == "once"] == ["look.theme", "look.font", "power.profile", "desktop.workspace_layout"],
+   "what Omarchy changes and restores by itself is applied once", str([i for i in shipped if shipped[i].get("enforce") == "once"]))
+open(os.path.join(schema, "33-bad.toml"), "w").write('["look.bad"]\ntype = "int"\nenforce = "sometimes"\n')
+ok("enforce must be" in cli("list").stderr + cli("build", "--out", "-").stderr, "an unknown enforce value is reported")
+os.unlink(os.path.join(schema, "33-bad.toml"))
 
 # --- the session environment: over ssh (fleet profile/undo, reapply) backends still reach the running Hyprland
 import socket as _socket

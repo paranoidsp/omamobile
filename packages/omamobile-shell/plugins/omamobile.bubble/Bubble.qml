@@ -14,7 +14,7 @@ import "BubbleModel.js" as Model
 // bar and the on-screen keyboard (normal exclusion, as the back gesture's
 // strips). It is not drawn over the lock screen (no above_lock rule) or a
 // fullscreen window. Dragging it onto the X near the bottom edge hides it
-// until the next login (a long press does nothing, KV 2026-12-21); Settings >
+// until the next login (a long press does nothing); Settings >
 // Screen agent turns it off (~/.config/omamobile/bubble.json).
 //
 // Left alone for a moment it tucks into its edge, as a pill in the margin
@@ -22,7 +22,7 @@ import "BubbleModel.js" as Model
 // 2026-12-22). A tap on the pill is a tap on the bubble; a drag brings the
 // whole bubble out. {"tuck": false} in bubble.json keeps it out.
 //
-// A tap captures nothing (KV, 2026-12-20). It runs `omamobile-bubble
+// A tap captures nothing. It runs `omamobile-bubble
 // toggle`: with no agent open, Claude Code starts in a new foot window on
 // its own workspace, opened silently, so the app in front keeps the focus
 // and the keyboard; with the agent open, the tap swaps to it, and a tap in
@@ -32,10 +32,10 @@ import "BubbleModel.js" as Model
 // (open, tap, type, key), where a step that sends, posts, buys or deletes
 // needs the user's approval in the agent window.
 //
-// Bubble v2 (KV, 2026-12-20 ~17:55): a tap opens the voice popup
+// Bubble v2: a tap opens the voice popup
 // (VoicePopup.qml) instead: live words while you speak, then edit, then
 // "Do it", routed by omamobile-bubble-route (phone control, work on
-// daresso, feedback issue, or this agent with the words). With the agent
+// your computer, feedback issue, or this agent with the words). With the agent
 // window open, the popup's "Agent" link swaps to it as the alpha's tap did.
 // {"tap": "agent"} in bubble.json brings the alpha's tap back.
 Item {
@@ -64,7 +64,7 @@ Item {
   function review(text) { return voicePopup.review(String(text || "")) }
   function act() { return voicePopup.act() }
   function ask() { return voicePopup.askClaude() }
-  // The chooser (KV 2026-12-21): choose command|ask|type|copy, then go (the primary button); stopAsk.
+  // The chooser: choose command|ask|type|copy, then go (the primary button); stopAsk.
   function choose(d) { return voicePopup.choose(String(d || "")) }
   function go() { return voicePopup.primary() }
   function stopAsk() { return voicePopup.stopAsk() }
@@ -338,7 +338,7 @@ Item {
         TapHandler {
           id: tapper
           gesturePolicy: TapHandler.DragThreshold
-          // A long press does nothing (KV 2026-12-21); a tap is a tap.
+          // A long press does nothing; a tap is a tap.
           onTapped: root.tapBubble()
         }
       }

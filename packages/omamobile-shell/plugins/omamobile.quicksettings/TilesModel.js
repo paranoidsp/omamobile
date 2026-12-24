@@ -27,6 +27,7 @@ var CATALOG = [
   { id: "mobile-data", label: "Mobile data" },
   { id: "airplane", label: "Airplane mode" },
   { id: "hotspot", label: "Hotspot" },
+  { id: "tailscale", label: "Tailscale" },
   { id: "dnd", label: "Do not disturb" },
   { id: "sound", label: "Sound mode" },
   { id: "torch", label: "Torch" },
@@ -44,7 +45,9 @@ var CATALOG = [
   { id: "keyboard", label: "Keyboard" },
   { id: "clipboard", label: "Clipboard" },
   { id: "dictation", label: "Dictation" },
-  { id: "sysmon", label: "System monitor" }
+  { id: "sysmon", label: "System monitor" },
+  { id: "timer", label: "Timer" },
+  { id: "sleep-now", label: "Sleep now" }
 ]
 
 // The first four are the collapsed sheet's row, as on Android: the toggles
@@ -198,6 +201,12 @@ function parseProbe(text) {
   return out
 }
 
+// Do not disturb: what alarms do then, on the tile, so nobody is surprised.
+function dndStatus(enabled, alarms) {
+  if (!enabled) return "Off"
+  return alarms === "off" ? "On, no alarms" : alarms === "loud" ? "On, alarms ring" : alarms === "vibrate" ? "On, alarms vibrate" : "On"
+}
+
 // Status lines for the probed tiles, from parseProbe's object.
 // The Sound mode tile's status from tile-state.sh's sound_mode key.
 function soundStatus(mode) {
@@ -314,6 +323,7 @@ if (typeof module !== "undefined") {
     parseProbe: parseProbe,
     powerStatus: powerStatus,
     soundStatus: soundStatus,
+    dndStatus: dndStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,

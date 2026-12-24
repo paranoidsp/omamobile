@@ -2,6 +2,109 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.49 (unreleased)
+
+- Battery page: how many watts the phone takes. On top: idle, on average since the last charge, and now. Below: with the screen on, off or asleep, and for how long; a line over the days, where a tap shows that day and the release it ran; how long a full battery would last at the idle draw; the best and the worst idle hour. All of it measured at the battery, time on the cable left out; it says so when there isn't enough yet. It needs omamobile-battery-stats 0.6.
+- A green sign after the clock while an app uses the microphone or a camera, also over a fullscreen app and on the lock screen. A tap in the bar says which app.
+- Say "feedback" to the voice button on the home screen and Claude Code opens with your words and the feedback skill. In an app the words are typed as always, and a button offers it.
+- Sleep now, a quick settings tile (add it with Edit) and in the menu of the held power key. It locks the phone and lets it sleep until you wake it; if it can't, it says why. There on the OnePlus 7; on the 7T it is off until you switch it on in Settings > Power & Battery (omamobile-settings 0.2.0-53). Where it is on, it takes the place of Suspend, which skips the phone's own checks.
+- With sleep switched on, a download or an alarm within two minutes keeps the phone awake.
+- An alarm lights the screen of a phone that was asleep.
+
+## 0.2.185-1.45 (unreleased)
+
+- History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
+- History: an app that is known under two names, such as Chromium, is one row. An average per day counts only the days that were recorded; before, it could be too low.
+
+## 0.2.185-1.42 (unreleased)
+
+- Going home and back into an app no longer holds everything up for about a third of a second.
+- The app follows your finger: it shrinks as you swipe up from the pill, and slides with the next app beside it as you slide sideways. Let go early and it springs back. A quick flick changes apps at once; a slow slide does so past two fifths of the screen, as on Android.
+- A slow, small pull on the pill or the search bar no longer leaves the microphone on: it counted as a hold and started voice input. Moving the finger right after takes it back.
+
+## 0.2.185-1.37 (unreleased)
+
+- New tab in the system monitor: History. How long the screen was on, what the battery and the data went to, over a day, a week or a month, and by app. A tap on a bar shows that hour or day, a tap on an app opens its own page. Below: sleep, temperatures, signal and storage. It needs omamobile-battery-stats 0.5; screen time by app is counted from then on.
+- New tile: Timer. Add it in the quick settings, choose 1 to 60 minutes, and it rings like an alarm, also when the phone sleeps. The time left stands in the top bar while it runs. The page says when it won't ring because the phone is on silent.
+- Share: send to one of your own computers is back. It works without giving Tailscale's settings to the phone's user; only one of your own machines can be chosen, and nothing is sent while the phone is locked.
+- Share your Wi-Fi: tap the connected network on the Wi-Fi page and let a guest scan the code. It goes away when the phone locks, when the screen turns off, and after two minutes.
+- Share: "Copy text" from a picture no longer hangs when the phone is busy.
+
+## 0.2.185-1.34 (unreleased)
+
+- The keyboard goes away when you swipe home from an app that keeps its text field, such as the terminal. Before, it stayed up on the home screen and pushed the icons up. Back in the app, it is there again.
+- The slide along the pill counts every open app, also two that share a screen. Before, the second of them was skipped.
+
+## 0.2.185-1.30 (unreleased)
+
+- Slide sideways along the pill at the bottom to change apps: to the right the app you used before, again for the one before that, to the left forward again. On the home screen a slide to the right on the search bar opens the last app.
+- Swipe down anywhere on the home screen for the notifications and quick settings. A widget that scrolls keeps its own swipe.
+- A short vibration says when a gesture takes hold: changing apps, recent apps, and the notifications from the home screen. The back gesture already had it.
+
+## 0.2.185-1.26 (unreleased)
+
+- LocalSend and other Flutter apps no longer open as a black window. It counts after a restart.
+- New: when a Wi-Fi needs a login (hotel, train, café), a notice says so, and a tap opens the login page. Before, the page never appeared while mobile data was on, and some networks hid it because of Tailscale. During the login, mobile data and Tailscale's name service are off; both come back by themselves, also after a failed try or a restart, unless you turned mobile data off yourself. The notice also opens the login page from the notification list; an old one, tapped when the Wi-Fi already works, changes nothing.
+
+## 0.2.185-1.24 (unreleased)
+
+- Quick settings: a second tap on flashlight, rotation lock, location or NFC right after the first counts. Before, it was ignored while the first was still being carried out.
+- Wi-Fi and Bluetooth pages: a touch beside the box keeps the password, code or name you typed. Before, it closed the box and the text was gone. Cancel and Back still close it.
+- New: Share. On the notice of a screenshot, on each entry of the clipboard page, and in "Open with" of a photo, a video, a PDF or a text file: copy the picture to paste it in a chat, send it to one of your own computers (Tailscale) if Tailscale lets your user send files, or to a device nearby (LocalSend). Nothing is sent before you tap a receiver.
+- Share on a photo or a screenshot can also copy the text in it, and read a QR code. Both happen on the phone. A code is shown first, with the name of the site its link leads to; it opens only when you tap Open link.
+- Location and camera details are removed from photos and videos you share, except for your own devices. The original stays as it is.
+- A sign-in code that comes by SMS is offered to the keyboard for 3 minutes; it shows once the keyboard can show it. Off: Settings > System > Keyboard > Codes from messages.
+- New widget for the home screen: Agent limits. It shows how much of the 5-hour and weekly limits of Claude Code and Codex is used, and when they start over, for the ones you are signed in to on the phone. It is off until you add it and turn it on. Old numbers show their age. The numbers and the look come from Omarchy's Agents panel.
+
+## 0.2.185-1.20 (unreleased)
+
+- Screen recording: a red chip with the time in the status bar while it records; a tap on it stops. Record the whole screen or an area you draw, with the phone's sound, your voice, both or none.
+- A recording now ends by itself, and is kept, when the screen goes off, when the phone is locked, after 30 minutes, at 2 GB, or when less than 1 GB is free. Before, a forgotten one ran until the storage was full.
+- The PIN you type on the lock screen is never in a recording: the lock ends it, and shows no pressed key until it has ended. A recording that ends late loses its last seconds.
+- Over a full-screen app, which hides the status bar, a small red dot at the top right says that the screen is recorded.
+- A tile in quick settings does what the tap says, also right after opening. Before, a tap in the first moment could be undone, and the next one did nothing.
+- The Tailscale tile shows "Turning off…" and "Connecting…" long enough to read. Once it is on again, the old "Tailscale is off" notices go.
+- The battery page keeps asking for data use and wake-ups per app when one try fails. Before, it said "not measured" until the page was opened again.
+- Recent apps give the memory of old pictures back: about 40 MB with ten windows.
+
+## 0.2.185-1.17 (unreleased)
+
+- The clock in the status bar, on the home screen and in quick settings is right at once after sleep. Before, it could show the old time for up to a minute.
+- A volume key snoozes a ringing alarm, also on the locked phone.
+- An app from the app store opens from Settings > Apps right after its install, before the next login.
+- Switching the sound mode says what alarms do then: "Vibrate, alarms ring", "Silent, no alarms". Do not disturb says it too, also on its tile.
+
+## 0.2.185-1.15 (unreleased)
+
+- The back gesture goes back a page in the browser and in web apps. Before, it did nothing there. In a full-screen video the first swipe shows the arrow, and a second one within 3 seconds leaves the video.
+- The back gesture closes quick settings, recent apps and the app list. Before, a swipe from the edge did nothing there, or went to the home screen.
+- Recent apps: the app used last comes first, so the one before is always the next card. They open sooner, and a swipe glides to a card in one move.
+- Recent apps opened while the keyboard is up no longer show empty cards.
+- The app list no longer jumps back half open when something else opens or closes it while a finger is still on it.
+- A swipe up from the bottom edge closes the Wi-Fi, Bluetooth, mobile network, system monitor, battery and update pages. Before, it did nothing, or opened recent apps over them.
+- A swipe up on the notifications in the shade closes the shade.
+- Battery page, new list "Data": how much each app sent and received, over Wi-Fi and mobile, the biggest first. Tap an app for its hours (days over a month, months over a year).
+- Battery page, "Wake-ups": which apps woke the processor while the screen was off, with their hours, above what woke the phone from sleep.
+- Both need battery stats 0.4. What wasn't measured says so; it doesn't show as zero.
+- New tile in quick settings: Tailscale. Tap it to connect or disconnect; the arrow or a long press shows this phone's name, which of your devices are online, and the exit node (none unless you choose one). It never signs you in or out. While it is off, your other devices can't reach the phone, and it says so. Add it with the pencil in quick settings.
+- A Wi-Fi that is connected but has no internet shows a warning mark on its bars in the status bar, also while mobile data carries on. The Wi-Fi list says "Connected, no internet", or "Connected, asks to sign in" for a hotel or train network.
+- The Wi-Fi bars don't flicker any more when the signal is right between two steps.
+
+## 0.2.185-1.11 (unreleased)
+
+- Battery page: time to full and time left use what the phone has learned from its own charges and use (with battery stats 0.3).
+- Battery page: a tap inside a chosen stretch shows everything again.
+
+## 0.2.185-1.8 (unreleased)
+
+- Android apps always fill the screen, also with a second one open. Before, the app was then drawn in the top half. Tapping an Android app opens it even while Android's own home screen is open.
+- Airplane mode now also turns off the mobile radio on the OnePlus 7 and 7T. Before, the tile said "on" while calls, texts and data went on. During a call it can't be turned on. Wi-Fi or Bluetooth can be turned on again while it is on.
+
+## 0.2.185-1.6 (unreleased)
+
+- New: a Battery page. It shows the level over the last 24 hours, 7 days, 30 days or the year, how long the battery will last (or, on the charger, when it is full or at your charge limit), and what used the power. Tap or drag on the graph to see just that stretch. Open it from the app list ("Battery"), by tapping the battery in quick settings, or in the system monitor.
+- The system monitor no longer says "Discharging" on the charger.
+
 ## 0.2.185-1.5 (unreleased)
 
 - With mobile data switched off, the status bar shows only the signal bars. "LTE" appears when mobile data is on.

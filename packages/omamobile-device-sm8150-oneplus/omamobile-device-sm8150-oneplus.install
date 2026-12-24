@@ -69,7 +69,7 @@ post_install() {
 }
 
 post_upgrade() {
-  # 0.3.0 dropped the old GNSS bridge; its unit file is gone, the process isn't
+  # 0.5.0 dropped the old GNSS bridge; its unit file is gone, the process isn't
   systemctl stop omamobile-sm8150-gnss.service 2>/dev/null || true
   mask_rmtfs
   vacuum_journal
