@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
-- Auto-rotate, a quick settings tile (it was Rotation lock and did nothing on our phones). On, the screen turns with the phone. Off, it stays upright; held on its side, the phone shows a small button at the edge that turns it once. The lock screen is always upright. It starts switched off, and needs omamobile-autorotate.
+- Auto-rotate, a quick settings tile (it was Rotation lock and did nothing on our phones). On, the screen turns with the phone. Off, it stays upright; held on its side, the phone shows a small button at the edge that turns it once. The lock screen is always upright. It starts switched off. Without omamobile-autorotate the tile says "Not installed" and can't be tapped.
 
 ## 0.2.185-1.51 (unreleased)
 

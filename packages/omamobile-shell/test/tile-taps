@@ -82,8 +82,9 @@ sleep "${SWITCH:-.1}"; : >"$1"; echo off >"$ST/rotation-lock"
 X
 cat >"$h/bin/systemctl" <<'X'
 #!/bin/sh
-case "$*" in *enable*) sleep "${SWITCH:-.1}"; echo on >"$ST/rotation-lock" ;; esac
+case "$*" in *enable*) [ ! -e "$ST/broken" ] || exit 1; sleep "${SWITCH:-.1}"; echo on >"$ST/rotation-lock" ;; esac
 X
+printf '#!/bin/sh\n' >"$h/bin/omamobile-autorotate"
 chmod +x "$h"/bin/*
 status=0
 run() { # TILES WAITS [TAPS]
@@ -102,6 +103,12 @@ for taps in 2 3; do
   run location 350 $taps
 done
 unset SWITCH
+# Auto-rotate that can't start goes back to off; without its program the tile says so and does nothing
+echo off >"$ST/rotation-lock"; mkdir -p "$HOME/.local/state/omamobile"; : >"$HOME/.local/state/omamobile/rotation-lock"
+: >"$ST/broken"; (run rotation-lock 900) >/dev/null; rm "$ST/broken"
+if grep 'shows off, is off' "$h/log" >/dev/null && [[ -e $HOME/.local/state/omamobile/rotation-lock ]]; then echo "GOOD rotation-lock: a start that fails"; else echo "BAD rotation-lock: a start that fails: $(grep -oE '(GOOD|BAD) .*' "$h/log")"; status=1; fi
+mv "$h/bin/omamobile-autorotate" "$h/away"; (run rotation-lock 900) >/dev/null; mv "$h/away" "$h/bin/omamobile-autorotate"
+if grep 'shows off, is off .*"Not installed"' "$h/log" >/dev/null; then echo "GOOD rotation-lock: not installed"; else echo "BAD rotation-lock: not installed: $(grep -oE '(GOOD|BAD) .*' "$h/log")"; status=1; fi
 run tailscale 500
 # at least 1 s of the 50 ms looks (this switch and its read take 0.4 s)
 said=$(sed -n 's/.*"Turning off…":\([0-9]*\).*/\1/p' "$h/log"); [[ ${said:-0} -ge 900 ]] || { echo "BAD \"Turning off…\" was there for ${said:-0} ms"; status=1; }

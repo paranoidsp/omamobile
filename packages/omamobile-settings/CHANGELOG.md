@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Auto-rotate in Display does the same as the tile in quick settings, and shows it is off when nothing turns the screen. If it can't start, it says so. Before, it could say on and do nothing.
+
 ## 0.2.0-55 (unreleased)
 
 - What's new has the thing to try in v1.3.2.

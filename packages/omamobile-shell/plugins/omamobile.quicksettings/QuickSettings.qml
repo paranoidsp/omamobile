@@ -1409,10 +1409,11 @@ Item {
   QtObject {
     id: rotationLock
 
+    property bool installed: true
     property bool available: false
     property bool enabled: false
     readonly property string icon: enabled ? String.fromCodePoint(0xF0475) : String.fromCodePoint(0xF0478)
-    readonly property string status: !available ? "No sensor" : enabled ? "On" : "Upright"
+    readonly property string status: !installed ? "Not installed" : !available ? "No sensor" : enabled ? "On" : "Upright"
 
     function refresh() {
       rotationRead.read()
@@ -1423,16 +1424,17 @@ Item {
 
   StateRead {
     id: rotationRead
-    // none: no accelerometer; locked: the lock file, or the service is off
+    // missing: nothing here can turn the screen; none: no accelerometer; locked: the lock file, or the service is off
     command: ["sh", "-c",
-      "busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true || { echo none; exit 0; }; "
-      + "[ -e \"$HOME/.local/state/omamobile/rotation-lock\" ] && { echo locked; exit 0; }; "
+      "command -v omamobile-autorotate >/dev/null || { echo missing; exit 0; }; busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true || { echo none; exit 0; }; "
+      + "[ -e \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock\" ] && { echo locked; exit 0; }; "
       + "systemctl --user is-active --quiet omamobile-autorotate.service && echo auto || echo locked"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         if (rotationRead.stale || rotationWrite.running) return
         var value = String(text || "").trim()
+        rotationLock.installed = value !== "missing"
         rotationLock.available = value === "auto" || value === "locked"
         rotationLock.enabled = value === "auto"
       }
@@ -1445,8 +1447,9 @@ Item {
     reader: rotationRead
     switchCommand: function(on) {
       return ["sh", "-c", !on
-        ? "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""
-        : "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
+        ? "mkdir -p \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile\" && touch \"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/rotation-lock\""
+        // Settings' input.sh does the same. autorotate-chosen: a first start must not switch it off again
+        : "d=\"${XDG_STATE_HOME:-$HOME/.local/state}/omamobile\"; mkdir -p \"$d\" && touch \"$d/autorotate-chosen\" && systemctl --user enable --now omamobile-autorotate.service && rm -f \"$d/rotation-lock\""]
     }
   }
 

@@ -177,7 +177,7 @@ existed finds them under "Add tiles" too.
 | Timer | Opens its page: a tap on 1 to 60 minutes starts, then one minute more or Stop. It is a `mobile-os alarm` with the id `timer`, so it rings and wakes the phone as an alarm does and shows in the Alarms page; its file is the only state (`TimerModel.js`). A chip in the bar shows the time left; a tap on it opens the page. "Not installed" without `mobile-os` |
 | Location | `omamobile-gnss on` and `off` (omamobile-gnss), through polkit; "In use" while the receiver runs, "No GNSS" without the command or the vendor files |
 | NFC | the controller's rfkill switch (`rfkill block nfc`, `rfkill unblock nfc`); "No NFC" until a controller probes (RADIOS-CAMERA-PLAN section 3) |
-| Rotation lock | `omamobile-autorotate` (omamobile-sensors): locked by `~/.local/state/omamobile/rotation-lock`; unlocking also enables the service. "No sensor" while the sensor proxy has no accelerometer |
+| Auto-rotate (id `rotation-lock`) | `omamobile-autorotate` (its own package, or omamobile-sensors): off by `~/.local/state/omamobile/rotation-lock`; on also enables the service, and stays off if that fails. "Not installed" without the program, "No sensor" while the sensor proxy has no accelerometer |
 | Torch | The rear flash LED(s) in torch mode: `white:torch` where it exists, else the LEDs named for a torch, else every flash LED (`brightnessctl --class=leds`); "No flash LED" without any |
 | Do not disturb | The notification service's `notifications` IPC target on this shell instance |
 | Clipboard | Puts the sheet away and opens Omarchy's clipboard history (`omarchy-shell shell summon omarchy.clipboard`, Super+Ctrl+V on the desktop); a pick pastes into the app underneath |
