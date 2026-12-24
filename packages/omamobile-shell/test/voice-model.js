@@ -253,6 +253,31 @@ test("haptic ticks: listening starting and ending", () => {
   assert.ok(M.HAPTIC_ARGV[2].includes("fbcli -E button-pressed"))
 })
 
+test("the word feedback: a whole word in any case, and nothing else", () => {
+  for (const t of ["Feedback, the clock is too small", "this is FEEDBACK.", "some feedback: it is slow", "feedback"])
+    assert.deepStrictEqual(M.spokenAction(t), { action: "feedback", text: t })
+  assert.deepStrictEqual(M.spokenAction("  my\n feedback "), { action: "feedback", text: "my feedback" }, "tidied")
+  for (const t of ["", "feed the cat, come back", "feedbacks", "myfeedback", "feedback2", "what time is it"])
+    assert.strictEqual(M.spokenAction(t), null, t)
+})
+
+test("feedback: opens from the home screen, is only offered where words are typed", () => {
+  const said = "Feedback: the bar's $(clock) is too small"
+  const spoken = { action: "feedback", text: said }
+  for (const check of [true, false])
+    assert.deepStrictEqual(M.afterRead("ask", said, check),
+      { phase: "delivered", text: said, error: "", argv: null, send: false, run: spoken })
+  for (const dest of ["type", "agent", "copy"])
+    assert.deepStrictEqual(M.afterRead(dest, said, true),
+      { phase: "delivered", text: said, error: "", argv: M.deliveryArgv(dest, said), send: false, offer: spoken }, "delivered as always: " + dest)
+  for (const [dest, text] of [["search", said], ["type", "see you at six"], ["ask", "what is on today"]]) {
+    const r = M.afterRead(dest, text, true)
+    assert.ok(!r.offer && !r.run, dest)
+  }
+  assert.deepStrictEqual(M.feedbackArgv("omamobile-launch", said), ["omamobile-launch", "cmd", "--", "omamobile-voice-feedback", said], "one argument")
+  assert.ok(M.OFFER_MS >= 4000 && M.OFFER_MS <= 10000)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try {

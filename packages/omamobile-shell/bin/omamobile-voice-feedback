@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-voice-feedback TEXT: spoken feedback about the phone, handed to
+# the agent. Opens Omarchy's agent terminal with Claude Code on its Sonnet
+# model, the mobile-os-feedback skill and the words as the first prompt; the
+# skill shows the text before it files anything. The voice bar runs this when
+# the word "feedback" was said (VoiceModel.spokenAction).
+# When another agent is the default, or Claude Code isn't installed or signed
+# in, nothing opens: the words are kept in the skill's own folder and a
+# notice says so.
+set -uo pipefail
+text=${1:-}
+[[ -n ${text//[[:space:]]/} ]] || { echo "usage: omamobile-voice-feedback TEXT" >&2; exit 2; }
+skill=/usr/share/omamobile/skills/mobile-os-feedback/SKILL.md
+
+# keep REASON: the words as a file the skill's outbox knows (a title, the
+# labels, the text), marked as not read by the user yet.
+keep() {
+  local dir=$HOME/.local/state/omamobile/feedback file title
+  title=$(printf '%s' "$text" | tr -s '[:space:]' ' ')
+  ((${#title} <= 60)) || title=${title:0:59}…
+  if (umask 077 && mkdir -p "$dir") &&
+    file=$(mktemp --suffix=.md "$dir/$(date +%Y-%m-%d-%H%M%S)-voice-XXXX") &&
+    printf '# %s\nlabels: feedback\n\n%s\n\nSpoken, and not checked by its author yet: ask before filing.\n' "$title" "$text" >"$file"; then
+    omarchy-notification-send -g $'\U000f036c' "Feedback kept on this phone" "$1 Nothing was sent."
+  else
+    omarchy-notification-send -u critical -g $'\U000f036c' "Your feedback could not be saved" "$text"
+    exit 1
+  fi
+  exit 0
+}
+
+# Signed in: Claude Code's own login of the active account, or a key.
+signed_in() {
+  [[ -z ${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-} ]] || return 0
+  local home=${CLAUDE_CONFIG_DIR:-}
+  [[ -n $home ]] || home=$(omarchy-agent-account-home claude 2>/dev/null) || home=
+  jq -e '.claudeAiOauth | (.refreshToken // .accessToken // "") != ""' \
+    "${home:-$HOME/.claude}/.credentials.json" >/dev/null 2>&1
+}
+
+[[ $(omarchy-default-agent 2>/dev/null) == claude ]] || keep "It opens with Claude Code, which isn't your default agent."
+command -v claude >/dev/null || keep "Claude Code isn't installed."
+signed_in || keep "Claude Code isn't signed in."
+
+prompt="Use the mobile-os-feedback skill for the feedback below. If you don't have that skill, read and follow $skill. \
+It was spoken and turned into text on the phone, so a word may be misheard. Show me the text before you file it.
+
+$text"
+
+# omarchy-agent has no option for the model; Claude Code reads this one, as --model.
+exec omarchy-launch-tui --app-id=org.omarchy.agent env ANTHROPIC_MODEL=sonnet omarchy-agent --inline --prompt "$prompt"
