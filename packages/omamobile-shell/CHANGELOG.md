@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.45 (unreleased)
+
+- History: how often each app woke the phone, by day, week and month, with a total of the apps shown.
+- History: an app that is known under two names, such as Chromium, is one row. An average per day counts only the days that were recorded; before, it could be too low.
+
 ## 0.2.185-1.42 (unreleased)
 
 - Going home and back into an app no longer holds everything up for about a third of a second.
