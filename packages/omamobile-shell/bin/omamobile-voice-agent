@@ -241,7 +241,7 @@ class Session:
                     said, told = "", 0.0
                 elif (x.get("delta") or {}).get("type") == "text_delta":
                     said += str(x["delta"].get("text") or "")
-                    if not self.dropped and time.monotonic() - told > 0.2 and said.strip():
+                    if not self.dropped and time.monotonic() - told > 0.2 and " " in said.strip():
                         told = time.monotonic()
                         self.on_event("text", said.strip())
             elif e.get("type") == "result":
