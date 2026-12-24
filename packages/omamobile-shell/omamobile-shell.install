@@ -4,11 +4,11 @@ post_install() {
   echo "Run 'omamobile-setup-user' as each phone user (Omamobile's first run does this)."
 }
 
-# Sending to an own computer works without a restart.
+# Sending to an own computer, and receiving, works without a restart.
 start_share_send() {
   [ -d /run/systemd/system ] || return 0
   systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl start omamobile-share-send.socket >/dev/null 2>&1 || true
+  systemctl start omamobile-share-send.socket omamobile-receive.socket >/dev/null 2>&1 || true
 }
 
 # Hyprland reads hypr/phone.lua (the phone's key binds and layer rules) when

@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.54 (unreleased)
+
+- Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. Files are loaded on mobile data too.
+
 ## 0.2.185-1.53 (unreleased)
 
 - Notifications in the pull-down are grouped by app: the newest on top, a tap shows the others, "Clear these" takes them all. The list keeps a day.

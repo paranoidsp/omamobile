@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+# Root in name, which is what Tailscale asks for, with none of root's rights. It sees no home folder, has no network of its
+# own (tailscaled receives) and writes only in its own folder.
+[Unit]
+Description=Fetch files from your own devices
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/lib/omamobile/omamobile-receive-get
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+StateDirectory=omamobile-receive
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+LimitCORE=0

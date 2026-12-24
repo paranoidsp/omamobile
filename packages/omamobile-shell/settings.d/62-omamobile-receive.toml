@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Taildrop on the phone (bin/omamobile-receive). Nothing in Tailscale itself is changed.
+
+["sharing.receive"]
+title = "Receive from your devices"
+short = "receive files taildrop"
+summary = "Files your own devices send with Tailscale go to Downloads, with a notification. A text can be copied from it. They are loaded on mobile data too."
+page = "System"
+section = "Sharing"
+order = 60
+type = "bool"
+default = false
+get = ["/usr/bin/omamobile-receive", "setting", "get"]
+set = ["/usr/bin/omamobile-receive", "setting", "set", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/tailscale"]
+apply = "live"

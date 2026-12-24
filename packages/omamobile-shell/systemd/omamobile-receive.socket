@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Files from your own devices (omamobile-receive)
+
+[Socket]
+ListenSequentialPacket=/run/omamobile-receive.sock
+SocketMode=0660
+SocketGroup=wheel
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

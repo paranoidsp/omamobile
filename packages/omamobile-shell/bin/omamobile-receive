@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Files and texts from the owner's other devices (Tailscale's Taildrop).
+
+  omamobile-receive run              waits for them (the user service)
+  omamobile-receive open PATH        what a tap on the notification runs
+  omamobile-receive copy ID          copies a received text
+  omamobile-receive link ID          opens it, when it is only a web link
+  omamobile-receive setting get|set [true|false]
+
+libexec/omamobile-receive-get fetches them and passes each one on opened.
+A file goes to the downloads folder under a free name, never over another
+one, and never as a program. Nothing is opened without a tap.
+
+A text sent by omamobile-share or tools like it is a file named shared.txt.
+It is not saved: it stays in memory for a day, or until a restart, and the
+notification copies it. It can be a password.
+
+The lock screen shows notifications, so they say who sent something and how
+much, never the name of a file or a word of a text.
+"""
+
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+
+SOCKET = os.environ.get("OMAMOBILE_RECEIVE_SOCKET") or "/run/omamobile-receive.sock"
+TEXT = re.compile(r"shared(?: \(\d+\))?\.txt")
+MAX_TEXT = 40000        # bytes
+KEEP_TEXT = 86400       # s
+TOGETHER = 60           # files that come within this many seconds share one notification
+# A tap on these would run them, or offer to install them: it shows the folder instead
+PROGRAMS = {".desktop", ".sh", ".run", ".appimage", ".apk", ".jar", ".py", ".exe", ".msi", ".zst", ".flatpakref", ".flatpak"}
+KINDS = {"picture": "jpg jpeg png gif webp avif heic bmp tif tiff dng", "video": "mp4 m4v mov mkv webm", "sound": "mp3 m4a ogg opus flac wav",
+         "document": "pdf txt md odt doc docx epub"}
+
+
+def downloads():
+    try:
+        d = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        d = ""
+    home = os.path.expanduser("~")
+    # without a setting xdg-user-dir names the home folder itself
+    d = d if d.startswith("/") and os.path.realpath(d) != os.path.realpath(home) else os.path.join(home, "Downloads")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def text_dir():
+    d = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-receive")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    for name in os.listdir(d):
+        p = os.path.join(d, name)
+        if time.time() - os.lstat(p).st_mtime > KEEP_TEXT:
+            os.unlink(p)
+    return d
+
+
+def clean_name(name):
+    """A name that can be seen in the folder and does nothing in a terminal."""
+    name = "".join(c if c.isprintable() and c != "/" else "_" for c in str(name)).lstrip(".").strip() or "file"
+    base, ext = os.path.splitext(name)
+    while len((base + ext).encode()) > 200:
+        base, ext = (base[:-1], ext) if base else ("file", "")
+    return base + ext
+
+
+def save(fd, name, size, folder):
+    """Copies the opened file into the folder. The name is taken with link(2), which never replaces anything."""
+    part = os.path.join(folder, ".omamobile-receive-" + secrets.token_hex(8))
+    out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(out, "wb") as g, os.fdopen(os.dup(fd), "rb") as f:
+            while block := f.read(1 << 20):
+                g.write(block)
+            g.flush()
+            os.fsync(g.fileno())
+            if os.fstat(g.fileno()).st_size != size:
+                raise OSError("cut short")
+        base, ext = os.path.splitext(clean_name(name))
+        for n in range(1000):
+            path = os.path.join(folder, base + (" (%d)" % n if n else "") + ext)
+            try:
+                os.link(part, path)
+                return path
+            except FileExistsError:
+                pass
+        raise OSError("no free name")
+    finally:
+        os.unlink(part)
+
+
+def text_of(fd, name, size):
+    """The text, if this is one that was sent as a text."""
+    if not TEXT.fullmatch(name) or not 0 < size <= MAX_TEXT:
+        return ""
+    data = os.pread(fd, MAX_TEXT + 1, 0)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    return "" if "\0" in text else text
+
+
+def only_link(text):
+    text = text.strip()
+    return text if re.fullmatch(r"https?://[^\s\\]+", text) and text.isprintable() and len(text) <= 2000 else ""
+
+
+def notify(*args):
+    """The notification's number, or "" (it is best effort: the file is there)."""
+    try:
+        r = subprocess.run(["omarchy-notification-send", "--app-name", "Received", "-g", "󰒊", "-u", "normal", "-p", *args],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+        return r.stdout.strip() if r.stdout.strip().isdigit() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def amount(size):
+    return "%d kB" % max(1, round(size / 1e3)) if size < 1e6 else "%.1f MB" % (size / 1e6)
+
+
+def kind(path):
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    return next((k for k, all_ in KINDS.items() if ext in all_.split()), "file")
+
+
+class Receiver:
+    def __init__(self):
+        self.last = {"at": 0, "from": None, "count": 0, "size": 0, "id": ""}
+
+    def take(self, fd, word):
+        """One file from the helper: "ok" when it is safe here."""
+        name, size = str(word.get("name") or "file"), int(word.get("size") or 0)
+        who = re.sub(r"[^\w-]", "", str(word.get("from") or ""))[:63]
+        whose = "from " + who if who else "from one of your devices"
+        text = text_of(fd, name, size)
+        if text:
+            tid = secrets.token_hex(8)
+            with open(os.open(os.path.join(text_dir(), tid), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            more = ["--action", "Open link", "omamobile-receive", "link", tid] if only_link(text) else []
+            notify("A text " + whose, "Kept for a day", "--action", "Copy", "omamobile-receive", "copy", tid, *more)
+            return "ok"
+        path = save(fd, name, size, downloads())
+        last, now = self.last, time.time()
+        if now - last["at"] < TOGETHER and last["from"] == who and last["id"]:
+            last.update(at=now, count=last["count"] + 1, size=last["size"] + size)
+            last["id"] = notify("-r", last["id"], "%d files %s" % (last["count"], whose), "%s, in Downloads" % amount(last["size"]),
+                                "--action", "Open", "omamobile-receive", "open", "--with", os.path.dirname(path))
+        else:
+            words = ["--action", "Open", "omamobile-receive", "open"]
+            if path.endswith(".txt") and size <= MAX_TEXT:
+                words += ["--action", "Copy", "omamobile-receive", "copy-file"]
+            shown = kind(path)
+            nid = notify("A file " + whose, "%s, %s, in Downloads" % (shown.capitalize(), amount(size)), *words, "--with", path)
+            self.last = {"at": now, "from": who, "count": 1, "size": size, "id": nid}
+        return "ok"
+
+
+def run():
+    receiver, told = Receiver(), False
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as s:
+        s.connect(SOCKET)
+        while True:
+            data, fds, _, _ = socket.recv_fds(s, 4096, 1)
+            if not data:
+                return 1        # the helper ended: started again by systemd
+            try:
+                answer = receiver.take(fds[0], json.loads(data))
+                told = False
+            except OSError as e:
+                print("omamobile-receive: not saved: %s" % (e.strerror or e), file=sys.stderr)
+                answer = "later"
+                if not told:
+                    notify("A file could not be saved", "Is there room on the phone? It is tried again.")
+                told = True
+            finally:
+                for fd in fds:
+                    os.close(fd)
+            try:
+                s.send(answer.encode())
+            except BrokenPipeError:
+                return 1        # the file is here, and comes once more
+
+
+def received_text(tid):
+    if not re.fullmatch(r"[0-9a-f]{16}", tid):
+        return ""
+    try:
+        with open(os.path.join(text_dir(), tid), encoding="utf-8", newline="") as f:
+            return f.read()
+    except OSError:
+        notify("That text is gone", "Texts are kept for a day. Send it again.")
+        return ""
+
+
+def copy(text):
+    if not text:
+        return 1
+    return subprocess.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode(), check=False).returncode
+
+
+def copy_file(path):
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return copy(f.read(MAX_TEXT))
+    except (OSError, UnicodeDecodeError):
+        notify("It can't be copied", "Open it instead.")
+        return 1
+
+
+def open_path(path):
+    if not os.path.exists(path):
+        notify("That file isn't there any more")
+        return 1
+    if os.path.splitext(path)[1].lower() in PROGRAMS:
+        path = os.path.dirname(path)
+    return subprocess.run(["xdg-open", path]).returncode
+
+
+def flag():
+    return os.path.join(os.path.expanduser("~"), ".local/state/omarchy/toggles/receive-files")
+
+
+def setting(args):
+    if args == ["get"]:
+        print("true" if os.path.exists(flag()) else "false")
+        return 0
+    if args[:1] != ["set"] or args[1:] not in (["true"], ["false"]):
+        return 2
+    if args[1] == "true":
+        os.makedirs(os.path.dirname(flag()), exist_ok=True)
+        open(flag(), "a").close()
+    elif os.path.exists(flag()):
+        os.unlink(flag())
+    return subprocess.run(["systemctl", "--user", "restart" if args[1] == "true" else "stop", "omamobile-receive.service"]).returncode
+
+
+def main(argv):
+    if argv == ["run"]:
+        return run()
+    if argv[:1] == ["setting"]:
+        return setting(argv[1:])
+    if len(argv) == 2 and argv[0] in ("open", "copy", "copy-file", "link"):
+        if argv[0] == "open":
+            return open_path(argv[1])
+        if argv[0] == "copy-file":
+            return copy_file(argv[1])
+        text = received_text(argv[1])
+        if argv[0] == "copy":
+            return copy(text)
+        return subprocess.run(["xdg-open", only_link(text)]).returncode if only_link(text) else 1
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

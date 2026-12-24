@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Fetches the files that came by Tailscale (Taildrop) and hands them to the phone's user. Root, because Tailscale gives
+them only to root or to an operator, and an operator could change all of Tailscale's settings.
+
+omamobile-receive.socket starts it when the user's omamobile-receive connects, which is only while receiving is switched on.
+It takes no orders: it waits for files, and for each one sends a line of JSON, {"name", "size", "from"}, with the opened file.
+The answer "ok" removes the file here; anything else keeps it for later. The user's own program writes it to the disk, so
+nothing here opens a path of the user's. It sends nothing and changes nothing in Tailscale.
+
+Who may send is Tailscale's rule: the owner's own devices, unless the network's policy allows more.
+
+A fetch that was cut off can leave half a file. So each fetch has a new folder, "new-N", which becomes "ready-N" when the
+fetch ended well. What a "new-" one still holds is handed over only after a later good fetch, without the files that
+came again in it: Tailscale keeps a file until it was fetched whole."""
+import fcntl
+import json
+import os
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+STATE = "/var/lib/omamobile-receive"
+TAILSCALE = "/usr/bin/tailscale"
+RETRY = (10, 30, 60, 300)
+
+
+class Gone(Exception):
+    """The user's side closed the connection."""
+
+
+def folders(kind):
+    return sorted((f for f in os.listdir(STATE) if re.fullmatch(kind + r"-\d+", f)), key=lambda f: int(f.split("-")[1]))
+
+
+def closed(s, wait):
+    """Waits; true when the other side is gone. It has nothing to say between files."""
+    return bool(select.select([s], [], [], wait)[0])
+
+
+def fetch(s, wait):
+    """One fetch into a new folder. True when it ended well."""
+    n = 1 + max([int(f.split("-")[1]) for f in folders("new") + folders("ready")] or [0])
+    new = os.path.join(STATE, "new-%d" % n)
+    os.mkdir(new, 0o700)
+    p = subprocess.Popen([TAILSCALE, "file", "get", *(["--wait"] if wait else []), "--conflict=rename", new],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fd = os.pidfd_open(p.pid)
+    try:
+        while not select.select([fd, s], [], [])[0].count(fd):
+            if not os.listdir(new):         # only waiting: nothing can be cut off
+                p.terminate()
+                p.wait()
+                raise Gone
+            time.sleep(0.5)
+        good = p.wait() == 0
+    finally:
+        os.close(fd)
+        if not os.listdir(new):
+            os.rmdir(new)
+    if good:
+        came = set(os.listdir(new)) if os.path.isdir(new) else set()
+        if came:
+            os.rename(new, os.path.join(STATE, "ready-%d" % n))
+        for old in folders("new"):
+            for name in came & set(os.listdir(os.path.join(STATE, old))):
+                os.unlink(os.path.join(STATE, old, name))
+            os.rename(os.path.join(STATE, old), os.path.join(STATE, "ready-" + old.split("-")[1]))
+    return good
+
+
+def sender(since):
+    """The name of the own device that sent since then. "" when it was none or more than one: Tailscale tells it only in
+    its log, without the file's name."""
+    try:
+        log = subprocess.run(["/usr/bin/journalctl", "-u", "tailscaled", "-o", "cat", "--since", "@%d" % since, "-g", "got put of"],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10).stdout
+        who = set(re.findall(r"^peerapi: got put of \S+ in \S+ from ([0-9a-f.:]+)/", log, re.M))
+        if len(who) != 1:
+            return ""
+        status = json.loads(subprocess.run([TAILSCALE, "status", "--json"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10).stdout)
+        me = status["Self"]["UserID"]
+        for p in (status.get("Peer") or {}).values():
+            if p.get("UserID") == me and who & set(p.get("TailscaleIPs") or []):
+                return str(p.get("DNSName") or "").split(".")[0]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def hand_over(s, who):
+    """Every whole file to the user. False when one was not taken."""
+    for folder in folders("ready"):
+        path = os.path.join(STATE, folder)
+        for name in sorted(os.listdir(path)):
+            fd = os.open(os.path.join(path, name), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                word = {"name": os.fsencode(name).decode("utf-8", "replace"), "size": os.fstat(fd).st_size, "from": who}
+                socket.send_fds(s, [json.dumps(word).encode()], [fd])
+            finally:
+                os.close(fd)
+            answer = s.recv(100)
+            if not answer:
+                raise Gone
+            if answer != b"ok":
+                return False
+            os.unlink(os.path.join(path, name))
+        shutil.rmtree(path)
+    return True
+
+
+def main(s):
+    lock = os.open(os.path.join(STATE, "lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        return 0        # one is enough
+    since, failed, first = time.time(), 0, True
+    try:
+        while True:
+            # It doesn't wait at the start and while something is left here: that goes out after a good fetch.
+            good = fetch(s, not (first or folders("new") or folders("ready")))
+            who = "" if first else sender(since)
+            first = first and not good
+            if folders("ready"):
+                taken = hand_over(s, who)
+                since = time.time()
+                good = good and taken
+            failed = 0 if good else failed + 1
+            if failed and closed(s, RETRY[min(failed, len(RETRY)) - 1]):
+                return 0
+    except (Gone, BrokenPipeError, ConnectionResetError):
+        return 0
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    sys.exit(main(socket.socket(fileno=0)))

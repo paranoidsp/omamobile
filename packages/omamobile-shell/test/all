@@ -1372,6 +1372,11 @@ if command -v magick >/dev/null && command -v ffmpeg >/dev/null; then
 else
   pass "omamobile-share # SKIP no ImageMagick or ffmpeg"
 fi
+if ! out=$(python3 -B test/receive.py 2>&1); then
+  grep -v '^ok' <<<"$out" >&2
+  fail "omamobile-receive"
+fi
+pass "omamobile-receive: whole files under free names, texts to copy, nothing opened, no names on the lock"
 python3 -c 'import json; assert {"id": "omamobile.share"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile has the share sheet"
 grep -c 'add_plugin omamobile.share' bin/omamobile-setup-user >/dev/null || fail "existing users get the share sheet"
 if grep -n 'above_lock' hypr/phone.lua | grep -c 'omamobile-share' >/dev/null; then fail "the share sheet never shows over the lock"; fi
@@ -1691,6 +1696,9 @@ u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
   fail "install stages the System monitor entry, its sampler and plugin"
 [[ -f $tmp/root/usr/share/applications/omamobile-battery.desktop ]] || fail "install stages the Battery entry"
 [[ -x $tmp/root/usr/bin/omamobile-share && -f $tmp/root/usr/share/applications/omamobile-share.desktop && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.share/ShareSheet.qml ]] || fail "install stages the share sheet"
+[[ -x $tmp/root/usr/lib/omamobile/omamobile-receive-get && $(readlink "$tmp/root/usr/lib/systemd/system/sockets.target.wants/omamobile-receive.socket") == ../omamobile-receive.socket &&
+   $(readlink "$tmp/root/usr/lib/systemd/user/graphical-session.target.wants/omamobile-receive.service") == ../omamobile-receive.service ]] \
+  && grep -qx 'ConditionPathExists=%h/.local/state/omarchy/toggles/receive-files' "$tmp/root/usr/lib/systemd/user/omamobile-receive.service" || fail "install stages the receiver, off until switched on"
 [[ -x $tmp/root/usr/lib/omamobile/omamobile-share-send && $(readlink "$tmp/root/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket") == ../omamobile-share-send.socket ]] || fail "install stages the sender"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "System monitor desktop entry validates"
