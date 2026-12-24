@@ -1321,6 +1321,8 @@ Item {
       loaded: loaded, path: layoutPath, page: currentPage, pages: layout.pages.length, home: layout.home,
       grid: layout.grid, landscape: landscape, viewGrid: viewLayout.grid, editing: editing, sheet: sheet, settings: settingsId, fpBusy: fpBusy,
       items: layout.pages.map(function(p) { return p.items.length }),
+      // The pages' place in this surface, for a test that touches a cell.
+      pageRect: [pager.x, pager.y, pager.width, pager.height],
       missing: HomeModel.missingApps(layout, availableAppIds())
     })
   }

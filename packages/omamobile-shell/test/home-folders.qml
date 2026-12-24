@@ -43,6 +43,9 @@ Item {
       var t = touchEvent(view)
       t.press(0, view, from.x, from.y).commit()
       wait(800)
+      // Edit mode's toolbar has made the page lower by now: where to go is
+      // asked only then.
+      if (typeof to === "function") to = to()
       moveFinger(t, from, to)
       if (before) before()
       t.release(0, view, to.x, to.y).commit()
@@ -80,7 +83,7 @@ Item {
 
     function test_hold_and_drop_in_one_motion_makes_a_folder() {
       lay([app("a1", "x", 0, 0), app("a2", "y", 2, 1)])
-      holdAndDrag(at(0, 0), at(2, 1))
+      holdAndDrag(at(0, 0), function() { return at(2, 1) })
       compare(what(2, 1), "Folder:yx")
       compare(what(0, 0), "")
       compare(home.launched, [])
@@ -90,6 +93,27 @@ Item {
       home.undoRemove()
       compare(what(2, 1), "y")
       compare(what(0, 0), "x")
+    }
+
+    // The rows move up under the finger as the toolbar comes: a hold with a
+    // little tremble is still no drag.
+    function test_a_hold_moves_nothing() {
+      lay([app("a1", "x", 1, 4), app("a2", "y", 1, 5)])
+      var p = at(1, 4), t = touchEvent(view)
+      t.press(0, view, p.x, p.y).commit()
+      wait(800)
+      verify(home.editing)
+      for (var i = 0; i < 4; i++) { t.move(0, view, p.x + (i % 2 ? 4 : 0), p.y + 3).commit(); wait(20) }
+      t.release(0, view, p.x, p.y + 3).commit()
+      settle()
+      compare(what(1, 4), "x")
+      compare(what(1, 5), "y")
+    }
+
+    function test_hold_and_drag_from_a_low_row() {
+      lay([app("a1", "x", 1, 5), app("a2", "y", 2, 2)])
+      holdAndDrag(at(1, 5), function() { return at(2, 2) })
+      compare(what(2, 2), "Folder:yx", "the app is under the finger, wherever the rows went")
     }
 
     function test_drag_in_edit_mode_makes_and_joins() {
@@ -254,7 +278,7 @@ Item {
       lay([app("a1", "x", 0, 0)])
       tap(at(0, 0))
       compare(home.launched, ["x"])
-      holdAndDrag(at(0, 0), at(2, 3))
+      holdAndDrag(at(0, 0), function() { return at(2, 3) })
       compare(what(2, 3), "x")
       compare(home.launched, ["x"], "a hold starts nothing")
     }

@@ -115,7 +115,7 @@ Item {
       onPageChanged: root.currentPage = page
       delegate: Page { }
     }
-    Item { id: dots; anchors.bottom: parent.bottom; anchors.bottomMargin: root.dockInset; width: parent.width; height: 28 }
+    Item { id: dots; anchors.bottom: parent.bottom; anchors.bottomMargin: root.dockInset + (root.editing ? 110 : 0); width: parent.width; height: 28 }  // the toolbar takes its room from the page
     LongPressEdit {
       anchors.fill: pager
       z: 50

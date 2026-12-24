@@ -18,6 +18,9 @@ MouseArea {
   property bool held: false
   property bool carrying: false
   property point start
+  // Where the finger went down on the screen: the rows move under it when
+  // edit mode's toolbar comes, and that is no drag.
+  property point pressedAt
 
   // Kept through the press when edit mode comes on, so the same finger can
   // go on to drag. In edit mode Home's own area lies over the tile.
@@ -28,11 +31,12 @@ MouseArea {
   // disabled this MouseArea mid-press.
   pressAndHoldInterval: 500
   onPressAndHold: function(mouse) { mouse.accepted = true; held = true }
-  onPressed: function(mouse) { held = false; carrying = false; start = Qt.point(mouse.x, mouse.y) }
+  onPressed: function(mouse) { held = false; carrying = false; start = Qt.point(mouse.x, mouse.y); pressedAt = mapToItem(null, mouse.x, mouse.y) }
   onPositionChanged: function(mouse) {
     if (!carrier || !pressed || !(editing || (carryOnHold && held))) return
     if (!carrying) {
-      if (Math.abs(mouse.x - start.x) + Math.abs(mouse.y - start.y) < 10) return
+      var now = mapToItem(null, mouse.x, mouse.y)
+      if (Math.abs(now.x - pressedAt.x) + Math.abs(now.y - pressedAt.y) < 12) return
       carrying = true
       carrier.carryStart(touch, start.x, start.y)
     }
