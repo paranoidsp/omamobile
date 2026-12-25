@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Lock screen while charging: the watts too, as "Charging · 1,234 mA · 5.1 W".
+
 ## 0.1.66-1.45 (unreleased)
 
 - Settings shows these changes: System information > Version and changes.

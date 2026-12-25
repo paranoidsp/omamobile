@@ -1046,10 +1046,11 @@ Item {
     function test_charging_current_line() {
       var line = one("lockGlanceCharge")
       verify(!line.visible, "the default supplies: the gauge says Discharging, no line")
-      harness.supplies = "Battery\t1\t81\tCharging\t\t\t1234567\nWireless\t\t\t\t1\t\t\n"
+      harness.supplies = "Battery\t1\t81\tCharging\t\t\t1234567\t4123456\nWireless\t\t\t\t1\t\t\n"
       one("lockBattery").refresh()
-      tryCompare(line, "text", "Charging \u00b7 1,235 mA")
+      tryCompare(line, "text", "Charging \u00b7 1,235 mA \u00b7 5.1 W")
       verify(line.visible)
+      verify(!line.truncated)
       var date = one("lockGlanceDate")
       tryVerify(function() { return line.mapToItem(harness.view, 0, 0).y > date.mapToItem(harness.view, 0, 0).y },
                 2000, "under the date")

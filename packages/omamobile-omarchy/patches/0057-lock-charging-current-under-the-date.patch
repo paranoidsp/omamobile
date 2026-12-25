@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Lock: the charging current under the glance view's date while the battery
-# takes current, as AOSP shows it: "Charging · 1,234 mA".
+# takes current, as AOSP shows it, and the watts that makes at the battery:
+# "Charging · 1,234 mA · 5.1 W".
 #
-# 0026's battery reading (LockBattery.js) also reads current_now for the
-# battery supply, in the same bash process every 15 s while the display is
+# 0026's battery reading (LockBattery.js) also reads current_now and
+# voltage_now for the battery supply, in the same bash process every 15 s while the display is
 # lit and at each wake, nothing more while it is dark. The line shows only
 # while the phone's battery (the one 0026 picks, never a peripheral's) says
 # Charging, and shows the magnitude: gauges differ in sign (max170xx is
@@ -30,34 +31,34 @@ index 325ef28..22d36f0 100644
 -// is skipped before its capacity is read (a read that can wake a HID device).
 -var COMMAND = "shopt -s nullglob; for d in \"$1\"/*/; do t= sc= p= c= s= o=; " +
 +// One line per supply: type, present, capacity, status, online, scope and,
-+// for a battery, current_now (µA), tab-separated. Type and scope are read
++// for a battery, current_now (µA) and voltage_now (µV), tab-separated. Type and scope are read
 +// first, and a Device-scope battery is skipped before its capacity is read
 +// (a read that can wake a HID device).
-+var COMMAND = "shopt -s nullglob; for d in \"$1\"/*/; do t= sc= p= c= s= o= i=; " +
++var COMMAND = "shopt -s nullglob; for d in \"$1\"/*/; do t= sc= p= c= s= o= i= v=; " +
    "case $d in */tcpm-source-psy-*/) continue ;; esac; " +
    "read -r t 2>/dev/null < \"$d/type\"; read -r sc 2>/dev/null < \"$d/scope\"; " +
    "[ \"$t\" = Battery ] && [ \"$sc\" = Device ] && continue; " +
    "read -r p 2>/dev/null < \"$d/present\"; read -r c 2>/dev/null < \"$d/capacity\"; " +
    "read -r s 2>/dev/null < \"$d/status\"; read -r o 2>/dev/null < \"$d/online\"; " +
 -  "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$t\" \"$p\" \"$c\" \"$s\" \"$o\" \"$sc\"; done"
-+  "[ \"$t\" = Battery ] && read -r i 2>/dev/null < \"$d/current_now\"; " +
-+  "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$t\" \"$p\" \"$c\" \"$s\" \"$o\" \"$sc\" \"$i\"; done"
++  "[ \"$t\" = Battery ] && { read -r i 2>/dev/null < \"$d/current_now\"; read -r v 2>/dev/null < \"$d/voltage_now\"; }; " +
++  "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$t\" \"$p\" \"$c\" \"$s\" \"$o\" \"$sc\" \"$i\" \"$v\"; done"
  
  var CHARGERS = ["Mains", "USB", "USB_C", "USB_PD", "Wireless"]
  
  function parse(text) {
 -  var out = { present: false, percent: -1, charging: false, full: false }
-+  var out = { present: false, percent: -1, charging: false, full: false, currentMa: -1 }
++  var out = { present: false, percent: -1, charging: false, full: false, currentMa: -1, milliVolts: 0 }
    var lines = String(text || "").split("\n")
    for (var i = 0; i < lines.length; i++) {
      var f = lines[i].split("\t")
      if (f.length < 5) continue
      var type = f[0], present = f[1], capacity = f[2], status = f[3], online = f[4], scope = f[5] || ""
-+    var current = f[6] || ""
++    var current = f[6] || "", voltage = f[7] || ""
      if (type === "Battery" && present !== "0" && scope !== "Device") {
        // The first such battery is the one; its status alone says Charging or
        // Full, a peripheral's never does.
-@@ -41,6 +44,11 @@ function parse(text) {
+@@ -41,6 +44,12 @@ function parse(text) {
          out.percent = Math.max(0, Math.min(100, parseInt(capacity, 10)))
          if (status === "Charging" || status === "Full") out.charging = true
          if (status === "Full") out.full = true
@@ -66,31 +67,33 @@ index 325ef28..22d36f0 100644
 +        // the status decides and the magnitude is shown.
 +        if (status === "Charging" && /^-?[0-9]+$/.test(current))
 +          out.currentMa = Math.round(Math.abs(parseInt(current, 10)) / 1000)
++        if (/^[0-9]+$/.test(voltage)) out.milliVolts = Math.round(parseInt(voltage, 10) / 1000)
        }
      } else if (CHARGERS.indexOf(type) >= 0 && online === "1") {
        out.charging = true
-@@ -49,6 +57,20 @@ function parse(text) {
+@@ -49,6 +58,21 @@ function parse(text) {
    return out
  }
  
 +// The line under the lock's date while the battery takes current, as AOSP
-+// shows it: "Charging · 1,234 mA". Empty otherwise, and below 1 mA (a
++// shows it, and the watts: "Charging · 1,234 mA · 5.1 W". Empty otherwise, and below 1 mA (a
 +// charger online with a charge limit holding, or a gauge without
 +// current_now).
-+function chargeText(currentMa) {
++function chargeText(currentMa, milliVolts) {
 +  if (!(currentMa >= 1)) return ""
 +  var digits = String(currentMa), grouped = ""
 +  while (digits.length > 3) {
 +    grouped = "," + digits.slice(-3) + grouped
 +    digits = digits.slice(0, -3)
 +  }
-+  return "Charging \u00b7 " + digits + grouped + " mA"
++  var watts = milliVolts > 0 ? (currentMa * milliVolts / 1e6).toFixed(1) : "0.0"
++  return "Charging \u00b7 " + digits + grouped + " mA" + (watts !== "0.0" ? " \u00b7 " + watts + " W" : "")
 +}
 +
  // The status bar's glyphs (omamobile.bar StatusModel.batteryIcon): a battery
  // at the level, with a bolt while charging, a plug when full.
  function icon(percent, charging, full) {
-@@ -61,5 +83,5 @@ function icon(percent, charging, full) {
+@@ -61,5 +85,5 @@ function icon(percent, charging, full) {
  }
  
  if (typeof module !== "undefined") {
@@ -101,16 +104,17 @@ diff --git i/shell/plugins/lock/LockBattery.qml w/shell/plugins/lock/LockBattery
 index f119410..3314f09 100644
 --- i/shell/plugins/lock/LockBattery.qml
 +++ w/shell/plugins/lock/LockBattery.qml
-@@ -20,6 +20,8 @@ Item {
+@@ -20,6 +20,9 @@ Item {
    property int percent: -1
    property bool charging: false
    property bool full: false
 +  property int currentMa: -1
-+  readonly property string chargeText: Battery.chargeText(currentMa)
++  property int milliVolts: 0
++  readonly property string chargeText: Battery.chargeText(currentMa, milliVolts)
    readonly property bool low: present && percent <= 10 && !charging
  
    visible: present
-@@ -37,6 +39,7 @@ Item {
+@@ -37,6 +40,7 @@ Item {
      percent = -1
      charging = false
      full = false
@@ -118,7 +122,7 @@ index f119410..3314f09 100644
    }
  
    onLitChanged: {
-@@ -48,6 +51,7 @@ Item {
+@@ -48,6 +52,7 @@ Item {
        // reading puts it back if the charger is still there.
        charging = false
        full = false
@@ -126,10 +130,11 @@ index f119410..3314f09 100644
      }
    }
    onWakeSerialChanged: refresh()
-@@ -87,6 +91,7 @@ Item {
+@@ -87,6 +92,8 @@ Item {
          battery.percent = s.percent
          battery.charging = s.charging
          battery.full = s.full
++        battery.milliVolts = s.milliVolts
 +        battery.currentMa = s.currentMa
        }
      }
