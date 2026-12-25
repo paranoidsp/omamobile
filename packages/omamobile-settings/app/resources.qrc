@@ -18,6 +18,7 @@
     <file>icons/keyboard.svg</file>
     <file>catalog.json</file>
     <file>credits.json</file>
+    <file>ChangesPage.qml</file>
     <file>CreditsPage.qml</file>
     <file>DisclaimerPage.qml</file>
     <file>icons/system.svg</file>

@@ -165,6 +165,17 @@ ScrollView {
             }
         }
         SettingsItemDelegate {
+            objectName: "changesRow"
+            Layout.fillWidth: true; implicitHeight: 64
+            text: qsTr("Version and changes")
+            onClicked: page.colors.navigate("changes")
+            background: Rectangle { radius: Math.min(page.colors.radius, width / 2, height / 2); color: parent.down ? SettingsStyle.fill("pressed") : SettingsStyle.fill("normal") }
+            contentItem: RowLayout {
+                SettingsLabel { text: qsTr("Version and changes"); Layout.fillWidth: true; color: page.colors.foreground; font.pixelSize: SettingsStyle.fontPx(17) }
+                SettingsLabel { text: "\u203a"; color: page.colors.muted; font.pixelSize: SettingsStyle.fontPx(24); Accessible.ignored: true }
+            }
+        }
+        SettingsItemDelegate {
             objectName: "creditsRow"
             Layout.fillWidth: true; implicitHeight: 64
             text: qsTr("Credits")
