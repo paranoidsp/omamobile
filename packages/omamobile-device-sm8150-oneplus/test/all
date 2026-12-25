@@ -76,9 +76,13 @@ grep -qE "^wifi_leave +\(on\|off\) .*wifi-no-internet switch \{value\}$" setting
 grep -cx "StartLimitIntervalSec=0" "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-no-internet.service" >/dev/null || fail "quick taps on the switch leave the service running"
 test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real NetworkManager (test/wifi-no-internet-nm)"
 pass "a Wi-Fi without internet is left for a saved one that has it"
-test/wifi-dark-save >/dev/null || fail "Wi-Fi power save while the screen is dark (test/wifi-dark-save)"
-grep -cx 'ConditionFirmware=device-tree-compatible(oneplus,guacamoleb)' "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-dark-save.service" >/dev/null || fail "Wi-Fi power save starts on the OnePlus 7 only"
-pass "Wi-Fi power save only while the screen is dark, OnePlus 7 only"
+test/wifi-dark-save >/dev/null || fail "Wi-Fi power save, dark and lit (test/wifi-dark-save)"
+ws=$r/usr/lib/systemd/system/omamobile-sm8150-wifi-dark-save.service
+for k in 'ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)' 'ConditionPathExists=|/etc/omamobile/wifi-powersave-lit' KillMode=mixed 'ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off'; do
+  grep -cxF "$k" "$ws" >/dev/null || fail "Wi-Fi power save: on the 7T only when chosen, off after every end ($k)"
+done
+grep -qE "^wifi_lit +\(on\|off\) .*/wifi-dark-save lit \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the lit switch"
+pass "Wi-Fi power save, dark and lit; on the 7T only once chosen"
 # Wi-Fi <-> mobile data handover (M2.8 #7): shipped values here, behaviour in test/links
 [[ -z $(grep -rlE '^[[:space:]]*check-connectivity[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no link is left out of the connectivity check (it would get the +20000 metric)"
 sc=$r/usr/lib/sysctl.d/60-omamobile-sm8150-net.conf

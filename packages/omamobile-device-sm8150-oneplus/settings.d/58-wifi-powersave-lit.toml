@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# A trial. On on the OnePlus 7, off on the 7T: no "default" here, the program knows. Set through the root helper (settings-root.d).
+["connectivity.wifi_powersave_lit"]
+title = "Save Wi-Fi power with the screen on"
+summary = "While nothing uses the network, on 5 GHz only. A single message can arrive about 0.1 s later. Never in a call or as a hotspot."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 31
+type = "bool"
+scope = "system"
+get = ["/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save", "lit", "get"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "wifi_lit", "{value}"]
+requires = ["/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save", "lit", "get"]
+risk = "safe"
+apply = "live"
+advanced = true

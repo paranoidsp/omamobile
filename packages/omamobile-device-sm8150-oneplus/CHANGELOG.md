@@ -3,6 +3,13 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.8.0 (unreleased)
+
+- OnePlus 7, a trial: Wi-Fi also saves power while the screen is on, when nothing has used the network for about three seconds; about 59 of 297 mA in our measurement. It stops with the first traffic. A single message after a pause can arrive about 0.1 s later. Only on 5 GHz.
+- New switch for it: "Save Wi-Fi power with the screen on" under Connectivity (advanced). On on the OnePlus 7, off on the 7T.
+- Wi-Fi power saving goes off as soon as a phone call begins, also over Wi-Fi calling, and while the phone is a hotspot.
+- Fixed: when the program behind it was stopped, Wi-Fi power saving could stay on.
+
 ## 0.7.0 (unreleased)
 
 - The quick change to mobile data can be switched off: "Quick change to mobile data" under Connectivity, or `omamobile-set set connectivity.handover false` in a terminal. It works at once, without internet and without a restart, and stays off after one. What is running over mobile data at that moment is ended.
