@@ -66,7 +66,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer" || payload.page === "reading") {
+    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "history" || payload.page === "timer" || payload.page === "reading") {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -1055,8 +1055,10 @@ Item {
     if (page !== "record") recordPanelItem.close()
     if (page !== "tailscale") tailscalePage.close()
     if (page !== "timer") timerPage.close()
+    if (page !== "history") historyPage.close()
     if (page !== "reading") readingPage.close()
     if (page === "wifi") wifiPicker.open()
+    else if (page === "history") historyPage.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
@@ -1312,6 +1314,24 @@ Item {
       item.name = "reply"
       item.handler = function() { if (!replyPanel.opened) return false; replyPanel.close(); return true }
       item.active = Qt.binding(function() { return replyPanel.opened })
+    }
+  }
+
+  // Notifications that are no longer in the list (NotificationHistory.qml); it watches the service from the start.
+  NotificationHistory {
+    id: historyPage
+    service: root.noticeService
+    foreground: root.foreground
+    twelveHour: root.twelveHour
+    onBackRequested: root.backToSheet(historyPage)
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "notification history"
+      item.handler = function() { if (!historyPage.opened) return false; root.backToSheet(historyPage); return true }
+      item.active = Qt.binding(function() { return historyPage.opened })
     }
   }
 
@@ -2575,7 +2595,7 @@ Item {
 
           FitText {
             anchors.left: parent.left
-            anchors.right: clearButton.left
+            anchors.right: historyButton.visible ? historyButton.left : clearButton.left
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
             text: NotificationsModel.title(root.notifications.length)
@@ -2583,6 +2603,19 @@ Item {
             maximumLineCount: 1
             color: root.foreground
             font.bold: true
+          }
+
+          SheetButton {
+            id: historyButton
+            objectName: "openHistory"
+            visible: historyPage.keeping
+            anchors.right: clearButton.left
+            anchors.rightMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(88, Style.space(92))
+            label: "History"
+            foreground: root.foreground
+            onTapped: { root.openPage("history"); root.dismiss() }
           }
 
           SheetButton {
