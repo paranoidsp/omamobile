@@ -529,7 +529,7 @@ def patch_trial(targets):
         return cant % (result.get("message") or "exit %d" % r.returncode)
     refusal = ""
     if result["result"] == "failed":
-        refusal = ("The lock screen's phone parts (PIN pad, pattern) don't fit %s %s yet: %s. The update waits for a phone "
+        refusal = ("The phone's parts of the lock screen, the updater or the graphics start don't fit %s %s yet: %s. The update waits for a phone "
                    "version that does." % (omarchy, new[omarchy], result.get("message")))
     elif result["result"] == "partial":
         print("The lock screen's parts fit. These patches don't and will be left out: %s" % " ".join(result.get("left_out") or []), flush=True)
@@ -606,6 +606,36 @@ def patch_summary():
     return {"result": s.get("result", "never"), "omarchy": s.get("omarchy"), "applied": s.get("applied") or [],
             "upstream": s.get("upstream") or [], "failed": (s.get("failed") or {}).get("patch"), "left_out": s.get("left_out") or [],
             "message": s.get("message", ""), "time": s.get("time"), "log": s.get("log", "/var/log/omamobile/omarchy-patches.log")}
+
+
+def patches_current(since=0):
+    """Is the patch tool's word about the Omarchy installed now, and not older than `since`? A tool that died leaves the
+    "ok" of the run before."""
+    s = load_json(PATCH_STATUS) or {}
+    said = " %s " % (s.get("omarchy") or "")
+    have = [(n, installed_version(n)) for n in ("omarchy", "omarchy-dev")]
+    if any(v and " %s %s " % (n, v) not in said for n, v in have):
+        return False
+    try:
+        return not since or datetime.datetime.fromisoformat(s.get("time") or "").timestamp() >= since
+    except ValueError:
+        return False
+
+
+def settle_patches(targets, since):
+    """After the packages: the patch tool has to have run to its end, else once more. If it still hasn't, finish()
+    must not say "Updated"."""
+    if not os.access(PATCHES, os.X_OK):
+        return
+    if not {n for n, _ in targets} & {"omarchy", "omarchy-dev", "omamobile-omarchy"}:
+        since = 0
+    if patches_current(since):
+        return
+    print("\x1b[32m\nThe phone's patches weren't finished: once more\x1b[0m", flush=True)
+    r = subprocess.run([SUDO, "-n", PATCHES, "apply"], stdin=subprocess.DEVNULL)
+    if not patches_current(since):
+        print("They still aren't (exit %d)." % r.returncode, flush=True)
+        open(os.path.join(RUNTIME, "patches-unfinished"), "w").close()
 
 
 def unit_active():
@@ -798,7 +828,7 @@ def run(args):
         f.write("running\n")
     with open(os.path.join(RUNTIME, "pid"), "w") as f:
         f.write("%d\n" % os.getpid())
-    for leftover in ("restart.json", "held", "channel-empty", "boot-unverified"):
+    for leftover in ("restart.json", "held", "channel-empty", "boot-unverified", "patches-unfinished"):
         try:
             os.unlink(os.path.join(RUNTIME, leftover))
         except OSError:
@@ -820,7 +850,7 @@ def run(args):
         if os.path.exists(held):
             with open(held) as f:
                 result["held"] = [l.rstrip("\n").split("\t") for l in f if l.strip()]
-        if kind == "ok" and result["patches"]["result"] == "failed":
+        if kind == "ok" and (result["patches"]["result"] == "failed" or os.path.exists(os.path.join(RUNTIME, "patches-unfinished"))):
             result["result"] = "patches-failed"
             result["message"] = ("Updated, but the phone's Omarchy patches could not be re-applied: the lock "
                                  "screen's PIN pad may be missing. See %s" % result["patches"]["log"])
@@ -973,12 +1003,14 @@ def inner(args):
             with open(os.path.join(RUNTIME, "refused"), "w") as f:
                 f.write(refusal + "\n")
             return 5
+        began = int(time.time())
         code = subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
         ours = guard_ours() if code == 0 else []
         if ours:
             print("\x1b[32m\nInstalling the phone's own builds\x1b[0m", flush=True)
             print("\n".join(ours), flush=True)
             code = subprocess.run([SUDO, "-n", GUARD, "ours"], env=env).returncode
+        settle_patches(targets, began)
         guard_commit(code)
         return code
     finally:

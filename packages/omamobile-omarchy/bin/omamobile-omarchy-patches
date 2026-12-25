@@ -47,7 +47,8 @@ run does nothing. apply exits 0 when the series is in place (patches already
 in Omarchy count as in place), 1 when it isn't ("failed": Omarchy's files are
 then exactly as shipped, or as they were; "partial": the lock is complete, some
 others are left out), 2 on a usage error. trial exits 0 when the lock's group
-fits, 1 when it doesn't, 3 when it could not be tried.
+fits and so do the few others no phone can do without (NEEDED), 1 when not, 3
+when it could not be tried. With --series-package it runs that package's tool.
 
 Files:
   /var/lib/omamobile/omarchy-patches/state.json   the last successful run
@@ -381,6 +382,12 @@ def load_series(series_dir, root):
 
 
 LOCK = re.compile(r"(^|[-/])lock([-./]|$)")
+
+
+# No phone gets an Omarchy without these either: `omarchy update` going to the phone's updater, pacman's own settings, and
+# the graphics settings the shell starts with, which draws the lock. For the trial run only: on a phone that already has such
+# an Omarchy, the lock's parts don't wait for them.
+NEEDED = re.compile(r"^(0012|0016|0034)-")
 
 
 def lock_group(patches):
@@ -787,11 +794,24 @@ def trial(package, series_package, as_json):
                 unpack(series_package, ours)
             else:
                 shutil.copytree(os.path.join("/", ours), os.path.join(root, ours), dirs_exist_ok=True)
+            if series_package and not os.environ.get("OMAMOBILE_TRIAL_NEW_TOOL"):
+                # the tool that will apply that series: an older one doesn't know the Omarchy versions it is for
+                tool = "usr/bin/omamobile-omarchy-patches"
+                os.makedirs(os.path.join(root, "tool"))
+                out = subprocess.run(["bsdtar", "-xf", series_package, "-C", os.path.join(root, "tool"), "--no-same-owner", tool],
+                                     capture_output=True, text=True, timeout=300)
+                if out.returncode:
+                    raise Failure("%s has no patch tool" % os.path.basename(series_package))
+                cmd = [sys.executable, "-I", os.path.join(root, "tool", tool), "trial", "--package", package, "--series-package", series_package]
+                return subprocess.run(cmd + (["--json"] if as_json else []), env=dict(os.environ, OMAMOBILE_TRIAL_NEW_TOOL="1"), timeout=900).returncode
         except (Failure, OSError, KeyError, subprocess.TimeoutExpired) as e:
             print(json.dumps({"result": "error", "message": str(e)}) if as_json else "could not be tried: %s" % e)
             return 3
         apply(root, None, Log(root, quiet=True))
         status = load_json(os.path.join(root, STATE_DIR, "status.json")) or {"result": "error"}
+        needed = [n for n in status.get("left_out") or [] if NEEDED.search(n)]
+        if needed:
+            status.update(result="failed", message="%s: no phone can do without %s" % (status.get("omarchy"), " ".join(needed)))
     if as_json:
         print(json.dumps({k: status.get(k) for k in ("result", "omarchy", "message", "failed", "left_out")}))
     else:

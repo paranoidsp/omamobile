@@ -69,6 +69,7 @@ EOF
 cat >"$fake/patches" <<EOF
 #!/bin/bash
 echo "patches \$*" >>"$calls"
+[[ \$1 != apply ]] || { [[ ! -e "$t/applied" ]] || cp "$t/applied" "$t/patch-status.json"; exit 0; }
 if [[ -e "$t/trial" ]]; then cat "$t/trial"; exit "\$(cat "$t/trial-rc")"; fi
 echo '{"result": "ok"}'
 EOF
@@ -129,7 +130,7 @@ printf 'echo "Old one"\nsudo limine-update\n' >"$t/omarchy/migrations/1700000000
 touch "$HOME/.local/state/omarchy/migrations/1700000000.sh"
 echo "omarchy 4.0.4-2 -> 4.0.5-1" >"$t/updates"
 printf 'omarchy 4.0.5-1\nmesa 26.1-1\n' >"$t/plan"
-echo '{"result": "ok", "applied": ["0003-x.patch"], "upstream": ["0000-y.patch"], "omarchy": "omarchy 4.0.5-1"}' >"$t/patch-status.json"
+echo '{"result": "ok", "applied": ["0003-x.patch"], "upstream": ["0000-y.patch"], "omarchy": "omarchy 4.0.4-2", "time": "2099-01-01T00:00:00+00:00"}' >"$t/patch-status.json"
 # Mock host disk capacity inside the fixture interpreter, not through a new
 # production bypass flag. The runtime's 10 GiB rule stays unchanged.
 export OMAMOBILE_UPDATE_REAL_SOURCE=$PKG/bin/omamobile-update
@@ -406,11 +407,22 @@ ok "restart-*-required services are restarted" 'grep -c "^restart-waybar$" "$cal
 rm -f "$HOME/.local/state/omarchy/reboot-required"
 
 # Patches failed after the update: reported as such
-echo '{"result": "failed", "failed": {"patch": "0003-x.patch"}, "log": "/var/log/omamobile/omarchy-patches.log"}' >"$t/patch-status.json"
+echo '{"result": "failed", "omarchy": "omarchy 4.0.4-2", "time": "2099-01-01T00:00:00+00:00", "failed": {"patch": "0003-x.patch"}, "log": "/var/log/omamobile/omarchy-patches.log"}' >"$t/patch-status.json"
 rm -f "$t/sudo-ok"
 printf '1234\n' | python3 -I "$U" start >/dev/null; wait_done
 ok "patches failed: result patches-failed, with the log" 'python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"patches-failed\" and \"omarchy-patches.log\" in d[\"message\"]"'
-echo '{"result": "ok"}' >"$t/patch-status.json"
+# The tool died in the middle: the status is the one of before. The stand-in's apply writes $t/applied, if there is one
+unfinished() { : >"$calls"; rm -f "$t/sudo-ok"; echo "$1" >"$t/patch-status.json"; printf '1234\n' | python3 -I "$U" start >/dev/null; wait_done; }
+fine='{"result": "ok", "omarchy": "omarchy 4.0.4-2", "time": "2099-01-01T00:00:00+00:00"}'
+echo "$fine" >"$t/applied"
+unfinished '{"result": "ok", "omarchy": "omarchy 4.0.3-1", "time": "2099-01-01T00:00:00+00:00"}'
+ok "patches unfinished, the status is about another Omarchy: applied once more, then ok" '[[ $(grep -c "^patches apply$" "$calls") == 1 ]] && grep -q "\"result\": \"ok\"" "$last"'
+unfinished '{"result": "ok", "omarchy": "omarchy 4.0.4-2", "time": "2020-01-01T00:00:00+00:00"}'
+ok "patches unfinished, the status is older than the update: applied once more, then ok" '[[ $(grep -c "^patches apply$" "$calls") == 1 ]] && grep -q "\"result\": \"ok\"" "$last"'
+rm "$t/applied"; unfinished '{"result": "ok", "omarchy": "omarchy 4.0.4-2", "time": "2020-01-01T00:00:00+00:00"}'
+ok "and if that dies too: patches-failed, not updated" '[[ $(grep -c "^patches apply$" "$calls") == 1 ]] && grep -q "\"result\": \"patches-failed\"" "$last"'
+unfinished "$fine"
+ok "patches finished: not applied again" '! grep -q "^patches apply" "$calls" && grep -q "\"result\": \"ok\"" "$last"'
 
 # Omarchy's update failing
 rm -f "$t/sudo-ok"

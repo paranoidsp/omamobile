@@ -265,10 +265,13 @@ def synthetic(t):
             shutil.rmtree(os.path.join(r2, "var"))
             return package("omarchy.pkg", r2, {"pkgname": "omarchy", "pkgver": version})
 
-        def series_package(patches):
+        def series_package(patches, new_tool=("", "")):
             r2 = os.path.join(t, "seriesroot")
             shutil.rmtree(r2, ignore_errors=True)
             write_series(os.path.join(r2, "usr/share/omamobile/omarchy/patches"), patches)
+            os.makedirs(os.path.join(r2, "usr/bin"))
+            with open(TOOL) as f, open(os.path.join(r2, "usr/bin/omamobile-omarchy-patches"), "w") as g:
+                g.write(f.read().replace(*new_tool))
             return package("series.pkg", r2, {"pkgname": "omamobile-omarchy", "pkgver": "1-1"})
 
         def trial(pkg, series_pkg):
@@ -285,6 +288,11 @@ def synthetic(t):
         ok(rc == 1 and got["result"] == "failed" and got["failed"]["patch"], "trial: the lock's group doesn't fit (%s)" % got["message"])
         rc, got = trial(omarchy_package("4.9.0-1", TOOL_V1), series_package(SERIES_FULL))
         ok(rc == 1 and "no qualified" in got["message"], "trial: an Omarchy nobody made a series for")
+        rc, got = trial(omarchy_package("4.9.0-1", TOOL_V1), series_package(SERIES_FULL, ("    raise Failure(\"Omarchy version has no qualified", "    if '4.9.0' in str(packages):\n        return os.path.join(root, SERIES)\n    raise Failure(\"Omarchy version has no qualified")))
+        ok(rc == 0 and got["result"] == "ok" and got["omarchy"] == "omarchy 4.9.0-1", "trial: the tool of the new package decides, it knows the new Omarchy (%s)" % got)
+        renamed = {{"0001-tool.patch": "0012-tool.patch"}.get(n, n): p for n, p in SERIES_FULL.items()}
+        rc, got = trial(omarchy_package("4.5.0-9", TOOL_V3), series_package(renamed))
+        ok(rc == 1 and got["result"] == "failed" and "0012-tool.patch" in got["message"], "trial: the updater's own patch holds the update too (%s)" % got)
         rc, got = trial(os.path.join(t, "notify"), series_package(SERIES_FULL))
         ok(rc == 3 and got["result"] == "error", "trial: not a package: could not be tried")
         ok(before == {rel: read(root, rel) for rel in files} and had == (os.path.exists(notified) and open(notified).read())
