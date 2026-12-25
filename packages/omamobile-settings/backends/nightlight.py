@@ -4,6 +4,7 @@
 
   nightlight.py get|set warmth|dim|schedule|from|to [VALUE]
   nightlight.py switch on|off     by hand: the tile, Settings, a voice command
+  nightlight.py status            on or off; still darkened after Omarchy's own "off" is on
   nightlight.py tick              what the timer runs at both times and after a login
 
 On and off are Omarchy's toggle (hyprsunset, always 4000 K); warmth and dimming
@@ -91,6 +92,12 @@ def colour(c):
     return False
 
 
+def darker():
+    r = subprocess.run(['hyprctl', 'hyprsunset', 'gamma'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    g = r.stdout.strip()
+    return re.fullmatch(r'\d+(\.\d+)?', g) is not None and float(g) < 100
+
+
 def switch(on):
     if is_on() != on:
         subprocess.run(['omarchy', 'toggle', 'nightlight'], **QUIET)
@@ -144,6 +151,8 @@ def arm(c):
 def main(a):
     if a == ['tick']:
         tick()
+    elif a == ['status']:
+        print('on' if is_on() or darker() else 'off')
     elif a in (['switch', 'on'], ['switch', 'off']):
         switch(a[1] == 'on')
         done = load(DONE)

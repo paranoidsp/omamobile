@@ -25,7 +25,7 @@ t=$(cat %s/temperature)
 [ "$t" -lt 6000 ] && t=6500 || t=4000
 echo $t > %s/temperature
 ''' % (d, d, d))
-    put('bin/hyprctl', '#!/bin/sh\necho "$3" > %s/"$2"\necho ok\n' % d)
+    put('bin/hyprctl', '#!/bin/sh\n[ $# = 3 ] || { cat %s/"$2"; exit; }\necho "$3" > %s/"$2"\necho ok\n' % (d, d))
     for f in ('omarchy', 'hyprctl'):
         os.chmod(d + '/bin/' + f, 0o755)
     env = {**os.environ, 'PATH': d + '/bin:' + os.environ['PATH'], 'XDG_STATE_HOME': d + '/state', 'XDG_CONFIG_HOME': d + '/config',
@@ -81,6 +81,9 @@ echo $t > %s/temperature
     run('set', 'from', '13:00'); run('set', 'to', '14:00'); run('set', 'schedule', 'on')
     at('29T13:30', lit); at('29T14:00', off)    # within one day
     run('set', 'to', '13:00'); at('29T13:30', off)      # no time at all
+    run('set', 'dim', '30'); run('switch', 'on'); assert run('status') == 'on'
+    put('temperature', '6500'); assert run('status') == 'on'    # Omarchy's own switch leaves it darkened
+    run('switch', 'off'); assert screen() == off and run('status') == 'off'
     for bad in (('warmth', '101'), ('warmth', '-1'), ('dim', '61'), ('dim', 'x'), ('from', '24:00'), ('to', '7:00'), ('schedule', '1')):
         run('set', *bad, rc=2)
     run('get', 'x', rc=1)

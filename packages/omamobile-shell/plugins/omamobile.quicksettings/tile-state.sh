@@ -112,7 +112,11 @@ name_file="$HOME/.local/state/omarchy/current/theme.name"
 if have hyprsunset && have omarchy-toggle-nightlight; then
   case $(t omarchy-toggle-nightlight --status) in
     *'"enabled":true'*) echo "nightlight=on" ;;
-    *) echo "nightlight=off" ;;
+    *) # Omarchy's own switch leaves the darkening of Settings' night light: still on, then, and a tap takes it off
+      case $(t hyprctl hyprsunset gamma 2>/dev/null) in
+        '' | *[!0-9.]* | 100 | 100.*) echo "nightlight=off" ;;
+        *) echo "nightlight=on" ;;
+      esac ;;
   esac
 else
   echo "nightlight=none"
@@ -122,7 +126,7 @@ fi
 if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
   echo "stayawake=on"
   # The end the tile's long press set (tile-action.sh stay-awake more).
-  until=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/stay-awake-until" 2>/dev/null)
+  until=$(cat "$HOME/.local/state/omarchy/indicators/stay-awake" 2>/dev/null)
   case $until in '' | *[!0-9]*) ;; *) echo "stayawake_until=$until" ;; esac
 else
   echo "stayawake=off"

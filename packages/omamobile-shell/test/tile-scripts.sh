@@ -83,6 +83,12 @@ run "$dir/tile-action.sh" night-light on
 stub nightlight.py 'echo "ours $*" >>'"$log"
 NL=$fake/nightlight.py run "$dir/tile-action.sh" night-light on
 [[ $(grep -c nightlight-toggle "$log") == 1 ]] && grep -qx "ours switch on" "$log" || fail "with Settings installed, night light goes through its script"
+# Omarchy's own switch leaves the darkening: the tile is on as long as that lasts
+for g in "70 on" "100 off" "100.000000 off" "Couldn't connect to /run/user/1000/hypr (3) off"; do
+  stub hyprctl "[ \"\$*\" = 'hyprsunset gamma' ] && echo \"${g% *}\""
+  stub omarchy-toggle-nightlight 'echo "{\"enabled\":false}"'
+  grep -cx "nightlight=${g##* }" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "night light at gamma ${g% *} is ${g##* }"
+done
 pass "night light follows the asked direction"
 
 run "$dir/tile-action.sh" battery-saver on
@@ -102,8 +108,8 @@ stub date '[ "$1" = +%s ] && echo 1000000'
 stub systemctl 'echo "systemctl $*" >>'"$log"
 stub systemd-run 'echo "systemd-run $*" >>'"$log"
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"'; case $1 in stay-awake) mkdir -p '"$tmp"'/home/.local/state/omarchy/indicators; : >'"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; allow-idle) rm -f '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; esac'
-until_file=$tmp/home/.local/state/omamobile/stay-awake-until
-rm -f "$tmp/home/.local/state/omarchy/indicators/stay-awake" "$until_file"; : >"$log"
+until_file=$tmp/home/.local/state/omarchy/indicators/stay-awake   # Omarchy's "on", with the end in it
+rm -f "$until_file"; : >"$log"
 run "$dir/tile-action.sh" stay-awake more
 [[ $(cat "$until_file") == 1001800 ]] || fail "more from off: 30 minutes from now"
 grep -cx "idle stay-awake" "$log" >/dev/null || fail "more from off turns Stay awake on"
@@ -115,9 +121,19 @@ run "$dir/tile-action.sh" stay-awake more
 for i in 1 2 3 4 5 6 7 8 9; do run "$dir/tile-action.sh" stay-awake more; done
 [[ $(cat "$until_file") == 1014400 ]] || fail "the end is capped at 4 hours ahead"
 run "$dir/tile-action.sh" stay-awake on
-[[ ! -e $until_file ]] || fail "a plain on is until switched off"
+[[ -e $until_file && ! -s $until_file ]] || fail "a plain on is until switched off"
 grep -c "systemctl --user stop omamobile-stay-awake-end.timer" "$log" >/dev/null || fail "on or off stops the end timer"
 [[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "no end, no stayawake_until"
+# the end after a restart of the phone (no timer), and once it has passed
+stub systemctl 'echo "systemctl $*" >>'"$log"'; case "$*" in *is-active*) exit 3 ;; esac'
+: >"$log"; run "$dir/tile-action.sh" stay-awake due; [[ -e $until_file && ! -s $log ]] || fail "due leaves one without an end alone"
+echo 1000600 >"$until_file"; run "$dir/tile-action.sh" stay-awake due
+grep -c -- "--on-active=600 .*tile-action.sh stay-awake due" "$log" >/dev/null && [[ $(cat "$until_file") == 1000600 ]] || fail "due sets the timer again before the end (got: $(tr '\n' ' ' <"$log"))"
+stub systemctl 'echo "systemctl $*" >>'"$log"
+: >"$log"; run "$dir/tile-action.sh" stay-awake due; ! grep -c systemd-run "$log" >/dev/null || fail "due leaves a running timer alone"
+echo 999999 >"$until_file"; run "$dir/tile-action.sh" stay-awake due; [[ ! -e $until_file ]] || fail "due switches off once the end has passed"
+run "$dir/tile-action.sh" stay-awake more; omarchy_off() { rm -f "$until_file"; : >"$until_file"; }; omarchy_off
+[[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "off and on by Omarchy's switch: no end"
 if run "$dir/tile-action.sh" dnd more 2>/dev/null; then fail "more is only for stay-awake"; fi
 rm -f "$fake/date" "$fake/systemctl" "$fake/systemd-run" "$tmp/home/.local/state/omarchy/indicators/stay-awake"
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"

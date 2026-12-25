@@ -32,7 +32,7 @@ owner_action() {
 }
 case $want in on | off) ;;
   none | 100.*) [ "$tile" = tailscale-exit ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
-  more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  more | due) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
 
@@ -164,29 +164,41 @@ case $tile in
   stay-awake)
     # on and off as Omarchy's idle toggle; "more" (the tile's long press)
     # keeps the screen on for 30 more minutes, then lets it sleep: from now,
-    # or from the end already set, up to 4 hours ahead. The end is a
-    # transient user timer (omamobile-stay-awake-end) and its time, in
-    # seconds since the epoch, is in $state_dir/stay-awake-until for the
-    # tile's status. A plain on or off clears both, so a tap means "until I
-    # say".
-    until_file="$state_dir/stay-awake-until"
+    # or from the end already set, up to 4 hours ahead. The end, in seconds
+    # since the epoch, is written into Omarchy's own "on" file, so whatever
+    # switches it off takes the end along. A plain on or off has none.
+    # "due" switches it off once the end has passed: a transient user timer
+    # (omamobile-stay-awake-end) runs it, and the status bar, at its start and
+    # when it sees an end go by. The timer is gone after a restart of the
+    # phone; before the end, "due" sets it again.
+    on_file="$HOME/.local/state/omarchy/indicators/stay-awake"
     unit=omamobile-stay-awake-end
-    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
-    if [ "$want" = more ]; then
-      now=$(date +%s)
-      prev=$(cat "$until_file" 2>/dev/null)
-      case $prev in '' | *[!0-9]*) prev=0 ;; esac
-      [ "$prev" -gt "$now" ] && [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || prev=$now
-      end=$((prev + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
-      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
-      mkdir -p "$state_dir"
-      echo "$end" >"$until_file"
-      [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || omarchy-toggle-idle stay-awake
-      exec systemd-run --user --quiet --collect --unit="$unit" --on-active=$((end - now)) \
-        --timer-property=AccuracySec=5s sh -c 'rm -f "$1"; exec omarchy-toggle-idle allow-idle' sh "$until_file"
+    now=$(date +%s)
+    end=$(cat "$on_file" 2>/dev/null)
+    case $end in '' | *[!0-9]*) end=0 ;; esac
+    ends_at() {
+      systemd-run --user --quiet --collect --unit="$unit" --on-active=$(($1 - now)) --timer-property=AccuracySec=5s \
+        sh "$(CDPATH= cd -- "${0%/*}" && pwd)/tile-action.sh" stay-awake due
+    }
+    if [ "$want" = due ]; then
+      [ "$end" -gt 0 ] || exit 0
+      [ "$end" -gt "$now" ] || exec omarchy-toggle-idle allow-idle
+      systemctl --user is-active --quiet "$unit.timer" "$unit.service" || ends_at "$end"
+      exit
     fi
-    rm -f "$until_file"
-    if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
+    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
+    rm -f "$state_dir/stay-awake-until"    # where the end was before 0.2.185-1.71
+    if [ "$want" = more ]; then
+      [ "$end" -gt "$now" ] || end=$now
+      end=$((end + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
+      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
+      [ -e "$on_file" ] || omarchy-toggle-idle stay-awake
+      echo "$end" >"$on_file"
+      ends_at "$end"
+      exit
+    fi
+    [ "$want" = off ] || { omarchy-toggle-idle stay-awake; : >"$on_file"; exit; }
+    exec omarchy-toggle-idle allow-idle
     ;;
   screen-record)
     # omamobile-screenrecord: Omarchy's gpu-screen-recorder can't drive the

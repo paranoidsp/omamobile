@@ -5,7 +5,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.71 (unreleased)
 
 - The Night light tile uses the warmth and dimming chosen in Settings > Display > Night light.
-- Stay awake for a while (hold its tile): the status bar shows how long it still lasts. A tap there gives 30 minutes more, no end, off, or sleep now.
+- Stay awake shows in the status bar: how long it still lasts when you gave it an end (hold its tile), else only the cup. A tap there gives 30 minutes more, no end, off, or sleep now.
+- Stay awake with an end also ends after a restart of the phone. Before, it stayed on for good.
+- The Night light tile stays on while the screen is still darkened, as after switching off in Omarchy's menu; a tap takes that away too.
 
 ## 0.2.185-1.70 (unreleased)
 

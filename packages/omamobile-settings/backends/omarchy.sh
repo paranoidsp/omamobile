@@ -23,7 +23,8 @@ themes() {
 }
 
 case "$verb $key" in
-  "get nightlight") omarchy toggle nightlight --status | json_field enabled ;;
+  "get nightlight")   # still darkened after Omarchy's own switch counts as on
+    "${BASH_SOURCE[0]%/*}/nightlight.py" status ;;
   "set nightlight")
     onoff "$value"
     q "${BASH_SOURCE[0]%/*}/nightlight.py" switch "$value" || fail "the night light did not change" ;;

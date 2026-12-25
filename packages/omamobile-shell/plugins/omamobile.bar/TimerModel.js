@@ -42,8 +42,7 @@ function more(endMs, nowMs) {
 
 function stop() { return ["mobile-os", "alarm", "rm", ID] }
 
-// Stay awake with an end (tile-action.sh): the file has seconds since the epoch.
-var AWAKE_FILE = "/omamobile/stay-awake-until"   // under XDG_STATE_HOME
+// Stay awake is on while Omarchy's file exists; with an end (tile-action.sh) it has the seconds since the epoch.
 var AWAKE_ON = "/.local/state/omarchy/indicators/stay-awake"
 function awakeEnd(text) {
   var t = String(text || "").trim()
@@ -59,5 +58,5 @@ function minutesLeft(endMs, nowMs) {
 
 if (typeof module !== "undefined") {
   module.exports = { ID: ID, FILE: FILE, PRESETS: PRESETS, endOf: endOf, left: left, start: start, more: more, stop: stop,
-    AWAKE_FILE: AWAKE_FILE, AWAKE_ON: AWAKE_ON, awakeEnd: awakeEnd, minutesLeft: minutesLeft }
+    AWAKE_ON: AWAKE_ON, awakeEnd: awakeEnd, minutesLeft: minutesLeft }
 }

@@ -276,31 +276,32 @@ Item {
   }
   Connections {
     target: clock
-    function onDateChanged() { root.nowMs = Date.now(); timerFile.reload(); awakeFile.reload(); awakeOnFile.reload() }
+    function onDateChanged() { root.nowMs = Date.now(); timerFile.reload(); awakeFile.reload() }
   }
 
-  // Stay awake for a while (a long press on its tile): the minutes left, in a
-  // chip; a tap opens its page. Counted with the clock's minute, not by the second.
+  // Stay awake, in a chip: the minutes left when it has an end (a long press on
+  // its tile), else only the cup; a tap opens its page. Counted with the clock's
+  // minute, not by the second. Its timer doesn't outlive a restart of the phone,
+  // so at the bar's start and when the end has passed "due" sees to it.
   property double awakeEnd: 0
   property bool awakeOn: false
+  property bool awakeSeen: false
   readonly property string awakeChip: awakeOn ? TimerModel.minutesLeft(awakeEnd, nowMs) : ""
   FileView {
     id: awakeFile
-    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + TimerModel.AWAKE_FILE
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: { root.nowMs = Date.now(); root.awakeEnd = TimerModel.awakeEnd(text()); awakeOnFile.reload() }
-    onLoadFailed: root.awakeEnd = 0
-  }
-  FileView {
-    id: awakeOnFile
     path: Quickshell.env("HOME") + TimerModel.AWAKE_ON
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.awakeOn = true
-    onLoadFailed: root.awakeOn = false
+    onLoaded: {
+      root.nowMs = Date.now()
+      root.awakeEnd = TimerModel.awakeEnd(text())
+      root.awakeOn = true
+      if (root.awakeEnd > 0 && (!root.awakeSeen || root.awakeEnd <= root.nowMs))
+        Quickshell.execDetached(["sh", decodeURIComponent(String(Qt.resolvedUrl("../omamobile.quicksettings/tile-action.sh")).replace(/^file:\/\//, "")), "stay-awake", "due"])
+      root.awakeSeen = true
+    }
+    onLoadFailed: { root.awakeOn = false; root.awakeEnd = 0; root.awakeSeen = true }
   }
 
   // A recording whose watchers were killed leaves its chip and sound link.
@@ -832,11 +833,11 @@ Item {
           }
         }
 
-        // Stay awake's minutes left. The other chips come first: no room for two before the camera.
+        // Stay awake, with the minutes left if it ends. The other chips come first: no room for two before the camera.
         Rectangle {
           id: awakeChipPill
           objectName: "awakeChip"
-          visible: root.awakeChip !== "" && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
+          visible: root.awakeOn && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
           z: 2
           anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
@@ -851,7 +852,7 @@ Item {
             anchors.centerIn: parent
             spacing: Style.spacing.xs
             Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: String.fromCodePoint(0xF0176); color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body }
-            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.awakeChip; color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+            Text { visible: root.awakeChip !== ""; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.awakeChip; color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
           }
 
           MouseArea {
@@ -864,12 +865,12 @@ Item {
         }
 
         // The network's speed, down over up, last in the row so that its coming and going moves nothing. A call's,
-        // recording's, timer's or Stay awake's chip needs the room before the camera: no speed then.
+        // recording's or timer's chip needs the room before the camera, and so do Stay awake's minutes: no speed then.
         Column {
           id: speedText
           objectName: "speed"
-          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible && !awakeChipPill.visible
-          anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
+          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible && root.awakeChip === ""
+          anchors.left: awakeChipPill.visible ? awakeChipPill.right : unreadPill.visible ? unreadPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
           Text { textFormat: Text.PlainText; text: meter.down; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Readable.px(Style.font.caption) }
