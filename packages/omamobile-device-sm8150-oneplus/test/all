@@ -484,13 +484,19 @@ grep -q '^enable omamobile-sm8150-alert-slider.service' vendor/systemd/user-pres
 grep -q '^enable omamobile-sm8150-notify-feedback.service' vendor/systemd/user-preset/50-omamobile-sm8150-oneplus.preset || fail "preset enables the notification bridge"
 printf '#!/bin/sh\necho "$*" >>%s\n' "$tmp/sctl.log" >"$tmp/sctl"; chmod +x "$tmp/sctl"
 OMAMOBILE_SYSTEMCTL=$tmp/sctl bash -c 'source ./omamobile-device-sm8150-oneplus.install; preset_user_units'
-grep -q -- '--global preset omamobile-sm8150-alert-slider.service omamobile-sm8150-notify-feedback.service' "$tmp/sctl.log" || fail "install presets the user units globally"
+grep -q -- '--global preset omamobile-sm8150-alert-slider.service omamobile-sm8150-notify-feedback.service omamobile-sm8150-battery-weak.service' "$tmp/sctl.log" || fail "install presets the user units globally"
 [ "$(grep -c 'preset_user_units' omamobile-device-sm8150-oneplus.install)" = 3 ] || fail "post_install and post_upgrade preset the user units"
 pass "user units enabled at login (preset + systemctl --global preset)"
 
 # Notification bridge: notifications -> feedbackd events (mapping, DND, burst, end to end on a private bus)
 python3 test/notify-feedback.py "$r/usr/lib/omamobile/sm8150-oneplus/notify-feedback" 2>&1 | grep -v '^dbus-daemon' || fail "notify-feedback"
 pass "notification bridge"
+
+# A battery that gives out before its shown level: the rule, and end to end on a private bus with a made-up UPower
+[[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-battery-weak.service ]] || fail "the weak battery warning starts with the session"
+python3 test/battery-weak.py "$r/usr/lib/omamobile/sm8150-oneplus/battery-weak" || fail "battery-weak"
+sed -n '/^post_upgrade()/,/^}/p' omamobile-device-sm8150-oneplus.install | grep -qx '  start_battery_weak' || fail "an update starts the weak battery warning at once"
+pass "weak battery warning"
 
 # Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
 t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log

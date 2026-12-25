@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# On on the OnePlus 7, off on the 7T: no "default" here, the program knows.
 # Rules, network settings and service together. Set through the root helper (settings-root.d).
 ["connectivity.handover"]
 title = "Quick change to mobile data"
@@ -7,7 +8,6 @@ page = "Connectivity"
 section = "Wi-Fi"
 order = 16
 type = "bool"
-default = true
 scope = "system"
 get = ["/usr/lib/omamobile/sm8150-oneplus/handover", "get"]
 set = ["/usr/lib/omamobile-settings/backends/root.sh", "handover", "{value}"]

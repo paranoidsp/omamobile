@@ -4,3 +4,4 @@
 # `systemctl --global preset` on them so the state is "enabled" and survives; mask a unit to keep it off.
 enable omamobile-sm8150-alert-slider.service
 enable omamobile-sm8150-notify-feedback.service
+enable omamobile-sm8150-battery-weak.service

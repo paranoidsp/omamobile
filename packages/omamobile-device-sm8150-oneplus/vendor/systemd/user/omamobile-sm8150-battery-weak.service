@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# "Battery is weaker than shown, charge soon", with the battery saver; see /usr/lib/omamobile/sm8150-oneplus/battery-weak.
+# Off: systemctl --user mask this unit.
+[Unit]
+Description=Warning when the battery gives out before its shown level
+ConditionUser=!@system
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/battery-weak
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=graphical-session.target

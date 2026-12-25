@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.9.0 (unreleased)
+
+- A notice when the battery is weaker than its level says: "Battery is weaker than shown, charge soon". The phone can go dark at a shown 20 or 30 % when a short load pulls the voltage of an old battery down. It comes when that was seen twice within ten minutes, also on a cable that gives less than the phone uses, at most once an hour. The battery saver goes on with it, unless you switched that off.
+- OnePlus 7T: the quick change to mobile data is off until you switch it on ("Quick change to mobile data" under Connectivity). An update leaves your choice alone.
+
 ## 0.8.1 (unreleased)
 
 - If the program behind Wi-Fi power saving is killed, the saving goes off at once and the program starts again after 2 seconds (before: 30). If it keeps failing, it gives up and the saving stays off.

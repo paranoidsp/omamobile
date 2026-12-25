@@ -20,8 +20,14 @@ rejoin=$(dirname "$(readlink -f "$0")")/wifi-rejoin unit=omamobile-sm8150-wifi-r
 state=/run/omamobile-links lock=/run/omamobile-links.lock
 gone=/run/omamobile-links.gone          # the dispatcher script does nothing while it is there; a restart removes it
 was_off=${OMAMOBILE_ETC:-/etc}/omamobile/handover-was-off  # switched off when an older version came: off again with the next one that has the switch
+chosen=${OMAMOBILE_ETC:-/etc}/omamobile/handover-chosen-on # only where off is the default (OnePlus 7T): switched on by hand, so an update leaves it on
 systemctl=${OMAMOBILE_SYSTEMCTL:-systemctl}
 on_now() { [[ ! -e $off && ! -L $off ]]; }
+default_off() { # the OnePlus 7T: off until someone switches it on
+  local v
+  while IFS= read -r -d '' v; do [[ $v != oneplus,hotdogb ]] || return 0; done 2>/dev/null <"${OMAMOBILE_COMPATIBLE:-/proc/device-tree/compatible}"
+  return 1
+}
 
 rules() { # table numbers of our rules, also of one that lost its state file
   { ip -4 rule show priority 5300; ip -6 rule show priority 5300; } 2>/dev/null | sed -n 's/.* lookup \(7[1-9][0-9][0-9]\|[89][0-9][0-9][0-9]\) *$/\1/p' | sort -u
@@ -93,11 +99,15 @@ esac
 trap '' HUP INT TERM          # a closed terminal doesn't leave half of it
 exec 8>/run/omamobile-handover.lock; flock -w 20 8 || { echo "handover: another switch is still running" >&2; exit 1; }
 case $1 in
-  off) turn_off ;;
-  on) on_now && "$systemctl" -q is-active "$unit" || turn_on ;;
+  off) rm -f "$chosen"; turn_off ;;
+  on)
+    ! default_off || { mkdir -p "${chosen%/*}"; : >"$chosen"; }
+    on_now && "$systemctl" -q is-active "$unit" || turn_on ;;
   installed) # restart: the service may still be the one from before
     "$systemctl" daemon-reload; rm -f "$gone"
-    if [[ -e $was_off ]]; then turn_off && rm -f "$was_off"; elif on_now; then turn_on restart; fi ;;
+    if [[ -e $was_off ]]; then turn_off && rm -f "$was_off"
+    elif on_now && default_off && [[ ! -e $chosen ]]; then turn_off
+    elif on_now; then turn_on restart; fi ;;
   gone)
     # the file that says off goes too: an older version may not know it, and would do half of it
     : >"$gone"; on_now || { mkdir -p "${was_off%/*}"; : >"$was_off"; }

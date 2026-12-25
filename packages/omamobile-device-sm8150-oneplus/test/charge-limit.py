@@ -400,6 +400,19 @@ class Real(unittest.TestCase):
             self.assertEqual(p.wait(10), 0)
             self.assertEqual(self.status(), 'Charging')
 
+    def test_it_holds_under_each_name_of_the_battery(self):
+        """r21 calls it qcom-battery on both phones; with the kernel after it, it is bq27541-0 (OnePlus 7) and bq27411-0 (7T)."""
+        for name in ('bq27541-0', 'bq27411-0'):
+            shutil.rmtree(self.d + '/sys/qcom-battery', True)
+            for f, v in {'type': 'Battery', 'capacity': '85', 'voltage_now': '4000000'}.items():
+                self.put('sys/%s/%s' % (name, f), v)
+            p = self.start()
+            self.until(lambda: self.status() == 'Unknown')
+            p.terminate()
+            p.wait(10)
+            self.assertEqual(self.status(), 'Charging')
+            shutil.rmtree(self.d + '/sys/' + name)
+
     def test_a_crash_inside_puts_charging_back(self):
         p = self.start()
         self.until(lambda: self.status() == 'Unknown')

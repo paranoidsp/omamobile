@@ -376,6 +376,14 @@ switch gone; check "gone while it was off: no file of ours in the older version'
 rm /run/omamobile-links.gone      # a restart in between
 switch installed; check "the next version is off again" "$(is_off) $(ls "$t/etc/omamobile/handover-was-off" 2>/dev/null)" "$OFF "
 switch gone; switch on; check "gone, but the package stays after all (pacman gave up): on again by the switch" "$(switch get) $(running)" "true runs"
+say "3e. The OnePlus 7T: off until it is switched on"
+printf 'oneplus,hotdogb\0qcom,sm8150\0' >"$t/compatible"; export OMAMOBILE_COMPATIBLE=$t/compatible
+rm -f "$t"/etc/omamobile/handover-*; switch installed; check "installed for the first time: off" "$(is_off)" "$OFF"
+switch installed; check "and after the next update" "$(is_off)" "$OFF"
+switch on; switch installed; check "switched on, an update leaves it on" "$(switch get) $(running)" "true runs"
+switch off; switch on; switch gone; switch installed; check "and an older version in between" "$(switch get) $(running)" "true runs"
+switch off; switch installed; check "switched off again, it stays off" "$(is_off)" "$OFF"
+unset OMAMOBILE_COMPATIBLE; rm -f "$t"/etc/omamobile/handover-*
 kill $w $c 2>/dev/null || true; switch on; sleep 1; check "and on again" "$(all_of_it | diff "$t/on1" - && echo same)" same
 fi
 say "4. Nothing is left behind"
