@@ -1,4 +1,4 @@
-# Changelog: our patches on Omarchy (on top of upstream's omamobile-omarchy)
+# Changelog: lock screen and Omarchy (our patches on Omarchy, on top of upstream's omamobile-omarchy)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
