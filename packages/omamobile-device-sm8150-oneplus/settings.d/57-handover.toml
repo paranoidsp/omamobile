@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Rules, network settings and service together. Set through the root helper (settings-root.d).
+["connectivity.handover"]
+title = "Quick change to mobile data"
+summary = "When Wi-Fi drops out, new connections use mobile data within about a second. Off: as before, they wait for Wi-Fi. Switching off ends what is running over mobile data."
+page = "Connectivity"
+section = "Wi-Fi"
+order = 16
+type = "bool"
+default = true
+scope = "system"
+get = ["/usr/lib/omamobile/sm8150-oneplus/handover", "get"]
+set = ["/usr/lib/omamobile-settings/backends/root.sh", "handover", "{value}"]
+requires = ["/usr/lib/omamobile/sm8150-oneplus/handover", "get"]
+risk = "safe"
+apply = "live"

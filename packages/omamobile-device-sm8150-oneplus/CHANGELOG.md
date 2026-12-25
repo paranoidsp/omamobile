@@ -3,6 +3,22 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.8.1 (unreleased)
+
+- If the program behind Wi-Fi power saving is killed, the saving goes off at once and the program starts again after 2 seconds (before: 30). If it keeps failing, it gives up and the saving stays off.
+
+## 0.8.0 (unreleased)
+
+- OnePlus 7, a trial: Wi-Fi also saves power while the screen is on, when nothing has used the network for about three seconds; about 59 of 297 mA in our measurement. It stops with the first traffic. A single message after a pause can arrive about 0.1 s later. Only on 5 GHz.
+- New switch for it: "Save Wi-Fi power with the screen on" under Connectivity (advanced). On on the OnePlus 7, off on the 7T. It leaves the saving with a dark screen alone.
+- Wi-Fi power saving goes off as soon as a phone call begins, also over Wi-Fi calling, and while the phone is a hotspot. It stays off if the modem service restarts during the call.
+- Fixed: when the program behind it was stopped, Wi-Fi power saving could stay on.
+
+## 0.7.0 (unreleased)
+
+- The quick change to mobile data can be switched off: "Quick change to mobile data" under Connectivity, or `omamobile-set set connectivity.handover false` in a terminal. It works at once, without internet and without a restart, and stays off after one. What is running over mobile data at that moment is ended.
+- It works right after the update, without connecting to Wi-Fi again or a restart, and it goes completely when the package is removed or replaced by an older one. Switched off, it stays off when a newer version comes back.
+
 ## 0.6.0 (unreleased)
 
 - When Wi-Fi drops out for a moment or changes the access point, new connections use mobile data within about a second, and stay there until Wi-Fi really passes data again. Before, apps hung for some seconds. What is already running stays on the link it began on. With a VPN on, nothing changes: new connections wait for Wi-Fi inside it.

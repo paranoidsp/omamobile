@@ -1,0 +1,9 @@
+[Unit]
+Description=Wi-Fi power save off after its service failed
+# In a group of its own: a kill of the service's whole group doesn't reach it. Never refused, however often the service fails
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off
+TimeoutStartSec=20

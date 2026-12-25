@@ -76,9 +76,14 @@ grep -qE "^wifi_leave +\(on\|off\) .*wifi-no-internet switch \{value\}$" setting
 grep -cx "StartLimitIntervalSec=0" "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-no-internet.service" >/dev/null || fail "quick taps on the switch leave the service running"
 test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real NetworkManager (test/wifi-no-internet-nm)"
 pass "a Wi-Fi without internet is left for a saved one that has it"
-test/wifi-dark-save >/dev/null || fail "Wi-Fi power save while the screen is dark (test/wifi-dark-save)"
-grep -cx 'ConditionFirmware=device-tree-compatible(oneplus,guacamoleb)' "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-dark-save.service" >/dev/null || fail "Wi-Fi power save starts on the OnePlus 7 only"
-pass "Wi-Fi power save only while the screen is dark, OnePlus 7 only"
+test/wifi-dark-save >/dev/null || fail "Wi-Fi power save, dark and lit (test/wifi-dark-save)"
+ws=$r/usr/lib/systemd/system/omamobile-sm8150-wifi-dark-save.service
+for k in 'ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)' 'ConditionPathExists=|/etc/omamobile/wifi-powersave-lit' RestartSec=2 StartLimitBurst=20 StartLimitIntervalSec=1h OnFailure=omamobile-sm8150-wifi-power-save-off.service KillMode=mixed 'ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off'; do
+  grep -cxF "$k" "$ws" >/dev/null || fail "Wi-Fi power save: on the 7T only when chosen, off after every end ($k)"
+done
+grep -cxF 'ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off' "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-power-save-off.service" >/dev/null || fail "Wi-Fi power save: off when its service gives up"
+grep -qE "^wifi_lit +\(on\|off\) .*/wifi-dark-save lit \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the lit switch"
+pass "Wi-Fi power save, dark and lit; on the 7T only once chosen"
 # Wi-Fi <-> mobile data handover (M2.8 #7): shipped values here, behaviour in test/links
 [[ -z $(grep -rlE '^[[:space:]]*check-connectivity[[:space:]]*=' "$r" 2>/dev/null) ]] || fail "no link is left out of the connectivity check (it would get the +20000 metric)"
 sc=$r/usr/lib/sysctl.d/60-omamobile-sm8150-net.conf
@@ -88,6 +93,12 @@ done
 [[ -x $r/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links ]] || fail "install stages the dispatcher script, executable"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/wifi-rejoin && $(readlink "$r/usr/lib/systemd/system/NetworkManager.service.wants/omamobile-sm8150-wifi-rejoin.service") == ../omamobile-sm8150-wifi-rejoin.service ]] || fail "wifi-rejoin is staged and starts with NetworkManager"
 grep -cF "'WIFI_REJOIN_STEADY', 60)), 5, float(os.environ.get('WIFI_REJOIN_LATER', 30))" "$r/usr/lib/omamobile/sm8150-oneplus/wifi-rejoin" >/dev/null || fail "wifi-rejoin waits 60 s of steady Wi-Fi, asks every 5 s"
+grep -qE "^handover +\(on\|off\) .*/handover \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the handover's switch"
+grep -cxF 'ConditionPathExists=!/etc/sysctl.d/60-omamobile-sm8150-net.conf' "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-rejoin.service" >/dev/null || fail "wifi-rejoin stays off when the handover is switched off"
+hk=$r/usr/share/libalpm/hooks/omamobile-sm8150-handover-gone.hook
+grep -cx 'When = PreTransaction' "$hk" >/dev/null && [[ -x $r/$(sed -n 's/^Target = //p' "$hk") && -x $r$(sed -n 's|^Exec = \(.*\) gone$|\1|p' "$hk") ]] || fail "the handover goes before the package does, also at a downgrade"
+[[ $(grep -c '^  start_handover$' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade start the handover at once"
+[[ $("$r/usr/lib/omamobile/sm8150-oneplus/handover" get) == true ]] || fail "the handover is on by default"
 test/links || fail "Wi-Fi <-> mobile data handover (test/links)"
 pass "Wi-Fi <-> mobile data handover"
 grep -c '^WakeSystem=true$' "$r/usr/lib/systemd/system/omamobile-sm8150-heartbeat.timer" >/dev/null || fail "the heartbeat timer wakes the system"

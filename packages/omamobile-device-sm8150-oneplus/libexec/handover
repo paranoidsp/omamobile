@@ -1,0 +1,106 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The switch for the Wi-Fi <-> mobile data handover, all three parts together: the rules of the dispatcher script
+# 60-omamobile-sm8150-links, the network settings of the same package, and the service wifi-rejoin. No restart, no internet needed.
+#   omamobile-set set connectivity.handover false    from a terminal on the phone; also remembers it
+#   sudo handover on|off      the same without Settings, if that is broken (Settings may put its own value back at the next start)
+#   handover get              true or false
+# Called by the package: installed (after an install or upgrade: starts it now, for what is connected already), gone (hooks/
+# omamobile-sm8150-handover-gone.hook, before a removal or a version without this file: takes it out as off does; get says false until it is back).
+# One file says off: /etc/sysctl.d/60-omamobile-sm8150-net.conf. It takes the place of the package's file of that name, so the
+# network settings are the kernel's own again, after a restart too, and the script and the service do nothing while it is there.
+# It comes first and in one step: whatever breaks off after that, a restart (or "off" again) finishes it.
+# off ends the connections on the link that isn't the way out (what runs on mobile data while Wi-Fi is on): without the rules
+# their packets would leave through Wi-Fi and they would hang. Those on the way out itself go on.
+set -uo pipefail
+name=60-omamobile-sm8150-net.conf
+off=/etc/sysctl.d/$name shipped=/usr/lib/sysctl.d/$name
+script=/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links
+rejoin=$(dirname "$(readlink -f "$0")")/wifi-rejoin unit=omamobile-sm8150-wifi-rejoin.service
+state=/run/omamobile-links lock=/run/omamobile-links.lock
+gone=/run/omamobile-links.gone          # the dispatcher script does nothing while it is there; a restart removes it
+was_off=${OMAMOBILE_ETC:-/etc}/omamobile/handover-was-off  # switched off when an older version came: off again with the next one that has the switch
+systemctl=${OMAMOBILE_SYSTEMCTL:-systemctl}
+on_now() { [[ ! -e $off && ! -L $off ]]; }
+
+rules() { # table numbers of our rules, also of one that lost its state file
+  { ip -4 rule show priority 5300; ip -6 rule show priority 5300; } 2>/dev/null | sed -n 's/.* lookup \(7[1-9][0-9][0-9]\|[89][0-9][0-9][0-9]\) *$/\1/p' | sort -u
+}
+way_out() { ip "-$1" route show default 2>/dev/null | awk '{m = 0; for (i = 1; i < NF; i++) {if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1)}; if (best == "" || m < best) {best = m; dev = d}} END {print dev}'; }
+
+take_out() {
+  local file dev addr f kind here there table
+  for file in "$state"/*; do
+    [[ -e $file ]] || continue
+    dev=${file##*/}
+    while read -r addr; do
+      f=4; [[ $addr != *:* ]] || f=6
+      [[ $(way_out $f) != "$dev" ]] || continue
+      for kind in -t -u; do
+        # not those bound to the interface (%): they never needed the rules
+        while read -r here there; do
+          [[ $here == *%* ]] || timeout 5 ss -K -H -n "$kind" src "$here" dst "$there" >/dev/null 2>&1
+        done < <(timeout 5 ss -H -n -O "$kind" state connected src "$addr" 2>/dev/null | awk '{print $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 4 : 3), $(NF >= 5 && $1 !~ /^[0-9]+$/ ? 5 : 4)}')
+      done
+    done < <(tail -n +2 "$file")
+  done
+  for table in $(rules); do
+    for f in -4 -6; do
+      while ip "$f" rule del priority 5300 lookup "$table" 2>/dev/null; do :; done
+      ip "$f" route flush table "$table" 2>/dev/null
+    done
+  done
+  rm -rf "$state"
+}
+
+before_us() { printf '%s\n' 'net.ipv4.conf.*.ignore_routes_with_linkdown = 0' 'net.ipv6.conf.*.ignore_routes_with_linkdown = 0' 'net.ipv6.conf.default.accept_ra_defrtr = 1'; }
+
+turn_off() {
+  local new=$off.new
+  if on_now; then
+    mkdir -p /etc/sysctl.d
+    { printf '%s\n' "# Written by $0 off: the Wi-Fi <-> mobile data handover is switched off while this file is here." \
+      '# On again: omamobile-set set connectivity.handover true'; before_us; } >"$new" && sync "$new" && mv -f "$new" "$off" || { echo "handover: could not write $off, nothing changed" >&2; exit 1; }
+  fi
+  stop_now "$off"
+}
+
+stop_now() { # the network settings to go back to
+  timeout 15 "$systemctl" stop "$unit"; "$rejoin" clear
+  # the dispatcher script holds the lock while it works, and looks at the file above once it has it
+  exec 9>"$lock"; flock -w 8 9
+  take_out
+  /usr/lib/systemd/systemd-sysctl "$1"
+}
+
+turn_on() {
+  local dev
+  rm -f "$off" "$gone" "$was_off"
+  /usr/lib/systemd/systemd-sysctl "$shipped"
+  # what is connected now gets its rules as if it had just come up; nothing is ended
+  for dev in $({ ip -4 route show default; ip -6 route show default; } | sed -n 's/.* via .* dev \([^ ]*\).*/\1/p' | sort -u); do [[ -e $state/$dev ]] || "$script" "$dev" reapply; done
+  "$systemctl" reset-failed "$unit" 2>/dev/null; timeout 20 "$systemctl" "${1:-start}" "$unit" 8>&-
+}
+
+case ${1:-} in
+  get) on_now && [[ ! -e $gone ]] && echo true || echo false; exit 0 ;;
+  on | off | installed | gone) ;;
+  *) sed -n '3,11p' "$0" >&2; exit 2 ;;
+esac
+((EUID == 0)) || { echo "handover: needs root: omamobile-set set connectivity.handover $([[ $1 == off ]] && echo false || echo true)" >&2; exit 1; }
+# an image build or a chroot: not this system's network
+[[ $1 != installed && $1 != gone || -d /run/systemd/system ]] || exit 0
+trap '' HUP INT TERM          # a closed terminal doesn't leave half of it
+exec 8>/run/omamobile-handover.lock; flock -w 20 8 || { echo "handover: another switch is still running" >&2; exit 1; }
+case $1 in
+  off) turn_off ;;
+  on) on_now && "$systemctl" -q is-active "$unit" || turn_on ;;
+  installed) # restart: the service may still be the one from before
+    "$systemctl" daemon-reload; rm -f "$gone"
+    if [[ -e $was_off ]]; then turn_off && rm -f "$was_off"; elif on_now; then turn_on restart; fi ;;
+  gone)
+    # the file that says off goes too: an older version may not know it, and would do half of it
+    : >"$gone"; on_now || { mkdir -p "${was_off%/*}"; : >"$was_off"; }
+    rm -f "$off"; before_us >/run/omamobile-handover.conf
+    stop_now /run/omamobile-handover.conf ;;
+esac

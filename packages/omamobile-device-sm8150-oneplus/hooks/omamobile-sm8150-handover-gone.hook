@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Before this package is removed, or replaced by a version without the switch (an older one): the handover's rules, network
+# settings and service go. The other version's install script knows nothing of them, and they would stay until a restart.
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/lib/omamobile/sm8150-oneplus/handover
+
+[Action]
+Description = Taking out the Wi-Fi to mobile data handover...
+When = PreTransaction
+Exec = /usr/lib/omamobile/sm8150-oneplus/handover gone

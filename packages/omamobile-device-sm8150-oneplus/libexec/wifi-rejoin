@@ -198,6 +198,21 @@ def tell_ipv6(dev):
         log('took in the IPv6 address that came later')
 
 
+def take_in():
+    """links that were up before this package or its script was there: the script saw no "up" for them"""
+    for family in '-4', '-6':
+        for line in (ip(family, 'route', 'show', 'default') or '').splitlines():
+            words = line.split()
+            if 'via' in words and 'dev' in words[:-1] and not table(words[words.index('dev') + 1]):
+                dev = words[words.index('dev') + 1]
+                try:
+                    subprocess.run([SCRIPT, dev, 'address'], timeout=3 * PATIENCE)
+                except subprocess.TimeoutExpired:
+                    log('the links script hung')
+                if table(dev):
+                    log('took in a link that was up already')
+
+
 class Target:
     """the test address; looked up while mobile data carries the question, kept for the next time"""
     def __init__(self):
@@ -431,6 +446,7 @@ class Rejoin:
                         self.up[dev] = f.read().strip() == '1'
                 except OSError:         # not switched on
                     self.up[dev] = False
+        take_in()
         self.ipv6 = {dev: 0 for dev in os.listdir(LINKS)} if os.path.isdir(LINKS) else {}
         while True:
             wait = min((x for x in (self.tick(), self.look(), self.settle()) if x is not None), default=None)
