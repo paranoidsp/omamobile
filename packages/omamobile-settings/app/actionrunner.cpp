@@ -35,6 +35,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"whatsnew", {3, 1 << 20, 20000, {{"send", 90000}}, QRegularExpression("\\A[a-z0-9-]{1,41}\\z")}},
         // the words come on stdin
         {"kbdwords", {1, 1 << 20}},
+        // the name and password come on stdin; set waits for a running hotspot to start again, twice if the first fails
+        {"hotspot", {2, 4096, 20000, {{"set", 60000}}}},
         // the last argument of add and edit is the alarm's name: any text on one line
         {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
     };

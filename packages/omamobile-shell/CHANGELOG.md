@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- The Hotspot tile uses the name and password saved in Settings.
+
 ## 0.2.185-1.71 (unreleased)
 
 - The Night light tile uses the warmth and dimming chosen in Settings > Display > Night light.

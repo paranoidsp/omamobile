@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Connectivity > Hotspot name and password: change what others see and type. The present ones stay until you save new ones. The password shows only when you tap Show, and is never copied or logged. If the hotspot is on, it says who gets cut off first; if it doesn't start with the new ones, the old ones come back.
+
 ## 0.2.0-67 (unreleased)
 
 - Night light, now with settings of its own in Display: how warm, and how much darker, also below the lowest brightness of the screen. "Every evening" switches it on and off at the times you choose; switched off by hand, it stays off until the next evening.
