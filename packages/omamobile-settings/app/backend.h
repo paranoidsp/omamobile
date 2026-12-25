@@ -62,6 +62,9 @@ public:
     // The people on the Credits page: GitHub logins only (no names), from the credits.json that
     // tools/gen-credits.py writes. Parsing is strict; a malformed file gives an empty list.
     Q_INVOKABLE QVariantList credits() const;
+    // Version and changes: [{ title, version, changes }] of the packages that ship a changelog (changes/NAME.md, and
+    // the keyboard's own file), those that are installed.
+    Q_INVOKABLE QVariantList changelogs() const;
     static QVariantList parseCredits(const QByteArray &json, QString *problem = nullptr);
     Q_INVOKABLE QStringList catalogProblems() const;
     // A row with "requires": TOOL is shown only once that backend's `get` has said {"available":true} (the Battery

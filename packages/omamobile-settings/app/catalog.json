@@ -58,6 +58,13 @@
     "title": "About phone",
     "rows": [
       {
+        "id": "changes",
+        "title": "Version and changes",
+        "detail": "What each version of the shell, the lock screen, Settings and the keyboard changed",
+        "icon": "system",
+        "page": "changes"
+      },
+      {
         "id": "credits",
         "title": "Credits",
         "detail": "The people who work on Omamobile",
@@ -72,6 +79,10 @@
         "page": "disclaimer"
       }
     ]
+  },
+  "changes": {
+    "title": "Version and changes",
+    "rows": []
   },
   "credits": {
     "title": "Credits",

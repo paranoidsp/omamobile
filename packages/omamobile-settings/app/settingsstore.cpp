@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "settingsstore.h"
+#include "changelog.h"
 #include "outlive.h"
 #include <QDateTime>
 #include <QDir>
@@ -415,23 +416,11 @@ bool SettingsStore::keyboardWords() const {
     return QFileInfo::exists(qEnvironmentVariable("OMAMOBILE_KEYBOARD_WORDS", QStringLiteral("/usr/share/omamobile/keyboard-words")));
 }
 
-// The keyboard's changelog, from its own package (squeekboard-omamobile 1.43.1-33 has this file):
-// "## version", then "- " lines and plain ones
+// The keyboard's changelog, from its own package (squeekboard-omamobile 1.43.1-33 has this file)
 QVariantList SettingsStore::keyboardChanges() const {
     QFile f(qEnvironmentVariable("OMAMOBILE_KEYBOARD_CHANGES", QStringLiteral("/usr/share/omamobile/keyboard-changelog.md")));
-    QVariantList all;
-    if (!f.open(QIODevice::ReadOnly)) return all;
-    QString version;
-    QStringList lines;
-    const auto done = [&] { if (!version.isEmpty()) all.append(QVariantMap{{"version", version}, {"lines", lines}}); lines.clear(); };
-    for (const auto &raw : QString::fromUtf8(f.read(1 << 20)).split('\n')) {
-        const auto line = raw.trimmed();
-        if (line.startsWith("## ")) { done(); version = line.mid(3); }
-        else if (line.startsWith("- ")) lines.append(QStringLiteral("\u2022 ") + line.mid(2));
-        else if (!line.isEmpty()) lines.append(line);
-    }
-    done();
-    return all;
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return parseChangelog(QString::fromUtf8(f.read(1 << 20)));
 }
 
 // The one that is installed: pacman keeps a folder NAME-VERSION for each package
