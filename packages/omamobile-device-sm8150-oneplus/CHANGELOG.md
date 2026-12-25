@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.8.2 (unreleased)
+
+- With the screen on, Wi-Fi power saving goes off at the first touch and comes back about 10 seconds after the last one, so that a phone in use doesn't wait for the network.
+
 ## 0.8.1 (unreleased)
 
 - If the program behind Wi-Fi power saving is killed, the saving goes off at once and the program starts again after 2 seconds (before: 30). If it keeps failing, it gives up and the saving stays off.

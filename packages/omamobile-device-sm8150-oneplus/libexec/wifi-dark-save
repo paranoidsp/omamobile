@@ -5,6 +5,8 @@
 # Power save costs time: 12 ms on each answer, and up to 0.2 s until something from outside gets through (it waits for the access point's
 # beacon). So lit it goes off with the first packets and on again after QUIET s with fewer than
 # SENT packets out and RECEIVED in a second. Mostly what goes out counts: a home network's broadcasts alone bring up to 24 a second.
+# Lit, a touch switches it off at once, until TOUCH s after the last one: whoever uses the phone waits for nothing. One small program waits for
+# the first event of the touchscreen and ends; the next one starts 3 s later, so scrolling doesn't wake this for every event.
 # Lit only on 5 GHz: on 2.4 GHz, which Bluetooth shares, power save made the connection stand still for seconds.
 # Not while something listens to the microphone: a call over Wi-Fi goes on in the dark at the ear.
 # The kernel tells nobody when it switches the panel, so this looks every 3 s, lit every second, in the shell itself (no new process);
@@ -23,7 +25,7 @@ shopt -s nullglob
 me=$(readlink -f "$0")
 choice=$r/etc/omamobile/wifi-powersave-lit unit=omamobile-sm8150-wifi-dark-save.service
 
-SENT=4 RECEIVED=40 QUIET=3 lit='' rx=0 tx=0 quiet=0 links='' call='' hold=0 asked=0 hotspot='' last='' n=0
+SENT=4 RECEIVED=40 QUIET=3 TOUCH=10 touched=-99 armed=-99 reader='' lit='' rx=0 tx=0 quiet=0 links='' call='' hold=0 asked=0 hotspot='' last='' n=0
 
 oneplus7() {
   local v
@@ -92,7 +94,7 @@ want() { # -> on or off
   [[ -z $v ]] || { want=$v; return; }
   [[ -z $call && -z $hotspot ]] || return
   if [[ -n $lit ]]; then
-    ((quiet >= QUIET)) && lit_on || return
+    ((quiet >= QUIET && SECONDS - touched >= TOUCH)) && lit_on || return
     # asked when it would go on, and then once a minute
     [[ $last == on ]] && ((n < 60)) || on_5ghz || { quiet=0; return; }
     want=on
@@ -155,9 +157,27 @@ case ${1:-} in
   *) echo "usage: wifi-dark-save [once|off|lit get|on|off]" >&2; exit 2 ;;
 esac
 
+screen='' # the touchscreen: the input device one touches directly (INPUT_PROP_DIRECT)
+for f in "$r"/sys/class/input/event*/device/properties; do
+  read -r v <"$f" && ((0x${v##* } & 2)) || continue
+  f=${f%/device/properties}; screen=$r/dev/input/${f##*/}; break
+done
+touch_now() { # by signal, in the middle of whatever this does
+  touched=$SECONDS
+  [[ $last == off ]] || { want; [[ $want == on ]] || { all_off; last=off; }; }
+}
+wait_for_touch() {
+  [[ -n $screen && -n $lit ]] && ((SECONDS - armed >= 3)) || return
+  [[ -z $reader ]] || ! kill -0 "$reader" 2>/dev/null || return
+  armed=$SECONDS
+  (exec {calls}<&-; head -c 24 <"$screen" >/dev/null 2>&1 && kill -USR1 $$) & reader=$!
+}
+no_reader() { [[ -z $reader ]] || { pkill -P "$reader"; kill "$reader"; } 2>/dev/null; }
+
 oneplus7 || lit_on || exit 0
 trap 'exit 0' TERM INT
-trap the_end EXIT
+trap 'no_reader; the_end' EXIT
+trap touch_now USR1
 # the modem's calls: one waiting program, a line only when a call comes, changes or ends, or ModemManager does
 exec {calls}< <(exec dbus-monitor --system --profile \
   "type='signal',interface='org.freedesktop.ModemManager1.Modem.Voice'" "type='signal',interface='org.freedesktop.ModemManager1.Call'" \
@@ -167,7 +187,8 @@ pause() { # so many seconds, or until something happens with a call
   local until=$((${EPOCHREALTIME/[.,]/} + $1 * 1000000)) left line rc
   while left=$((until - ${EPOCHREALTIME/[.,]/})); ((left > 0)); do
     printf -v left '%d.%06d' $((left / 1000000)) $((left % 1000000))
-    rc=0; read -r -t "$left" -u "$calls" line || rc=$?
+    # posix: a touch's signal ends the read. Otherwise bash goes on reading after it, without the time limit, for ever
+    rc=0; set -o posix; read -r -t "$left" -u "$calls" line || rc=$?; set +o posix
     if ((rc > 128)); then return; fi
     # nobody listens any more: off, and begin again (the unit starts it anew)
     ((rc == 0)) || { echo "wifi-dark-save: dbus-monitor ended" >&2; exit 1; }
@@ -196,6 +217,7 @@ while :; do
     set_all "$want" || n=50 # again in 10 s
     last=$want
   fi
+  wait_for_touch
   t=3
   [[ -z $lit ]] || t=1
   pause "$t"

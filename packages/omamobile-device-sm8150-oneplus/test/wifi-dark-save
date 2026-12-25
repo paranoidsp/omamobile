@@ -32,6 +32,8 @@ chmod +x "$t"/bin/*
 phone() { mkdir -p "$t/proc/device-tree"; printf 'oneplus,%s\0qcom,sm8150\0' "$1" >"$t/proc/device-tree/compatible"; }; phone guacamoleb
 signal() { printf 'sig\t1.0\t5\t:1.7\t<none>\t/org/freedesktop/ModemManager1/Modem/0\t%s\n' "org.freedesktop.ModemManager1.Modem.Voice	$1" >>"$t/bus"; }
 export OMB_ROOT=$t PATH=$t/bin:$PATH
+mkdir -p "$t"/dev/input "$t"/sys/class/input/event{1,2}/device; echo 0 >"$t/sys/class/input/event1/device/properties"; echo 2 >"$t/sys/class/input/event2/device/properties"
+mkfifo "$t/dev/input/event2"; exec {finger}<>"$t/dev/input/event2"; tap() { printf '%024d' 0 >&"$finger"; }
 bl=$t/sys/class/backlight/p/bl_power mic=$t/proc/asound/card0/pcm1c/sub0/status
 is() { # what backlight microphone
   echo "$2" >"$bl"; echo "$3" >"$mic"
@@ -83,6 +85,12 @@ packets 5000 2000; sleep 1.5; gets on 70 || fail "on again after a jump"
 sleep 4; [[ $(<"$t/wlan0") == on ]] || fail "only the network's broadcasts: it stays on"
 kill $traffic; wait $traffic 2>/dev/null || true
 packets 9000; gets off 25 || fail "the first packets: off"
+gets on 80 || fail "quiet again: on"
+a=${EPOCHREALTIME/./}; tap; gets off 10 || fail "a touch: off at once"; echo "# off $(((${EPOCHREALTIME/./} - a) / 1000)) ms after a touch"
+for _ in 1 2 3; do sleep 4; tap; done; [[ $(<"$t/wlan0") == off ]] || fail "touched again and again: it stays off"
+sleep 6; [[ $(<"$t/wlan0") == off ]] || fail "6 s after the last touch: still off"
+gets on 80 || fail "nobody touches it any more: on"
+packets 9500; gets off 25 || fail "packets again: off"
 echo 2437 >"$t/freq"; sleep 6; [[ $(<"$t/wlan0") == off ]] || fail "lit on 2.4 GHz: off"
 echo 5785.0 >"$t/freq"; gets on 80 || fail "back on 5 GHz: on"
 echo "state: RUNNING" >"$mic"; gets off 25 || fail "the microphone: off"; echo closed >"$mic"
