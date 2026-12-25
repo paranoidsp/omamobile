@@ -144,8 +144,20 @@ for line in "powerprofiles autodetect power-saver" "idle allow-idle" "sit data o
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "tile-action.sh drives battery saver, stay awake, mobile data and hotspot"
-cp "$fake/nmcli" "$tmp/nmcli.was"; stub nmcli 'echo "nmcli $*" >>'"$log"'; case "$*" in *802-11-wireless.mode*) echo ap ;; esac'; : >"$log"
-run "$dir/tile-action.sh" hotspot on; grep -cx "nmcli connection up Hotspot" "$log" >/dev/null && ! grep -c "device wifi hotspot" "$log" >/dev/null || fail "a hotspot that is there comes up with its own name and password"
+cp "$fake/nmcli" "$tmp/nmcli.was"; : >"$log"; echo 2 >"$tmp/state/wait"
+# u-1 is a network one has joined; the device is not ready the first two times
+stub sleep 'echo "sleep $*" >>'"$log"
+stub nmcli 'echo "nmcli $*" >>'"$log"'
+case "$*" in
+  *UUID,NAME*) printf "%s\n" u-1:Hotspot u-2:Hotspot "u-3:My Hotspot" ;;
+  *wireless.mode*u-1) echo infrastructure ;;
+  *wireless.mode*) echo ap ;;
+  *TYPE,STATE*) n=$(cat '"$tmp"'/state/wait); if [ "$n" -gt 0 ]; then echo $((n - 1)) >'"$tmp"'/state/wait; echo wifi:unavailable; else echo wifi:disconnected; fi ;;
+esac'
+run "$dir/tile-action.sh" hotspot on; run "$dir/tile-action.sh" hotspot off
+[[ $(grep -E 'sleep|connection (up|down)|hotspot con-name' "$log" | cut -d' ' -f1-) == "$(printf '%s\n' 'sleep 0.5' 'sleep 0.5' 'nmcli connection up u-2' 'nmcli connection down u-2')" ]] || fail "the saved hotspot goes on and off, once the Wi-Fi is ready"
+pass "the hotspot tile takes the saved hotspot, not a network of that name"
+rm "$fake/sleep"
 mv "$tmp/nmcli.was" "$fake/nmcli"
 
 # Stay awake for a while: "more" sets an end 30 minutes on (from the end
