@@ -26,8 +26,7 @@ case "$verb $key" in
   "get nightlight") omarchy toggle nightlight --status | json_field enabled ;;
   "set nightlight")
     onoff "$value"
-    now=$(omarchy toggle nightlight --status | json_field enabled)
-    [[ $now == "$value" ]] || q omarchy toggle nightlight ;;
+    q "${BASH_SOURCE[0]%/*}/nightlight.py" switch "$value" || fail "the night light did not change" ;;
   "get dnd") omarchy-shell notifications isDnd ;;
   "set dnd")   # and the ringer, by the quick settings tile's own script
     onoff "$value"; q omarchy-shell notifications setDnd "$value"

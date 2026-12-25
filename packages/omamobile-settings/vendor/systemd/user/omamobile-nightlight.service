@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Night light by itself in the evening
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-settings/backends/nightlight.py tick
+KillMode=process
+# the session may be starting; hyprsunset, once started, stays
+Restart=on-failure
+RestartSec=20
