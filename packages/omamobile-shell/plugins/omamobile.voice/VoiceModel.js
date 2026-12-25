@@ -190,11 +190,14 @@ function destinationHint(dest) {
 // The text goes on stdin or as one argv element, never into a shell
 // string. Typing needs no wait: the bar never takes the keyboard focus, so
 // the app still has it.
+// osk-outside (keyboard 1.43.1-37) tells the keyboard first: a word it
+// corrects while the text comes in would lose letters of it.
 function deliveryArgv(dest, text) {
   var t = String(text || "")
+  var quiet = 'o=; command -v osk-outside >/dev/null 2>&1 && o="osk-outside run"; '
   switch (dest) {
-  case "type": return ["sh", "-c", 'printf %s "$1" | exec wtype -', "sh", t]
-  case "agent": return ["sh", "-c", 'printf %s "$1" | wtype - && exec wtype -k Return', "sh", t]
+  case "type": return ["sh", "-c", quiet + 'printf %s "$1" | $o wtype -', "sh", t]
+  case "agent": return ["sh", "-c", quiet + 'printf %s "$1" | $o wtype - && exec wtype -k Return', "sh", t]
   case "copy": return ["sh", "-c", 'printf %s "$1" | exec wl-copy', "sh", t]
   case "search": return ["omarchy-shell", "shell", "summon", "omamobile.launcher", JSON.stringify({ query: t })]
   default: return null

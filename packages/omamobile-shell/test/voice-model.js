@@ -110,6 +110,16 @@ test("delivery: the text on stdin or one argv element, never in a shell string",
   assert.ok(!M.deliveryArgv("type", "x")[2].includes("Return"), "Type here never presses Enter")
   assert.ok(M.deliveryArgv("agent", "x")[2].endsWith("exec wtype -k Return"), "Send to the agent: typed, then Enter")
   assert.ok(M.deliveryArgv("copy", "x")[2].includes("wl-copy"))
+  // the keyboard is told, where osk-outside is there; without it the text goes all the same
+  const { execFileSync } = require("child_process"), fs = require("fs"), dir = fs.mkdtempSync(require("os").tmpdir() + "/voice.")
+  const put = (n, s) => fs.writeFileSync(dir + "/" + n, "#!/bin/sh\n" + s, { mode: 0o755 })
+  put("wtype", 'if [ "$1" = - ]; then echo "typed $(cat)"; else echo "key $2"; fi\n')
+  const go = d => { const a = M.deliveryArgv(d, text); return execFileSync(a[0], a.slice(1), { env: { PATH: dir + ":/usr/bin:/bin" } }).toString() }
+  if (!fs.existsSync("/usr/bin/osk-outside")) assert.strictEqual(go("type"), "typed " + text + "\n")
+  put("osk-outside", 'shift; echo begin; "$@"; rc=$?; echo end; exit $rc\n')
+  assert.strictEqual(go("type"), "begin\ntyped " + text + "\nend\n")
+  assert.strictEqual(go("agent"), "begin\ntyped " + text + "\nend\nkey Return\n")
+  fs.rmSync(dir, { recursive: true })
   assert.deepStrictEqual(M.deliveryArgv("search", text), ["omarchy-shell", "shell", "summon", "omamobile.launcher", JSON.stringify({ query: text })])
   assert.strictEqual(M.deliveryArgv("ask", "x"), null, "Ask has its own step")
 })

@@ -99,6 +99,12 @@ def out(obj):
     sys.stdout.flush()
 
 
+def type_text(text):
+    """Into the app in front. osk-outside tells the keyboard first, so that it corrects nothing meanwhile."""
+    quiet = ["osk-outside", "run"] if shutil.which("osk-outside") else []
+    return run(quiet + ["wtype", "--", text], timeout=30)
+
+
 def run(argv, timeout=5, input=None):
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input)
@@ -254,7 +260,7 @@ def cmd_start(args):
             save_target(act)
         focus(agents[0]["address"])
         time.sleep(0.3)
-        rc1, _, _ = run(["wtype", "--", prompt[:MAX_TEXT]], timeout=30)
+        rc1, _, _ = type_text(prompt[:MAX_TEXT])
         rc2, _, _ = run(["wtype", "-k", "Return"], timeout=5)
         out({"did": "typed" if rc1 == 0 and rc2 == 0 else "failed"})
         return 0 if rc1 == 0 and rc2 == 0 else 1
@@ -481,7 +487,7 @@ def cmd_act(args, confirmed=False):
         if not text:
             print("nothing to type", file=sys.stderr); return 2
         target_in_front()
-        rc, _, err = run(["wtype", "--", text], timeout=30)
+        rc, _, err = type_text(text)
     elif kind == "key":
         key = rest[0] if rest else ""
         mods = [m for m in rest[1:] if m in MODS]
