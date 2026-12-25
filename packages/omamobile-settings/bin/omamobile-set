@@ -1000,6 +1000,8 @@ def cmd_set(ctx, a, reset=False):
 
 def live_elsewhere(s, v):
     """The live value of a setting that is also changed outside Settings; v where that can't be or isn't known."""
+    if v is None:   # a reset of what has no default: there is nothing to put in its place
+        return v
     if s.get("enforce") not in (False, "once") or s.get("user_data") is True or not ("get" in s or "toggle" in s) or not available(s):
         return v
     try:

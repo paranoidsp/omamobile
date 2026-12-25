@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.0-66 (unreleased)
 
-- "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. Before, nothing happened.
+- "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. The button is there then too. Before, nothing happened.
 
 ## 0.2.0-65 (unreleased)
 

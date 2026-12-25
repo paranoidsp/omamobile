@@ -80,6 +80,13 @@ Item {
     function layerLabel(l) { return ({ phone: qsTr("this phone"), profile: qsTr("profile"), common: qsTr("all phones") })[l] || "" }
     function actorLabel(a) { return ({ ui: qsTr("you"), ssh: "ssh", agent: qsTr("agent"), fleet: qsTr("fleet"), mechanic: qsTr("mechanic"),
                                        profile: qsTr("profile"), boot: qsTr("boot"), guard: qsTr("safety"), sync: qsTr("sync"), cli: qsTr("terminal") })[a] || a || "?" }
+    // set by somebody, or, for what is also changed outside Settings, the phone has something else than the default
+    // (an update took Touch vibration over as off): where `omamobile-set reset` does something (its live_elsewhere)
+    function canReset(s) {
+        if (s.layer !== "default") return true
+        return (s.enforce === false || s.enforce === "once") && s.user_data !== true && s.available !== false
+            && s.default !== undefined && s.live !== undefined && s.live !== null && String(s.live) !== String(s.default)
+    }
     function pretty(v, id) { return v === "(default)" ? qsTr("default") : store.display(v, id) }
     // Undoing "pattern off" cannot bring a forgotten pattern back: it opens the enrolment sheet instead (§3.3).
     function patternCleared(entry) {
@@ -786,7 +793,7 @@ Item {
                 }
                 Flow {      // under each other when a large font size needs the room
                     Layout.fillWidth: true; spacing: 8
-                    SettingsButton { visible: dp.s.layer !== "default" && !dp.locked; text: qsTr("Reset to default"); onClicked: store.reset(dp.settingId) }
+                    SettingsButton { visible: root.canReset(dp.s) && !dp.locked; text: qsTr("Reset to default"); onClicked: store.reset(dp.settingId) }
                     SettingsButton { visible: dp.hist.length > 0 && !dp.locked; text: qsTr("Undo last change"); onClicked: store.undo(dp.settingId) }
                 }
             }

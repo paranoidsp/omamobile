@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Offline tests for bin/omamobile-set: fake backends, a scratch user repo, no hardware, no network."""
+import glob
 import json
 import os
 import shutil
@@ -688,6 +689,27 @@ open(hstate, "w").write('{"keypress": 60, "notification": 70, "keys": false}\n')
 cli("reset", "haptics.touch.enabled", env=H, check=0)
 ok(keys("touch") == "on", "also when the default itself was recorded", open(hstate).read())
 os.unlink(os.path.join(schema, "35-buzz.toml"))
+# a reset of what has no default and no value of its own has nothing to give the backend: every such setting we ship, with a stand-in
+shipped = {}
+for f in glob.glob(os.path.join(HERE, "..", "..", "*", "settings.d", "*.toml")):
+    shipped.update(tomllib.load(open(f, "rb")))
+bare = {k: s for k, s in shipped.items() if isinstance(s, dict) and "type" in s and "default" not in s and ("set" in s or "toggle" in s)}
+ok("power.sleep_now" in bare and any("airplane" in k for k in bare) and any("wifi" in k for k in bare), "the settings without a default are found", str(sorted(bare)))
+log = os.path.join(tmp, "bare.log")
+standin = os.path.join(fakebin, "bare")
+open(standin, "w").write(f'#!/bin/sh\n[ "$1" = get ] && {{ echo "$2"; exit; }}\necho "$@" >>{log}\n')
+os.chmod(standin, 0o755)
+now = {"bool": "on", "int": "3", "float": "3"}
+with open(os.path.join(schema, "36-bare.toml"), "w") as f:
+    for i, (k, s) in enumerate(sorted(bare.items())):
+        kind = s["type"] if s["type"] in now else "string"
+        extra = "".join(f"{x} = {json.dumps(s[x])}\n" for x in ("enforce", "risk", "per_device") if x in s)
+        f.write(f'["bare{i}.x"]   # {k}\ntype = "{kind}"\n{extra}set = ["{standin}", "set", "{{value}}"]\nget = ["{standin}", "get", "{now.get(kind, "text")}"]\n')
+said = [(k, cli("reset", f"bare{i}.x")) for i, k in enumerate(sorted(bare))]
+ok(all('"changed": false' in r.stdout for _, r in said), f"reset without a default: nothing to change, {len(bare)} settings",
+   str([(k, r.stdout, r.stderr) for k, r in said if '"changed": false' not in r.stdout]))
+ok(not os.path.exists(log), "and no backend is asked to set anything", os.path.exists(log) and open(log).read())
+os.unlink(os.path.join(schema, "36-bare.toml"))
 open(os.path.join(schema, "10-test.toml"), "w").write(old10)
 # --- the keyboard's settings have a page of their own, also from a fragment that still says System > Keyboard
 open(os.path.join(schema, "36-kbd.toml"), "w").write(''.join(
