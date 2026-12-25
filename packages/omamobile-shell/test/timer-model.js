@@ -19,6 +19,16 @@ assert.strictEqual(M.left(0, 5), "")
 assert.strictEqual(M.start(5)[5], "+300s")
 assert.strictEqual(M.more(end, end - 30000)[5], "+90s")
 
+// Stay awake's end, in whole minutes
+assert.strictEqual(M.awakeEnd("1001800\n"), 1001800000)
+for (const bad of ["", null, "soon", "-5"]) assert.strictEqual(M.awakeEnd(bad), 0)
+assert.strictEqual(M.minutesLeft(end, end - 1800000), "30m")
+assert.strictEqual(M.minutesLeft(end, end - 1000), "1m", "the last minute, not 0")
+assert.strictEqual(M.minutesLeft(end, end - 3900000), "1h 05m")
+assert.strictEqual(M.minutesLeft(end, end - 3600000), "1h 00m")
+assert.strictEqual(M.minutesLeft(end, end), "")
+assert.strictEqual(M.minutesLeft(0, 5), "")
+
 // The real command, with a stand-in systemctl: the file it writes is what the chip reads.
 const cli = path.join(__dirname, "../../omamobile-settings/bin/mobile-os")
 if (fs.existsSync(cli)) {
