@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. Before, nothing happened.
+
 ## 0.2.0-65 (unreleased)
 
 - Keyboard > Vibrate on key press is about the keyboard only. Back, holding an icon and the lock pattern have a switch and a strength of their own: Sound & Haptics > Touch vibration. It starts as the key press switch was, so nothing begins to buzz that was quiet. Needs keyboard 1.43.1-38.

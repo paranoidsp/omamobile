@@ -972,7 +972,7 @@ def cmd_set(ctx, a, reset=False):
             n.layers[sc][sid] = v
         if w.effective(sid) == n.effective(sid) and w.layers[sc].get(sid, DEFAULT) == n.layers[sc].get(sid, DEFAULT):
             v = n.effective(sid)
-            live = v if reset else live_elsewhere(s, v)
+            live = live_elsewhere(s, v)
             if live != v:   # changed outside Settings (a tile, Omarchy's menu): the journal is right, the phone isn't
                 if asks_to_keep(s, a, actor):
                     return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
@@ -988,8 +988,8 @@ def cmd_set(ctx, a, reset=False):
         if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
         v = n.effective(sid)
-        if not reset and w.effective(sid) == v and live_elsewhere(s, v) != v:
-            apply_one(s, v)   # the default, chosen for the first time, over what was set outside Settings: no change in the
+        if w.effective(sid) == v and live_elsewhere(s, v) != v:
+            apply_one(s, v)   # the default, chosen for the first time or by a reset, over what was set outside Settings: no change in the
             once_note(ctx.schema, {sid: v})   # journal's values, so commit_world wouldn't apply it
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
