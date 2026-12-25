@@ -42,6 +42,22 @@ function more(endMs, nowMs) {
 
 function stop() { return ["mobile-os", "alarm", "rm", ID] }
 
+// Stay awake with an end (tile-action.sh): the file has seconds since the epoch.
+var AWAKE_FILE = "/omamobile/stay-awake-until"   // under XDG_STATE_HOME
+var AWAKE_ON = "/.local/state/omarchy/indicators/stay-awake"
+function awakeEnd(text) {
+  var t = String(text || "").trim()
+  return /^\d+$/.test(t) ? Number(t) * 1000 : 0
+}
+
+// In minutes, so that nothing has to count seconds: "28m", "1h 05m"; "" once it is over.
+function minutesLeft(endMs, nowMs) {
+  var m = Math.ceil((Number(endMs) - Number(nowMs)) / 60000)
+  if (!(endMs > 0) || !(m > 0)) return ""
+  return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60 < 10 ? "0" : "") + m % 60 + "m"
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { ID: ID, FILE: FILE, PRESETS: PRESETS, endOf: endOf, left: left, start: start, more: more, stop: stop }
+  module.exports = { ID: ID, FILE: FILE, PRESETS: PRESETS, endOf: endOf, left: left, start: start, more: more, stop: stop,
+    AWAKE_FILE: AWAKE_FILE, AWAKE_ON: AWAKE_ON, awakeEnd: awakeEnd, minutesLeft: minutesLeft }
 }
