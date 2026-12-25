@@ -33,6 +33,7 @@ owner_action() {
 case $want in on | off) ;;
   none | 100.*) [ "$tile" = tailscale-exit ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  offline) [ "$tile" = reading ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
 
@@ -79,12 +80,13 @@ case $tile in
       fi
       mkdir -p "$state_dir"
       # on while already on keeps the first one's memory
-      [ -s "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
+      [ -e "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
         | sort -u >"$restore"
       for type in wlan bluetooth wwan; do rfkill block "$type" 2>/dev/null; done
     else
-      types=$(cat "$restore" 2>/dev/null)
-      [ -n "$types" ] || types="wlan bluetooth"
+      # an empty list: both were off before, so both stay off. No list: airplane mode came from somewhere else
+      types="wlan bluetooth"
+      [ ! -e "$restore" ] || types=$(cat "$restore")
       for type in $types; do rfkill unblock "$type" 2>/dev/null; done
       rm -f "$restore"
       # Also with no answer from ModemManager (it may be restarting): the
@@ -131,6 +133,15 @@ case $tile in
     else
       exec omarchy-powerprofiles-set autodetect balanced
     fi
+    ;;
+  reading)
+    # reading-mode, a program of its own: saver and pauses for reading; offline: airplane mode as well. It remembers and
+    # puts back what was there. It says why when it refuses.
+    tool=$(command -v reading-mode || echo "$HOME/.local/bin/reading-mode")
+    case $want in on) set -- on ;; offline) set -- on --offline ;; off) set -- off ;; esac
+    said=$("$tool" "$@" 2>&1) && exit 0
+    notify-send -a "Reading mode" "Reading mode: not everything worked" "${said#reading-mode: }" 2>/dev/null || true
+    exit 1
     ;;
   dark-theme)
     # Swap between the user's last light and last dark Omarchy theme. The
@@ -184,6 +195,12 @@ case $tile in
     fi
     rm -f "$until_file"
     if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
+    ;;
+  sleep-power)
+    # An off by hand is written down, for whatever switches it on at login
+    mkdir -p "$state_dir"
+    if [ "$want" = off ]; then : >"$state_dir/sleep-on-power-off"; else rm -f "$state_dir/sleep-on-power-off"; fi
+    exec omarchy-toggle omamobile-sleep "$want"
     ;;
   screen-record)
     # omamobile-screenrecord: Omarchy's gpu-screen-recorder can't drive the

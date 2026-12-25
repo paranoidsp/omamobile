@@ -4,7 +4,8 @@
 
   omamobile-saver on | off
   omamobile-saver status                 {"on":...,"by":"hand|level","auto":...,"level":N,"frozen":N}
-  omamobile-saver level PERCENT on|off   from the status bar when the battery's percentage or the cable (on|off) changes
+  omamobile-saver level PERCENT on|off [moved]   from the status bar when the battery's percentage or the cable (on|off) changes; moved: it is as before, but
+                                         was the other way for a moment
   omamobile-saver weak PERCENT           the battery gives out before its level does (from the device's package): say so, and go on
   omamobile-saver setting get KEY | setting set KEY VALUE     keys: auto level brightness theme animations apps
   omamobile-saver check                  why apps would not be frozen now, or which would be (changes nothing)
@@ -232,7 +233,7 @@ def watcher(s):
     run("systemctl", "--user", "--no-ask-password", "start" if s["apps"] else "stop", UNIT, timeout=20)
 
 
-def level(percent, plugged):
+def level(percent, plugged, moved=False):
     s, state = settings(), load(STATE)
     if state.get("on"):
         # switched on by hand, it is only switched off by hand
@@ -242,7 +243,7 @@ def level(percent, plugged):
         # Omarchy sets its remembered profile when the cable comes or goes and after a start: take it back then, and only then,
         # so that a profile the user picks meanwhile stays
         when = [plugged, read("/proc/sys/kernel/random/boot_id")]
-        if state.get("seen") != when:
+        if state.get("seen") != when or moved:
             if "seen" in state and "profile" in state.get("before", {}) and profile() not in ("", "power-saver"):
                 run("powerprofilesctl", "set", "power-saver")
             state["seen"] = when
@@ -608,9 +609,9 @@ def main(args):
         s, state = settings(), load(STATE)
         print(json.dumps({"on": bool(state.get("on")), "by": state.get("by", ""), "auto": s["auto"], "level": s["level"],
                           "frozen": sum(d.get("FreezerState") == "frozen" for d in (units() or {}).values())}))
-    elif len(args) == 3 and args[0] == "level" and re.match(r"\d{1,3}$", args[1]) and args[2] in ("on", "off"):
+    elif len(args) in (3, 4) and args[0] == "level" and re.match(r"\d{1,3}$", args[1]) and args[2] in ("on", "off") and args[3:] in ([], ["moved"]):
         with lock():
-            level(int(args[1]), args[2] == "on")
+            level(int(args[1]), args[2] == "on", len(args) == 4)
     elif len(args) == 2 and args[0] == "weak" and re.match(r"\d{1,3}$", args[1]):
         with lock():
             weak(int(args[1]))

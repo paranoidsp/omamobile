@@ -14,6 +14,9 @@
 #   powerprofile  power-profiles-daemon's active profile
 #   saver         on while the battery saver (omamobile-saver) is on; absent
 #                 without it
+#   reading       reading-mode's state: on, offline (with airplane mode), off,
+#                 or unfinished when a part could not be put back yet;
+#                 none without the program
 #   theme_mode    light or dark, as Omarchy resolves the current theme
 #   theme_name    the current theme's directory name
 #   nightlight    on while hyprsunset runs warmer than identity
@@ -40,6 +43,8 @@
 #                 tile stays dimmed but keeps its chevron, so the page that
 #                 turns it back on can be reached; absent otherwise
 #   sleep_now     yes where the phone offers it (omamobile-sleepd once)
+#   sleep_power   on while the power key (and 30 s dark and locked) puts the
+#                 phone to sleep; none without omamobile-sleepd
 #   timer         yes where mobile-os can ring it
 #   dictation     voxtype: on while recording, busy while transcribing, off
 #                 when idle; down when its user service isn't running, none
@@ -99,6 +104,20 @@ echo "powerprofile=${profile:-none}"
 # saver: the battery saver (omamobile-saver), from its state file
 if have omamobile-saver; then
   if grep '"on": true' "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/saver.json" >/dev/null 2>&1; then echo "saver=on"; else echo "saver=off"; fi
+fi
+
+# reading: from its state file. Offline only while airplane mode really is on: it can be ended with its own tile.
+if have reading-mode || [ -x "$HOME/.local/bin/reading-mode" ]; then
+  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
+  said=$(cat "$st/reading-mode.json" 2>/dev/null)
+  case $said in
+    '') echo "reading=off" ;;
+    *'"on": true'*'"offline": true'*) if [ -e "$st/airplane-restore" ]; then echo "reading=offline"; else echo "reading=on"; fi ;;
+    *'"on": true'*) echo "reading=on" ;;
+    *) echo "reading=unfinished" ;;
+  esac
+else
+  echo "reading=none"
 fi
 
 # theme
@@ -170,6 +189,13 @@ if have mobile-os; then echo "timer=yes"; else echo "timer=none"; fi
 # sleep_now
 if have omamobile-sleepd && t omamobile-sleepd once-offered; then echo "sleep_now=yes"; else echo "sleep_now=none"; fi
 
+# sleep_power: the flag omamobile-sleepd goes by
+if have omamobile-sleepd; then
+  if [ -f "$HOME/.local/state/omarchy/toggles/omamobile-sleep" ]; then echo "sleep_power=on"; else echo "sleep_power=off"; fi
+else
+  echo "sleep_power=none"
+fi
+
 # dictation: the daemon writes idle, recording or transcribing to its state
 # file (state_file = "auto" in Omarchy's voxtype config). A stale file
 # outlives a stopped daemon, so the user service has to be active too.
@@ -182,6 +208,9 @@ if have voxtype; then
       transcribing) echo "dictation=busy" ;;
       *) echo "dictation=off" ;;
     esac
+  elif [ -x "${OMAMOBILE_VOICE_DEMAND:-/usr/local/lib/omamobile-voice-demand/voice-demand}" ] && [ "$(t systemctl --user is-enabled voxtype.service)" = disabled ]; then
+    # started on demand: a tap starts it, by way of the voice bar
+    echo "dictation=off"
   else
     echo "dictation=down"
   fi

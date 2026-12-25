@@ -2,6 +2,15 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Settings > Display > Status bar: the battery as a circle with the level, the watts and a charging sign inside, each if you want it; 24 or 12 hours; and which signs are shown. The look stays as it was until you change it.
+- Tile "Reading": a program `reading-mode` (not in this package; without it the tile says "Not installed") is switched on and off with a tap. Its offline kind, with airplane mode, is only on the page behind the chevron.
+- Tile "Sleep on power": whether the power key, and 30 s dark and locked, puts the phone to sleep. "Sleep now" is still one sleep.
+- The Dictation tile stays usable where voice typing is only started on demand.
+- Airplane mode off no longer switches Wi-Fi and Bluetooth on when both were off before.
+- The battery saver keeps its slower processor when the cable goes out and in again within three seconds.
+
 ## 0.2.185-1.70 (unreleased)
 
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.

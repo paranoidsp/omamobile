@@ -64,6 +64,7 @@ Item {
   // and iconShown). The shell hands a new barConfig on
   // `omarchy-shell shell reloadConfig`.
   readonly property string batteryStyle: StatusModel.batteryStyle(barConfig)
+  readonly property var ringLook: StatusModel.ringLook(barConfig)
   readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
   readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
   readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
@@ -517,7 +518,21 @@ Item {
   Timer {
     id: saverTell
     interval: 3000
-    onTriggered: if (root.saverNews !== "") Quickshell.execDetached(["omamobile-saver", "level"].concat(root.saverNews.split(" ")))
+    onTriggered: {
+      if (root.saverNews === "") return
+      var news = root.saverNews.split(" ")
+      // The cable came or went and is back as it was: the news read the same, but Omarchy has set its own profile meanwhile
+      if (root.cableMoved && root.cableTold === news[1]) news.push("moved")
+      root.cableMoved = false
+      root.cableTold = news[1]
+      Quickshell.execDetached(["omamobile-saver", "level"].concat(news))
+    }
+  }
+  property bool cableMoved: false
+  property string cableTold: ""
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() { root.cableMoved = true; saverTell.restart() }
   }
 
   // ------------------------------------------------- Omarchy's power panel
@@ -977,6 +992,9 @@ Item {
               style: root.batteryStyle
               percent: root.batteryPercent
               watts: meter.wattText
+              ringNumber: root.ringLook.number
+              ringBolt: root.ringLook.bolt
+              ringEmptiesClockwise: root.ringLook.emptiesClockwise
               charging: root.charging
               full: root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
               foreground: root.foreground

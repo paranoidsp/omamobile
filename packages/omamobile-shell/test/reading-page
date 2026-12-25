@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The Reading tile and its page in the real quick settings, offscreen, by touch, with a stand-in reading-mode:
+# a tap never asks for airplane mode, the page's offline button does.
+# SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy's shell; about 8 s.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugins=$here/../plugins omarchy=/usr/share/omarchy
+command -v quickshell >/dev/null && [[ -d $omarchy/shell/Ui && -d $omarchy/themes/tokyo-night ]] || { echo "skip - reading-page: no quickshell or no Omarchy shell"; exit 0; }
+h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+# As in quicksettings-render: Omarchy's modules, and plain Items for the layer-shell windows
+for m in Commons Ui services; do cp -r "$omarchy/shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/omamobile.bar" "$plugins/omamobile.back" "$h/"
+for f in "$h"/quicksettings/*.qml; do
+  grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
+  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+done
+sed -i "s/^  ReadingPanel {\$/  ReadingPanel { anchors.fill: parent/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
+cp "$here/reading-page.qml" "$h/"
+export HOME=$h/home
+mkdir -p "$h/bin" "$h/run"
+cat >"$h/bin/reading-mode" <<'X'
+#!/bin/sh
+s=$HOME/.local/state/omamobile; mkdir -p "$s"; echo "$*" >>"$HOME/calls"; sleep 1
+case "$*" in
+  on) echo '{"on": true, "offline": false}' >"$s/reading-mode.json" ;;
+  "on --offline") : >"$s/airplane-restore"; echo '{"on": true, "offline": true}' >"$s/reading-mode.json" ;;
+  off) rm -f "$s/reading-mode.json" "$s/airplane-restore" ;;
+esac
+X
+# nothing here may reach the phone
+for c in mmcli nmcli rfkill powerprofilesctl systemctl hyprctl brightnessctl gsettings notify-send omarchy-shell omamobile-saver omamobile-tailscale; do printf '#!/bin/sh\nexit 1\n' >"$h/bin/$c"; done
+chmod +x "$h"/bin/*
+export PATH=$h/bin:$PATH SHOTS=${SHOTS:-}
+unset XDG_STATE_HOME XDG_CONFIG_HOME
+mkdir -p "$HOME/.local/state/omarchy/current"
+ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
+XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 150 quickshell -p "$h/reading-page.qml" >"$h/log" 2>&1 || true
+sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
+grep -oE '(GOOD|BAD) .*' "$h/log" || true
+if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then
+  grep -E 'Error|ERROR' "$h/log" | sed -n 1,10p || true
+  echo "not ok - reading-page" >&2; exit 1
+fi
+[[ $(cat "$HOME/calls") == $'on\non --offline\noff\non\noff' ]] || { echo "not ok - reading-page: $(tr '\n' ',' <"$HOME/calls")" >&2; exit 1; }
+echo "ok - reading: the page switches both kinds and off, and a tap on the tile only the connected one"

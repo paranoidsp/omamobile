@@ -106,7 +106,8 @@ test("parseList takes JSON or space- and comma-separated ids", () => {
 
 test("available lists the hidden tiles in catalog order", () => {
   const spare = M.available(M.defaults())
-  assert.deepStrictEqual(spare, ["hotspot", "tailscale", "sound", "stay-awake", "mic", "screenshot", "screen-record", "sysmon", "timer", "sleep-now"])
+  assert.deepStrictEqual(spare, ["hotspot", "tailscale", "sound", "stay-awake", "mic", "screenshot", "screen-record", "sysmon", "timer", "sleep-now", "sleep-power"].toSpliced(3, 0, "reading"))
+  assert.deepStrictEqual(["off", "on", "offline", "unfinished", "none"].map(M.readingStatus), ["Off", "On", "On · airplane", "Tap to finish", "Not installed"])
   assert.strictEqual(M.available([]).length, M.CATALOG.length)
   assert.deepStrictEqual(M.available(M.CATALOG.map((t) => t.id)), [])
 })

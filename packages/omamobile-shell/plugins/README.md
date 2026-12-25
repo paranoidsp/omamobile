@@ -95,7 +95,8 @@ Settings live on the `bar` object in `shell.json`:
 | --- | --- | --- |
 | `clockFormat` | `"HH:mm"` | Qt date format |
 | `showBatteryPercent` | `true` | Older switch: `false` is `batteryStyle: "icon"`; used only without `batteryStyle` |
-| `batteryStyle` | `"icon-percent"` | `icon`, `percent`, `icon-percent`, `horizontal`, `horizontal-percent` |
+| `batteryStyle` | `"icon-percent"` | `icon`, `percent`, `icon-percent`, `horizontal`, `horizontal-percent`, `ring` |
+| `ring` | all shown | For `batteryStyle` `ring`: `{"number","bolt"}`, `false` hides one (its watts: `statusIcons.power`); `"direction": "fills"`: the charge grows clockwise from the top, not the empty gap |
 | `statusIcons` | all shown | `{"bluetooth","wifi","cell","dnd","unread","power","speed"}`: `false` hides one (Wi-Fi covers Ethernet too). `power`: the battery's watts under its percentage; `speed`: the network's, from 5 kB/s |
 | `quickSettings` | `"omamobile.quicksettings"` | Plugin id the bar opens |
 | `cardsOnTap` | `false` | A tap on an item opens its card (below); a pull opens quick settings |
@@ -366,7 +367,7 @@ IPC:
 | `omarchy-shell shell summon omamobile.quicksettings '{"page":"bluetooth"}'` | Open the Bluetooth panel |
 | `omarchy-shell shell call omamobile.quicksettings openBluetooth ''` | The same; returns the panel's state, or `unavailable` |
 | `omarchy-shell shell call omamobile.quicksettings bluetoothPanel ''` | JSON: panel open, adapter name, power, discovering, visible, helper, paired, available (with RSSI and type), unnamed count, action, failure, sheet, pairing phase |
-| `omarchy-shell shell call omamobile.quicksettings toggleTile <name>` | Same as tapping a tile, shown or not. Names are the ids in `TilesModel.js`: `wifi`, `bluetooth`, `mobile-data`, `airplane`, `hotspot`, `dnd`, `torch`, `rotation-lock`, `location`, `nfc`, `battery-saver`, `dark-theme`, `night-light`, `stay-awake`, `mic`, `screenshot`, `screen-record`, `fingerprint`, `keyboard`, `clipboard`, `dictation`, `sysmon`. Returns the new state, `unavailable` or `unknown` |
+| `omarchy-shell shell call omamobile.quicksettings toggleTile <name>` | Same as tapping a tile, shown or not. Names are the ids in `TilesModel.js`: `wifi`, `bluetooth`, `mobile-data`, `airplane`, `hotspot`, `dnd`, `torch`, `rotation-lock`, `location`, `nfc`, `battery-saver`, `reading`, `sleep-power`, `dark-theme`, `night-light`, `stay-awake`, `mic`, `screenshot`, `screen-record`, `fingerprint`, `keyboard`, `clipboard`, `dictation`, `sysmon`. Returns the new state, `unavailable` or `unknown` |
 | `omarchy-shell shell summon omamobile.quicksettings '{"expanded":true}'` / `'{"page":"edit"}'` | Open expanded / in edit mode |
 | `omarchy-shell shell call omamobile.quicksettings showPage <n>` | Expand and show page n (from 0) |
 | `omarchy-shell shell call omamobile.quicksettings tiles ''` | JSON: every tile with shown, available, enabled and status |
