@@ -19,11 +19,21 @@ op=$here/../omamobile-device-sm8150-oneplus/share/autobrightness.default
 [[ ! -e $op ]] || { last=0; for x in 0 5 10 100 300 1000 3000 20000; do v=$(AUTOBRIGHTNESS_DEFAULT=$op "$a" --curve $x); ((v >= last)) || no "OnePlus curve falls at $x"; last=$v; done; ((last == 100)) || no "OnePlus: full in the sun"
 	(($(AUTOBRIGHTNESS_DEFAULT=$op "$a" --curve 100) == 26)) || no "OnePlus at 100 lux"; }
 ok "a device's own curve, a broken one is ignored, the OnePlus curve rises to full"
-# what the hand taught against the formula: same brightness at 100 lux with the device's curve, once
-printf 'on=1\ncurve=0:3 100:26 3000:99\n' >"$t/dev"; mkdir -p "$t/c2/omamobile" "$t/d2"; f=$t/c2/omamobile/autobrightness.conf; printf 'on=1\nbias=-14\nmax=80\n' >"$f"
-for _ in 1 2; do rm -f "$t/d2/stop"; echo 50 >"$t/d2/out"; XDG_CONFIG_HOME=$t/c2 AUTOBRIGHTNESS_DEFAULT=$t/dev "$a" --fake "$t/d2" & p2=$!; sleep 0.6; touch "$t/d2/stop"; wait $p2
-	grep -qx bias=14 "$f" && grep -qx on=1 "$f" && grep -qx max=80 "$f" && grep -qx bias_to=device "$f" || no "bias carried over: $(xargs <"$f")"; done
-ok "a learned brightness stays what it was in a lit room"
+# someone who taught a brightness against the formula keeps the formula; anyone else gets the device's curve and keeps it when teaching
+printf 'on=1\ncurve=0:3 100:26 3000:99\n' >"$t/dev"; mkdir -p "$t/c2/omamobile" "$t/d2"; f=$t/c2/omamobile/autobrightness.conf; echo 100 >"$t/d2/lux"
+run2() { rm -f "$t/d2/stop"; echo 50 >"$t/d2/out"; XDG_CONFIG_HOME=$t/c2 AUTOBRIGHTNESS_DEFAULT=$t/dev "$a" --fake "$t/d2" 2>/dev/null & p2=$!; }
+end2() { touch "$t/d2/stop"; wait $p2; }; at2() { v=$(cat "$t/d2/out"); ((v >= $1 - 3 && v <= $1 + 3)) || no "$2 (got $v, $(xargs <"$f"))"; }
+printf 'on=1\nbias=-14\n' >"$f"; run2; sleep 1.5; end2; at2 40 "taught against the formula: stays"
+printf 'on=1\n' >"$f"; run2; sleep 1.5; at2 26 "the device's curve"; echo 40 >"$t/d2/out"; sleep 1; end2; run2; sleep 1.5; end2; at2 40 "taught on the device's curve, after a restart"
+printf 'on=1\n' >"$f"; chmod 500 "$t/c2/omamobile"; run2; sleep 1.5; kill -0 $p2 || no "dies on a config that can't be written"; end2; chmod 700 "$t/c2/omamobile"; at2 26 "config can't be written"
+ok "a taught brightness stays, and a config that can't be written ends nothing"
+# the hand wins where the curve is at an end and beyond the 30 a bias can say, until the light changes
+for x in "0 20" "0.3 20" "4500 70" "100 80"; do
+	read -r l h <<<"$x"; printf 'on=1\n' >"$f"; echo "$l" >"$t/d2/lux"; run2; sleep 2.5; echo "$h" >"$t/d2/out"; sleep 2; at2 "$h" "by hand at $l lux"
+	[[ $x != "0 20" ]] || { echo 100 >"$t/d2/lux"; sleep 2; at2 26 "the light came: the curve again"; }
+	end2
+done
+ok "what the hand sets stays, in the dark and in the sun too"
 export AUTOBRIGHTNESS_DEFAULT=$t/none
 # no sample yet (the proxy's LightLevel 0 before the first reading is not darkness): the screen is left alone
 echo 60 >"$d/out"; echo 1 >"$d/lit"; mkdir -p "$XDG_CONFIG_HOME/omamobile"
