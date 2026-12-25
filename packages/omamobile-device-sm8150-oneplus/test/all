@@ -78,9 +78,10 @@ test/wifi-no-internet-nm || fail "leave a Wi-Fi without internet, with the real 
 pass "a Wi-Fi without internet is left for a saved one that has it"
 test/wifi-dark-save >/dev/null || fail "Wi-Fi power save, dark and lit (test/wifi-dark-save)"
 ws=$r/usr/lib/systemd/system/omamobile-sm8150-wifi-dark-save.service
-for k in 'ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)' 'ConditionPathExists=|/etc/omamobile/wifi-powersave-lit' RestartSec=2 StartLimitBurst=20 StartLimitIntervalSec=1h KillMode=mixed 'ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off'; do
+for k in 'ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)' 'ConditionPathExists=|/etc/omamobile/wifi-powersave-lit' RestartSec=2 StartLimitBurst=20 StartLimitIntervalSec=1h OnFailure=omamobile-sm8150-wifi-power-save-off.service KillMode=mixed 'ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off'; do
   grep -cxF "$k" "$ws" >/dev/null || fail "Wi-Fi power save: on the 7T only when chosen, off after every end ($k)"
 done
+grep -cxF 'ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off' "$r/usr/lib/systemd/system/omamobile-sm8150-wifi-power-save-off.service" >/dev/null || fail "Wi-Fi power save: off when its service gives up"
 grep -qE "^wifi_lit +\(on\|off\) .*/wifi-dark-save lit \{value\}$" settings-root.d/50-sm8150-oneplus.conf || fail "the root action behind the lit switch"
 pass "Wi-Fi power save, dark and lit; on the 7T only once chosen"
 # Wi-Fi <-> mobile data handover (M2.8 #7): shipped values here, behaviour in test/links

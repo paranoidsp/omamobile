@@ -5,7 +5,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 ## 0.8.1 (unreleased)
 
-- If the program behind Wi-Fi power saving is killed, it starts again after 2 seconds (before: 30) and switches the saving off first. If it keeps failing, it gives up and the saving stays off.
+- If the program behind Wi-Fi power saving is killed, the saving goes off at once and the program starts again after 2 seconds (before: 30). If it keeps failing, it gives up and the saving stays off.
 
 ## 0.8.0 (unreleased)
 

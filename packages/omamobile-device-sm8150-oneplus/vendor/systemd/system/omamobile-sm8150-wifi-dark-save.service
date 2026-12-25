@@ -8,6 +8,8 @@ ConditionPathExists=|/etc/omamobile/wifi-powersave-lit
 # After 20 starts in an hour it stays off: something is broken for good
 StartLimitIntervalSec=1h
 StartLimitBurst=20
+# At every failure, the last one too. After a kill of the whole group only this switches off: the phone's kernel then kills ExecStopPost as well
+OnFailure=omamobile-sm8150-wifi-power-save-off.service
 
 [Service]
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save
@@ -17,8 +19,7 @@ ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off
 KillMode=mixed
 TimeoutStopSec=20
 Restart=on-failure
-# 2 s, then longer each time, up to 30. The new start is what switches power save off after the whole group was killed: this kernel then kills
-# ExecStopPost too
+# 2 s, then longer each time, up to 30
 RestartSec=2
 RestartSteps=4
 RestartMaxDelaySec=30
