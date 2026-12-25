@@ -66,7 +66,8 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer") {
+    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer"
+        || payload.page === "stay-awake") {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -76,6 +77,7 @@ Item {
     bluetoothPanelItem.close()
     tailscalePage.close()
     timerPage.close()
+    awakePage.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -694,12 +696,32 @@ Item {
     readonly property string status: TilesModel.stayAwakeStatus(enabled, until, root.probeClock)
     readonly property bool longPress: available
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
+    property double now: Date.now()
     function openDetails() {
       if (!available) return
       root.setOptimistic("stay-awake", true)
       root.actionQueue = root.actionQueue.concat([["stay-awake", "more"]])
       if (!actionProc.running) root.nextTileAction()
     }
+  }
+
+  // Its page, behind the time left in the status bar.
+  StayAwakePanel {
+    id: awakePage
+    awake: stayAwake.enabled
+    remaining: stayAwake.enabled ? TimerModel.minutesLeft(stayAwake.until * 1000, stayAwake.now) : ""
+    canSleep: sleepNow.available
+    onBackRequested: root.backToSheet(awakePage)
+    onMoreRequested: stayAwake.openDetails()
+    onAlwaysRequested: root.runTileAction("stay-awake", true)
+    onOffRequested: { root.runTileAction("stay-awake", false); awakePage.close() }
+    onSleepRequested: { root.runTileAction("stay-awake", false); awakePage.close(); sleepNow.toggle() }
+  }
+  Timer {
+    interval: 5000
+    repeat: true
+    running: awakePage.opened
+    onTriggered: stayAwake.now = Date.now()
   }
 
   // The default microphone's mute, through PipeWire.
@@ -1014,11 +1036,13 @@ Item {
     if (page !== "record") recordPanelItem.close()
     if (page !== "tailscale") tailscalePage.close()
     if (page !== "timer") timerPage.close()
+    if (page !== "stay-awake") awakePage.close()
     if (page === "wifi") wifiPicker.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
     else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerHow.running = true; timerPage.open() }
+    else if (page === "stay-awake") { stayAwake.now = Date.now(); probeProc.readAgain(); awakePage.open() }
   }
 
   RecordPanel {

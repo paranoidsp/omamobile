@@ -276,7 +276,31 @@ Item {
   }
   Connections {
     target: clock
-    function onDateChanged() { timerFile.reload() }
+    function onDateChanged() { root.nowMs = Date.now(); timerFile.reload(); awakeFile.reload(); awakeOnFile.reload() }
+  }
+
+  // Stay awake for a while (a long press on its tile): the minutes left, in a
+  // chip; a tap opens its page. Counted with the clock's minute, not by the second.
+  property double awakeEnd: 0
+  property bool awakeOn: false
+  readonly property string awakeChip: awakeOn ? TimerModel.minutesLeft(awakeEnd, nowMs) : ""
+  FileView {
+    id: awakeFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + TimerModel.AWAKE_FILE
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { root.nowMs = Date.now(); root.awakeEnd = TimerModel.awakeEnd(text()); awakeOnFile.reload() }
+    onLoadFailed: root.awakeEnd = 0
+  }
+  FileView {
+    id: awakeOnFile
+    path: Quickshell.env("HOME") + TimerModel.AWAKE_ON
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.awakeOn = true
+    onLoadFailed: root.awakeOn = false
   }
 
   // A recording whose watchers were killed leaves its chip and sound link.
@@ -808,12 +832,43 @@ Item {
           }
         }
 
+        // Stay awake's minutes left. The other chips come first: no room for two before the camera.
+        Rectangle {
+          id: awakeChipPill
+          objectName: "awakeChip"
+          visible: root.awakeChip !== "" && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
+          z: 2
+          anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          height: Math.round(root.barSize * 0.66)
+          width: awakeRow.implicitWidth + Style.spacing.lg * 2
+          radius: height / 2
+          color: awakeTap.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+
+          Row {
+            id: awakeRow
+            anchors.centerIn: parent
+            spacing: Style.spacing.xs
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: String.fromCodePoint(0xF0176); color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.awakeChip; color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+          }
+
+          MouseArea {
+            id: awakeTap
+            anchors.centerIn: parent
+            width: parent.width
+            height: Math.max(parent.height, root.barSize)
+            onClicked: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{\"page\":\"stay-awake\"}"])
+          }
+        }
+
         // The network's speed, down over up, last in the row so that its coming and going moves nothing. A call's,
-        // recording's or timer's chip needs the room before the camera: no speed then.
+        // recording's, timer's or Stay awake's chip needs the room before the camera: no speed then.
         Column {
           id: speedText
           objectName: "speed"
-          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
+          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible && !awakeChipPill.visible
           anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
           anchors.leftMargin: Style.spacing.lg
           anchors.verticalCenter: parent.verticalCenter
