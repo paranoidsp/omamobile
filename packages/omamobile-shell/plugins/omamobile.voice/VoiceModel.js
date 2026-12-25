@@ -190,7 +190,7 @@ function destinationHint(dest) {
 // The text goes on stdin or as one argv element, never into a shell
 // string. Typing needs no wait: the bar never takes the keyboard focus, so
 // the app still has it.
-// osk-outside (keyboard 1.43.1-37) tells the keyboard first: a word it
+// osk-outside (keyboard 1.43.1-38) tells the keyboard first: a word it
 // corrects while the text comes in would lose letters of it.
 function deliveryArgv(dest, text) {
   var t = String(text || "")

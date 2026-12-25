@@ -723,7 +723,7 @@ if [[ -f $voxconf ]]; then
   fi
   # Voxtype's own typing (the Dictation tile) tells the keyboard before and
   # after, so that it corrects no word meanwhile (osk-outside, keyboard
-  # 1.43.1-37). Once, and only where no such commands are set.
+  # 1.43.1-38). Once, and only where no such commands are set.
   if command -v osk-outside >/dev/null && grep -c '^\[output\]$' "$voxconf" >/dev/null &&
     ! grep -cE '^[[:space:]]*(pre|post)_output_command[[:space:]]*=' "$voxconf" >/dev/null &&
     omarchy-done ensure omamobile-voxtype-outside; then

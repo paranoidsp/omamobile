@@ -1,5 +1,5 @@
 # Clipboard: a paste tells the on-screen keyboard before it and after it
-# (osk-outside, in squeekboard-omamobile from 1.43.1-37). The keyboard mends a
+# (osk-outside, in squeekboard-omamobile from 1.43.1-38). The keyboard mends a
 # word by deleting before the cursor, and letters pasted at that moment were
 # lost ("so do i" + Space + " want" gave "waI nt"). Without that command
 # nothing changes.
@@ -11,7 +11,7 @@
  fi
  
 +# The on-screen keyboard corrects nothing while the text comes in (osk-outside,
-+# keyboard 1.43.1-37): a correction would take letters of it.
++# keyboard 1.43.1-38): a correction would take letters of it.
 +osk() { command -v osk-outside >/dev/null && osk-outside "$1"; return 0; }
 +
 +osk begin
@@ -30,7 +30,7 @@
  fi
  
 +# The on-screen keyboard corrects nothing while the text comes in (osk-outside,
-+# keyboard 1.43.1-37): a correction would take letters of it.
++# keyboard 1.43.1-38): a correction would take letters of it.
 +osk() { command -v osk-outside >/dev/null && osk-outside "$1"; return 0; }
 +
 +osk begin
