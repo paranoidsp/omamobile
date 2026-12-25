@@ -105,15 +105,23 @@ case $tile in
     exit 0
     ;;
   hotspot)
-    # The connection "Hotspot", with the name and password from Settings; the
-    # first time NetworkManager makes one with a generated password. The Wi-Fi
-    # client link drops while it is up.
+    # The hotspot with the name and password from Settings: the connection
+    # "Hotspot" in access point mode, by its uuid, as a network one has joined
+    # can be called Hotspot too. The first time NetworkManager makes one with a
+    # generated password. The Wi-Fi client link drops while it is up.
+    ap=
+    for u in $(nmcli -t -f UUID,NAME connection show 2>/dev/null | sed -n 's/:Hotspot$//p'); do
+      case $(nmcli -g 802-11-wireless.mode connection show "$u" 2>/dev/null) in ap) ap=$u; break ;; esac
+    done
     if [ "$want" = on ]; then
       nmcli radio wifi on
-      if nmcli -g 802-11-wireless.mode connection show Hotspot 2>/dev/null | grep -qx ap; then exec nmcli connection up Hotspot; fi
+      # switched on just now, the device needs a moment
+      i=0
+      while [ "$i" -lt 20 ] && LC_ALL=C nmcli -t -f TYPE,STATE device 2>/dev/null | grep -qx 'wifi:unavailable'; do i=$((i + 1)); sleep 0.5; done
+      if [ -n "$ap" ]; then exec nmcli connection up "$ap"; fi
       exec nmcli device wifi hotspot con-name Hotspot
     else
-      exec nmcli connection down Hotspot
+      exec nmcli connection down "${ap:-Hotspot}"
     fi
     ;;
   tailscale | tailscale-exit)
