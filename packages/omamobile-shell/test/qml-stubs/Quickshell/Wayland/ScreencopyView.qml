@@ -11,7 +11,13 @@ Item {
   // A recording Hyprland fails just never gets a frame, as Quickshell's
   // (0.3.2) ends it without emitting its stopped signal.
   property int starts: 0
-  function captureFrame() {}
+  // The window's size in pixels as of the latest picture (a test window's
+  // `pixels`), and how often a picture was asked for again.
+  property size sourceSize: Qt.size(-1, -1)
+  property int retakes: 0
+  function look() { sourceSize = hasContent && captureSource && captureSource.pixels ? captureSource.pixels : Qt.size(-1, -1) }
+  function captureFrame() { retakes++; look() }
+  onHasContentChanged: look()
   onCaptureSourceChanged: if (!captureSource) hasContent = false; else starts++
   Rectangle {
     anchors.fill: parent

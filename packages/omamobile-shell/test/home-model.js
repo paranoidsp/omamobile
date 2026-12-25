@@ -925,6 +925,17 @@ test("a ready folder is added without touching anything else", () => {
 })
 }
 
+test("the pages keep their size whatever stands at the bottom of the screen", () => {
+  assert.strictEqual(M.homeHeight(1000, 44), 956)
+  assert.strictEqual(M.homeHeight(0, 44), 0, "no screen yet")
+  assert.strictEqual(M.homeHeight(undefined, 44), 0)
+  // The surface at its full height, then beside a keyboard of 374 for a sheet.
+  assert.strictEqual(M.pagesInset(72, 956, 956), 72)
+  for (const surface of [956, 900, 582]) assert.strictEqual(surface - M.pagesInset(72, 956, surface), 884, "at " + surface)
+  assert.strictEqual(M.pagesInset(72, 0, 582), 72, "no height known: as the surface")
+  assert.strictEqual(M.pagesInset(72, 956, 0), 72, "no surface size yet")
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - home model: " + name) } catch (e) { failed++; console.log("not ok - home model: " + name + "\n  " + (e.stack || e)) }
