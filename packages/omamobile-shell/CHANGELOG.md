@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- The Night light tile uses the warmth and dimming chosen in Settings > Display > Night light.
+
 ## 0.2.185-1.70 (unreleased)
 
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.

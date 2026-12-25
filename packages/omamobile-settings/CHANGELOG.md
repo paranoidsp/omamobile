@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- Night light, now with settings of its own in Display: how warm, and how much darker, also below the lowest brightness of the screen. "Every evening" switches it on and off at the times you choose; switched off by hand, it stays off until the next evening.
+
 ## 0.2.0-66 (unreleased)
 
 - "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. Before, nothing happened.

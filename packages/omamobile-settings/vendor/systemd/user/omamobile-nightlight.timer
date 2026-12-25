@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Enabled, and given its two times, by Settings (backends/nightlight.py). A
+# few seconds after the login too: the night light does not outlast a restart.
+[Unit]
+Description=Night light by itself in the evening
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=10s
+OnClockChange=true
+OnTimezoneChange=true
+AccuracySec=5s
+
+[Install]
+WantedBy=graphical-session.target

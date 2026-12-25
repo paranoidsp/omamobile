@@ -40,7 +40,7 @@ stub omarchy-powerprofiles-set 'echo "powerprofiles $*" >>'"$log"
 stub omamobile-sit 'echo "sit $*" >>'"$log"
 stub pgrep 'exit 1'
 
-run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
+run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" OMAMOBILE_NIGHTLIGHT="${NL:-/none}" sh "$@"; }
 
 printf 'wlan unblocked\nbluetooth blocked\nnfc unblocked\n' >"$tmp/state/rfkill"
 echo dark >"$tmp/state/mode"
@@ -80,6 +80,9 @@ run "$dir/tile-action.sh" night-light off
 [[ $(grep -c nightlight-toggle "$log") == 0 ]] || fail "night light off when already off does nothing"
 run "$dir/tile-action.sh" night-light on
 [[ $(grep -c nightlight-toggle "$log") == 1 ]] || fail "night light on toggles once"
+stub nightlight.py 'echo "ours $*" >>'"$log"
+NL=$fake/nightlight.py run "$dir/tile-action.sh" night-light on
+[[ $(grep -c nightlight-toggle "$log") == 1 ]] && grep -qx "ours switch on" "$log" || fail "with Settings installed, night light goes through its script"
 pass "night light follows the asked direction"
 
 run "$dir/tile-action.sh" battery-saver on
