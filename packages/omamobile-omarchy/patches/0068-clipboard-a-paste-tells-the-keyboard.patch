@@ -6,7 +6,7 @@
 
 --- i/bin/omarchy-clipboard-paste-text
 +++ w/bin/omarchy-clipboard-paste-text
-@@ -67,6 +67,11 @@
+@@ -54,6 +54,11 @@
    exit
  fi
  
@@ -17,10 +17,10 @@
 +osk begin
  sleep 0.15
  
- # Universal paste presses SUPER + V's own action: Ctrl+Shift+V in terminals,
-@@ -78,3 +83,4 @@
+ if [[ $use_shift_insert == "true" ]]; then
+@@ -61,3 +66,4 @@
  else
-   wtype -- "$text" 2>/dev/null || true
+   wtype "$text" 2>/dev/null || true
  fi
 +osk end
 --- i/bin/omarchy-clipboard-paste-file

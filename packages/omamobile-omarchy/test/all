@@ -22,6 +22,18 @@ for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-patter
 done
 pass "scripts parse"
 
+# In CI a missing Omarchy package is a fault, not a skip: a patch made against another version passed there (2026-12-25)
+if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+  while read -r v sum; do
+    [[ $v == [0-9]* ]] || continue
+    f=${OMARCHY_PKGS:-/nowhere}/omarchy-$v-aarch64.pkg.tar.zst
+    sha256sum -c --quiet <<<"$sum  $f" || fail "Omarchy $v, which the phones run, is here to test against"
+    # each one but the last here, the last one in the usual place further down
+    [[ -z ${OMARCHY_PKG:-} ]] || python3 -B test/patches.py || fail "the series applies to $OMARCHY_PKG"
+    export OMARCHY_PKG=$f; pass "Omarchy $v, which the phones run, is what the series is tested on"
+  done <test/omarchy-on-phones
+fi
+
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 ./install "$t/stage"
 for f in usr/bin/omamobile-omarchy-patches usr/bin/omamobile-update usr/lib/omamobile-omarchy/lock-pam \

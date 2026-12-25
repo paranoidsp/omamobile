@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.1.66-1.42 (unreleased)
+## 0.1.66-1.43 (unreleased)
 
 - Pasting from the clipboard page tells the keyboard, so that it doesn't correct a word at that moment and take a pasted letter with it (needs keyboard 1.43.1-38).
 
