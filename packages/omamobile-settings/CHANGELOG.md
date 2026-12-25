@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.0-66 (unreleased)
 
 - "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. Before, nothing happened.
 
