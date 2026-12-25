@@ -100,6 +100,9 @@ for line in "powerprofiles autodetect power-saver" "idle allow-idle" "sit data o
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "tile-action.sh drives battery saver, stay awake, mobile data and hotspot"
+cp "$fake/nmcli" "$tmp/nmcli.was"; stub nmcli 'echo "nmcli $*" >>'"$log"'; case "$*" in *802-11-wireless.mode*) echo ap ;; esac'; : >"$log"
+run "$dir/tile-action.sh" hotspot on; grep -cx "nmcli connection up Hotspot" "$log" >/dev/null && ! grep -c "device wifi hotspot" "$log" >/dev/null || fail "a hotspot that is there comes up with its own name and password"
+mv "$tmp/nmcli.was" "$fake/nmcli"
 
 # Stay awake for a while: "more" sets an end 30 minutes on (from the end
 # already set while it is on), caps it at 4 hours, starts a transient user

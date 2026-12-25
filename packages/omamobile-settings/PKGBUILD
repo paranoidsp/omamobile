@@ -28,6 +28,7 @@ package_omamobile-settings() {
   conflicts=('squeekboard-omamobile<1.43.1-38')
   optdepends=('omarchy: the Omarchy-backed settings (theme, font, idle, night light, ...)'
               'brightnessctl: display brightness'
+              'python-dbus: the hotspot name and password'
               'polkit: root-backed settings and pattern enrolment'
               'omamobile-settings-app: the Settings app')
   "$startdir/install" "$pkgdir" core

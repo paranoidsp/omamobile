@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The hotspot page by touch, offscreen: hotspot-page [PICTURES_DIR]
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - hotspot page # skipped: no qmltestrunner"; exit 0; }
+[[ $# -gt 0 ]] || exec "$runner" -input "$here/hotspot-page.qml"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; ln -s "$here/../app" "$t/app"
+sed "s#readonly property string shots: \"\"#readonly property string shots: \"$1\"#" "$here/hotspot-page.qml" >"$t/test/hotspot-page.qml"
+"$runner" -input "$t/test/hotspot-page.qml"
