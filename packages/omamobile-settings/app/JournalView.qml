@@ -51,6 +51,7 @@ Item {
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openPassword() { stack.push(passwordPage) }
     function openKeyboardVersion() { stack.push(keyboardVersionPage) }
+    function openHotspot() { stack.push(hotspotPage) }
     function openKeyboardWords() { stack.push(keyboardWordsPage) }
     function openDeleteHistory() { stack.push(deleteHistoryPage) }
     function openRecent() { stack.push(recentPage) }
@@ -545,6 +546,23 @@ Item {
                         delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
                     SettingsItemDelegate {
+                        objectName: "hotspotNames"
+                        visible: section.modelData === "Sharing" && section.rowKey.indexOf("connectivity.hotspot") >= 0
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, hotspotBody.implicitHeight + 24)
+                        onClicked: root.openHotspot()
+                        contentItem: RowLayout {
+                            id: hotspotBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Hotspot name and password"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("What others see and type to use it"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
+                    }
+                    SettingsItemDelegate {
                         objectName: "keyboardWords"
                         visible: cp.category === "Keyboard" && section.last && (store.revision, store.keyboardWords)
                         Layout.fillWidth: true
@@ -600,6 +618,7 @@ Item {
         }
     }
 
+    Component { id: hotspotPage; HotspotPage {} }
     Component { id: keyboardWordsPage; KeyboardWordsPage {} }
     Component { id: keyboardVersionPage; KeyboardVersionPage { changes: store.keyboardChanges; installed: store.keyboardVersion } }
 
@@ -1278,6 +1297,7 @@ Item {
             else if (r === "recent") root.openRecent()
             else if (r === "apps") root.appsRequested()
             else if (r === "alarms") root.alarmsRequested()
+            else if (r === "hotspot") { root.openCategory("Connectivity"); root.openHotspot() }
             else if (r === "keyboardwords") { root.openCategory("Keyboard"); root.openKeyboardWords() }
             else if (r === "keyboardversion") { root.openCategory("Keyboard"); root.openKeyboardVersion() }
             else if (r === "advanced") root.openAdvanced()

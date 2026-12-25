@@ -116,10 +116,12 @@ case $tile in
     exit 0
     ;;
   hotspot)
-    # NetworkManager makes (or reuses) a connection named "Hotspot" with a
-    # generated password; the Wi-Fi client link drops while it is up.
+    # The connection "Hotspot", with the name and password from Settings; the
+    # first time NetworkManager makes one with a generated password. The Wi-Fi
+    # client link drops while it is up.
     if [ "$want" = on ]; then
       nmcli radio wifi on
+      if nmcli -g 802-11-wireless.mode connection show Hotspot 2>/dev/null | grep -qx ap; then exec nmcli connection up Hotspot; fi
       exec nmcli device wifi hotspot con-name Hotspot
     else
       exec nmcli connection down Hotspot
