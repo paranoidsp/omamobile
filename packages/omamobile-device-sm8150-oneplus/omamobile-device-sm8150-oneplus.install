@@ -83,4 +83,6 @@ post_upgrade() {
   tune_pacman_downloads
   add_mirror_fallbacks
   start_handover
+  # the new version at once; the one before 0.8.0 doesn't notice that it was replaced (units are read again by start_handover)
+  systemctl try-restart omamobile-sm8150-wifi-dark-save.service 2>/dev/null || true
 }
