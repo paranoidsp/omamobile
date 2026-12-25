@@ -3,7 +3,7 @@
 ["notifications.history"]
 title = "Notification history"
 short = "notification history"
-summary = "Notifications can be read again after they were swiped away: pull down, History. Only on this phone, without sign-in codes. Off deletes it."
+summary = "Pull down, History. Notifications you swipe away or clear from the list stay in it. Only on this phone, without sign-in codes. Off deletes it."
 page = "Sound & Haptics"
 section = "Notifications"
 order = 20

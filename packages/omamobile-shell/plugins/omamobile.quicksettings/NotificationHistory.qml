@@ -9,7 +9,7 @@ import qs.Ui
 import "HistoryModel.js" as HistoryModel
 import "Readable.js" as Readable
 
-// Notification history: every notification of the last day (or 3 or 7), also after it was swiped away or cleared from the list. Behind
+// Notification history: every notification of the last day (or 3 or 7) from its arrival on, also when it was swiped away or cleared from the list. Behind
 // "History" in the shade; HistoryModel.js has the rules.
 //
 // It only watches Omarchy's notification service (the shade's ShadeLink handle) and never changes it: its rows come without one-time
@@ -47,7 +47,7 @@ Item {
     config = next
     configRead = true
     if (!next.enabled) forgetAll()
-    else if (!was) prepare.running = true
+    else if (!was) { if (prepared) store.path = dir + "/history.json"; else prepare.running = true }
     else { prune(); look() }
   }
 
@@ -63,6 +63,7 @@ Item {
     store.waitForJob()
     storeRead = false
     store.path = ""
+    prepared = false
     remove.running = true
   }
 
@@ -122,7 +123,7 @@ Item {
   Component.onDestruction: { store.blockWrites = true; root.save() }
 
   FileView {
-    path: root.configPath
+    id: settings
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -130,12 +131,19 @@ Item {
     onLoadFailed: root.applyConfig("")
   }
 
-  // The file is there at 600 before anything is written: an atomic write keeps the mode of what it replaces.
+  // At the start, and when it is switched on again. The file is there at 600 before anything is written: an atomic write keeps the mode
+  // of what it replaces. The settings are read after it: a file in a directory that isn't there yet can't be watched.
+  property bool prepared: false
   Process {
     id: prepare
-    command: ["sh", "-c", "umask 077; mkdir -p -- \"$1\" && chmod 700 -- \"$1\" || exit 1; f=$1/history.json; [ ! -L \"$f\" ] || rm -f -- \"$f\"; "
-              + "[ -e \"$f\" ] || : >\"$f\"; chmod 600 -- \"$f\"", "sh", root.dir]
-    onExited: function(code) { if (code === 0 && root.keeping) store.path = root.dir + "/history.json" }
+    running: true
+    command: ["sh", "-c", "mkdir -p -- \"${2%/*}\"; umask 077; mkdir -p -- \"$1\" && chmod 700 -- \"$1\" || exit 1; f=$1/history.json; [ ! -L \"$f\" ] || rm -f -- \"$f\"; "
+              + "[ -e \"$f\" ] || : >\"$f\"; chmod 600 -- \"$f\"", "sh", root.dir, root.configPath]
+    onExited: function(code) {
+      root.prepared = code === 0
+      if (!root.configRead) settings.path = root.configPath
+      else if (root.prepared && root.keeping) store.path = root.dir + "/history.json"
+    }
   }
   Process {
     id: remove

@@ -583,6 +583,8 @@ if command -v node >/dev/null; then
   node test/timer-model.js || fail "timer model"
   ci_part wifi-share bash test/wifi-share.sh || fail "sharing the Wi-Fi as a QR code (test/wifi-share.sh)"
   bash test/timer-page || fail "the timer page by touch (test/timer-page)"
+  node test/history-kept.js || fail "what the notification history keeps (test/history-kept.js)"
+  bash test/history-page || fail "the notification history by touch (test/history-page)"
   bash test/reading-page || fail "the reading tile and page by touch (test/reading-page)"
   bash test/tile-taps || fail "taps on tiles while their state is being read (test/tile-taps)"
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }

@@ -360,6 +360,7 @@ IPC:
 | --- | --- |
 | `omarchy-shell shell toggle omamobile.quicksettings '{}'` | Open or close |
 | `omarchy-shell shell summon omamobile.quicksettings '{}'` / `hide omamobile.quicksettings` | Open / close |
+| `omarchy-shell shell summon omamobile.quicksettings '{"page": "history"}'` | The notification history (`NotificationHistory.qml`): what the shade no longer lists. In `~/.local/state/omamobile/notification-history`, mode 600, for 1, 3 or 7 days or off (`omamobile-notification-history`) |
 | `omarchy-shell shell call omamobile.quicksettings state ''` | JSON: open state, Wi-Fi, Bluetooth, DND, brightness, volume |
 | `omarchy-shell shell summon omamobile.quicksettings '{"page":"wifi"}'` | Open the Wi-Fi picker |
 | `omarchy-shell shell call omamobile.quicksettings openWifi ''` | The same; returns the picker's state, or `unavailable` |

@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
+- Notification history: pull down and tap "History" to read notifications of the last 24 hours again, also the ones you swiped away or cleared, by accident too. Sign-in codes are not kept. "Clear history" deletes it for good. Settings > Sound & Haptics > Notifications: 24 hours, 3 or 7 days, or off, which deletes it.
 - Settings > Display > Status bar: the battery as a circle with the level, the watts and a charging sign inside, each if you want it; 24 or 12 hours; and which signs are shown. The look stays as it was until you change it.
 - Tile "Reading": a program `reading-mode` (not in this package; without it the tile says "Not installed") is switched on and off with a tap. Its offline kind, with airplane mode, is only on the page behind the chevron.
 - Tile "Sleep on power": whether the power key, and 30 s dark and locked, puts the phone to sleep. "Sleep now" is still one sleep.

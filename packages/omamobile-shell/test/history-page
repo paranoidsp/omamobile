@@ -29,7 +29,7 @@ import "ShadeLink.js" as ShadeLink
 Item { function publish(s) { ShadeLink.publish(s) } }
 X
 export HOME=$h/home
-mkdir -p "$h/bin" "$h/run" "$HOME/.local/state/omarchy/current" "$HOME/.local/state/omarchy/notifications" "$HOME/.local/share/applications" "$HOME/.config/omamobile"
+mkdir -p "$h/bin" "$h/run" "$HOME/.local/state/omarchy/current" "$HOME/.local/state/omarchy/notifications" "$HOME/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Chat\nExec=true\n' >"$HOME/.local/share/applications/chat.desktop"
 ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
 # nothing here may reach the phone
@@ -65,5 +65,10 @@ grep -c 'Zebra new' "$kept" >/dev/null || bad "on again keeps new ones"
 ! grep -E 'Zebra (off|swiped|here)' "$kept" >/dev/null || bad "on again brings back older ones"
 [[ $(stat -c '%a' "$kept") == 600 ]] || bad "mode after on again"
 # Never above the lock
-! grep -E 'above_lock' "$here/../hypr/phone.lua" | grep -E 'history|"\^?omamobile-?(\.|\")' >/dev/null || bad "drawn above the lock"
+python3 - "$here/../hypr/phone.lua" <<'X' || bad "drawn above the lock"
+import re, sys
+rules = [l for l in open(sys.argv[1]) if "above_lock" in l and "hl.layer_rule" in l]
+names = [re.search(r'namespace = "([^"]*)"', l).group(1) for l in rules]
+sys.exit(not names or any(re.search(n, "omamobile-notification-history") for n in names))
+X
 echo "ok - notification history: kept after a swipe and a restart, by day, cleared after a question, off deletes it, no codes, mode 600"
