@@ -42,11 +42,15 @@ STEP = 3              # percent per tick when moving
 DEADBAND = 4          # start moving only at this difference (hysteresis); a move runs on until within 1
 ALPHA = 0.25          # smoothing per tick, on log10(1 + lux)
 USER_JUMP = 2         # a backlight change this far from ours is not ours
+HOLD = 0.3            # what the hand set and the curve can't give stays until the light changes by this (log10: twice, or half)
 LEARN_TICKS = 3       # ... and it is the user's when it holds still this many ticks
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "omamobile",
                     "autobrightness.conf")
 DEFAULT = os.environ.get("AUTOBRIGHTNESS_DEFAULT", "/usr/share/omamobile/autobrightness.default")
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile", "autobrightness.json")
+
+
+device_curve = True     # until adopt() has looked
 
 
 def points():
@@ -66,7 +70,7 @@ def plain(lux):
 
 
 def curve(lux, bias=0):
-    lux, dev = max(0.0, lux), points()
+    lux, dev = max(0.0, lux), points() if device_curve else None
     p = plain(lux) + bias
     if dev:
         p = dev[-1][1] + bias
@@ -125,37 +129,38 @@ def write_bias(b, limit=None):
     os.replace(CONF + ".new", CONF)
 
 
-def carry_bias():
-    """What the user's hand taught was the distance to the formula. On a device that has a curve of its own since, keep
-    the brightness the user had in a lit room (100 lux), once; "bias_to=device" says it is done."""
-    if not points() or read_conf("bias_to") == "device":
+def adopt():
+    """Use the device's own curve? Not for someone who already taught this daemon a brightness against the formula: the
+    formula stays then, so the screen stays as they like it. "curve=device" in CONF says the device's curve is in use."""
+    global device_curve
+    device_curve = bool(points()) and (read_conf("curve") == "device" or not read_bias())
+    if not device_curve or read_conf("curve") == "device":
         return
-    old = read_bias()
-    if old:
-        write_bias(max(-30, min(30, int(round(plain(100) + old)) - curve(100))))
-    lines = []
     try:
-        with open(CONF) as f:
-            lines = [l.rstrip("\n") for l in f if not l.startswith("bias_to=")]
-    except OSError:
-        pass
-    os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF + ".new", "w") as f:
-        f.write("\n".join(lines + ["bias_to=device"]) + "\n")
-    os.replace(CONF + ".new", CONF)
+        lines = []
+        if os.path.exists(CONF):
+            with open(CONF) as f:
+                lines = [l.rstrip("\n") for l in f if not l.startswith("curve=")]
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        with open(CONF + ".new", "w") as f:
+            f.write("\n".join(lines + ["curve=device"]) + "\n")
+        os.replace(CONF + ".new", CONF)
+    except OSError as e:        # it holds for this run all the same
+        print("autobrightness: %s" % e, file=sys.stderr, flush=True)
 
 
 class Controller:
     """The control law, with no hardware in it: feed it samples, tick it."""
 
     def __init__(self, hw):
-        carry_bias()
+        adopt()
         self.hw = hw
         self.raw = None        # last real sample, lux
         self.level = None      # smoothed log10(1 + lux)
         self.ours = None       # the percent we last wrote
         self.moving = False
         self.was_on = False
+        self.hold = None       # (level, value, bias then) set by hand where bias can't say it: at an end of the curve, or over 30 away
         self.pending = None    # (value, ticks) of an unexplained backlight change, until it has held still
 
     def sample(self, lux):
@@ -210,12 +215,17 @@ class Controller:
                     write_bias(bias, moved)
                     print("autobrightness: backlight moved by something else to %d%% at %.1f lux: bias %d%s" %
                           (now, self.lux(), bias, ", limit %d%%" % moved if moved else ""), file=sys.stderr, flush=True)
+                # The hand wins everywhere, also where nothing was learned from it
+                off = abs(min(read_max(), curve(self.lux(), read_bias())) - now)
+                self.hold = (self.level, now, read_bias()) if off >= DEADBAND else None
                 self.ours = now
                 self.moving = False
                 self.pending = None
         else:
             self.pending = None
-            want = min(read_max(), curve(self.lux(), read_bias()))
+            if self.hold and (abs(self.level - self.hold[0]) > HOLD or read_bias() != self.hold[2]):
+                self.hold = None
+            want = min(read_max(), self.hold[1] if self.hold else curve(self.lux(), read_bias()))
             diff = want - now
             if abs(diff) >= (1 if self.moving else DEADBAND):
                 step = max(-STEP, min(STEP, diff))

@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## Next (unreleased)
 
-- Automatic brightness on the OnePlus 7 and 7T follows the maker's own curve. Indoors the screen is about half as bright as before and takes less power; in the sun it is as bright as before. A brightness you taught it by hand stays about what it was in a lit room. Automatic brightness that is off isn't touched.
+- Automatic brightness on the OnePlus 7 and 7T follows the maker's own curve. Indoors the screen is about half as bright as before and takes less power; in the sun it is as bright as before. If you had taught it a brightness by hand, everything stays as it is. What you set with the slider now stays also in the dark and in the sun, until the light changes. Automatic brightness that is off isn't touched.
 - "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. Before, nothing happened.
 
 ## 0.2.0-65 (unreleased)
