@@ -25,7 +25,7 @@ package_omamobile-settings() {
   depends=(bash coreutils git jq python systemd)
   install=omamobile-settings.install
   # Older ones send button-pressed for a key: their keys would go by Touch vibration, not by Vibrate on key press.
-  conflicts=('squeekboard-omamobile<1.43.1-37')
+  conflicts=('squeekboard-omamobile<1.43.1-38')
   optdepends=('omarchy: the Omarchy-backed settings (theme, font, idle, night light, ...)'
               'brightnessctl: display brightness'
               'polkit: root-backed settings and pattern enrolment'
