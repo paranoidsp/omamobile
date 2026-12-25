@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.69 (unreleased)
 
-- Voice typing tells the keyboard before it writes, so that a correction at that moment no longer takes a letter of what you said (needs keyboard 1.43.1-37).
+- Voice typing tells the keyboard before it writes, so that a correction at that moment no longer takes a letter of what you said (needs keyboard 1.43.1-38).
 
 ## 0.2.185-1.68 (unreleased)
 
