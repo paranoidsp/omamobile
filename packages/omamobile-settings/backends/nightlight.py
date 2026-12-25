@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Night light: how warm, how much darker, and by itself from one time to another.
+
+  nightlight.py get|set warmth|dim|schedule|from|to [VALUE]
+  nightlight.py switch on|off     by hand: the tile, Settings, a voice command
+  nightlight.py tick              what the timer runs at both times and after a login
+
+On and off are Omarchy's toggle (hyprsunset, always 4000 K); warmth and dimming
+are set in hyprsunset after it. Dimming goes below the lowest brightness of the
+screen, since it darkens the picture and not the backlight.
+Switched off by hand in the evening, it stays off until the next one. At the end
+it goes off, whoever switched it on. The phone isn't woken for it.
+NIGHTLIGHT_NOW and NIGHTLIGHT_BOOT (tests): the time and the start of the phone; no timer is touched then.
+"""
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'omamobile')
+CONF, DONE = STATE + '/nightlight.json', STATE + '/nightlight-done.json'
+UNITS = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'systemd/user')
+TIMER = 'omamobile-nightlight.timer'
+DEFAULT = {'warmth': 50, 'dim': 0, 'schedule': False, 'from': '22:00', 'to': '06:30'}
+RANGE = {'warmth': (0, 100), 'dim': (0, 60)}
+FAKE = os.environ.get('NIGHTLIGHT_NOW')
+QUIET = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'timeout': 20}
+os.environ.setdefault('OMARCHY_PATH', '/usr/share/omarchy')
+
+
+def valid(key, v):
+    if key in RANGE:
+        return type(v) is int and RANGE[key][0] <= v <= RANGE[key][1]
+    if key == 'schedule':
+        return type(v) is bool
+    return isinstance(v, str) and re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', v) is not None
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def settings():
+    c = load(CONF)
+    return {k: c[k] if k in c and valid(k, c[k]) else d for k, d in DEFAULT.items()}
+
+
+def save(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'w') as f:
+        json.dump(value, f)
+    os.replace(path + '.new', path)
+
+
+def now():
+    return dt.datetime.fromisoformat(FAKE) if FAKE else dt.datetime.now()
+
+
+def boot():
+    if FAKE:
+        return os.environ.get('NIGHTLIGHT_BOOT', '')
+    with open('/proc/sys/kernel/random/boot_id') as f:
+        return f.read().strip()
+
+
+def is_on():
+    r = subprocess.run(['omarchy', 'toggle', 'nightlight', '--status'], capture_output=True, text=True, timeout=10)
+    return '"enabled":true' in r.stdout
+
+
+def sunset(*words):
+    r = subprocess.run(['hyprctl', 'hyprsunset', *map(str, words)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    return r.returncode == 0 and r.stdout.strip() == 'ok'
+
+
+def colour(c):
+    """Warmth 0 is 5500 K, 50 Omarchy's 4000 K, 100 is 2500 K. Below 6000 K Omarchy calls it on."""
+    for _ in range(10):         # hyprsunset may still be starting
+        if sunset('temperature', 5500 - 30 * c['warmth']) and sunset('gamma', 100 - c['dim']):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def switch(on):
+    if is_on() != on:
+        subprocess.run(['omarchy', 'toggle', 'nightlight'], **QUIET)
+        if is_on() != on:
+            sys.exit('nightlight: it did not go ' + ('on' if on else 'off'))
+    if on:
+        if not colour(settings()):
+            sys.exit('nightlight: hyprsunset does not answer')
+    else:
+        sunset('gamma', 100)    # Omarchy's "off" leaves the dimming; without hyprsunset there is none
+
+
+def window(c, t):
+    """The start of the night t is in, or None."""
+    begin, end = (dt.time.fromisoformat(c[k]) for k in ('from', 'to'))
+    if begin == end:
+        return None
+    for day in (t.date(), t.date() - dt.timedelta(days=1)):
+        a = dt.datetime.combine(day, begin)
+        if a <= t < dt.datetime.combine(day + dt.timedelta(days=end <= begin), end):
+            return a.isoformat()
+    return None
+
+
+def tick():
+    c, done = settings(), load(DONE)
+    start = window(c, now()) if c['schedule'] else None
+    if start:
+        if done.get('start') != start or (done.get('boot') != boot() and not done.get('by_hand')):
+            switch(True)
+            save(DONE, {'start': start, 'boot': boot(), 'by_hand': False})
+    elif done:
+        switch(False)
+        os.unlink(DONE)
+
+
+def arm(c):
+    """The timer's two times; it is off when the switch is."""
+    if FAKE:
+        return
+    drop = UNITS + '/' + TIMER + '.d'
+    os.makedirs(drop, exist_ok=True)
+    with open(drop + '/times.conf', 'w') as f:
+        f.write('# written by Settings, Night light\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s:00\nOnCalendar=*-*-* %s:00\n' % (c['from'], c['to']))
+    subprocess.run(['systemctl', '--user', 'daemon-reload'], **QUIET)
+    subprocess.run(['systemctl', '--user', *(['enable'] if c['schedule'] else ['disable', '--now']), TIMER], **QUIET)
+    if c['schedule']:
+        subprocess.run(['systemctl', '--user', 'restart', TIMER], **QUIET)
+
+
+def main(a):
+    if a == ['tick']:
+        tick()
+    elif a in (['switch', 'on'], ['switch', 'off']):
+        switch(a[1] == 'on')
+        done = load(DONE)
+        if done:
+            save(DONE, {**done, 'by_hand': a[1] == 'off'})
+    elif len(a) == 2 and a[0] == 'get' and a[1] in DEFAULT:
+        v = settings()[a[1]]
+        print({True: 'on', False: 'off'}[v] if isinstance(v, bool) else v)
+    elif len(a) == 3 and a[0] == 'set' and a[1] in DEFAULT:
+        key, v = a[1:]
+        if key in RANGE:
+            v = int(v) if re.fullmatch(r'\d{1,3}', v) else None
+        elif key == 'schedule':
+            v = {'on': True, 'off': False}.get(v)
+        if not valid(key, v):
+            print(json.dumps({'error': 'not a value for ' + key}))
+            sys.exit(2)
+        c = {**settings(), key: v}
+        save(CONF, c)
+        if key in RANGE:
+            if is_on():
+                colour(c)       # seen at once
+        else:
+            arm(c)
+            tick()
+    else:
+        sys.exit(__doc__)
+
+
+main(sys.argv[1:])

@@ -151,6 +151,9 @@ case $tile in
     exec omarchy-theme-set "$target"
     ;;
   night-light)
+    # Settings' own way knows the warmth, the dimming and the evening times.
+    ours=${OMAMOBILE_NIGHTLIGHT:-/usr/lib/omamobile-settings/backends/nightlight.py}
+    [ ! -x "$ours" ] || exec "$ours" switch "$want"
     # Omarchy's toggle flips between its on and off temperatures.
     on=$(omarchy-toggle-nightlight --status 2>/dev/null | grep -c '"enabled":true')
     if { [ "$want" = on ] && [ "$on" = 0 ]; } || { [ "$want" = off ] && [ "$on" != 0 ]; }; then
