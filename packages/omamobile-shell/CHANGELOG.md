@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.185-1.71 (unreleased)
 
 - The Night light tile uses the warmth and dimming chosen in Settings > Display > Night light.
 - Stay awake for a while (hold its tile): the status bar shows how long it still lasts. A tap there gives 30 minutes more, no end, off, or sleep now.

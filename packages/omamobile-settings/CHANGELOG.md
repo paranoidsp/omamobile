@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.0-67 (unreleased)
 
 - Night light, now with settings of its own in Display: how warm, and how much darker, also below the lowest brightness of the screen. "Every evening" switches it on and off at the times you choose; switched off by hand, it stays off until the next evening.
 - System information > Version and changes: which version of the shell, the lock screen, Settings and the keyboard is on the phone, and what each version changed.
