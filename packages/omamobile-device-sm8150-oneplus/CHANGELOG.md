@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.8.1 (unreleased)
+
+- If the program behind Wi-Fi power saving is killed, it starts again after 2 seconds (before: 30) and switches the saving off first. If it keeps failing, it gives up and the saving stays off.
+
 ## 0.8.0 (unreleased)
 
 - OnePlus 7, a trial: Wi-Fi also saves power while the screen is on, when nothing has used the network for about three seconds; about 59 of 297 mA in our measurement. It stops with the first traffic. A single message after a pause can arrive about 0.1 s later. Only on 5 GHz.

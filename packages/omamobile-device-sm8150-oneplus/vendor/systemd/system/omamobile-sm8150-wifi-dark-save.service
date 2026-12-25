@@ -5,6 +5,9 @@ After=NetworkManager.service
 # The OnePlus 7. The 7T only once someone chose something with the switch connectivity.wifi_powersave_lit; "off" there ends it at once
 ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)
 ConditionPathExists=|/etc/omamobile/wifi-powersave-lit
+# After 20 starts in an hour it stays off: something is broken for good
+StartLimitIntervalSec=1h
+StartLimitBurst=20
 
 [Service]
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save
@@ -14,7 +17,11 @@ ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off
 KillMode=mixed
 TimeoutStopSec=20
 Restart=on-failure
-RestartSec=30
+# 2 s, then longer each time, up to 30. The new start is what switches power save off after the whole group was killed: this kernel then kills
+# ExecStopPost too
+RestartSec=2
+RestartSteps=4
+RestartMaxDelaySec=30
 # 75: another version of the script is installed, start that
 RestartForceExitStatus=75
 SuccessExitStatus=75

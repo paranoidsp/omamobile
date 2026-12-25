@@ -148,7 +148,7 @@ case ${1:-} in
         else mkdir -p "${choice%/*}" && echo "$2" >"$choice.new" && mv -f "$choice.new" "$choice" || exit 1; fi
         # the running service sees it within a second or three. On the 7T it has to start or stop
         [[ -n $r ]] && exit
-        if [[ $2 == on ]]; then systemctl start "$unit"; elif ! oneplus7; then systemctl stop "$unit"; fi ;;
+        if [[ $2 == on ]]; then systemctl reset-failed "$unit" 2>/dev/null; systemctl start "$unit"; elif ! oneplus7; then systemctl stop "$unit"; fi ;;
       *) echo "usage: wifi-dark-save lit get|on|off" >&2; exit 2 ;;
     esac
     exit ;;
