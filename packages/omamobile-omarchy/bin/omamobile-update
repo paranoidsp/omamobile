@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Omarchy's update, for a phone.
 
-  omamobile-update [-y] [--ignore-battery] [--allow-boot-packages]
+  omamobile-update [-y] [--ignore-battery] [--allow-boot-packages] [--skip-patch-trial]
                                  update now, in this terminal ("omarchy update"
                                  lands here through patch 0012)
   omamobile-update check [--json] [--offline]
@@ -66,6 +66,13 @@ bin/omamobile push. The battery rule above covers the write too, and the
 hook checks the battery again itself. Nothing reboots: the result asks for
 a restart when slot B was written.
 
+An update that brings another Omarchy is tried first: that one package (and a
+new omamobile-omarchy, when it comes along) is downloaded to pacman's cache, and
+`omamobile-omarchy-patches trial` applies the phone's patches to it in a scratch
+folder. When the lock's patches don't fit, or it can't be tried, nothing is
+installed (--skip-patch-trial overrides). When only others don't fit, the update
+goes on and says which. The sheet remembers the answer for these two versions.
+
 The sheet's run: progress events in $XDG_RUNTIME_DIR/omamobile-update/events
 (kind<TAB>text lines: step, line, progress, auth, held, result, state), the
 full output in ~/.local/state/omamobile/update/update.log, the result in
@@ -127,6 +134,9 @@ MIRRORLIST = os.environ.get("OMAMOBILE_MIRRORLIST", "/etc/pacman.d/omamobile-mir
 LOCAL_REPO = os.environ.get("OMAMOBILE_LOCAL_REPO", "/var/lib/omamobile/repo")
 PACMAN_SYNC = os.environ.get("OMAMOBILE_PACMAN_SYNC", "/var/lib/pacman/sync")
 CHECKUP_DBS = os.environ.get("OMAMOBILE_CHECKUP_DBS", "/tmp/checkup-db-*")
+PATCHES = os.environ.get("OMAMOBILE_PATCHES", "/usr/bin/omamobile-omarchy-patches")
+PKG_CACHE = os.environ.get("OMAMOBILE_PKG_CACHE", "/var/cache/pacman/pkg")
+TRIAL = os.path.join(STATE, "patch-trial.json")
 PATCH_STATUS = os.environ.get("OMAMOBILE_PATCH_STATUS", "/var/lib/omamobile/omarchy-patches/status.json")
 BUSCTL = os.environ.get("OMAMOBILE_BUSCTL", "busctl")
 NOTIFY = os.environ.get("OMAMOBILE_NOTIFY", "omarchy-notification-send")
@@ -470,6 +480,65 @@ def kernel_update(targets):
     return info
 
 
+def checkup_db():
+    return os.environ.get("CHECKUPDATES_DB") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "checkup-db-%d" % os.getuid())
+
+
+def trial_key(targets):
+    """The versions a trial run is about, {} when the update brings no Omarchy."""
+    new = dict(targets)
+    name = next((n for n in ("omarchy", "omarchy-dev") if n in new), None)
+    return {name: new[name], "omamobile-omarchy": new.get("omamobile-omarchy") or installed_version("omamobile-omarchy")} if name else {}
+
+
+def trial_known(targets):
+    """Why the last trial run of these very versions held the update back, or ""."""
+    last, key = load_json(TRIAL) or {}, trial_key(targets)
+    return last.get("refusal", "") if key and last.get("key") == key else ""
+
+
+def patch_trial(targets):
+    """Try the phone's patches on the Omarchy this update brings. Returns why the update must wait, or ""."""
+    key = trial_key(targets)
+    if not key:
+        return ""
+    new, omarchy = dict(targets), next(iter(key))
+    names = [n for n in key if n in new]
+    print("\x1b[32m\nTrying the phone's patches on %s %s\x1b[0m" % (omarchy, new[omarchy]), flush=True)
+    cant = "The phone's patches could not be tried on the new Omarchy (%s). Not updating."
+    db = ["--dbpath", checkup_db(), "--logfile", "/dev/null"]
+    try:
+        # pacman checks the signatures, and the update itself finds the packages in the cache
+        got = subprocess.run([SUDO, "-n", PACMAN, "-Swdd", "--noconfirm", "--noprogressbar"] + db + names,
+                             capture_output=True, text=True, timeout=1800)
+        if got.returncode:
+            return cant % ((got.stderr or got.stdout).strip()[-200:] or "download failed")
+        out = subprocess.run([PACMAN, "-Spdd"] + db + ["--print-format", "%n %v %f"] + names, capture_output=True, text=True, timeout=120)
+        files = {l.split()[0]: l.split()[1:] for l in out.stdout.splitlines() if len(l.split()) == 3}
+        if any(files.get(n, [""])[0] != new[n] for n in names):
+            return cant % "pacman has other versions than planned"
+        path = {n: os.path.join(PKG_CACHE, os.path.basename(files[n][1])) for n in names}
+        cmd = [PATCHES, "trial", "--json", "--package", path[omarchy]]
+        if "omamobile-omarchy" in path:
+            cmd += ["--series-package", path["omamobile-omarchy"]]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        result = json.loads(r.stdout.strip().splitlines()[-1])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired) as e:
+        return cant % e
+    if r.returncode not in (0, 1) or result.get("result") not in ("ok", "partial", "failed"):
+        return cant % (result.get("message") or "exit %d" % r.returncode)
+    refusal = ""
+    if result["result"] == "failed":
+        refusal = ("The lock screen's phone parts (PIN pad, pattern) don't fit %s %s yet: %s. The update waits for a phone "
+                   "version that does." % (omarchy, new[omarchy], result.get("message")))
+    elif result["result"] == "partial":
+        print("The lock screen's parts fit. These patches don't and will be left out: %s" % " ".join(result.get("left_out") or []), flush=True)
+    else:
+        print("They fit.", flush=True)
+    write_json(TRIAL, {"key": key, "refusal": refusal, "time": now()})
+    return refusal
+
+
 def pending_updates(offline=False):
     """(lines "name old -> new", [(name, version) to install or upgrade], error)"""
     if offline:
@@ -481,7 +550,7 @@ def pending_updates(offline=False):
     if out.returncode not in (0, 2):  # 2: nothing to update
         return [], [], "%s (offline?): %s" % (SYNC_FAILED, out.stderr.strip()[-200:] or out.returncode)
     lines = [l for l in out.stdout.splitlines() if l.strip()]
-    db = os.environ.get("CHECKUPDATES_DB") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "checkup-db-%d" % os.getuid())
+    db = checkup_db()
     targets = []
     if lines:
         # pacman's plan of the whole update: when it can't be made (a dependency
@@ -535,7 +604,7 @@ def credential():
 def patch_summary():
     s = load_json(PATCH_STATUS) or {}
     return {"result": s.get("result", "never"), "omarchy": s.get("omarchy"), "applied": s.get("applied") or [],
-            "upstream": s.get("upstream") or [], "failed": (s.get("failed") or {}).get("patch"),
+            "upstream": s.get("upstream") or [], "failed": (s.get("failed") or {}).get("patch"), "left_out": s.get("left_out") or [],
             "message": s.get("message", ""), "time": s.get("time"), "log": s.get("log", "/var/log/omamobile/omarchy-patches.log")}
 
 
@@ -591,6 +660,9 @@ def check(offline=False, allow_boot=False):
     kernel = kernel_update(targets)
     if kernel and kernel["problem"]:
         blockers.append(kernel["problem"])
+    waits = trial_known(targets)
+    if waits:
+        blockers.append(waits)
     if err:
         blockers.append(err)
     omarchy_line = next((l for l in lines if l.split()[0] in ("omarchy", "omarchy-dev")), "")
@@ -700,7 +772,7 @@ def run(args):
     """The update itself, in a terminal or as the sheet's user unit."""
     auth_fifo = None
     interactive = sys.stdin.isatty()
-    ignore_battery = allow_boot = False
+    ignore_battery = allow_boot = skip_trial = False
     while args:
         a = args.pop(0)
         if a == "--auth-fifo" and args:
@@ -709,6 +781,8 @@ def run(args):
             ignore_battery = True
         elif a == "--allow-boot-packages":
             allow_boot = True
+        elif a == "--skip-patch-trial":
+            skip_trial = True
         elif a in ("-y", "--yes"):
             pass
         else:
@@ -750,6 +824,10 @@ def run(args):
             result["result"] = "patches-failed"
             result["message"] = ("Updated, but the phone's Omarchy patches could not be re-applied: the lock "
                                  "screen's PIN pad may be missing. See %s" % result["patches"]["log"])
+        elif kind == "ok" and result["patches"]["result"] == "partial":
+            result["result"] = "patches-partial"
+            result["message"] = ("Updated. The lock screen has all of its parts, but some phone patches don't fit this Omarchy "
+                                 "and were left out. See %s" % result["patches"]["log"])
         if os.path.exists(os.path.join(RUNTIME, "boot-unverified")):
             result.update(result="boot-unverified", message=BOOT_UNVERIFIED, needs_reboot=False, reasons=[])
         if os.path.exists(OMARCHY_LOG):
@@ -788,6 +866,8 @@ def run(args):
         inner += ["--auth-fifo", auth_fifo]
     if allow_boot:
         inner += ["--allow-boot-packages"]
+    if skip_trial:
+        inner += ["--skip-patch-trial"]
     cmd = [SCRIPT, "-qefc", shlex.join(inner), OMARCHY_LOG]
     events.emit("step", "Starting the update")
     proc = subprocess.Popen(cmd, stdin=None if interactive else subprocess.DEVNULL, stdout=subprocess.PIPE)
@@ -817,13 +897,15 @@ def keep_sudo_fresh(stop):
 def inner(args):
     """Inside script's pty: sudo once, then Omarchy's update with the stand-ins."""
     auth_fifo = None
-    allow_boot = False
+    allow_boot = skip_trial = False
     while args:
         a = args.pop(0)
         if a == "--auth-fifo" and args:
             auth_fifo = args.pop(0)
         elif a == "--allow-boot-packages":
             allow_boot = True
+        elif a == "--skip-patch-trial":
+            skip_trial = True
     env = dict(os.environ)
     if auth_fifo:
         try:
@@ -869,6 +951,8 @@ def inner(args):
                 kernel["version"], "its pacman hook writes it to slot B; restart afterwards to boot it"
                 if kernel["boot_update"] == "write" else
                 "slot B is left alone (AUTO_WRITE is off; bin/omamobile push stays the writer)"), flush=True)
+        if not refusal and not skip_trial:
+            refusal = patch_trial(targets)
         if refusal:
             print(refusal, flush=True)
             with open(os.path.join(RUNTIME, "refused"), "w") as f:
@@ -980,7 +1064,7 @@ def start(args):
     """Read the password from stdin, start the run as a user unit, and return
     once sudo has taken or refused it. Exit 0 started, 3 wrong password,
     4 already running, 5 refused, 1 otherwise."""
-    extra = [a for a in args if a in ("--ignore-battery", "--allow-boot-packages")]
+    extra = [a for a in args if a in ("--ignore-battery", "--allow-boot-packages", "--skip-patch-trial")]
     if running():
         print("running")
         return 4

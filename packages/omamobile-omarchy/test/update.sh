@@ -59,11 +59,20 @@ cat >"$fake/pacman" <<EOF
 case "\$1" in
   -Q) [[ \$2 == omarchy ]] && echo "omarchy 4.0.4-2" || exit 1 ;;
   -Sup) if [[ -s "$t/plan-fail" ]]; then cat "$t/plan-fail" >&2; exit 1; fi; cat "$t/plan" 2>/dev/null ;;
+  -Spdd) while read -r n v; do echo "\$n \$v \$n-\$v-aarch64.pkg.tar.zst"; done <"$t/\$([[ -e $t/newer ]] && echo newer || echo plan)" ;;
   -Qmq) echo some-aur-thing ;;
   -Qtdq) echo orphan-lib ;;
   *) echo "pacman \$*" >>"$calls" ;;
 esac
 EOF
+# The trial run of the phone's patches on another Omarchy
+cat >"$fake/patches" <<EOF
+#!/bin/bash
+echo "patches \$*" >>"$calls"
+if [[ -e "$t/trial" ]]; then cat "$t/trial"; exit "\$(cat "$t/trial-rc")"; fi
+echo '{"result": "ok"}'
+EOF
+export OMAMOBILE_PATCHES=$fake/patches
 # Omarchy's update, reduced to the calls it makes by name
 cat >"$fake/omarchy-update" <<EOF
 #!/bin/bash
@@ -590,6 +599,35 @@ done
 ok "as root: nothing reached omarchy-update or sudo" '[[ ! -s $calls ]]'
 rc=0; OMAMOBILE_UPDATE_TEST_EUID=0 python3 -I "$U" check --json >/dev/null || rc=$?
 ok "as root: check still answers (read-only, exit $rc)" '[[ $rc == 0 || $rc == 1 ]]'
+
+# Another Omarchy: the phone's patches are tried on it before anything is installed
+cp "$t/updates" "$t/updates.ok"; cp "$t/plan" "$t/plan.ok"
+printf 'omarchy 4.5.0-3 -> 4.9.0-1\nomamobile-omarchy 1-1 -> 2-1\n' >"$t/updates"; printf 'omarchy 4.9.0-1\nomamobile-omarchy 2-1\n' >"$t/plan"
+tryrun() { : >"$calls"; printf '%s\n' "$1" >"$t/trial"; echo "$2" >"$t/trial-rc"; printf '1234\n' | python3 -I "$U" start ${3:-} >/dev/null; wait_done; }
+tryrun '{"result": "failed", "message": "0053-x.patch does not apply to omarchy 4.9.0-1"}' 1
+ok "trial: the lock's part doesn't fit -> nothing installed, and it says which" '! grep -q "^pacman -Syu" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"refused\" and \"0053-x.patch\" in d[\"message\"] and \"waits\" in d[\"message\"], d"'
+ok "trial: only these packages are fetched, with sudo, then tried" 'grep -q "^sudo -n $fake/pacman -Swdd --noconfirm .* omarchy omamobile-omarchy$" "$calls" && grep -q "^patches trial --json --package .*/omarchy-4.9.0-1-aarch64.pkg.tar.zst --series-package .*/omamobile-omarchy-2-1-aarch64.pkg.tar.zst$" "$calls"'
+j=$(python3 -I "$U" check --json || true)
+ok "trial: the sheet says so before the next try" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"ok\"] and any(\"0053-x.patch\" in b for b in d[\"blockers\"]), d" "$j"'
+printf 'omarchy 4.9.0-1\nomamobile-omarchy 3-1\n' >"$t/plan"; j=$(python3 -I "$U" check --json || true)
+ok "trial: a newer version of ours may be tried" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not any(\"0053-x.patch\" in b for b in d[\"blockers\"]), d" "$j"'
+printf 'omarchy 4.9.0-2\nomamobile-omarchy 3-1\n' >"$t/newer"
+tryrun '{"result": "ok"}' 0; rm "$t/newer"
+ok "trial: pacman would take another version than planned -> not updated" '! grep -q "^pacman -Syu\|^patches" "$calls" && grep -q "other versions than planned" "$last"'
+printf 'omarchy 4.9.0-1\nomamobile-omarchy 2-1\n' >"$t/plan"
+tryrun 'Traceback' 1
+ok "trial: no answer -> not updated" '! grep -q "^pacman -Syu" "$calls" && grep -q "could not be tried" "$last"'
+tryrun '{"result": "partial", "left_out": ["0068-y.patch"]}' 0
+ok "trial: only others don't fit -> the update goes on and names them" 'grep -q "^pacman -Syu" "$calls" && grep -q "left out: 0068-y.patch" "$HOME/.local/state/omamobile/update/update.log"'
+j=$(python3 -I "$U" check --json || true)
+ok "trial: ... and nothing is held back afterwards" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not any(\"lock screen\" in b for b in d[\"blockers\"]), d" "$j"'
+printf 'linux-firmware 1 -> 2\n' >"$t/updates"; printf 'linux-firmware 2\n' >"$t/plan"
+tryrun '{"result": "failed", "message": "x"}' 1
+ok "trial: an update without Omarchy is not tried" 'grep -q "^pacman -Syu" "$calls" && ! grep -q "^patches\|-Swdd" "$calls"'
+printf 'omarchy 4.5.0-3 -> 4.9.0-1\n' >"$t/updates"; printf 'omarchy 4.9.0-1\n' >"$t/plan"
+: >"$calls"; printf '1234\n' | python3 -I "$U" start --skip-patch-trial >/dev/null; wait_done
+ok "trial: --skip-patch-trial overrides" 'grep -q "^pacman -Syu" "$calls" && ! grep -q "^patches" "$calls"'
+mv "$t/updates.ok" "$t/updates"; mv "$t/plan.ok" "$t/plan"; rm -f "$t/trial" "$t/trial-rc"
 
 # The device's update guard (omamobile-sm8150-update): the snapshot stand-in begins it before pacman, the update
 # commits it after, and a changed system asks for the restart that runs the health check

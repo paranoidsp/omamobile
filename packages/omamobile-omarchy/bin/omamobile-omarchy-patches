@@ -6,6 +6,10 @@
   omamobile-omarchy-patches status [--root DIR] [--json]
   omamobile-omarchy-patches verify [--root DIR]
   omamobile-omarchy-patches restore [--root DIR]   Omarchy's own files back
+  omamobile-omarchy-patches trial --package FILE [--series-package FILE] [--json]
+                                 would the series fit this Omarchy package? Nothing
+                                 on the phone is changed. The series is the installed
+                                 one, or the one in another omamobile-omarchy package
 
 The installed Omarchy version selects the series under
 /usr/share/omamobile/omarchy: legacy-4.0.6/ for 4.0.6, patches/ for 4.5.
@@ -22,8 +26,12 @@ Every run starts again from Omarchy's own files, never from the patched ones:
   2. Staging. The pristine files go into a scratch tree, and each patch is
      applied there in order with patch --forward --fuzz=0. A patch whose
      reverse applies instead is already in Omarchy (an upstream backport that
-     landed): it is skipped and reported. Any other patch that doesn't apply
-     stops the run with Omarchy's files left as they are.
+     landed): it is skipped and reported. The lock's patches, with every
+     patch that shares a file with them, are a group that goes first: one of
+     them that doesn't apply stops the run with Omarchy's files left as they
+     are. The two parts have no file in common, so the order changes nothing.
+     Of the rest, a patch that doesn't apply is left out, and so are the later
+     ones that touch its files; the result is then "partial".
   3. Verification. On a copy of the staged tree, the applied patches are
      reversed in reverse order; the result must equal the pristine files byte
      for byte.
@@ -36,8 +44,10 @@ them), in which case the link's target is patched (patch won't follow links).
 
 A run whose Omarchy version, series and files all match the last successful
 run does nothing. apply exits 0 when the series is in place (patches already
-in Omarchy count as in place), 1 when it isn't (Omarchy's files are then
-exactly as shipped, or as they were), 2 on a usage error.
+in Omarchy count as in place), 1 when it isn't ("failed": Omarchy's files are
+then exactly as shipped, or as they were; "partial": the lock is complete, some
+others are left out), 2 on a usage error. trial exits 0 when the lock's group
+fits, 1 when it doesn't, 3 when it could not be tried.
 
 Files:
   /var/lib/omamobile/omarchy-patches/state.json   the last successful run
@@ -370,6 +380,20 @@ def load_series(series_dir, root):
     return patches, h.hexdigest()
 
 
+LOCK = re.compile(r"(^|[-/])lock([-./]|$)")
+
+
+def lock_group(patches):
+    """The lock's patches and all that share a file with them, directly or through others: [names]."""
+    group = {p.name for p in patches if LOCK.search(p.name) or any(LOCK.search(f) for f in p.files)}
+    while True:
+        files = {f for p in patches if p.name in group for f in p.files}
+        more = {p.name for p in patches if files & set(p.files)}
+        if more <= group:
+            return group
+        group |= more
+
+
 def run_patch(tree, patch, reverse=False, dry_run=False):
     pf = os.path.join(tree, ".omamobile-patch")
     with open(pf, "wb") as f:
@@ -524,7 +548,7 @@ def apply(root, series_dir, log, hook=False):
 
     packages = installed_omarchy(root)
     status = {"time": now(), "log": "/" + LOG, "series": "/" + SERIES, "applied": [], "upstream": [],
-              "failed": None, "omarchy": None, "message": ""}
+              "failed": None, "left_out": [], "omarchy": None, "message": ""}
     if not packages:
         status.update(result="no-omarchy", message="Omarchy is not installed; nothing to patch")
         log(status["message"])
@@ -552,11 +576,14 @@ def apply(root, series_dir, log, hook=False):
                 intact = False
                 break
         if intact:
-            status.update(result="ok", applied=previous.get("applied", []), upstream=previous.get("upstream", []),
-                          message="already applied (%s)" % status["omarchy"], files=previous["files"])
-            log("%s: series already applied" % status["omarchy"])
+            left = previous.get("left_out", [])
+            status.update(result="partial" if left else "ok", applied=previous.get("applied", []), upstream=previous.get("upstream", []),
+                          left_out=left, failed=previous.get("failed"),
+                          message="already applied (%s)%s" % (status["omarchy"], ", left out: " + " ".join(left) if left else ""),
+                          files=previous["files"])
+            log("%s: series already applied%s" % (status["omarchy"], ", left out: " + " ".join(left) if left else ""))
             write_json(os.path.join(state_dir, "status.json"), status)
-            return 0
+            return 1 if left else 0
 
     log("%s: applying %d patches%s" % (status["omarchy"], len(patches), " (after a package transaction)" if hook else ""))
     owned = package_files(packages)
@@ -607,8 +634,14 @@ def apply(root, series_dir, log, hook=False):
             if data is not None:
                 with open(os.path.join(stage, rel), "wb") as f:
                     f.write(data)
-        applied, upstream = [], []
-        for p in patches:
+        applied, upstream, left_out, first, lost = [], [], [], None, set()
+        lock = lock_group(patches)
+        for p in [p for p in patches if p.name in lock] + [p for p in patches if p.name not in lock]:
+            if lost & set(p.files):
+                left_out.append(p.name)
+                lost |= set(p.files)
+                log("  left out  %s (it builds on one that is)" % p.name)
+                continue
             ok, out = run_patch(stage, p, dry_run=True)
             if ok:
                 ok, out = run_patch(stage, p)
@@ -622,7 +655,14 @@ def apply(root, series_dir, log, hook=False):
                 upstream.append(p)
                 log("  upstream  %s (Omarchy already has it; drop it from the series)" % p.name)
                 continue
-            return fail(root, status, Failure("%s does not apply to %s" % (p.name, status["omarchy"]), p.name, out), log, hook)
+            if p.name in lock:
+                return fail(root, status, Failure("%s does not apply to %s" % (p.name, status["omarchy"]), p.name, out), log, hook)
+            left_out.append(p.name)
+            lost |= set(p.files)
+            first = first or {"patch": p.name, "output": out[-4000:]}
+            log("  left out  %s (does not apply to %s)" % (p.name, status["omarchy"]))
+            for line in out.splitlines()[-40:]:
+                log("  | " + line)
         bad = leftovers(stage)
         if bad:
             return fail(root, status, Failure("patch left %s" % ", ".join(bad)), log, hook)
@@ -690,14 +730,20 @@ def apply(root, series_dir, log, hook=False):
         os.rename(new_applied, applied_dir)
         state = {"omarchy": status["omarchy"], "series_hash": series_hash, "time": now(),
                  "applied": [p.name for p in applied], "upstream": [p.name for p in upstream],
-                 "files": {r: i for r, i in files.items()}, "created": created}
+                 "files": {r: i for r, i in files.items()}, "created": created, "left_out": left_out, "failed": first}
         write_json(os.path.join(state_dir, "state.json"), state)
         msg = "%d applied, %d already in Omarchy; %d files changed" % (len(applied), len(upstream), changed)
-        status.update(result="ok", applied=state["applied"], upstream=state["upstream"], files=state["files"],
-                      message=msg, changed=changed)
+        if left_out:
+            msg += "; the lock is complete, left out: " + " ".join(left_out)
+        status.update(result="partial" if left_out else "ok", applied=state["applied"], upstream=state["upstream"], files=state["files"],
+                      left_out=left_out, failed=first, message=msg, changed=changed)
         write_json(os.path.join(state_dir, "status.json"), status)
         log("%s: %s" % (status["omarchy"], msg))
-        return 0
+        if left_out:
+            notify(root, "Some phone patches not applied",
+                   "%d of the phone's patches don't fit this Omarchy and are left out. The lock screen has all of its parts. "
+                   "See /%s" % (len(left_out), LOG), log)
+        return 1 if left_out else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -715,6 +761,42 @@ def fail(root, status, error, log, hook):
            "An Omarchy update changed files the phone's patches need, so the lock screen's PIN pad may be "
            "missing. Omarchy's own files are in place. See /%s" % LOG, log)
     return 1
+
+
+def trial(package, series_package, as_json):
+    """The series tried on an Omarchy package that is not installed, in a scratch root. Runs as any user."""
+    os.environ.pop("OMAMOBILE_NOTIFY_CMD", None)
+    with tempfile.TemporaryDirectory(prefix="omamobile-omarchy-trial-") as root:
+        def unpack(path, *members):
+            out = subprocess.run(["bsdtar", "-xf", path, "-C", root, "--no-same-owner", *members], capture_output=True, text=True, timeout=300)
+            if out.returncode:
+                raise Failure("%s: %s" % (os.path.basename(path), out.stderr.strip()[-300:] or "can't be read"))
+        try:
+            unpack(package, ".PKGINFO", ".MTREE", "usr")
+            with open(os.path.join(root, ".PKGINFO")) as f:
+                info = dict(l.rstrip("\n").split(" = ", 1) for l in f if " = " in l)
+            if info.get("pkgname") not in PACKAGES:
+                raise Failure("%s is not an Omarchy package" % os.path.basename(package))
+            entry = os.path.join(root, LOCAL_DB, "%s-%s" % (info["pkgname"], info["pkgver"]))
+            os.makedirs(entry)
+            os.rename(os.path.join(root, ".MTREE"), os.path.join(entry, "mtree"))
+            with open(os.path.join(entry, "desc"), "w") as f:
+                f.write("%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n" % (info["pkgname"], info["pkgver"]))
+            ours = os.path.dirname(SERIES)
+            if series_package:
+                unpack(series_package, ours)
+            else:
+                shutil.copytree(os.path.join("/", ours), os.path.join(root, ours), dirs_exist_ok=True)
+        except (Failure, OSError, KeyError, subprocess.TimeoutExpired) as e:
+            print(json.dumps({"result": "error", "message": str(e)}) if as_json else "could not be tried: %s" % e)
+            return 3
+        apply(root, None, Log(root, quiet=True))
+        status = load_json(os.path.join(root, STATE_DIR, "status.json")) or {"result": "error"}
+    if as_json:
+        print(json.dumps({k: status.get(k) for k in ("result", "omarchy", "message", "failed", "left_out")}))
+    else:
+        print("%s: %s" % (status["result"], status.get("message", "")))
+    return {"ok": 0, "partial": 0, "failed": 1}.get(status["result"], 3)
 
 
 def restore(root, log):
@@ -770,7 +852,7 @@ def status_cmd(root, as_json):
     print("applied: %s" % " ".join(status.get("applied") or []))
     print("already in omarchy: %s" % " ".join(status.get("upstream") or []))
     failed = status.get("failed") or {}
-    print("failed: %s" % (failed.get("patch") or ("-" if status.get("result") != "failed" else "yes")))
+    print("failed: %s" % (" ".join(status.get("left_out") or []) or failed.get("patch") or ("-" if status.get("result") != "failed" else "yes")))
     print("message: %s" % status.get("message", ""))
     return 0 if status.get("result") in ("ok", "no-omarchy") else 1
 
@@ -792,6 +874,9 @@ def verify(root):
         if have != info.get("patched"):
             print("FAIL %s is not the patched file" % rel)
             ok = False
+    if state.get("left_out"):
+        print("FAIL left out, the lock is complete: %s" % " ".join(state["left_out"]))
+        ok = False
     if ok:
         print("ok    %d patches in place on %s (%d already in Omarchy)" % (
             len(state.get("applied", [])), current, len(state.get("upstream", []))))
@@ -805,12 +890,17 @@ def main(argv):
         return 0 if args else 2
     cmd = args.pop(0)
     root, series, hook, as_json, quiet = "/", None, False, False, False
+    package = series_package = None
     while args:
         a = args.pop(0)
         if a == "--root" and args:
             root = args.pop(0)
         elif a == "--series" and args:
             series = args.pop(0)
+        elif a == "--package" and args:
+            package = args.pop(0)
+        elif a == "--series-package" and args:
+            series_package = args.pop(0)
         elif a == "--hook":
             hook = True
         elif a == "--json":
@@ -827,6 +917,8 @@ def main(argv):
             return apply(root, series, log, hook)
         except Failure as e:
             return fail(root, {"time": now(), "log": "/" + LOG, "applied": [], "upstream": [], "omarchy": None}, e, log, hook)
+    if cmd == "trial" and package:
+        return trial(package, series_package, as_json)
     if cmd == "restore":
         return restore(root, Log(root, quiet))
     if cmd == "status":

@@ -192,18 +192,103 @@ def synthetic(t):
     ok(read(root, "usr/share/omarchy/shell/a.qml") == A_PHONE, "upgrade with 0000 upstream: 0003 still applies")
     ok(not os.path.exists(notified), "upgrade with 0000 upstream: no failure notification")
 
-    # A patch that no longer applies: Omarchy's files left exactly as shipped
+    # A patch outside the lock's group doesn't fit: left out alone, the lock and the others are there
     files, links = omarchy_files(a=A_QUALIFIED, tool=TOOL_V3)
     install_omarchy(root, "1.2-1", files, links)
     rc, out = run(root, "apply", "--hook", series=series, env=env)
     status = json.load(open(os.path.join(root, STATE, "status.json")))
+    keypad = "usr/share/omarchy/shell/plugins/lock/Keypad.qml"
+    ok(rc == 1 and status["result"] == "partial" and status["left_out"] == ["0001-tool.patch"] and status["failed"]["patch"] == "0001-tool.patch",
+       "one misfit: exit 1, partial, and it is named")
+    ok(read(root, keypad) == NEW_QML and read(root, "usr/share/omarchy/shell/a.qml") == A_PHONE and read(root, "usr/bin/omarchy-tool") == TOOL_V3,
+       "one misfit: the lock and the rest are patched, its file is Omarchy's")
+    said = open(notified).read() if os.path.exists(notified) else ""
+    ok(said.startswith("Some phone patches not applied|") and "all of its parts" in said, "one misfit: the notice says the lock is complete")
+    rc, out = run(root, "apply", series=series, env=env)
+    ok(rc == 1 and "already applied, left out: 0001-tool.patch" in out and open(notified).read() == said, "one misfit, again: still partial, no second notice")
+    rc, out = run(root, "status")
+    ok(rc == 1 and "result: partial" in out and "failed: 0001-tool.patch" in out, "one misfit: status says so (the offer tool reads it)")
+    rc, out = run(root, "verify")
+    ok(rc == 1 and "FAIL left out" in out, "one misfit: verify is not ok")
+    os.unlink(notified)
+
+    # ... and what builds on it goes with it, also over a second file; reversing still gives Omarchy's files
+    chain = {
+        "0001-tool.patch": SERIES_FULL["0001-tool.patch"],
+        "0002-new-keypad.patch": SERIES_FULL["0002-new-keypad.patch"],
+        "0005-tool-and-lua.patch": udiff(TOOL_PHONE, TOOL_PHONE + "echo five\n", "bin/omarchy-tool") + udiff(LUA_V1, LUA_PHONE, "default/hypr/x.lua"),
+        "0006-lua.patch": udiff(LUA_V1, LUA_V1.replace("local b = 2", "local b = 3"), "default/hypr/x.lua"),
+        "0007-b.patch": udiff("Item {}\n", "Item { id: b }\n", "shell/b.qml")}
+    rc, out = run(root, "apply", series=write_series(os.path.join(t, "chain"), chain), env=env)
+    status = json.load(open(os.path.join(root, STATE, "status.json")))
+    ok(status["left_out"] == ["0001-tool.patch", "0005-tool-and-lua.patch", "0006-lua.patch"] and len(status["applied"]) == 2, "a misfit takes what builds on it along, nothing else (%s)" % status["left_out"])
+    ok(read(root, "usr/share/omarchy/default/hypr/x.lua") == LUA_V1 and read(root, "usr/share/omarchy/shell/b.qml") == "Item { id: b }\n", "their files are Omarchy's, the last one is applied")
+    os.unlink(notified)
+
+    # A patch of the lock's group that no longer applies: Omarchy's files left exactly as shipped. It belongs to the
+    # group by a file it shares with one that shares a file with the lock's
+    lockish = dict(chain)
+    del lockish["0005-tool-and-lua.patch"], lockish["0006-lua.patch"]
+    lockish["0002-lock-and-b.patch"] = udiff("Item {}\n", "Item { id: lock }\n", "shell/b.qml")
+    lockish["0003-b-and-tool.patch"] = udiff("Item { id: lock }\n", "Item { id: more }\n", "shell/b.qml") + udiff(LUA_V1, LUA_PHONE, "default/hypr/x.lua")
+    lockish["0004-lua-and-tool.patch"] = udiff(LUA_PHONE, LUA_PHONE.replace("local b = 2", "local b = 3"), "default/hypr/x.lua")
+    lockish["0001-tool.patch"] += udiff(LUA_V1 + "x\n", LUA_V1, "default/hypr/x.lua")
+    del lockish["0007-b.patch"], lockish["0002-new-keypad.patch"]
+    series = write_series(os.path.join(t, "lockish"), lockish)
+    install_omarchy(root, "1.2-1", files, links)
+    rc, out = run(root, "apply", "--hook", series=series, env=env)
+    status = json.load(open(os.path.join(root, STATE, "status.json")))
     ok(rc == 1, "failing patch: exit 1")
-    ok(omarchy_intact(root, files), "failing patch: every Omarchy file is as the package shipped it")
+    ok(omarchy_intact(root, files), "failing patch of the lock's group: every Omarchy file is as the package shipped it")
     ok(status["result"] == "failed" and status["failed"]["patch"] == "0001-tool.patch", "failing patch: status names 0001")
     ok(os.path.exists(notified) and "PIN pad" in open(notified).read(), "failing patch: the user is notified")
     ok("FAILED" in open(os.path.join(root, "var/log/omamobile/omarchy-patches.log")).read(), "failing patch: logged")
     ok(not glob.glob(os.path.join(root, STATE, "omamobile-omarchy-patches-*")), "failing patch: no scratch left")
     os.unlink(notified)
+
+    # A trial run on a package that isn't installed
+    if shutil.which("bsdtar"):
+        def package(name, src, info):
+            d = os.path.join(t, "pack")
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.copytree(src, d, symlinks=True)
+            with open(os.path.join(d, ".PKGINFO"), "w") as f:
+                f.write("".join("%s = %s\n" % kv for kv in info.items()))
+            subprocess.run(["bsdtar", "-cf", os.path.join(t, name)] + sorted(os.listdir(d)), cwd=d, check=True)
+            return os.path.join(t, name)
+
+        def omarchy_package(version, tool, a=A_QUALIFIED):
+            r2 = os.path.join(t, "pkgroot")
+            shutil.rmtree(r2, ignore_errors=True)
+            install_omarchy(r2, version, *omarchy_files(a=a, tool=tool))
+            os.rename(os.path.join(r2, "var/lib/pacman/local/omarchy-%s/mtree" % version), os.path.join(r2, ".MTREE"))
+            shutil.rmtree(os.path.join(r2, "var"))
+            return package("omarchy.pkg", r2, {"pkgname": "omarchy", "pkgver": version})
+
+        def series_package(patches):
+            r2 = os.path.join(t, "seriesroot")
+            shutil.rmtree(r2, ignore_errors=True)
+            write_series(os.path.join(r2, "usr/share/omamobile/omarchy/patches"), patches)
+            return package("series.pkg", r2, {"pkgname": "omamobile-omarchy", "pkgver": "1-1"})
+
+        def trial(pkg, series_pkg):
+            p = subprocess.run([sys.executable, "-I", TOOL, "trial", "--json", "--package", pkg, "--series-package", series_pkg],
+                               capture_output=True, text=True, env=dict(os.environ, **env, TMPDIR=t))
+            return p.returncode, json.loads(p.stdout or '{"result": "%s"}' % p.stderr[-200:].replace('"', "'").replace("\n", " "))
+        had = os.path.exists(notified) and open(notified).read()
+        before = {rel: read(root, rel) for rel in files}
+        rc, got = trial(omarchy_package("4.5.0-9", TOOL_V1), series_package(SERIES_FULL))
+        ok(rc == 0 and got["result"] == "ok" and got["omarchy"] == "omarchy 4.5.0-9", "trial: fits (%s)" % got)
+        rc, got = trial(omarchy_package("4.5.0-9", TOOL_V3), series_package(SERIES_FULL))
+        ok(rc == 0 and got["result"] == "partial" and got["left_out"] == ["0001-tool.patch"], "trial: the lock fits, one other doesn't (%s)" % got)
+        rc, got = trial(omarchy_package("4.5.0-9", TOOL_V1), series_package(lockish))
+        ok(rc == 1 and got["result"] == "failed" and got["failed"]["patch"], "trial: the lock's group doesn't fit (%s)" % got["message"])
+        rc, got = trial(omarchy_package("4.9.0-1", TOOL_V1), series_package(SERIES_FULL))
+        ok(rc == 1 and "no qualified" in got["message"], "trial: an Omarchy nobody made a series for")
+        rc, got = trial(os.path.join(t, "notify"), series_package(SERIES_FULL))
+        ok(rc == 3 and got["result"] == "error", "trial: not a package: could not be tried")
+        ok(before == {rel: read(root, rel) for rel in files} and had == (os.path.exists(notified) and open(notified).read())
+           and not glob.glob(os.path.join(t, "omamobile-omarchy-trial-*")), "trial: nothing installed, no notice, nothing left behind")
 
     # The fixed series on the same Omarchy: applies, from the pristine files
     fixed = dict(SERIES_FULL)
@@ -302,6 +387,11 @@ def synthetic(t):
     pats, digest = mod.load_series(SERIES, empty)
     ok(len(pats) == len(glob.glob(os.path.join(SERIES, "*.patch"))) and all(p.files for p in pats), "the shipped series parses (%d patches)" % len(pats))
     ok(all(f.startswith("usr/share/omarchy/") for p in pats for f in p.files), "shipped series: paths land in /usr/share/omarchy")
+    group = mod.lock_group(pats)
+    inside, outside = ({f for p in pats if (p.name in group) == w for f in p.files} for w in (True, False))
+    ok(not inside & outside and {n[:4] for n in group} >= {"0003", "0011", "0023", "0050", "0053", "0055", "0066"} and all(
+        "/lock/" not in f and not f.endswith("-lock") for f in outside) and len(group) < len(pats) * 0.6,
+       "shipped series: the lock's group has its files to itself (%d of %d patches)" % (len(group), len(pats)))
 
 
 # ---------------------------------------------------------------- the real package

@@ -91,6 +91,9 @@ function patchesText(p) {
   if (p.result === "failed")
     return "Phone patches could not be applied" + (p.failed ? " (" + p.failed + ")" : "") +
       ": the lock screen's PIN pad may be missing. Omarchy's own files are in place. Log: " + (p.log || "")
+  if (p.result === "partial")
+    return "The lock screen's patches are in place, " + plural((p.left_out || []).length, "other is", "others are") +
+      " left out: " + (p.left_out || []).join(", ") + ". Log: " + (p.log || "")
   if (p.result === "ok") {
     var n = (p.applied || []).length
     var up = (p.upstream || []).length
@@ -115,6 +118,10 @@ function resultView(r) {
     title = "Updated, but the phone patches failed"
     tone = "warn"
     break
+  case "patches-partial":
+    title = "Updated, without some phone patches"
+    tone = "warn"
+    break
   case "auth-failed":
     title = "Wrong PIN or password"
     tone = "bad"
@@ -137,7 +144,7 @@ function resultView(r) {
     title: title,
     body: body,
     tone: tone,
-    restart: !!r.needs_reboot && (r.result === "ok" || r.result === "patches-failed"),
+    restart: !!r.needs_reboot && (r.result === "ok" || r.result === "patches-failed" || r.result === "patches-partial"),
     log: String(r.log || ""),
     patches: r.patches ? patchesText(r.patches) : "",
     held: held,

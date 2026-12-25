@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## Next (unreleased)
+
+- When one of our changes doesn't fit an Omarchy, only that one is left out, and a notice says which. The lock screen keeps its pattern and number pad. Before, a new series was left out as a whole.
+- An update that brings another Omarchy is tried first, before anything is installed. If the lock screen's parts wouldn't fit, the update waits and says so.
+
 ## 0.1.66-1.43 (unreleased)
 
 - Pasting from the clipboard page tells the keyboard, so that it doesn't correct a word at that moment and take a pasted letter with it (needs keyboard 1.43.1-38).
