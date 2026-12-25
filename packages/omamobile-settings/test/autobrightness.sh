@@ -11,6 +11,19 @@ a=$here/libexec/autobrightness
 [[ $("$a" --curve 0) == 8 && $("$a" --curve 100) == 54 && $("$a" --curve 100000) == 100 && $("$a" --curve 0 -30) == 5 ]] || no curve
 ok "the curve: 8 % in the dark, 54 % at 100 lux, full in sunlight, never below 5 %"
 wait_out() { for _ in $(seq 100); do [[ $(cat "$d/out" 2>/dev/null) == "$1" ]] && return 0; sleep 0.05; done; no "brightness $1 (got $(cat "$d/out" 2>/dev/null))"; }
+# a device's own curve, and the real file of the two OnePlus
+printf 'on=1\ncurve=0:3 100:26 1000:60 3000:99\n' >"$t/dev"; dev() { AUTOBRIGHTNESS_DEFAULT=$t/dev "$a" --curve "$@"; }
+[[ $(dev 0) == 5 && $(dev 100) == 26 && $(dev 1000) == 60 && $(dev 90000) == 99 && $(dev 100 10) == 36 ]] || no "device curve"
+for x in 'curve=5:3 100:26' 'curve=0:3 100' 'curve=0:x 9:9' 'curve=0:9 100:3' 'curve=0:nan 9:9' 'curve='; do echo "$x" >"$t/dev"; [[ $(dev 100) == 54 ]] || no "broken curve '$x' counts"; done
+op=$here/../omamobile-device-sm8150-oneplus/share/autobrightness.default
+[[ ! -e $op ]] || { last=0; for x in 0 5 10 100 300 1000 3000 20000; do v=$(AUTOBRIGHTNESS_DEFAULT=$op "$a" --curve $x); ((v >= last)) || no "OnePlus curve falls at $x"; last=$v; done; ((last == 100)) || no "OnePlus: full in the sun"
+	(($(AUTOBRIGHTNESS_DEFAULT=$op "$a" --curve 100) == 26)) || no "OnePlus at 100 lux"; }
+ok "a device's own curve, a broken one is ignored, the OnePlus curve rises to full"
+# what the hand taught against the formula: same brightness at 100 lux with the device's curve, once
+printf 'on=1\ncurve=0:3 100:26 3000:99\n' >"$t/dev"; mkdir -p "$t/c2/omamobile" "$t/d2"; f=$t/c2/omamobile/autobrightness.conf; printf 'on=1\nbias=-14\nmax=80\n' >"$f"
+for _ in 1 2; do rm -f "$t/d2/stop"; echo 50 >"$t/d2/out"; XDG_CONFIG_HOME=$t/c2 AUTOBRIGHTNESS_DEFAULT=$t/dev "$a" --fake "$t/d2" & p2=$!; sleep 0.6; touch "$t/d2/stop"; wait $p2
+	grep -qx bias=14 "$f" && grep -qx on=1 "$f" && grep -qx max=80 "$f" && grep -qx bias_to=device "$f" || no "bias carried over: $(xargs <"$f")"; done
+ok "a learned brightness stays what it was in a lit room"
 export AUTOBRIGHTNESS_DEFAULT=$t/none
 # no sample yet (the proxy's LightLevel 0 before the first reading is not darkness): the screen is left alone
 echo 60 >"$d/out"; echo 1 >"$d/lit"; mkdir -p "$XDG_CONFIG_HOME/omamobile"

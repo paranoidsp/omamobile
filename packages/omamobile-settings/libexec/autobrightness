@@ -10,6 +10,8 @@ through brightnessctl in small steps with a dead band (hysteresis), never below 
 
     percent = 8 + 23 * log10(1 + lux) + bias        (0 lux: 8, 10: 32, 100: 54, 1000: 77, 10000: 100)
 
+A device package can give its own curve instead, as points in its default file: "curve=0:3 10:14 100:26 ...".
+
 bias (-30..30, display.autobrightness_bias) lives in $XDG_CONFIG_HOME/omamobile/autobrightness.conf ("bias=N").
 Android-style: when auto-brightness is on and the brightness slider (or the brightness keys) moves the backlight
 away from what the daemon set, the difference to the curve becomes the new bias. "on=1|0" in the same file is the
@@ -47,8 +49,32 @@ DEFAULT = os.environ.get("AUTOBRIGHTNESS_DEFAULT", "/usr/share/omamobile/autobri
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile", "autobrightness.json")
 
 
+def points():
+    """The device's own curve: "curve=LUX:PERCENT ..." in its default file, rising. None: the formula."""
+    try:
+        p = [tuple(float(x) for x in q.split(":")) for q in (read_conf("curve", DEFAULT) or "").split()]
+        if len(p) > 1 and all(len(q) == 2 and math.isfinite(sum(q)) for q in p) and p[0][0] == 0 \
+                and all(a[0] < b[0] and a[1] <= b[1] for a, b in zip(p, p[1:])):
+            return p
+    except ValueError:
+        pass
+    return None
+
+
+def plain(lux):
+    return 8 + 23 * math.log10(1 + max(0.0, lux))
+
+
 def curve(lux, bias=0):
-    p = 8 + 23 * math.log10(1 + max(0.0, lux)) + bias
+    lux, dev = max(0.0, lux), points()
+    p = plain(lux) + bias
+    if dev:
+        p = dev[-1][1] + bias
+        for (x0, y0), (x1, y1) in zip(dev, dev[1:]):
+            if lux <= x1:       # straight between two points on the scale the eye has: log10(1 + lux)
+                a, b, x = (math.log10(1 + v) for v in (x0, x1, lux))
+                p = y0 + (y1 - y0) * (x - a) / (b - a) + bias
+                break
     return int(round(min(100, max(FLOOR, p))))
 
 
@@ -99,10 +125,31 @@ def write_bias(b, limit=None):
     os.replace(CONF + ".new", CONF)
 
 
+def carry_bias():
+    """What the user's hand taught was the distance to the formula. On a device that has a curve of its own since, keep
+    the brightness the user had in a lit room (100 lux), once; "bias_to=device" says it is done."""
+    if not points() or read_conf("bias_to") == "device":
+        return
+    old = read_bias()
+    if old:
+        write_bias(max(-30, min(30, int(round(plain(100) + old)) - curve(100))))
+    lines = []
+    try:
+        with open(CONF) as f:
+            lines = [l.rstrip("\n") for l in f if not l.startswith("bias_to=")]
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF + ".new", "w") as f:
+        f.write("\n".join(lines + ["bias_to=device"]) + "\n")
+    os.replace(CONF + ".new", CONF)
+
+
 class Controller:
     """The control law, with no hardware in it: feed it samples, tick it."""
 
     def __init__(self, hw):
+        carry_bias()
         self.hw = hw
         self.raw = None        # last real sample, lux
         self.level = None      # smoothed log10(1 + lux)
