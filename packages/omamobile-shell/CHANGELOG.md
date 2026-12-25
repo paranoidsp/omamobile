@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.185-1.72 (unreleased)
 
 - The Hotspot tile uses the name and password saved in Settings.
 

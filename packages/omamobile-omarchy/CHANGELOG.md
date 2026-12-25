@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.1.66-1.46 (unreleased)
 
 - Lock screen while charging: the watts too, as "Charging · 1,234 mA · 5.1 W".
 

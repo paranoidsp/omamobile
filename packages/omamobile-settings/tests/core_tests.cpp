@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marsel Nenaj
 #include "backend.h"
+#include "changelog.h"
 #include "deviceinfocontroller.h"
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -519,7 +520,10 @@ private slots:
         qputenv("OMAMOBILE_CHANGES", d.filePath("changes").toUtf8());
         qputenv("OMAMOBILE_PACMAN_LOCAL", d.filePath("db").toUtf8());
         qputenv("OMAMOBILE_KEYBOARD_CHANGES", d.filePath("keyboard.md").toUtf8());
-        const auto end = qScopeGuard([] { for (const char *v : {"OMAMOBILE_CHANGES", "OMAMOBILE_PACMAN_LOCAL", "OMAMOBILE_KEYBOARD_CHANGES"}) qunsetenv(v); });
+        put("pacman.log", "[2026-12-20T10:00:00+0530] [ALPM] upgraded omamobile-shell (0.2-1.60 -> 0.2-1.69)\n[2026-12-25T10:00:00+0530] [ALPM] upgraded omamobile-shell (0.2-1.69 -> 0.2-1.70)\n"
+            "[2026-12-25T10:00:00+0530] [ALPM] upgraded omamobile-settings (0.3-64 -> 0.3-66)\n[2026-12-25T11:00:00+0530] [ALPM] downgraded omamobile-settings (0.3-67 -> 0.3-66)\n");
+        qputenv("OMAMOBILE_PACMAN_LOG", d.filePath("pacman.log").toUtf8());
+        const auto end = qScopeGuard([] { for (const char *v : {"OMAMOBILE_PACMAN_LOG", "OMAMOBILE_CHANGES", "OMAMOBILE_PACMAN_LOCAL", "OMAMOBILE_KEYBOARD_CHANGES"}) qunsetenv(v); });
         Backend backend;
         backend.setBackendDir(stubs("off"));
         backend.setHomeCommand({});
@@ -529,6 +533,13 @@ private slots:
         QCOMPARE(seen, QStringList({"Settings 0.3-66", "Phone shell 0.2-1.70", "Keyboard 1.43-38"}));
         const auto shell = all[1].toMap()["changes"].toList();
         QCOMPARE(shell.size(), 2);
+        QVERIFY(shell[0].toMap()["fresh"].toBool() && !shell[1].toMap()["fresh"].toBool());
+        QVERIFY(all[1].toMap()["updated"].toString().startsWith("25 "));
+        QVERIFY(!all[0].toMap()["changes"].toList()[0].toMap()["fresh"].toBool());      // put back, not updated
+        const QVariantList three{QVariantMap{{"version", "3"}}, QVariantMap{{"version", "2"}}, QVariantMap{{"version", "1"}}};
+        const auto fresh = [&](const char *from, const char *now) { QString s; for (const auto &c : markNew(three, from, now)) s += c.toMap()["fresh"].toBool() ? '*' : '-'; return s; };
+        QCOMPARE(fresh("1", "3"), QString("**-")); QCOMPARE(fresh("1", "2"), QString("-*-"));
+        QCOMPARE(fresh("0", "3"), QString("*--")); QCOMPARE(fresh("1", "4"), QString("---"));
         QCOMPARE(shell[0].toMap()["version"].toString(), QString("0.2-1.70"));
         QCOMPARE(shell[0].toMap()["lines"].toStringList(), QStringList({"\u2022 One, goes on.", "\u2022 <b>Two</b>"}));
         QCOMPARE(all[2].toMap()["changes"].toList()[0].toMap()["lines"].toStringList(), QStringList({"In the terminal:", "\u2022 K."}));
@@ -555,7 +566,7 @@ private slots:
             for (auto *child : at->childItems()) out += text(child);
             return out;
         };
-        QTRY_VERIFY(text(page).contains("0.2-1.70, on this phone") && text(page).contains("One, goes on."));
+        QTRY_VERIFY(text(page).count("New with the last update") == 1 && text(page).contains("0.2-1.70, on this phone") && text(page).contains("One, goes on."));
         QVERIFY(QMetaObject::invokeMethod(window, "goBack"));
         QCOMPARE(backend.page(), QString("changes"));
         QTRY_VERIFY(list->isVisible());

@@ -2,9 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## Next (unreleased)
+## 0.2.0-68 (unreleased)
 
 - Connectivity > Hotspot name and password: change what others see and type. The present ones stay until you save new ones. The password shows only when you tap Show, and is never copied or logged. If the hotspot is on, it says who gets cut off first; if it doesn't start with the new ones, the old ones come back.
+- Version and changes marks what the last update brought, and says when that was.
 
 ## 0.2.0-67 (unreleased)
 

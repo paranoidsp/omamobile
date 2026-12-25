@@ -29,7 +29,7 @@ Item {
                     id: words
                     Layout.fillWidth: true; spacing: 4
                     SettingsLabel { text: modelData.title; color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(17); wrapMode: Text.Wrap; Layout.fillWidth: true }
-                    SettingsLabel { text: modelData.version; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+                    SettingsLabel { text: modelData.updated ? qsTr("%1, updated %2").arg(modelData.version).arg(modelData.updated) : modelData.version; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
                 }
                 SettingsLabel { text: "\u203a"; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(24); Accessible.ignored: true }
             }
