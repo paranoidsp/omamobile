@@ -6,7 +6,7 @@ import "."
 // The keyboard's version and what each one changed, newest first (a file of its own package)
 Item {
     id: page
-    property var changes: []        // [{ version, lines }]
+    property var changes: []        // [{ version, lines, fresh }], fresh: the last update brought it
     property string installed: ""
     readonly property bool listed: changes.some(c => c.version === installed)
     ListView {
@@ -24,6 +24,7 @@ Item {
             required property var modelData
             width: list.width
             spacing: 8
+            SettingsLabel { visible: one.modelData.fresh === true; text: qsTr("New with the last update"); color: SettingsStyle.accent; font.pixelSize: SettingsStyle.fontPx(13); font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
             SettingsLabel { text: one.modelData.version === page.installed ? qsTr("%1, on this phone").arg(one.modelData.version) : one.modelData.version; color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(18); wrapMode: Text.Wrap; Layout.fillWidth: true }
             Repeater {
                 model: one.modelData.lines

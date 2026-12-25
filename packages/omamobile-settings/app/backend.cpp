@@ -4,7 +4,9 @@
 #include "changelog.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDate>
 #include <QDir>
+#include <QLocale>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -177,6 +179,9 @@ QVariantList Backend::credits() const {
 QVariantList Backend::changelogs() const {
     const QDir dir(qEnvironmentVariable("OMAMOBILE_CHANGES", QStringLiteral("/usr/share/omamobile/changes")));
     const QDir db(qEnvironmentVariable("OMAMOBILE_PACMAN_LOCAL", QStringLiteral("/var/lib/pacman/local")));
+    QFile pacman(qEnvironmentVariable("OMAMOBILE_PACMAN_LOG", QStringLiteral("/var/log/pacman.log")));
+    QString log;
+    if (pacman.open(QIODevice::ReadOnly)) { pacman.seek(qMax(0, pacman.size() - (1 << 21))); log = QString::fromUtf8(pacman.readAll()); }
     QVariantList all;
     const auto add = [&](const QString &path, const QString &package, const QString &title) {
         QFile f(path);
@@ -189,7 +194,11 @@ QVariantList Backend::changelogs() const {
         if (name.isEmpty()) name = package;
         name[0] = name[0].toUpper();
         const auto changes = parseChangelog(text);
-        if (!changes.isEmpty()) all.append(QVariantMap{{"title", name}, {"version", found.first().mid(package.size() + 1)}, {"changes", changes}});
+        const auto version = found.first().mid(package.size() + 1);
+        const auto update = lastUpdate(log, package, version);
+        const auto day = QDate::fromString(update["day"].toString(), Qt::ISODate);
+        if (!changes.isEmpty()) all.append(QVariantMap{{"title", name}, {"version", version}, {"updated", day.isValid() ? QLocale().toString(day, "d MMMM") : QString()},
+            {"changes", update.isEmpty() ? changes : markNew(changes, update["from"].toString(), version)}});
     };
     for (const auto &file : dir.entryInfoList({"*.md"}, QDir::Files, QDir::Name)) add(file.filePath(), file.completeBaseName(), {});
     add(qEnvironmentVariable("OMAMOBILE_KEYBOARD_CHANGES", QStringLiteral("/usr/share/omamobile/keyboard-changelog.md")), "squeekboard-omamobile", tr("Keyboard"));
