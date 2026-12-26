@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: MIT
 [Unit]
 Description=Stop charging a hot or freezing battery (omamobile-hotdogb charge-heat)
-# a kernel with this supply reads the real sensor and limits the charge itself (after v0.5.7)
-ConditionPathExists=!/sys/class/power_supply/bq27411-0
+# It also runs on a kernel that limits the charge itself (supply bq27411-0), until that is proven on this phone.
 # always started again: without it nothing watches the temperature
 StartLimitIntervalSec=0
 
@@ -12,7 +11,7 @@ NotifyAccess=main
 ExecStart=/usr/lib/omamobile/hotdogb/charge-heat
 # Whatever ended it: 500 mA, and the input on unless the charge limit holds it off (its lock is taken: flock says 75).
 # Plain sh, so a broken python can't stop it.
-ExecStopPost=/bin/sh -c 'cd /sys/class/power_supply/pm8150b-charger || exit 1; [ -e /sys/class/power_supply/bq27411-0 ] && { echo Charging > status; exit 0; }; for i in 1 2 3 4 5; do echo 500000 > current_max; flock -n -E 75 /run/omamobile-charge/limit true; [ $$? = 75 ] && exit 0; echo Charging > status && exit 0; sleep 1; done; exit 1'
+ExecStopPost=/bin/sh -c 'cd /sys/class/power_supply/pm8150b-charger || exit 1; for i in 1 2 3 4 5; do echo 500000 > current_max; flock -n -E 75 /run/omamobile-charge/limit true; [ $$? = 75 ] && exit 0; echo Charging > status && exit 0; sleep 1; done; exit 1'
 # "last.json" (the last good temperature) has to survive a restart of the service; the locks are shared with charge-limit
 RuntimeDirectory=omamobile-charge-heat
 RuntimeDirectoryPreserve=yes
