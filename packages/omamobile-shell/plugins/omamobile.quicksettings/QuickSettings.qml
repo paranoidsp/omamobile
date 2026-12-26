@@ -66,8 +66,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer"
-        || payload.page === "stay-awake") {
+    if (["wifi", "bluetooth", "tailscale", "history", "timer", "reading", "stay-awake"].indexOf(payload.page) >= 0) {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -297,11 +296,11 @@ Item {
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
     "hotspot": hotspot, "tailscale": tailscale, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
-    "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
+    "location": location, "nfc": nfc, "battery-saver": batterySaver, "reading": reading, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
     "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon,
-    "timer": timer, "sleep-now": sleepNow
+    "timer": timer, "sleep-now": sleepNow, "sleep-power": sleepPower
   })
 
   // ---------------------------------------------------------------- layout
@@ -655,6 +654,37 @@ Item {
     function toggle() { if (available) root.runTileAction("battery-saver", !enabled) }
   }
 
+  // Reading mode, for the least power with the screen lit (tile-action.sh reading). A tap switches the kind that stays connected, or
+  // whatever is on off. Offline, which is airplane mode too, is only ever chosen on the page behind the chevron.
+  QtObject {
+    id: reading
+    readonly property bool available: root.probedHas("reading")
+    readonly property bool switching: root.optimistic["reading"] !== undefined
+    readonly property string mode: !available ? "" : switching ? root.optimistic["reading"] : root.probed.reading
+    readonly property bool enabled: available && mode !== "off"
+    readonly property bool busy: switching
+    readonly property string icon: String.fromCodePoint(0xF00BD)
+    readonly property string status: TilesModel.readingStatus(mode)
+    readonly property bool details: available
+    function choose(want) {
+      if (!available || (want !== "on" && want !== "offline" && want !== "off")) return
+      root.setOptimistic("reading", want)
+      root.actionQueue = root.actionQueue.concat([["reading", want]])
+      if (!actionProc.running) root.nextTileAction()
+    }
+    function toggle() { choose(enabled ? "off" : "on") }
+    function openDetails() { root.openPage("reading"); root.dismiss() }
+  }
+
+  ReadingPanel {
+    id: readingPage
+    mode: reading.mode
+    busy: reading.switching
+    foreground: root.foreground
+    onChosen: function(want) { reading.choose(want) }
+    onBackRequested: { close(); if (root.shell && typeof root.shell.summon === "function") root.shell.summon(root.pluginId, "{}") }
+  }
+
   // Dark theme: swaps between the last light and last dark Omarchy theme.
   // Long-press opens Omarchy's theme picker.
   QtObject {
@@ -862,6 +892,16 @@ Item {
       sleepNowLater.restart()
     }
   }
+  // Whether the power key puts the phone to sleep, and 30 s dark and locked does (omamobile-sleepd reads the flag each time).
+  // Sleep now beside it is one sleep; Stay awake holds both off.
+  QtObject {
+    id: sleepPower
+    readonly property bool available: root.probedHas("sleep_power")
+    readonly property bool enabled: available && root.probedOn("sleep-power", "sleep_power")
+    readonly property string icon: String.fromCodePoint(0xF0904)
+    readonly property string status: !available ? "Not installed" : enabled ? "On · also when idle" : "Off"
+    function toggle() { if (available) root.runTileAction("sleep-power", !enabled) }
+  }
   Timer {
     id: sleepNowLater
     interval: 450
@@ -1037,10 +1077,14 @@ Item {
     if (page !== "tailscale") tailscalePage.close()
     if (page !== "timer") timerPage.close()
     if (page !== "stay-awake") awakePage.close()
+    if (page !== "history") historyPage.close()
+    if (page !== "reading") readingPage.close()
     if (page === "wifi") wifiPicker.open()
+    else if (page === "history") historyPage.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
+    else if (page === "reading") { refreshProbe(); readingPage.open() }
     else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerHow.running = true; timerPage.open() }
     else if (page === "stay-awake") { stayAwake.now = Date.now(); probeProc.readAgain(); awakePage.open() }
   }
@@ -1293,6 +1337,24 @@ Item {
       item.name = "reply"
       item.handler = function() { if (!replyPanel.opened) return false; replyPanel.close(); return true }
       item.active = Qt.binding(function() { return replyPanel.opened })
+    }
+  }
+
+  // Notifications that are no longer in the list (NotificationHistory.qml); it watches the service from the start.
+  NotificationHistory {
+    id: historyPage
+    service: root.noticeService
+    foreground: root.foreground
+    twelveHour: root.twelveHour
+    onBackRequested: root.backToSheet(historyPage)
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "notification history"
+      item.handler = function() { if (!historyPage.opened) return false; root.backToSheet(historyPage); return true }
+      item.active = Qt.binding(function() { return historyPage.opened })
     }
   }
 
@@ -2556,7 +2618,7 @@ Item {
 
           FitText {
             anchors.left: parent.left
-            anchors.right: clearButton.left
+            anchors.right: historyButton.visible ? historyButton.left : clearButton.left
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
             text: NotificationsModel.title(root.notifications.length)
@@ -2564,6 +2626,19 @@ Item {
             maximumLineCount: 1
             color: root.foreground
             font.bold: true
+          }
+
+          SheetButton {
+            id: historyButton
+            objectName: "openHistory"
+            visible: historyPage.keeping
+            anchors.right: clearButton.left
+            anchors.rightMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(88, Style.space(92))
+            label: "History"
+            foreground: root.foreground
+            onTapped: { root.openPage("history"); root.dismiss() }
           }
 
           SheetButton {

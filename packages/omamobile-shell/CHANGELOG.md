@@ -8,6 +8,13 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Stay awake shows in the status bar: how long it still lasts when you gave it an end (hold its tile), else only the cup. A tap there gives 30 minutes more, no end, off, or sleep now.
 - Stay awake with an end also ends after a restart of the phone. Before, it stayed on for good.
 - The Night light tile stays on while the screen is still darkened, as after switching off in Omarchy's menu; a tap takes that away too.
+- Notification history: pull down and tap "History" to read notifications of the last 24 hours again, also the ones you swiped away or cleared, by accident too. Sign-in codes are not kept. "Clear history" deletes it for good. Settings > Sound & Haptics > Notifications: 24 hours, 3 or 7 days, or off, which deletes it.
+- Settings > Display > Status bar: the battery as a circle with the level, the watts and a charging sign inside, each if you want it; 24 or 12 hours; and which signs are shown. The look stays as it was until you change it.
+- Tile "Reading": a program `reading-mode` (not in this package; without it the tile says "Not installed") is switched on and off with a tap. Its offline kind, with airplane mode, is only on the page behind the chevron.
+- Tile "Sleep on power": whether the power key, and 30 s dark and locked, puts the phone to sleep. "Sleep now" is still one sleep.
+- The Dictation tile stays usable where voice typing is only started on demand.
+- Airplane mode off no longer switches Wi-Fi and Bluetooth on when both were off before.
+- The battery saver keeps its slower processor when the cable goes out and in again within three seconds.
 
 ## 0.2.185-1.70 (unreleased)
 

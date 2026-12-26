@@ -135,6 +135,8 @@ for _ in {1..50}; do [[ -s $F/notes ]] && break; sleep .1; done; grep -q "Turn o
 "$S" level 19 off; echo performance >"$F/profile"; "$S" level 18 off; [[ $(cat "$F/profile") == power-saver ]] && fail "a profile picked meanwhile stays"
 "$S" level 18 on; [[ $(cat "$F/profile") == power-saver ]] || fail "the cable came, Omarchy set its own: taken back"
 "$S" level 19 off
+echo balanced >"$F/profile"; "$S" level 19 off; [[ $(cat "$F/profile") == balanced ]] || fail "a profile picked meanwhile stays, the cable didn't move"
+"$S" level 19 off moved; [[ $(cat "$F/profile") == power-saver ]] || fail "the cable was in for a moment, Omarchy set its own: taken back"
 "$S" level 79 on; is true || fail "79 % on the cable: still on"; "$S" level 80 on; is false || fail "80 % on the cable: off"
 [[ $(now) == "balanced 72 moving catppuccin-latte on=0 bias=3" ]] || fail "charged: everything back: $(now)"
 "$S" on; "$S" level 85 on; "$S" level 95 on; is true || fail "switched on by hand it stays on"; "$S" off; "$S" level 95 on

@@ -30,7 +30,7 @@ EXPECT = {
     "omamobile.fingerprint/Fingerprint.qml": ["fingerprint setup"],
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
     "omamobile.launcher/Launcher.qml": ["app list"],
-    "omamobile.quicksettings/QuickSettings.qml": ["quick settings", "reply"],
+    "omamobile.quicksettings/QuickSettings.qml": ["quick settings", "reply", "notification history"],
     "omamobile.switcher/Switcher.qml": ["recent apps"],
     "omamobile.share/Share.qml": ["share sheet"],
     "omamobile.home/Home.qml": ["home screen"],
@@ -86,6 +86,7 @@ FAKES = '''
   property alias screen: owl
   property alias cell: owlCell
   property alias panel: replyPanel
+  property alias history: historyPage
   QtObject {
     id: root
     property bool oskOpen: false
@@ -104,6 +105,7 @@ FAKES = '''
     function closeLanguages() { note("closeLanguages"); languagesOpen = false }
     function back() { note("back"); opened = false; screenOpen = false; return true }
     function dismissSettings() { note("dismissSettings"); opened = false }
+    function backToSheet(page) { note("backToSheet"); page.opened = false }
     function reset() { note("reset"); phase = "idle" }
     function backOneLevel() { note("backOneLevel"); backLevel = ""; return true }
   }
@@ -111,6 +113,10 @@ FAKES = '''
     id: replyPanel
     property bool opened: false
     function close() { root.note("closeReply"); opened = false }
+  }
+  QtObject {
+    id: historyPage
+    property bool opened: false
   }
   QtObject {
     id: languageWindow
@@ -158,6 +164,7 @@ TestCase {
   Component { id: list; SurfAppList {} }
   Component { id: quick; SurfQuickSettings {} }
   Component { id: reply; SurfReply {} }
+  Component { id: old; SurfNotificationHistory {} }
   Component { id: recents; SurfRecentApps {} }
   Component { id: share; SurfShareSheet {} }
   Component { id: home; SurfHomeScreen {} }
@@ -191,6 +198,7 @@ TestCase {
   function test_appList() { alone(make(list), "app list", function(o) { o.fake.opened = true }, "back") }
   function test_quickSettings() { alone(make(quick), "quick settings", function(o) { o.fake.opened = true }, "back") }
   function test_reply() { alone(make(reply), "reply", function(o) { o.panel.opened = true }, "closeReply") }
+  function test_notificationHistory() { alone(make(old), "notification history", function(o) { o.history.opened = true }, "backToSheet") }
   // Answering a message: Back puts the keyboard away, then closes the panel.
   function test_keyboardOverTheReply() {
     var p = make(reply), keys = make(kb)

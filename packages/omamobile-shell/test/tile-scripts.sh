@@ -63,7 +63,37 @@ grep -cx "airplane=on" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "tile
 run "$dir/tile-action.sh" airplane off
 grep -cx "wlan unblocked" "$tmp/state/rfkill" >/dev/null || fail "airplane off unblocks Wi-Fi"
 grep -cx "bluetooth blocked" "$tmp/state/rfkill" >/dev/null || fail "airplane off keeps Bluetooth off when it was off before"
+printf 'wlan blocked\nbluetooth blocked\n' >"$tmp/state/rfkill.both"; cp "$tmp/state/rfkill" "$tmp/state/rfkill.was"; cp "$tmp/state/rfkill.both" "$tmp/state/rfkill"
+run "$dir/tile-action.sh" airplane on; run "$dir/tile-action.sh" airplane on; run "$dir/tile-action.sh" airplane off
+grep -q unblocked "$tmp/state/rfkill" && fail "airplane off keeps Wi-Fi and Bluetooth off when both were off before"
+cp "$tmp/state/rfkill.was" "$tmp/state/rfkill"; rm "$tmp"/state/rfkill.*
 pass "airplane mode restores the radios it found on"
+
+# reading: the tile's state is reading-mode's own file, and offline only while airplane mode is on
+rd() { run "$dir/tile-state.sh" | sed -n 's/^reading=//p'; }
+[[ $(rd) == none ]] || fail "reading: no program, no tile"
+mkdir -p "$tmp/home/.local/bin" "$tmp/home/.local/state/omamobile"; rs=$tmp/home/.local/state/omamobile
+printf '#!/bin/sh\necho "$*" >>"%s/reading-calls"\n' "$tmp" >"$tmp/home/.local/bin/reading-mode"; chmod +x "$tmp/home/.local/bin/reading-mode"
+[[ $(rd) == off ]] || fail "reading off"
+echo '{"on": true, "offline": false, "before": {}}' >"$rs/reading-mode.json"; [[ $(rd) == on ]] || fail "reading on"
+echo '{"on": true, "offline": true, "before": {}}' >"$rs/reading-mode.json"; : >"$rs/airplane-restore"; [[ $(rd) == offline ]] || fail "reading offline"
+rm "$rs/airplane-restore"; [[ $(rd) == on ]] || fail "airplane mode ended with its own tile"
+echo '{"on": false, "before": {"blur": true}}' >"$rs/reading-mode.json"; [[ $(rd) == unfinished ]] || fail "reading unfinished"
+rm "$rs/reading-mode.json"; for w in on offline off; do run "$dir/tile-action.sh" reading $w; done
+[[ $(cat "$tmp/reading-calls") == $'on\non --offline\noff' ]] || fail "reading: only offline asks for airplane mode"
+if run "$dir/tile-action.sh" airplane offline 2>/dev/null; then fail "offline is reading's only"; fi
+rm "$tmp/home/.local/bin/reading-mode"
+pass "reading mode: state and switch"
+
+stub omamobile-sleepd 'exit 1'
+stub omarchy-toggle 'f=$HOME/.local/state/omarchy/toggles/$1; mkdir -p "${f%/*}"; if [ "$2" = on ]; then : >"$f"; else rm -f "$f"; fi'
+sp() { run "$dir/tile-state.sh" | sed -n 's/^sleep_power=//p'; }
+[[ $(sp) == off ]] || fail "sleep on power: off"
+run "$dir/tile-action.sh" sleep-power on; [[ $(sp) == on && ! -e $rs/sleep-on-power-off ]] || fail "sleep on power: on"
+run "$dir/tile-action.sh" sleep-power off; [[ $(sp) == off && -e $rs/sleep-on-power-off ]] || fail "sleep on power: an off is written down"
+run "$dir/tile-action.sh" sleep-power on; [[ ! -e $rs/sleep-on-power-off ]] || fail "sleep on power: and forgotten by an on"
+rm "$fake/omamobile-sleepd" "$fake/omarchy-toggle"
+pass "sleep on power: state, switch, and a remembered off"
 
 # Dark theme: the theme being left is remembered for its mode.
 run "$dir/tile-action.sh" dark-theme off
@@ -269,6 +299,10 @@ stub omamobile-voice 'echo "omamobile-voice $*" >>'"$log"
 stub systemctl '[ -e '"$tmp"'/state/voxtype-up ] || exit 3; echo "systemctl $*" >>'"$log"
 mkdir -p "$tmp/run/voxtype"; echo recording >"$tmp/run/voxtype/state"
 grep -cx "dictation=down" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "dictation is down while voxtype.service isn't active"
+cp "$fake/systemctl" "$tmp/systemctl.was"; stub systemctl 'case "$*" in *is-enabled*) echo disabled ;; esac; exit 3'
+[[ $(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_VOICE_DEMAND=/bin/true PATH="$fake:$basic" sh "$dir/tile-state.sh" | grep ^dictation=) == dictation=off ]] || fail "started on demand, a stopped voxtype is only off"
+[[ $(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_VOICE_DEMAND=/none PATH="$fake:$basic" sh "$dir/tile-state.sh" | grep ^dictation=) == dictation=down ]] || fail "disabled, and nothing starts it: down"
+cp "$tmp/systemctl.was" "$fake/systemctl"
 touch "$tmp/state/voxtype-up"
 grep -cx "dictation=on" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "dictation is on while voxtype records"
 grep -cxF "systemctl --user is-active --quiet voxtype.service" "$log" >/dev/null || fail "the probe asks the user manager about voxtype.service"
@@ -422,6 +456,8 @@ silent tile-action.sh airplane on || fail "ModemManager is back in time: airplan
 silent tile-action.sh airplane off
 # ModemManager answers that there is no modem: a tablet's switches count alone, a phone set up for one waits
 printf '#!/bin/sh\n[ "$1" = -L ]\n' >"$tmp/dead/mmcli"
+grep -q unblocked "$tmp/state/rfkill" && fail "both were off before: they stay off"
+printf 'wlan unblocked\nbluetooth unblocked\n' >"$tmp/state/rfkill"
 [[ $(silent tile-state.sh | sed -n 's/^airplane=//p') == off ]] || fail "switches on: off"
 silent tile-action.sh airplane on || fail "no modem at all: airplane mode works"
 [[ $(silent tile-state.sh | sed -n 's/^airplane=//p') == on ]] || fail "no modem at all: the switches count"

@@ -35,6 +35,7 @@ var CATALOG = [
   { id: "location", label: "Location" },
   { id: "nfc", label: "NFC" },
   { id: "battery-saver", label: "Battery saver" },
+  { id: "reading", label: "Reading" },
   { id: "dark-theme", label: "Dark theme" },
   { id: "night-light", label: "Night light" },
   { id: "stay-awake", label: "Stay awake" },
@@ -47,7 +48,8 @@ var CATALOG = [
   { id: "dictation", label: "Dictation" },
   { id: "sysmon", label: "System monitor" },
   { id: "timer", label: "Timer" },
-  { id: "sleep-now", label: "Sleep now" }
+  { id: "sleep-now", label: "Sleep now" },
+  { id: "sleep-power", label: "Sleep on power" }
 ]
 
 // The first four are the collapsed sheet's row, as on Android: the toggles
@@ -223,6 +225,15 @@ function powerStatus(profile) {
   return "No power profiles"
 }
 
+// The Reading tile: tile-state.sh's reading key, or the choice just tapped.
+function readingStatus(mode) {
+  if (mode === "offline") return "On · airplane"
+  if (mode === "on") return "On"
+  if (mode === "unfinished") return "Tap to finish"
+  if (mode === "off") return "Off"
+  return "Not installed"
+}
+
 // The Dictation tile's status from tile-state.sh's dictation key: voxtype
 // missing, installed but its daemon not running, idle, recording, or
 // transcribing what was recorded.
@@ -323,6 +334,7 @@ if (typeof module !== "undefined") {
     parseProbe: parseProbe,
     powerStatus: powerStatus,
     soundStatus: soundStatus,
+    readingStatus: readingStatus,
     dndStatus: dndStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,

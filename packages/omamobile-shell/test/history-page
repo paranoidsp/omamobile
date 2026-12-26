@@ -1,0 +1,78 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The notification history in the real quick settings, offscreen, by touch, with made-up notifications from a stand-in for Omarchy's
+# service (its own Store.js and ShadeLink): kept after a swipe and over a restart, a day by day page, cleared after a question,
+# off deletes it. The file's mode, and no text in the log. SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy's shell.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+plugins=$here/../plugins omarchy=/usr/share/omarchy
+command -v quickshell >/dev/null && [[ -d $omarchy/shell/Ui && -d $omarchy/themes/tokyo-night && -f $omarchy/shell/plugins/notifications/ShadeLink.js ]] \
+  || { echo "skip - history-page: no quickshell or no Omarchy shell with ShadeLink"; exit 0; }
+h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+# As in quicksettings-render: Omarchy's modules, and plain Items for the layer-shell windows
+for m in Commons Ui services; do cp -r "$omarchy/shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/omamobile.bar" "$plugins/omamobile.back" "$h/"
+mkdir -p "$h/plugins/notifications"; cp "$omarchy"/shell/plugins/notifications/*.js "$omarchy/shell/plugins/notifications/ShadeLinkClient.qml" "$h/plugins/notifications/"
+for f in "$h"/quicksettings/*.qml; do
+  grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
+  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+done
+sed -i "s/^  NotificationHistory {\$/  NotificationHistory { objectName: \"history\"; anchors.fill: parent; z: 5/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
+cp "$here/history-page.qml" "$h/"
+cat >"$h/plugins/notifications/Publish.qml" <<'X'
+import QtQuick
+import "ShadeLink.js" as ShadeLink
+Item { function publish(s) { ShadeLink.publish(s) } }
+X
+export HOME=$h/home
+mkdir -p "$h/bin" "$h/run" "$HOME/.local/state/omarchy/current" "$HOME/.local/state/omarchy/notifications" "$HOME/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Chat\nExec=true\n' >"$HOME/.local/share/applications/chat.desktop"
+ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
+# nothing here may reach the phone
+for c in mmcli nmcli rfkill powerprofilesctl systemctl hyprctl brightnessctl gsettings notify-send omarchy-shell omamobile-saver omamobile-tailscale; do printf '#!/bin/sh\nexit 1\n' >"$h/bin/$c"; done
+printf '#!/bin/sh\necho "$*" >>"$HOME/launched"\n' >"$h/bin/omamobile-launch"
+printf '#!/bin/sh\necho "$*" >>"$HOME/asked"\n' >"$h/bin/qs"   # what a swipe and Clear all ask of the service
+cp "$here/../bin/omamobile-notification-history" "$h/bin/"
+chmod +x "$h"/bin/*
+echo '[]' | tee "$HOME/.local/state/omarchy/notifications/live.json" >"$HOME/.local/state/omarchy/notifications/history.json"
+export PATH=$h/bin:$PATH SHOTS=${SHOTS:-} XDG_DATA_HOME=$HOME/.local/share
+unset XDG_STATE_HOME XDG_CONFIG_HOME
+kept=$HOME/.local/state/omamobile/notification-history/history.json
+bad() { echo "not ok - history-page: $1" >&2; exit 1; }
+run() {
+  # umask 022: the file's mode is the page's own doing
+  (umask 022; PART=$1 XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 150 quickshell -p "$h/history-page.qml" >"$h/log" 2>&1) || true
+  sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
+  grep -oE '(GOOD|BAD) .*' "$h/log" || true
+  if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then
+    grep -E 'Error|ERROR' "$h/log" | sed -n 1,10p || true
+    bad "part $1"
+  fi
+  ! grep -i zebra "$h/log" >/dev/null || bad "a notification's text is in the log"
+}
+run first
+[[ $(stat -c '%a' "$kept") == 600 && $(stat -c '%a' "${kept%/*}") == 700 ]] || bad "mode $(stat -c '%a' "$kept" "${kept%/*}" | tr '\n' ' ')"
+grep -c 'Zebra swiped' "$kept" >/dev/null || bad "written when the shell ends"
+! grep -E '482913|Verification|Zebra passing' "$kept" >/dev/null || bad "a code or a transient one was kept"
+[[ $(cat "$HOME/launched") == "app chat" ]] || bad "Open starts the app by its name only"
+grep -c 'notifications forget n1$' "$HOME/asked" >/dev/null || bad "a swipe asks the service to forget that one"
+grep -c 'notifications dismissAll$' "$HOME/asked" >/dev/null || bad "Clear all asks the service"
+run restart
+[[ ! -e $kept ]] || bad "off deletes the file"
+run again
+grep -c 'Zebra new' "$kept" >/dev/null || bad "on again keeps new ones"
+! grep -E 'Zebra (off|swiped|here)' "$kept" >/dev/null || bad "on again brings back older ones"
+[[ $(stat -c '%a' "$kept") == 600 ]] || bad "mode after on again"
+# Never above the lock
+python3 - "$here/../hypr/phone.lua" <<'X' || bad "drawn above the lock"
+import re, sys
+rules = [l for l in open(sys.argv[1]) if "above_lock" in l and "hl.layer_rule" in l]
+names = [re.search(r'namespace = "([^"]*)"', l).group(1) for l in rules]
+sys.exit(not names or any(re.search(n, "omamobile-notification-history") for n in names))
+X
+echo "ok - notification history: kept after a swipe and a restart, by day, cleared after a question, off deletes it, no codes, mode 600"

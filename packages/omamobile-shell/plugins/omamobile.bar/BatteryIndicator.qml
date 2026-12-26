@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import QtQuick
+import QtQuick.Shapes
 import "MeterModel.js" as MeterModel
 import "StatusModel.js" as StatusModel
 
@@ -10,6 +11,7 @@ import "StatusModel.js" as StatusModel
 //   icon-percent       the glyph and the number (the default)
 //   horizontal         a drawn battery lying on its side
 //   horizontal-percent the same, a little wider, with the number inside
+//   ring               a circle as full as the charge, with the number, the bolt and the watts inside
 // While charging the bolt is always shown, whatever the style: the charging
 // glyphs carry it, and the styles without one get a bolt beside them.
 // A pure view: the bar hands it the reading and the colours, so the render
@@ -28,6 +30,10 @@ Row {
   property color urgent: "red"
   property string fontFamily: ""
   property int iconPx: 22
+  // The ring's number and bolt (its watts: `watts`), and whether the gap grows clockwise from the top (or the charge does)
+  property bool ringNumber: true
+  property bool ringBolt: true
+  property bool ringEmptiesClockwise: true
   property int textPx: 14
   // Height of the strip the indicator sits in (the bar's 44 px).
   property int barSize: 44
@@ -35,9 +41,10 @@ Row {
   readonly property bool low: StatusModel.batteryLow(percent, charging)
   readonly property color tint: low ? urgent : foreground
   readonly property bool horizontal: style === "horizontal" || style === "horizontal-percent"
+  readonly property bool ring: style === "ring"
   readonly property bool withGlyph: style === "icon" || style === "icon-percent"
   readonly property bool withText: style === "percent" || style === "icon-percent"
-  readonly property bool boltBeside: charging && !withGlyph
+  readonly property bool boltBeside: charging && !withGlyph && !ring
   readonly property real level: Math.max(0, Math.min(1, percent / 100))
 
   spacing: Math.max(2, Math.round(textPx * 0.25))
@@ -155,8 +162,94 @@ Row {
     }
   }
 
+  // The ring: a faint circle, and over it the charge. The empty gap grows clockwise from the top. Inside, each if wanted: the number, the watts under it
+  // without their W, and while charging a bolt in a gap at the top. Always as wide as the ring. Drawn again only when a reading changes.
+  Item {
+    id: ringBox
+    objectName: "batteryRing"
+    visible: root.ring
+    anchors.verticalCenter: parent.verticalCenter
+    width: Math.round(root.barSize * 0.82)
+    height: width
+    readonly property real stroke: width / 14
+    readonly property bool bolt: root.ringBolt && root.charging
+    readonly property bool power: root.watts !== ""
+    readonly property real gap: bolt ? 42 : 0
+    readonly property real turn: 360 - gap
+    readonly property real begin: -90 + gap / 2
+
+    Shape {
+      anchors.fill: parent
+      preferredRendererType: Shape.CurveRenderer
+      ShapePath {
+        strokeColor: Qt.rgba(root.tint.r, root.tint.g, root.tint.b, root.tint.a * 0.25)
+        strokeWidth: ringBox.stroke
+        fillColor: "transparent"
+        capStyle: ShapePath.FlatCap
+        PathAngleArc {
+          centerX: ringBox.width / 2; centerY: centerX
+          radiusX: (ringBox.width - ringBox.stroke) / 2; radiusY: radiusX
+          startAngle: ringBox.begin
+          sweepAngle: ringBox.turn
+        }
+      }
+    }
+    Shape {
+      anchors.fill: parent
+      visible: root.percent > 0
+      preferredRendererType: Shape.CurveRenderer
+      ShapePath {
+        strokeColor: root.tint
+        strokeWidth: ringBox.stroke
+        fillColor: "transparent"
+        capStyle: ShapePath.FlatCap
+        PathAngleArc {
+          centerX: ringBox.width / 2; centerY: centerX
+          radiusX: (ringBox.width - ringBox.stroke) / 2; radiusY: radiusX
+          startAngle: ringBox.begin + (root.ringEmptiesClockwise ? ringBox.turn * (1 - root.level) : 0)
+          sweepAngle: ringBox.turn * root.level
+        }
+      }
+    }
+    Text {
+      objectName: "batteryRingBolt"
+      visible: ringBox.bolt
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.verticalCenter: parent.top
+      anchors.verticalCenterOffset: ringBox.stroke * 0.8
+      textFormat: Text.PlainText
+      text: StatusModel.boltGlyph()
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Math.round(ringBox.width * 0.26)
+    }
+    Text {
+      objectName: "batteryRingNumber"
+      visible: root.ringNumber
+      anchors.centerIn: parent
+      anchors.verticalCenterOffset: ringBox.power ? -ringBox.width * 0.125 : 0
+      textFormat: Text.PlainText
+      text: root.percent < 0 ? "\u2013" : String(root.percent)
+      color: root.tint
+      font.family: root.fontFamily
+      font.pixelSize: Math.round(ringBox.width * (ringBox.power ? (root.percent >= 100 ? 0.28 : 0.31) : 0.38))
+      font.bold: true
+    }
+    Text {
+      objectName: "batteryRingWatts"
+      visible: ringBox.power
+      anchors.centerIn: parent
+      anchors.verticalCenterOffset: root.ringNumber ? ringBox.width * 0.145 : 0
+      textFormat: Text.PlainText
+      text: root.watts.replace(/W$/, "")
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Math.round(ringBox.width * (root.ringNumber ? 0.28 : 0.30))
+    }
+  }
+
   Column {
-    visible: root.withText || root.watts !== ""
+    visible: !root.ring && (root.withText || root.watts !== "")
     anchors.verticalCenter: parent.verticalCenter
     // As wide as the widest reading, so that the icons beside it stay where they are
     width: root.watts !== "" ? Math.max(widest.width, percentText.visible ? percentText.implicitWidth : 0) : percentText.implicitWidth

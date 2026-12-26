@@ -584,6 +584,9 @@ if command -v node >/dev/null; then
   ci_part wifi-share bash test/wifi-share.sh || fail "sharing the Wi-Fi as a QR code (test/wifi-share.sh)"
   bash test/timer-page || fail "the timer page by touch (test/timer-page)"
   bash test/timer-page stay-awake || fail "the Stay awake page by touch (test/timer-page stay-awake)"
+  node test/history-kept.js || fail "what the notification history keeps (test/history-kept.js)"
+  bash test/history-page || fail "the notification history by touch (test/history-page)"
+  bash test/reading-page || fail "the reading tile and page by touch (test/reading-page)"
   bash test/tile-taps || fail "taps on tiles while their state is being read (test/tile-taps)"
   node test/notifications-model.js >/dev/null || { node test/notifications-model.js; fail "notification shade model"; }
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
@@ -1830,7 +1833,8 @@ pass "the lock screen's weather runs at login and every 30 minutes"
 # verified: setup-user's one step, gated on auto-sleep-default (its behaviour
 # is test/setup-user.sh's). Nothing else turns the toggle on.
 if grep -rnE '^[^#]*(omarchy-toggle omamobile-sleep( on| toggle|$)|toggles/omamobile-sleep)' bin install systemd plugins |
-   grep -vE '^bin/omamobile-setup-user:[0-9]+:  touch ~/\.local/state/omarchy/toggles/omamobile-sleep$'; then
+   grep -vE '^bin/omamobile-setup-user:[0-9]+:  touch ~/\.local/state/omarchy/toggles/omamobile-sleep$' |
+   grep -vE '^plugins/omamobile\.quicksettings/tile-state\.sh:[0-9]+:  if \[ -f "\$HOME/\.local/state/omarchy/toggles/omamobile-sleep" \]; then echo'; then   # the tile only reads it
   fail "nothing but the device-gated setup step turns the omamobile-sleep toggle on by default"
 fi
 grep -B3 'touch ~/.local/state/omarchy/toggles/omamobile-sleep$' bin/omamobile-setup-user | grep -c 'auto-sleep-default' >/dev/null ||
