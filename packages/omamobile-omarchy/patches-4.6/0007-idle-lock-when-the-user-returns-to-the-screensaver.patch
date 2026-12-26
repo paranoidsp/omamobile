@@ -1,0 +1,41 @@
+# Lock as soon as the user returns to the screensaver (lock-after-screensaver).
+# Refreshed against Omarchy 4.0.6 (edge 4.0.6-1) so it applies without fuzz;
+# the hunk lands where the fuzzed one did, before the main idle monitor.
+#
+# Omarchy 4.5: rebased (one line of offset); 4.5's idle service keeps
+# runProcess, lockProcess, screensaverWindowCount and logEvent as used here.
+#
+# Omarchy 4.6.2: ported anew. 4.6's screensaver is a program of its own, no
+# longer terminal windows, and its idle service sees the user come back by
+# itself, so the second idle monitor is gone: where 4.6 stops the screensaver,
+# the lock-after-screensaver toggle now puts the lock up first and stops it
+# behind the lock.
+
+diff --git i/shell/plugins/services/idle/Service.qml w/shell/plugins/services/idle/Service.qml
+index 2eb3c2047..3752f776e 100644
+--- i/shell/plugins/services/idle/Service.qml
++++ w/shell/plugins/services/idle/Service.qml
+@@ -154,13 +154,22 @@ Item {
+ 
+   function userReturned() {
+     // Input the screensaver never sees (a bound media key, a touchscreen) still means the user is back.
+-    if (root.screensaverStartedThisCycle) screensaverStopProcess.running = true
++    if (root.screensaverStartedThisCycle) endScreensaver()
+     cancelIdleCycle("activity")
+   }
+ 
++  // Devices that lock on wake (the lock-after-screensaver toggle, e.g. phones)
++  // lock as soon as the user comes back to the screensaver. The lock goes up
++  // first and the screensaver stops only behind it, so the desktop doesn't
++  // show in between; without the toggle the screensaver just stops.
++  function endScreensaver() {
++    runProcess(lockProcess, "screensaver-end", "if omarchy-toggle-enabled lock-after-screensaver; then omarchy-shell lock lock >/dev/null; for _ in $(seq 30); do omarchy-shell lock status | grep -q '\"secure\":true' && break; sleep 0.1; done; omarchy-system-lock; else pkill -f '[/]usr/lib/omarchy-screensaver/omarchy-screensaver'; fi")
++  }
++
+   function handleScreensaverExited() {
+     // Closing while the user is active is a dismissal, even inside the launch grace.
+     if (root.idleEnabled && root.idledThisCycle && root.screensaverStartedThisCycle && !idleMonitor.isIdle) {
++      endScreensaver()
+       cancelIdleCycle("screensaver-dismissed")
+     }
+   }

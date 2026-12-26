@@ -93,8 +93,9 @@ start_ptt() {
   voice_call keyPress
 }
 
+# Omarchy 4.5's is a terminal window, 4.6's a program of its own
 screensaver_up() {
-  pgrep -f '[o]rg.omarchy.screensaver' >/dev/null
+  pgrep -f '[o]rg.omarchy.screensaver|[/]usr/lib/omarchy-screensaver/omarchy-screensaver' >/dev/null
 }
 
 # Light the locked display: first the lock's own wake, as a touch on the lock

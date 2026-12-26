@@ -30,3 +30,8 @@ omarchy-settings
 # input): Voxtype from [omarchy], what Install > AI > Dictation adds. Here,
 # not in packages.omamobile, which takes [omamobile] packages only.
 voxtype-bin
+# In Omarchy 4.5's list, dropped from 4.6's: the phone's browser, and its file
+# manager, which also draws the Open and Save dialogs. Kept until a phone is
+# checked with Omarchy 4.6's own Files.
+chromium
+nautilus

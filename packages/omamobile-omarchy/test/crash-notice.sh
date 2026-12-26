@@ -10,11 +10,16 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 package_root=${OMARCHY_PKG_ROOT:?an extracted omarchy package}
-[[ $(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO") == 4.5.0-* ]] || { pass "crash notice (0064) # SKIP not Omarchy 4.5"; exit 0; }
+version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
+case "$version" in
+  4.5.0-*) series=patches ;;
+  4.6.[23]-*) series=patches-4.6 ;;
+  *) pass "crash notice (0064) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
+esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/omarchy/bin" "$t/fake"
 cp "$package_root/usr/bin/omarchy-crash-watch" "$package_root/usr/bin/omarchy-agent-crash" "$t/omarchy/bin/"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <patches/0064-*.patch || fail "0064 applies to the real scripts"
+patch -d "$t/omarchy" -p1 --fuzz=0 -s <$(echo "$series"/0064-*.patch) || fail "0064 applies to the real scripts"
 
 fake() { printf '#!/bin/bash\n%s\n' "$2" >"$t/fake/$1"; chmod +x "$t/fake/$1"; }
 fake journalctl 'cat "$T/journal"'

@@ -92,6 +92,7 @@ SKIP=(
   hardware/pacman.sh       # the same step's repository additions (Apple T2 only)
   config/snapper.sh        # snapshots need btrfs; the phone's root is ext4
   hardware/network.sh      # disables systemd-networkd, which runs the USB link
+  login/greetd.sh          # Omarchy 4.6: greetd as the login; the phone logs in with SDDM (s_login)
 )
 # Omarchy's lock PAM leaf runs omarchy-apply-lock, which also deletes
 # /etc/pam.d/omarchy-lock-fingerprint (omamobile-fingerprint's file) when
@@ -455,6 +456,9 @@ s_login() {
   printf '[Autologin]\nUser=%s\nSession=%s.desktop\nRelogin=true\n' "$U" "$session" > "$ROOT/etc/sddm.conf.d/autologin.conf"
   printf '[Last]\nSession=%s.desktop\nUser=%s\n' "$session" "$U" > "$ROOT/var/lib/sddm/state.conf"
   chown -R sddm:sddm "$ROOT/var/lib/sddm" 2>/dev/null || true
+  # Omarchy 4.5's login/sddm.sh, which 4.6 no longer has: a login by password
+  # must not make an encrypted keyring beside Omarchy's own without a password
+  [[ ! -f $ROOT/etc/pam.d/sddm ]] || sed -i '/-\(auth\|password\).*pam_gnome_keyring\.so/d' "$ROOT/etc/pam.d/sddm"
 }
 
 # Run a command as the user, with a user manager and session bus (gsettings,

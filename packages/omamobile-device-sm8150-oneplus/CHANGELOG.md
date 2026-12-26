@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.12.0 (unreleased)
+
+- The phone's own settings for the login screen and the screen scale also work with Omarchy 4.6.
+
 ## 0.11.0 (unreleased)
 
 - Automatic brightness gets the maker's own curve for this screen, about half as bright indoors. It is used from Settings 0.2.0-68 on.

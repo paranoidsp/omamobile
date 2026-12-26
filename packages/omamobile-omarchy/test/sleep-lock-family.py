@@ -17,7 +17,7 @@ class SourceFamily(unittest.TestCase):
             root = Path(temporary)
             package = root / 'package'
             (package / 'test').mkdir(parents=True)
-            for family in ['patches', 'legacy-4.0.6']:
+            for family in ['patches', 'patches-4.6', 'legacy-4.0.6']:
                 target = package / family / PATCH
                 target.parent.mkdir()
                 target.write_bytes((PACKAGE / family / PATCH).read_bytes())
@@ -48,6 +48,9 @@ class SourceFamily(unittest.TestCase):
 
     def test_new_source_family(self):
         self.assertEqual(self.capture('4.5.0-3'), (PACKAGE / 'patches' / PATCH).read_bytes())
+
+    def test_newest_source_family(self):
+        self.assertEqual(self.capture('4.6.2-1'), (PACKAGE / 'patches-4.6' / PATCH).read_bytes())
 
     def test_unsupported_family_stops_before_patch(self):
         self.assertIsNone(self.capture('4.6.0-1'))

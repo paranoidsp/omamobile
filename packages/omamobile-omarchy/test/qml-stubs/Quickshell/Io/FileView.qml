@@ -12,16 +12,30 @@ QtObject {
   property bool watchChanges: false
   property bool printErrors: true
   property bool blockLoading: false
+  property bool blockAllReads: false  // Omarchy 4.6: text() reads the file itself if nothing has yet
+  readonly property var reads: ({ tried: false })  // no signal: text() is read in bindings
   property bool preload: true
   property string content: ""
   signal loaded()
   signal loadFailed(int error)
   signal fileChanged()
 
-  function text() { return content }
+  function text() {
+    if (blockAllReads && !reads.tried) { reads.tried = true; content = readNow() }
+    return content
+  }
   function setText(value) { content = String(value) }
+  function readNow() {
+    if (!path) return ""
+    if (Quickshell.files[path] !== undefined) return String(Quickshell.files[path])
+    var x = new XMLHttpRequest()
+    x.open("GET", "file://" + path, false)
+    try { x.send() } catch (e) { return "" }
+    return x.responseText
+  }
   function reload() {
     if (!path) return
+    reads.tried = true
     if (Quickshell.files[path] !== undefined) {
       content = String(Quickshell.files[path])
       if (content.length > 0) loaded()

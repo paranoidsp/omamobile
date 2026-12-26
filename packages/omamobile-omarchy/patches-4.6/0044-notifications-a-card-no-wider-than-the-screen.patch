@@ -1,0 +1,35 @@
+# Notifications: a card no wider than the screen. Omarchy's toast deck is
+# a fixed 380 logical pixels in a right-anchored layer, so on an output
+# narrower than that (the Pixel 10a's 1080-wide panel at scale 3 is 360
+# wide) the layer starts left of the screen and every card's left edge is
+# cut off. The card takes the output's width less the deck's own insets
+# when the output is narrower; wider outputs keep the 380-pixel card.
+#
+# Omarchy 4.6.2: cards take their width from their text in 4.6; the standard
+# width is now capped to the screen that shows them, and every width follows
+# it.
+
+diff --git i/shell/plugins/notifications/Service.qml w/shell/plugins/notifications/Service.qml
+index c309342a2..582aaea08 100644
+--- i/shell/plugins/notifications/Service.qml
++++ w/shell/plugins/notifications/Service.qml
+@@ -72,7 +72,18 @@ Item {
+   function marginsFor(screenName) {
+     return Delivery.deckMargins(barPosition, Delivery.barThickness(barRef, screenName, defaultBarSize), Style.gapsOut)
+   }
+-  readonly property int notificationWidth: Style.space(380)
++  // A card no wider than the output: the surface is right-anchored, so a card
++  // wider than the screen runs off its left edge (a 1080-wide panel at scale 3
++  // is 360 logical pixels; the card alone is 380).
++  readonly property int notificationWidth: {
++    var wide = Style.space(380)
++    for (var s = 0; s < Quickshell.screens.length; s++) {
++      if (String(Quickshell.screens[s].name) !== targetDisplayName) continue
++      return Math.min(wide, Quickshell.screens[s].width - Style.spacing.sm
++          - marginsFor(targetDisplayName).right - Style.space(10))
++    }
++    return wide
++  }
+   readonly property int maxNotificationWidth: Style.space(560)
+ 
+   // ---------------------------------------------------- fullscreen windows
