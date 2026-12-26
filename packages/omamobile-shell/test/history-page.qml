@@ -2,6 +2,7 @@
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Io
 import "quicksettings" as QS
 import "plugins/notifications/Store.js" as Store
 
@@ -15,6 +16,9 @@ ShellRoot {
     property var liveEntries: []
     property var historyEntries: []
     property var parked: ({})
+    // the sheet's list reads the service's two files
+    onLiveEntriesChanged: liveFile.setText(Store.serialise(liveEntries))
+    onHistoryEntriesChanged: closedFile.setText(Store.serialise(historyEntries))
     property int refsRevision: 0
     property var senders: ({})
     function canReply(key) { return false }
@@ -33,6 +37,9 @@ ShellRoot {
       historyEntries = historyEntries.filter(function(e) { return e.key !== key })
     }
   }
+  readonly property string files: Quickshell.env("HOME") + "/.local/state/omarchy/notifications/"
+  FileView { id: liveFile; path: shell.files + "live.json"; printErrors: false }
+  FileView { id: closedFile; path: shell.files + "history.json"; printErrors: false }
   // the instance the shade's client asks: loaded by the same address
   Loader { id: link; source: "file://" + Quickshell.shellDir + "/plugins/notifications/Publish.qml"; onLoaded: item.publish(service) }
 
@@ -88,14 +95,19 @@ ShellRoot {
         service.liveEntries = service.liveEntries.concat([{ key: "n3", ts: Date.now() / 1000, app: "Chat", summary: "Zebra passing", body: "x", transient: true }])
         service.arrive("n4", 30, "Zebra here", longText)
       }],
-      ["two are kept, not the code or the transient one", () => page.rows.length === 2, () => { service.closed("n1"); service.forget("n1"); qs.open("{}") }],
-      ["the sheet has History", () => up("openHistory"), () => { shot("history-sheet"); check("the swiped one stays", page.rows.length === 2); tap("openHistory") }],
+      ["two are kept, not the code or the transient one", () => page.rows.length === 2, () => qs.open("{}")],
+      ["the list has them too", () => up("openHistory") && qs.notifications.length > 1, () => check("a swipe asks for n1 to be forgotten", qs.dismissNotification("n1") === "ok")],
+      ["it is gone from the list", () => !qs.notifications.some(n => n.key === "n1"), () => { service.closed("n1"); service.forget("n1") }],
+      ["the swiped one stays in the history", () => page.rows.length === 2 && up("openHistory"), () => { shot("history-sheet"); tap("openHistory") }],
       ["the page opens over the closed sheet", () => up("historyClear") && !qs.opened, () => {
         check("both are listed, with the day", /Zebra swiped/.test(seen()) && /Zebra here/.test(seen()) && /(Today|Yesterday)/.test(seen()))
         shot("history-page"); tap("history-n4")
       }],
       ["a tap shows the whole text and Open", () => up("historyOpen") && !named(named(screen, "history-n4"), "historyBody").truncated, () => { shot("history-unfolded"); tap("historyOpen") }],
-      ["Open closes the page", () => !page.opened, () => { console.log("DONE"); end.start() }]
+      ["Open closes the page", () => !page.opened, () => qs.open("{}")],
+      ["the list again", () => qs.opened && qs.notifications.length > 0, () => { qs.clearNotifications(); ["n2", "n3", "n4"].forEach(k => { service.closed(k); service.forget(k) }); wait.start() }],
+      ["Clear all empties the list", () => !wait.running && qs.notifications.length === 0, () => {}],
+      ["what was cleared stays in the history", () => page.rows.length === 2, () => { console.log("DONE"); end.start() }]
     ],
     restart: [
       ["both are back after a restart", () => page.rows.length === 2, () => { service.arrive("n4", 30, "Zebra here", "again"); qs.openPage("history") }],

@@ -33,10 +33,12 @@ mkdir -p "$h/bin" "$h/run" "$HOME/.local/state/omarchy/current" "$HOME/.local/st
 printf '[Desktop Entry]\nType=Application\nName=Chat\nExec=true\n' >"$HOME/.local/share/applications/chat.desktop"
 ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
 # nothing here may reach the phone
-for c in mmcli nmcli rfkill powerprofilesctl systemctl hyprctl brightnessctl gsettings notify-send omarchy-shell omamobile-saver omamobile-tailscale qs; do printf '#!/bin/sh\nexit 1\n' >"$h/bin/$c"; done
+for c in mmcli nmcli rfkill powerprofilesctl systemctl hyprctl brightnessctl gsettings notify-send omarchy-shell omamobile-saver omamobile-tailscale; do printf '#!/bin/sh\nexit 1\n' >"$h/bin/$c"; done
 printf '#!/bin/sh\necho "$*" >>"$HOME/launched"\n' >"$h/bin/omamobile-launch"
+printf '#!/bin/sh\necho "$*" >>"$HOME/asked"\n' >"$h/bin/qs"   # what a swipe and Clear all ask of the service
 cp "$here/../bin/omamobile-notification-history" "$h/bin/"
 chmod +x "$h"/bin/*
+echo '[]' | tee "$HOME/.local/state/omarchy/notifications/live.json" >"$HOME/.local/state/omarchy/notifications/history.json"
 export PATH=$h/bin:$PATH SHOTS=${SHOTS:-} XDG_DATA_HOME=$HOME/.local/share
 unset XDG_STATE_HOME XDG_CONFIG_HOME
 kept=$HOME/.local/state/omamobile/notification-history/history.json
@@ -58,6 +60,8 @@ run first
 grep -c 'Zebra swiped' "$kept" >/dev/null || bad "written when the shell ends"
 ! grep -E '482913|Verification|Zebra passing' "$kept" >/dev/null || bad "a code or a transient one was kept"
 [[ $(cat "$HOME/launched") == "app chat" ]] || bad "Open starts the app by its name only"
+grep -c 'notifications forget n1$' "$HOME/asked" >/dev/null || bad "a swipe asks the service to forget that one"
+grep -c 'notifications dismissAll$' "$HOME/asked" >/dev/null || bad "Clear all asks the service"
 run restart
 [[ ! -e $kept ]] || bad "off deletes the file"
 run again
