@@ -23,6 +23,7 @@ logical at scale 3).
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
 | `omamobile.share` | `panel` (keepLoaded) | The share sheet, for `omamobile-share FILE...`, `--text` and `--clipboard`; nothing is sent before a tap, and each row names the receiver |
+| `omamobile.keyboardkey` | `panel` (keepLoaded) | A key at the right end of the pill's strip, over an app: a tap calls `omamobile.keyboard toggleKeyboard`. For apps that never ask for the keyboard again once it was hidden, such as a terminal. Reserves no space |
 | `omamobile.rotate` | `panel` (keepLoaded) | The turn button: with auto-rotate off, a phone held on its side offers the turn at the edge for 6 s (`omamobile-autorotate` calls `offer` and `withdraw`) |
 | `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape (in a browser or a web app Alt+Left, the page before); an app at its top level then asks for home (`omamobile-home`) |
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
