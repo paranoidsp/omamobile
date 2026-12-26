@@ -15,13 +15,14 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - The Dictation tile stays usable where voice typing is only started on demand.
 - Airplane mode off no longer switches Wi-Fi and Bluetooth on when both were off before.
 - The battery saver keeps its slower processor when the cable goes out and in again within three seconds.
+- Recent apps: a card has the shape of its window. Beside the keyboard a window is shorter, and its picture stood small in a tall card with empty room around it; the pictures are also taken again when the keyboard goes.
+- Home screen: icons and widgets stay as they are when you come home. The page was laid out for the app's screen first and then again, so icons changed size and loaded anew each time.
+- Settings > System > Keyboard > "Codes from messages" can be switched off. Before, the switch was refused.
+- A keyboard sign at the right end of the strip with the pill, over an app: a tap brings the on-screen keyboard back or hides it. Also in a terminal, which never asks for it again.
 
 ## 0.2.185-1.70 (unreleased)
 
-- Recent apps: a card has the shape of its window. Beside the keyboard a window is shorter, and its picture stood small in a tall card with empty room around it; the pictures are also taken again when the keyboard goes.
-- Home screen: icons and widgets stay as they are when you come home. The page was laid out for the app's screen first and then again, so icons changed size and loaded anew each time.
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.
-- Settings > System > Keyboard > "Codes from messages" can be switched off. Before, the switch was refused.
 
 ## 0.2.185-1.69 (unreleased)
 
