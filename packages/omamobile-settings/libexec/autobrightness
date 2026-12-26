@@ -334,11 +334,16 @@ class Fake:
         self.ctl = None
 
     def _r(self, n, default):
-        try:
-            with open(os.path.join(self.d, n)) as f:
-                return f.read().strip()
-        except OSError:
-            return default
+        for _ in range(20):     # empty: the test is just writing it
+            try:
+                with open(os.path.join(self.d, n)) as f:
+                    v = f.read().strip()
+            except OSError:
+                return default
+            if v:
+                return v
+            time.sleep(0.005)
+        return default
 
     def poll(self):
         v = self._r("lux", None)
