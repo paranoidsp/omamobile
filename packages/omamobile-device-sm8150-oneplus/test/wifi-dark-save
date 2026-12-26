@@ -6,18 +6,31 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 t=$(mktemp -d); pid=''
 trap '[[ -z $pid ]] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
 fail() { echo "not ok - $1" >&2; exit 1; }
-mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/wireless,proc/asound/card0/pcm1c/sub0}
-echo off >"$t/wlan0"; echo off >"$t/ap0"
+mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/{wireless,statistics},proc/asound/card0/pcm1c/sub0}
+echo off >"$t/wlan0"; echo off >"$t/ap0"; echo 5785.0 >"$t/freq"
+packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/rx_packets"; echo "${2:-$1}" >"$d/tx_packets"; done; }; packets 1000
+gets() { local i; for ((i = 0; i < $2; i++)); do [[ $(<"$t/wlan0") == "$1" ]] && return; sleep 0.1; done; return 1; }
 cat >"$t/bin/iw" <<'I'
 #!/bin/bash
 d=$(dirname "$0")/..
+[[ $* == dev ]] && { [[ ! -e $d/hotspot ]] || echo "	type AP"; exit; }
 case "$3 ${4:-}" in
-  "info ") [[ $2 == ap0 ]] && echo "	type AP" || echo "	type managed" ;;
+  "info ") [[ ! -e $d/mute ]] || exit 1; [[ $2 == ap0 ]] && echo "	type AP" || echo "	type managed" ;;
   "get power_save") echo "Power save: $(<"$d/$2")" ;;
+  "link ") echo "	freq: $(<"$d/freq")" ;;
   "set power_save") echo "$5" >"$d/$2" ;;
 esac
 I
-chmod +x "$t/bin/iw"
+cat >"$t/bin/mmcli" <<'I'
+#!/bin/bash
+d=$(dirname "$0")/..
+[[ ! -e $d/no-answer ]] || exit 124
+case $* in -L) [[ -e $d/no-modem ]] || echo "/org/freedesktop/ModemManager1/Modem/0 [x]" ;; *) [[ ! -e $d/calls ]] || echo "/org/freedesktop/ModemManager1/Call/1" ;; esac
+I
+printf '#!/bin/bash\nexec tail -n 0 -s 0.1 -F "%s/bus" 2>/dev/null\n' "$t" >"$t/bin/dbus-monitor"; : >"$t/bus"
+chmod +x "$t"/bin/*
+phone() { mkdir -p "$t/proc/device-tree"; printf 'oneplus,%s\0qcom,sm8150\0' "$1" >"$t/proc/device-tree/compatible"; }; phone guacamoleb
+signal() { printf 'sig\t1.0\t5\t:1.7\t<none>\t/org/freedesktop/ModemManager1/Modem/0\t%s\n' "org.freedesktop.ModemManager1.Modem.Voice	$1" >>"$t/bus"; }
 export OMB_ROOT=$t PATH=$t/bin:$PATH
 bl=$t/sys/class/backlight/p/bl_power mic=$t/proc/asound/card0/pcm1c/sub0/status
 is() { # what backlight microphone
@@ -28,6 +41,23 @@ is() { # what backlight microphone
 is "lit: off" 0 closed off
 is "dark: on, a hotspot left alone" 4 closed on
 is "a call in the dark: off" 4 "state: RUNNING" off
+touch "$t/calls"; is "a phone call in the dark, whatever the microphone says: off" 4 closed off; rm "$t/calls"
+touch "$t/no-answer"; is "nobody says whether there is a call: off" 4 closed off; rm "$t/no-answer"
+touch "$t/no-modem"; is "no modem: on" 4 closed on; rm "$t/no-modem"
+touch "$t/hotspot"; is "a hotspot: off" 4 closed off; rm "$t/hotspot"
+lit() { [[ $(libexec/wifi-dark-save lit get) == "$2" ]] || fail "$1"; }
+lit "the OnePlus 7: lit is on" true
+phone hotdogb; lit "the 7T: lit is off" false
+timeout 10 libexec/wifi-dark-save || fail "the 7T without a choice: ends"
+libexec/wifi-dark-save lit on; lit "the 7T: switched on" true; is "the 7T, lit switched on: the dark stays as it was, off" 4 closed off
+libexec/wifi-dark-save lit off; lit "the 7T: off again" false
+[[ ! -e $t/etc/omamobile/wifi-powersave-lit ]] || fail "the 7T, off: no choice left that starts the unit"
+timeout 10 libexec/wifi-dark-save || fail "the 7T, off: ends"
+nm=$t/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf; mkdir -p "${nm%/*}"; printf '[connection]\nwifi.powersave=3\n' >"$nm"; echo on >"$t/wlan0"
+timeout 10 libexec/wifi-dark-save; libexec/wifi-dark-save off; [[ $(<"$t/wlan0") == on ]] || fail "power saving on in Settings: our end leaves it on"
+printf '[connection]\nwifi.powersave=2\n' >"$nm"; libexec/wifi-dark-save off; [[ $(<"$t/wlan0") == off ]] || fail "off in Settings: off at the end"
+rm "$nm"
+phone guacamoleb; libexec/wifi-dark-save lit off; is "the OnePlus 7, lit switched off: the dark stays on" 4 closed on; lit "off counts on the OnePlus 7 too" false; rm "$t/etc/omamobile/wifi-powersave-lit"
 touch "$t/etc/omamobile/no-wifi-dark-save"
 is "switched off by the file" 4 closed off
 rm "$t/etc/omamobile/no-wifi-dark-save"
@@ -37,15 +67,53 @@ is "switched off in Settings" 4 closed off
 printf '[connection]\nwifi.powersave=3\n' >"$nm"
 is "switched on in Settings" 0 closed on
 rm "$nm"
+export OMB_HOLD=6
 libexec/wifi-dark-save & pid=$!
 for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
 [[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"
+( i=0; while sleep 0.3; do packets $((++i * 10 + 2000)); done ) & traffic=$!
+trap 'kill $traffic $pid 2>/dev/null || true; rm -rf "$t"' EXIT
 echo 0 >"$bl"
-for _ in {1..80}; do [[ $(<"$t/wlan0") == off ]] && break; sleep 0.1; done
-[[ $(<"$t/wlan0") == off ]] || fail "off within a few seconds of the screen"
-echo 4 >"$bl"
-for _ in {1..80}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
-kill "$pid"; wait "$pid" || fail "it ends cleanly"
+gets off 80 || fail "lit and in use: off within a few seconds"
+sleep 5; [[ $(<"$t/wlan0") == off ]] || fail "lit and in use: it stays off"
+kill $traffic; wait $traffic 2>/dev/null || true
+gets on 70 || fail "lit, nobody uses the network: on after some seconds"
+packets 5000 2000; sleep 1.5; gets on 70 || fail "on again after a jump"
+( i=0; while sleep 0.3; do packets $((++i * 3 + 5000)) 2000; done ) & traffic=$!
+sleep 4; [[ $(<"$t/wlan0") == on ]] || fail "only the network's broadcasts: it stays on"
+kill $traffic; wait $traffic 2>/dev/null || true
+packets 9000; gets off 25 || fail "the first packets: off"
+echo 2437 >"$t/freq"; sleep 6; [[ $(<"$t/wlan0") == off ]] || fail "lit on 2.4 GHz: off"
+echo 5785.0 >"$t/freq"; gets on 80 || fail "back on 5 GHz: on"
+echo "state: RUNNING" >"$mic"; gets off 25 || fail "the microphone: off"; echo closed >"$mic"
+gets on 80 || fail "the microphone closed: on"
+libexec/wifi-dark-save lit off; gets off 25 || fail "the switch: off within seconds"
+echo 4 >"$bl"; gets on 80 || fail "dark: on, also with the lit switch off"
+libexec/wifi-dark-save lit on; echo 0 >"$bl"; gets off 40 || true; gets on 80 || fail "lit, switched on: on"
+touch "$t/calls"; signal CallAdded; gets off 10 || fail "a phone call: off within a second"
+sleep 5; [[ $(<"$t/wlan0") == off ]] || fail "a phone call: stays off"
+echo 4 >"$bl"; sleep 4; [[ $(<"$t/wlan0") == off ]] || fail "a phone call, screen dark: stays off"
+owner() { printf 'sig\t1.0\t5\torg.freedesktop.DBus\t<none>\t/org/freedesktop/DBus\torg.freedesktop.DBus\tNameOwnerChanged\n' >>"$t/bus"; }
+stays() { local i; for ((i = 0; i < $1 * 10; i++)); do [[ $(<"$t/wlan0") == off ]] || return; sleep 0.1; done; }
+mv "$t/calls" "$t/calls-kept"; touch "$t/no-modem"; owner; stays 13 || fail "ModemManager gone during a call: still a call"
+rm "$t/no-modem"; owner; stays 4 || fail "ModemManager back in a call, its list still empty: still a call"
+mv "$t/calls-kept" "$t/calls"; stays 13 || fail "its list has the call again: still a call"
+rm "$t/calls"; signal CallDeleted; gets on 80 || fail "the call ended: on"
+touch "$t/no-modem"; owner; sleep 5; [[ $(<"$t/wlan0") == on ]] || fail "ModemManager gone without a call: nothing changes"
+rm "$t/no-modem"; owner; sleep 2
+touch "$t/calls"; signal CallAdded; gets off 10 || fail "a second call: off"
+rm "$t/calls"; touch "$t/no-modem"; owner; sleep 7; rm "$t/no-modem"; gets on 250 || fail "ModemManager back and says no call: on"
+touch "$t/hotspot"; echo 2 >"$t/sys/class/net/wlan0/carrier_changes"; gets off 45 || fail "a hotspot begins: off"
+rm "$t/hotspot"; echo 3 >"$t/sys/class/net/wlan0/carrier_changes"; gets on 80 || fail "the hotspot ended: on"
+# the fault of 25 Dec: at the stop nobody says what the interface is
+touch "$t/mute"; kill "$pid"; wait "$pid" || fail "it ends cleanly"
+[[ $(<"$t/wlan0") == off ]] || fail "off when it ends, also without an answer"
+rm "$t/mute"
+libexec/wifi-dark-save & pid=$!; gets on 80 || fail "again: on"
+kill -9 "$pid"; wait "$pid" 2>/dev/null || true; pkill -f "tail -n 0 -s 0.1 -F $t/bus" || true
+libexec/wifi-dark-save off; [[ $(<"$t/wlan0") == off ]] || fail "after a crash: what the unit calls switches it off"
+libexec/wifi-dark-save & pid=$!; gets on 80 || fail "once more: on"
+pkill -f "tail -n 0 -s 0.1 -F $t/bus"; rc=0; wait "$pid" || rc=$?
+((rc == 1)) && [[ $(<"$t/wlan0") == off ]] || fail "nobody listens for calls any more: off, and it ends with an error ($rc)"
 pid=''
-[[ $(<"$t/wlan0") == off ]] || fail "off again when it ends"
-echo "ok - Wi-Fi power save only while the screen is dark"
+echo "ok - Wi-Fi power save in the dark, and lit on 5 GHz while nobody uses the network"

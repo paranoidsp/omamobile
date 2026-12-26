@@ -2,6 +2,7 @@
 [Unit]
 Description=Keep new connections on mobile data until a returning Wi-Fi passes data
 After=NetworkManager.service
+ConditionPathExists=!/etc/sysctl.d/60-omamobile-sm8150-net.conf
 Requisite=NetworkManager.service
 PartOf=NetworkManager.service
 

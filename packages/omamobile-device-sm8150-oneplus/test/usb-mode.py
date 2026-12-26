@@ -399,12 +399,12 @@ class Port(unittest.TestCase):
         self.network_is_back()
 
     def test_back_when_interrupted(self):
-        self.refuses = 'acm.GS0'
         for sig in (signal.SIGTERM, signal.SIGINT):
-            p = subprocess.Popen([TOOL, 'set', 'console'], env=dict(self.env, OMAMOBILE_USB_WAIT='30'),
+            p = subprocess.Popen([TOOL, 'set', 'console'], env=dict(self.env, OMAMOBILE_USB_WAIT='30', OMAMOBILE_USB_TTY=self.d + '/never'),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
             self.eventually(lambda: self.linked('acm.GS0') and self.bound)
+            self.assertIsNone(p.poll())     # no serial port, so it still waits when the signal comes, however late
             p.send_signal(sig)
             self.assertNotEqual(p.wait(timeout=15), 0)
             self.network_is_back()

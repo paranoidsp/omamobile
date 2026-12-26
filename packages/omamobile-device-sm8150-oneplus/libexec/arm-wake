@@ -4,7 +4,10 @@
 #
 #   arm-wake arm     before: the RTC wakes the phone in 75 min at the latest. If that can't be set, it fails, and systemd
 #                    then doesn't suspend: a phone that stays awake can be reached, one that never wakes can't.
-#   arm-wake woke    after: our alarm is removed. If it was due, the heartbeat timer didn't do its job, so its service is
+#                    With Wi-Fi and mobile data both off (airplane mode) the hourly heartbeat has nobody to be reached by: it
+#                    rests during the sleep, and the RTC wakes the phone in 6 h at the latest. Alarms and timers wake it as always.
+#                    The volume keys don't wake it; awake they work as ever.
+#   arm-wake woke    after, also when the suspend failed: our alarm is removed, the heartbeat is back. If it was due, the heartbeat timer didn't do its job, so its service is
 #                    started here (it keeps the phone up and reachable for a while, unless the heartbeat is off).
 #
 # The heartbeat (hourly at most) and every other WakeSystem= timer come first; the kernel arms those by itself, and they
@@ -12,7 +15,10 @@
 # it comes within the 75 min; a later one waits in $ours.other while ours is set, and is put back after the sleep.
 # The clock of this RTC may stand at 1970, so only its own time is used here.
 set -u
-within=4500
+within=4500 nobody=21600
+nm=${OMAMOBILE_NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}
+keys=${OMAMOBILE_KEYS_WAKEUP:-/sys/devices/platform/gpio-keys/power/wakeup}
+beat=omamobile-sm8150-heartbeat.timer
 rtcs=${OMAMOBILE_RTC_SYSFS:-/sys/class/rtc}
 ours=${OMAMOBILE_WAKE_FILE:-/run/omamobile-wake-armed}
 
@@ -22,8 +28,14 @@ for d in "$rtcs"/rtc*; do [[ -e $d/wakealarm ]] && { rtc=$d; break; }; done
 read_num() { local v=; { read -r v <"$1"; } 2>/dev/null; [[ $v =~ ^[0-9]+$ ]] || v=; printf -v "$2" '%s' "$v"; }
 put() { { echo "$1" >"$rtc/wakealarm"; } 2>/dev/null; }
 
+# Wi-Fi and mobile data are both switched off. In doubt: no.
+no_radio() { [[ $(grep -cE '^(WirelessEnabled|WWANEnabled)=false$' "$nm" 2>/dev/null) == 2 ]]; }
+beat_back() { [[ ! -e $ours.beat ]] || { systemctl --no-block start "$beat" && rm -f "$ours.beat"; }; }
+
 case ${1:-} in
   arm)
+    [[ ! -e $keys ]] || { echo disabled >"$keys"; } 2>/dev/null || say "the volume keys can still wake the phone"
+    alone=0; if no_radio; then alone=1 within=$nobody; else beat_back; fi
     [[ -n $rtc ]] || { say "no clock that can wake the phone: not suspending"; exit 1; }
     read_num "$rtc/since_epoch" now; read_num "$rtc/wakealarm" alarm; read_num "$ours" mine
     [[ -n $now ]] || { say "the clock can't be read: not suspending"; exit 1; }
@@ -50,11 +62,16 @@ case ${1:-} in
     else
       rm -f "$ours" "$ours.other"
     fi
+    # last: only with a wake set does the heartbeat rest
+    if ((alone)) && timeout 5 systemctl is-active --quiet "$beat"; then
+      : >"$ours.beat" && timeout 5 systemctl stop "$beat" || say "the heartbeat goes on"
+    fi
     ;;
   woke)
     read_num "$ours" mine
     read_num "$ours.other" other
     rm -f "$ours" "$ours.other"
+    beat_back
     [[ -n $rtc && -n $mine ]] || exit 0
     read_num "$rtc/since_epoch" now; read_num "$rtc/wakealarm" alarm
     if [[ -z $alarm || $alarm == "$mine" ]]; then
