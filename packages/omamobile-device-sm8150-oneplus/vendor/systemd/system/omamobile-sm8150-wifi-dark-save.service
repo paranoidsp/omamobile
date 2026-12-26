@@ -1,11 +1,28 @@
 # SPDX-License-Identifier: MIT
 [Unit]
-Description=Wi-Fi power save while the screen is dark
+Description=Wi-Fi power save while the screen is dark or nobody uses the network
 After=NetworkManager.service
-# The OnePlus 7 only, for now: the 7T gets it once it was looked at there.
-ConditionFirmware=device-tree-compatible(oneplus,guacamoleb)
+# The OnePlus 7. The 7T only once someone chose something with the switch connectivity.wifi_powersave_lit; "off" there ends it at once
+ConditionFirmware=|device-tree-compatible(oneplus,guacamoleb)
+ConditionPathExists=|/etc/omamobile/wifi-powersave-lit
+# After 20 starts in an hour it stays off: something is broken for good
+StartLimitIntervalSec=1h
+StartLimitBurst=20
+# At every failure, the last one too. After a kill of the whole group only this switches off: the phone's kernel then kills ExecStopPost as well
+OnFailure=omamobile-sm8150-wifi-power-save-off.service
 
 [Service]
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save
+# Whatever ended it, a crash too: power save goes off
+ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/wifi-dark-save off
+# The stop signal to the script only: it also ended the programs with which the script was switching power save off
+KillMode=mixed
+TimeoutStopSec=20
 Restart=on-failure
-RestartSec=30
+# 2 s, then longer each time, up to 30
+RestartSec=2
+RestartSteps=4
+RestartMaxDelaySec=30
+# 75: another version of the script is installed, start that
+RestartForceExitStatus=75
+SuccessExitStatus=75

@@ -6,6 +6,8 @@
 # been requested for is already running"; OnePlus 7, 2026-12-20 07:30: the
 # heartbeat failed within 30 ms and omamobile-sleepd slept again 6 s later),
 # so keep asking every 0.1 s for up to 10 s; sleepd's dark-resume grace is 5 s.
+# With Wi-Fi and mobile data both off nobody can reach the phone: nothing to stay awake for (see arm-wake).
+[ "$(grep -cE '^(WirelessEnabled|WWANEnabled)=false$' "${OMAMOBILE_NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}" 2>/dev/null)" != 2 ] || exit 0
 hold=${OMAMOBILE_HEARTBEAT_HOLD:-30}
 inhibit=${SYSTEMD_INHIBIT:-systemd-inhibit}
 i=0

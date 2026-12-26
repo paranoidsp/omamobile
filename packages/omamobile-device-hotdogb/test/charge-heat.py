@@ -3,7 +3,7 @@
 """libexec/charge-heat: the decisions against a simulated battery, charger and sensor, then the program itself against a
 fake sysfs, killed. Checked at every step: a hot or freezing battery is never charged once seen, and a phone without a
 usable sensor charges, at 500 mA at most."""
-import fcntl, importlib.machinery, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile, time, unittest
+import fcntl, importlib.machinery, importlib.util, json, os, random, shutil, signal, subprocess, sys, tempfile, time, unittest
 
 PROG = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + '/libexec/charge-heat'
 sys.dont_write_bytecode = True
@@ -20,7 +20,7 @@ class Phone:
         self.t, self.temp, self.lvl, self.cable = 1000.0, temp, level, cable
         self.input, self.current, self.driver_at = True, 1_500_000, None
         self.broken = self.limit = self.refuse = self.refuse_current = False
-        self.frozen = None
+        self.frozen, self.brd = None, 37.0
         self.awake = self.watched = self.alarm = False
         self.notices, self.shown, self.saved = [], [], saved or {}
         self.see = True
@@ -39,6 +39,7 @@ class Phone:
         if self.refuse: return False
         self.input = on and not self.limit
         return True
+    def board(self): return self.brd
     def set_current(self, ua):
         if self.refuse_current: return False
         self.current = ua
@@ -105,7 +106,7 @@ class Sim(unittest.TestCase):
         self.assertEqual(len(self.p.notices), 1)
         self.p.temp = 42.1; self.go(3600)
         self.assertFalse(self.p.input)
-        self.p.temp = 42.0; self.go(31)
+        self.p.temp = 42.0; self.go(45)                    # three readings, not one
         self.assertTrue(self.p.input)
         self.go(600)
         self.assertEqual(self.p.current, 500_000)         # not yet at full speed
@@ -120,8 +121,30 @@ class Sim(unittest.TestCase):
         self.assertFalse(self.p.input)
         self.p.temp = 1.9; self.go(300)
         self.assertFalse(self.p.input)
-        self.p.temp = 2.0; self.go(31)
+        self.p.temp = 2.0; self.go(45)
         self.assertTrue(self.p.input)
+
+    def test_one_low_reading_does_not_end_hot(self):
+        self.begin(temp=46); self.go(60)
+        for low in (30.0, 41.9):
+            self.p.temp = low
+            for _ in range(2): self.g.step(); self.assertFalse(self.p.input)
+            self.p.temp = 45.5; self.g.step()
+            self.assertEqual((self.g.mode, self.p.input), ('hot', False))
+
+    def test_wild_jumps(self):
+        self.begin(); self.go(60)
+        temps = [20.0, 30.0, 40.0]
+        def each(): self.p.temp = temps[self.p.n % 3]
+        self.go(200, each)
+        self.assertEqual((self.g.mode, self.p.current, len(self.p.notices)), ('failed', 500_000, 1))
+        self.p.temp = 30.0; self.go(100)
+        self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+
+    def test_a_jump_to_hot_or_cold_counts_at_once(self):
+        for temp in (46.0, -3.0):
+            self.begin(); self.go(60); self.p.temp = temp; self.g.step()
+            self.assertFalse(self.p.input)
 
     def test_warm_from_the_start(self):
         self.begin(temp=44); self.go(300)
@@ -289,14 +312,152 @@ class Sim(unittest.TestCase):
             self.p.temp = 41; self.go(60)
         self.assertEqual(len(self.p.notices), 1)
 
+    def test_frozen_while_the_board_moves(self):
+        for board in (45.1, 28.9):
+            self.begin(); self.p.frozen = 30.0; self.go(700)
+            self.assertEqual(self.p.current, 1_500_000)
+            self.p.brd = 37.0 + (board - 37.0) * 0.95; self.go(100)
+            self.assertEqual(self.g.mode, 'normal')
+            self.p.brd = board; self.go(100)
+            self.assertEqual((self.g.mode, self.p.input, self.p.current, len(self.p.notices)), ('failed', True, 500_000, 1))
+            self.p.frozen = None; self.go(60)              # it moves again: the doubt ends by itself, without a word
+            self.assertEqual((self.g.mode, self.p.current, len(self.p.notices)), ('normal', 1_500_000, 1))
+
+    def test_a_quick_load_is_not_a_frozen_sensor(self):
+        self.begin(); self.p.frozen = 30.0; self.go(60)
+        self.p.brd = 52.0; self.go(300)
+        self.p.frozen = 30.1; self.go(3600)
+        self.assertEqual(self.g.mode, 'normal')
+
+    def test_without_the_board_sensor(self):
+        self.begin(); self.p.brd = None; self.go(3600)
+        self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+        self.p.temp = 45.0; self.go(31)
+        self.assertFalse(self.p.input)
+
     def test_judge(self):
-        self.assertIsNone(ch.judge(3031, 4000, 60, 62, 4_010_000))
-        self.assertTrue(ch.judge(0, 0, 0, 62, 4_010_000))
-        self.assertTrue(ch.judge(3031, 4000, 60, None, 4_010_000))
-        self.assertTrue(ch.judge(3031, 4000, 60, 80, 4_010_000))
-        self.assertTrue(ch.judge(3031, 3500, 60, 62, 4_010_000))
-        self.assertTrue(ch.judge(None, 4000, 60, 62, 4_010_000))
-        self.assertTrue(ch.judge(65535, 4000, 60, 62, 4_010_000))
+        k = lambda c: round(c * 10) + 2731
+        ok = (k(30), k(30.1), 3850, 300, 38)
+        self.assertIsNone(ch.judge(*ok))
+        self.assertIsNone(ch.judge(k(30), k(30), 3300, -2500, 0))
+        self.assertIsNone(ch.fits(3850, 300, (3500, -1475)))      # the screen went off
+        self.assertIsNone(ch.fits(3870, 1100, (3173, -2500)))     # a charger in the middle of a heavy load
+        self.assertIsNone(ch.fits(3550, 300, (4200, 300)))        # a voltage of another moment than the current
+        self.assertTrue(ch.fits(3400, 300, (4300, 300)))          # nothing explains this
+        self.assertTrue(ch.fits(4300, 300, (3400, 300)))
+        for i, bad in ((0, None), (0, 0), (0, 65535), (0, k(81)), (0, k(-21)), (1, k(36)), (1, None), (2, 0), (2, 65535),
+                       (3, 9000), (4, 101), (4, 65535)):
+            self.assertTrue(ch.judge(*ok[:i], bad, *ok[i + 1:]), (i, bad))
+
+
+class Bus(ch.System):
+    """The program's own reading, with a made-up gauge chip behind the bus."""
+
+    def __init__(self, p):
+        self.p, self.bus, self.zone, self.before, self.chip = p, 0, None, None, {}
+        self.same, self.charger = None, 'Charging'
+    def now(self): return self.p.t
+    def read(self, supply, name): return self.charger if name == 'status' else None
+    def word(self, reg): return self.chip[reg]
+    def set(self, c, mv, ma, soc): self.chip = {0x02: round(c * 10) + 2731, 0x1e: round(c * 10) + 2731, 0x04: mv, 0x10: ma & 0xffff, 0x1c: soc}
+
+
+class AfterEmpty(unittest.TestCase):
+    """After an empty battery: 30 % from the gauge chip and 6 % from the kernel's gauge. All values made up."""
+    go = Sim.go
+
+    def setUp(self):
+        self.p = Phone(level=6)
+        self.bus = Bus(self.p)
+        self.p.temperature = self.bus.temperature
+        run = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run, True)
+        self.addCleanup(setattr, ch, 'RUN', ch.RUN)
+        ch.RUN = run                                       # no "simulate" file of a real phone
+
+    def test_full_speed_after_an_empty_battery(self):
+        self.bus.set(30.0, 3610, 253, 30)
+        Sim.restart(self); self.go(20)
+        self.assertEqual((self.g.mode, self.p.current, self.p.notices), ('normal', 1_500_000, []))
+        # in use on the cable: voltage and current jump, the kernel's level stays 19 to 24 % behind
+        for c, mv, ma, soc, level in ((31.0, 3850, 200, 38, 19), (30.9, 3480, -1500, 38, 19), (30.8, 3870, 300, 38, 19),
+                                      (31.0, 3480, -1400, 37, 18)) * 25:
+            self.bus.set(c, mv, ma, soc); self.p.lvl = level
+            self.go(30, lambda: self.assertEqual(self.p.current, 1_500_000))
+        self.assertEqual(self.p.notices, [])
+
+    def test_readings_in_use_on_the_cable(self):
+        """Made-up pairs under a changing load (gauge chip mV, mA; kernel uV), many over 150 mV apart because the two are read
+        at different moments. None may lead to doubt, and the kernel's side must not even be read."""
+        r = random.Random(1)
+        load = [r.uniform(-1500, 300) for _ in range(400)]
+        pairs = [(round(3800 + .22 * a + r.uniform(-40, 40)), round(a), round(3800 + .22 * b) * 1000) for a, b in zip(load, load[1:])]
+        self.assertGreater(sum(abs(mv - uv / 1000) > 150 for mv, _, uv in pairs), 80)
+        def read(supply, name):
+            self.assertEqual((supply, name), ('pm8150b-charger', 'status'))
+            return 'Charging'
+        self.bus.read = read
+        self.p.lvl = 19
+        self.bus.set(27.6, 3800, 0, 39)
+        Sim.restart(self); self.go(20)
+        for current_too in (True, False):                  # and with a current register that lags behind
+            for i, (mv, ma, _) in enumerate(pairs):
+                self.bus.set(27.6 + i % 3 / 10, mv, ma if current_too else 0, 39)
+                raw, temp = self.bus.temperature()         # every pair is judged, whenever the guard looks
+                self.assertIsNotNone(temp, raw)
+                self.go(3, lambda: self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000)))
+        self.assertEqual(self.p.notices, [])
+
+    def test_still_stops_a_hot_battery(self):
+        self.bus.set(30.0, 3610, 253, 30)
+        Sim.restart(self); self.go(20)
+        self.bus.set(45.0, 3700, 900, 40); self.go(31)
+        self.assertFalse(self.p.input)
+
+    def test_one_jump_is_nothing_and_then_it_is_the_new_normal(self):
+        self.bus.set(30.0, 3610, 253, 30)
+        Sim.restart(self); self.go(20)
+        self.bus.set(30.1, 4500, 253, 30)
+        self.go(300, lambda: self.assertEqual(self.p.current, 1_500_000))
+        self.assertEqual(self.p.notices, [])
+
+    def wobble(self):
+        self.bus.chip[0x04] = 3850 + int(self.p.t * 2) % 7  # a living chip's voltage moves by a few mV
+
+    def test_a_chip_that_hangs(self):
+        """It repeats its last five values, 30 C among them, while the battery gets hot, the level stands and the board is mild."""
+        for board, says in ((37.0, 'Charging'), (None, 'Charging'), (37.0, 'Unknown'), (37.0, None)):      # only a battery at rest is excused
+            self.p.brd, self.p.lvl, self.bus.charger = board, 50, says
+            self.bus.set(30.0, 3850, 300, 50)
+            Sim.restart(self)
+            self.go(1200, self.wobble)
+            self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+            self.p.notices.clear()
+            self.go(290); self.assertEqual(self.g.mode, 'normal')
+            self.go(100)
+            self.assertEqual((self.g.mode, self.p.input, self.p.current, len(self.p.notices)), ('failed', True, 500_000, 1))
+            self.go(7200, lambda: self.assertEqual(self.p.current, 500_000))
+            self.go(60, self.wobble)                       # it lives again
+            self.assertEqual((self.g.mode, self.p.current), ('normal', 1_500_000))
+
+    def test_a_full_battery_at_rest_is_no_fault(self):
+        def tiny(): self.bus.chip[0x04] = 4337 + int(self.p.t / 240) % 2     # charging, and 1 mV more or less every 4 min
+        self.bus.set(30.0, 4337, 0, 100); self.p.lvl = 100
+        Sim.restart(self); self.go(4 * 3600, tiny)
+        self.assertEqual((self.g.mode, self.p.notices), ('normal', []))
+        self.bus.charger = 'Full'                          # and nothing moves at all
+        Sim.restart(self); self.go(4 * 3600)
+        self.assertEqual((self.g.mode, self.p.notices), ('normal', []))
+        self.bus.charger = 'Charging'; self.go(400)        # it charges again: now it counts
+        self.assertEqual(self.g.mode, 'failed')
+
+    def test_a_chip_gone_mad(self):
+        self.bus.set(30.0, 3610, 253, 30)
+        Sim.restart(self); self.go(20)
+        self.bus.chip = dict.fromkeys(self.bus.chip, 0xffff); self.go(60)
+        self.assertEqual((self.g.mode, self.p.input, self.p.current, len(self.p.notices)), ('failed', True, 500_000, 1))
+        self.bus.set(30.0, 3610, 253, 30); self.go(60)
+        self.assertEqual((self.g.mode, self.p.current, len(self.p.notices)), ('normal', 1_500_000, 1))
 
 
 class Notice(unittest.TestCase):
@@ -385,6 +546,8 @@ class Program(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.d, True)
         for f, v in {'pm8150b-charger/status': 'Charging', 'pm8150b-charger/online': '1', 'pm8150b-charger/current_max': '1500000',
                      'pm8150b-charger/usb_type': 'Unknown SDP [DCP] CDP', 'qcom-battery/capacity': '50',
+                     'thermal_zone0/type': 'cpu0-thermal', 'thermal_zone0/temp': '60000',
+                     'thermal_zone3/type': 'pm8150b-thermal', 'thermal_zone3/temp': '37100',
                      'qcom-battery/voltage_now': '3900000'}.items():
             os.makedirs(os.path.dirname(self.d + '/' + f), exist_ok=True)
             self.put(f, v)
@@ -430,6 +593,14 @@ class Program(unittest.TestCase):
         self.put('run/simulate', 'bad'); self.start()
         self.until('notices', ch.NOTES['failed'])
         self.assertEqual((self.get('pm8150b-charger/status'), self.get('pm8150b-charger/current_max')), ('Charging', '500000'))
+
+    def test_board_sensor(self):
+        self.addCleanup(setattr, ch, 'THERMAL', ch.THERMAL); ch.THERMAL = self.d
+        s = ch.System.__new__(ch.System); s.zone = None
+        self.assertEqual(s.board(), 37.1)
+        self.put('thermal_zone3/temp', '38000'); self.assertEqual(s.board(), 38.0)
+        self.put('thermal_zone3/temp', 'junk'); self.assertIsNone(s.board())
+        self.put('thermal_zone3/temp', '39000'); self.assertEqual(s.board(), 39.0)
 
     def test_lock_dies_with_the_program(self):
         self.put('run/simulate', '46'); self.start()
