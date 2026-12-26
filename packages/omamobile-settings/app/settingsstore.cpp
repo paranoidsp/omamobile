@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "settingsstore.h"
+#include "changelog.h"
+#include "outlive.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -24,14 +26,15 @@ namespace {
 // know joins System. Recent changes, Profiles and Advanced are views, not schema pages.
 struct Category { const char *name, *icon, *blurb; };
 const Category kCategories[] = {
-    {"Display", "display", "Brightness, night light, theme and font"},
+    {"Display", "display", "Font size, brightness, night light, theme"},
+    {"Keyboard", "keyboard", "Vibration, height, language, corrections, words"},
     {"Sound & Haptics", "sound", "Sound mode, vibration, do not disturb"},
     {"Power & Battery", "battery", "Charging, sleep and the wake heartbeat"},
     {"Connectivity", "network", "Wi-Fi, mobile data, hotspot, Bluetooth"},
     {"Calls", "call", "Call audio and routing"},
     {"Lock & Security", "lock", "Pattern, password, fingerprint, location"},
     {"Desktop mode", "desktop", "A big screen, keyboard and mouse"},
-    {"System", "system", "Updates, time zone, keyboard, housekeeping"},
+    {"System", "system", "Updates, time zone, housekeeping"},
 };
 const QRegularExpression kId("\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)+\\z");
 const QRegularExpression kCommit("\\A[0-9a-f]{7,40}\\z");
@@ -95,11 +98,25 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
             if (!m_wasInactive) return;
             m_wasInactive = false;
             if (m_stale || m_full) return;   // still starting: the first read is on its way
-            // the quick settings may have switched anything meanwhile: no row counts as known until it is read again
-            m_verified.clear();
-            changedNow();
-            refresh();
+            // The quick settings may have switched anything meanwhile: the page on screen is read again, and only that,
+            // since this runs after every look at another app. Its rows keep the values seen last until the new ones
+            // are there (under a second), without a busy sign.
+            m_returned = true;
+            startStream();
+            if (!m_stream) return;
+            m_quiet = true;
+            emit busyChanged();
+            // a slow command: from here on its row says it is not known, as when a page opens
+            QTimer::singleShot(1000, m_stream, [this] {
+                if (!m_quiet) return;
+                m_quiet = false;
+                emit busyChanged();
+                m_verified.subtract(m_asked);
+                changedNow();
+            });
         });
+    // before the pages hear of it: what they still save then goes through set() below
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_closing = true; });
     m_flush.setSingleShot(true);
     m_flush.setInterval(40);   // answers that come together are drawn together
     connect(&m_flush, &QTimer::timeout, this, &SettingsStore::changedNow);
@@ -110,6 +127,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
 }
 
 SettingsStore::~SettingsStore() {
+    Outlive::release(this);
     // let the reader stop its probes: killed outright (what QProcess does), it would leave a hung one behind
     if (m_stream) { m_stream->disconnect(this); m_stream->terminate(); m_stream->waitForFinished(500); }
 }
@@ -137,11 +155,23 @@ void SettingsStore::run(const QStringList &args, std::function<void(int, const Q
     auto *p = new QProcess(this);
     p->setProgram(prog);
     p->setArguments(args);
+    if (!Outlive::asksOnly(args)) {
+        QStringList before;   // closing: the last change waits for those still running, or an older value could win
+        if (m_closing)
+            for (auto *o : findChildren<QProcess *>(Qt::FindDirectChildrenOnly))
+                if (o->property("outlive").toBool() && o->state() != QProcess::NotRunning) before << QString::number(o->processId());
+        if (!before.isEmpty()) {
+            p->setProgram("/bin/sh");
+            p->setArguments(QStringList{"-c", "n=0; for p in $1; do while [ $n -lt 600 ] && kill -0 $p 2>/dev/null; do n=$((n + 1)); sleep 0.1; done; done; shift; exec \"$@\"",
+                                        "sh", before.join(' '), prog} + args);
+        }
+        Outlive::prepare(p);
+    }
     ++m_busy; emit busyChanged();
     auto finish = [this, p, done](int code) {
         if (p->property("done").toBool()) return;
         p->setProperty("done", true);
-        const auto out = p->readAllStandardOutput(), err = p->readAllStandardError();
+        const auto out = Outlive::read(p), err = Outlive::read(p, true);
         p->deleteLater();
         --m_busy; emit busyChanged();
         done(code, out, err);
@@ -186,6 +216,7 @@ void SettingsStore::stopStream() {
 // One reader at a time: a newer one makes the running one's answers old.
 void SettingsStore::startStream() {
     stopStream();
+    m_quiet = false;
     m_streamScope = m_scope;
     m_unread.clear();
     m_asked.clear();
@@ -209,9 +240,20 @@ void SettingsStore::readStream() {
         const auto line = QJsonDocument::fromJson(m_stream->readLine()).object();
         const auto type = line.value("type").toString();
         if (type == "build") {
+            const auto head = m_head, profile = m_profile;
             loadBuild(line);
             settingsTiming("journal values");
-            if (m_full) { m_full = false; afterBuild(); }
+            if (m_full || head != m_head || profile != m_profile) { m_full = m_returned = false; afterBuild(); }
+            else if (m_returned) {
+                m_returned = false;
+                // a row that is not being read now may have changed too: its own page reads it when it opens
+                m_verified.intersect(m_asked);
+                // the reader itself took longer than the quiet second: nothing was asked yet when that ended
+                if (!m_quiet) { m_verified.subtract(m_asked); changedNow(); }
+                // what changes without the journal's head: a change waiting to be kept, and the pattern
+                if (!m_pending.isEmpty() || !QDir(QFileInfo(m_cacheFile).absolutePath() + "/pending").isEmpty()) fetchPending();
+                if (m_scope == "category:Lock & Security") fetchPattern();
+            }
         } else if (type == "live") {
             loadLive(line);
         } else if (type == "choices") {
@@ -231,6 +273,7 @@ void SettingsStore::streamEnded() {
     if (!m_stream) return;
     m_stream->deleteLater();
     m_stream = nullptr;
+    m_quiet = false;
     --m_busy; emit busyChanged();
     // not even the journal: what is drawn is the last run's and stays faded
     if (m_stale) say(tr("The settings on this phone could not be read."), true);
@@ -258,6 +301,10 @@ void SettingsStore::afterBuild() {
         if (c == 0) { m_history = QJsonDocument::fromJson(o).array().toVariantList(); emit historyChanged(); }
     });
     fetchPending();
+    fetchPattern();
+}
+
+void SettingsStore::fetchPattern() {
     run({"state"}, [this](int c, const QByteArray &o, const QByteArray &) {
         const auto line = QString::fromUtf8(o).trimmed().section('\n', 0, 0);
         m_patternState = c == 127 ? QString() : (line.isEmpty() ? QStringLiteral("unset") : line);
@@ -367,6 +414,21 @@ bool SettingsStore::historyDeletable() const {
 // Only with a keyboard that reads them (squeekboard-omamobile 1.43.1-24 has this file)
 bool SettingsStore::keyboardWords() const {
     return QFileInfo::exists(qEnvironmentVariable("OMAMOBILE_KEYBOARD_WORDS", QStringLiteral("/usr/share/omamobile/keyboard-words")));
+}
+
+// The keyboard's changelog, from its own package (squeekboard-omamobile 1.43.1-33 has this file)
+QVariantList SettingsStore::keyboardChanges() const {
+    QFile f(qEnvironmentVariable("OMAMOBILE_KEYBOARD_CHANGES", QStringLiteral("/usr/share/omamobile/keyboard-changelog.md")));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return parseChangelog(QString::fromUtf8(f.read(1 << 20)));
+}
+
+// The one that is installed: pacman keeps a folder NAME-VERSION for each package
+QString SettingsStore::keyboardVersion() const {
+    const QDir db(qEnvironmentVariable("OMAMOBILE_PACMAN_LOCAL", QStringLiteral("/var/lib/pacman/local")));
+    const QString name = QStringLiteral("squeekboard-omamobile-");
+    for (const auto &e : db.entryList({name + "[0-9]*"}, QDir::Dirs)) return e.mid(name.size());
+    return {};
 }
 
 // Not a setting: there is nothing to undo, so it leaves no entry in Recent changes.
@@ -488,6 +550,18 @@ bool SettingsStore::derive() {
         }
         m_settings.append(s);
     }
+    // a setting that does nothing while another one is off: greyed out, its value kept
+    for (auto &v : m_settings) {
+        auto s = v.toMap();
+        const auto needs = s.value("needs").toString();
+        if (needs.isEmpty()) continue;
+        for (const auto &o : std::as_const(m_settings)) {
+            const auto other = o.toMap();
+            if (other.value("id").toString() == needs && other.value("value").typeId() == QMetaType::Bool && !other.value("value").toBool())
+                s["offBecause"] = other.value("title");
+        }
+        v = s;
+    }
     m_checking = m_stale || !m_asked.isEmpty();
     rebuildCategories();
     return old != m_settings;
@@ -568,13 +642,13 @@ QVariantList SettingsStore::settingsIn(const QString &category) const {
 
 QVariantList SettingsStore::search(const QString &query) const {
     QVariantList out;
-    const auto q = query.trimmed();
-    if (q.isEmpty()) return out;
+    const auto words = query.simplified().split(' ', Qt::SkipEmptyParts);   // every word, in any order
+    if (words.isEmpty()) return out;
     for (const auto &v : m_settings) {
         const auto s = v.toMap();
         const auto hay = QStringList{s.value("id").toString(), s.value("title").toString(), s.value("summary").toString(),
-                                     s.value("page").toString(), s.value("section").toString()}.join(' ');
-        if (hay.contains(q, Qt::CaseInsensitive)) out.append(s);
+                                     s.value("page").toString(), s.value("section").toString(), s.value("keywords").toString()}.join(' ');
+        if (std::all_of(words.begin(), words.end(), [&hay](const QString &w) { return hay.contains(w, Qt::CaseInsensitive); })) out.append(s);
     }
     return out;
 }
@@ -654,7 +728,8 @@ void SettingsStore::set(const QString &id, const QVariant &value) {
     const auto now = setting(id);
     // its real state is not known (yet): a switch or a step from what is drawn could go the wrong way
     const auto widget = now.value("widget").toString();
-    if (now.value("checking").toBool() || (now.value("unread").toBool() && (widget == "toggle" || widget == "stepper"))) return;
+    // (closing: what waits was tapped when it was known, and there is no later)
+    if (!m_closing && (now.value("checking").toBool() || (now.value("unread").toBool() && (widget == "toggle" || widget == "stepper")))) return;
     // show the new value now, marked saving, until the backend has applied (or refused) it
     const auto type = now.value("type").toString();
     m_saving[id] = type == "bool" ? QVariant(v == "on") : (type == "int" || type == "float") ? QVariant(v.toDouble()) : QVariant(v);

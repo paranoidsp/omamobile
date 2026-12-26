@@ -29,8 +29,13 @@ import "SwitcherModel.js" as SwitcherModel
 // failure (the keyboard case), and otherwise the one from the last time
 // recent apps were open.
 //
-// On its side (TOUCH-PLAN 2.4: 1040x480) a card keeps the screen's shape,
-// so its preview isn't stretched, and the bottom actions keep their row.
+// A card has its picture's shape, so the picture fills it: a window beside
+// the on-screen keyboard is shorter than the screen, and in a card of the
+// screen's shape it stood small between two empty bands. The pictures are
+// taken again when the keyboard came or went (retake).
+//
+// On its side (TOUCH-PLAN 2.4: 1040x480) a card is no wider than the
+// screen's shape allows, and the bottom actions keep their row.
 //
 // A card is named as the app drawer names the app: its desktop entry's
 // name, found by the window's class (SwitcherModel.js, which also knows
@@ -114,12 +119,59 @@ Item {
     return still && still.url ? still.url : ""
   }
 
+  // ---------------------------------------------------------------- pictures after the keyboard
+
+  // The keyboard resizes every window, those on other screens too, and a
+  // picture is a still: one taken before stays as it was. Often the keyboard
+  // leaves just after recent apps open, as the app loses the focus. A hidden
+  // window doesn't even draw at its new size (Chromium) until the first
+  // capture asks it to, so its first picture has the old one in a frame of
+  // the new size. So after each such change, and only then, the cards take
+  // two pictures (the one taken as recent apps open is the first, when the
+  // change was before), once the windows' own resize animation is over and
+  // nothing is being swiped; their stills follow the last.
+  readonly property int resizeSettle: 450
+  property bool windowsResized: false
+  property int retakes: 0
+  signal retake()
+  signal retaken()
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (!SwitcherModel.keyboardEvent(event)) return
+      root.windowsResized = true
+      if (root.opened) root.retakeIn(2)
+    }
+  }
+  function retakeIn(times) {
+    windowsResized = false
+    retakes = times
+    retakeTimer.restart()
+  }
+  Timer {
+    id: retakeTimer
+    interval: root.resizeSettle
+    onTriggered: {
+      if (!root.opened || root.closingAll) return
+      if (cards.moving || settle.running) { restart(); return }
+      if (root.retakes <= 0) { root.retaken(); return }
+      root.retakes--
+      root.retake()
+      restart()
+    }
+  }
+
   // Host lifecycle (`shell summon` / `shell hide`).
   function open(payloadJson) {
     opened = true
+    if (windowsResized) retakeIn(1)
     confirmClear = false
   }
   function close() {
+    // Closed before the pictures were taken again: the next time, then.
+    if (retakes > 0) windowsResized = true
+    retakes = 0
+    retakeTimer.stop()
     opened = false
     confirmClear = false
     closeActions()
@@ -515,14 +567,33 @@ Item {
           running: root.opened && !capture.hasContent && slot.retries < 3
           onTriggered: {
             slot.retries++
-            slot.resting = true                // the capture drops its context
-            slot.resting = false               // and makes a new one
+            slot.startAgain()
           }
+        }
+        function startAgain() {
+          resting = true                       // the capture drops its context
+          resting = false                      // and makes a new one
         }
         Connections {
           target: root
           function onOpenedChanged() { slot.retries = 0; slot.resting = false }
+          // The picture on the card stays until the new one is there.
+          function onRetake() {
+            if (capture.hasContent) capture.captureFrame()
+            else slot.startAgain()
+          }
+          function onRetaken() { slot.keepStill() }
         }
+
+        // The picture's width over its height: the capture's, else the
+        // still's, else the last one this card had, else the screen's.
+        property real shape: cards.previewAspect
+        readonly property real pictureShape: capture.hasContent
+          ? SwitcherModel.shapeOf(capture.sourceSize.width, capture.sourceSize.height)
+          : still.visible ? SwitcherModel.shapeOf(still.implicitWidth, still.implicitHeight) : 0
+        onPictureShapeChanged: if (pictureShape > 0) shape = pictureShape
+        readonly property var cardSize: SwitcherModel.cardSize(shape, width,
+          height - title.height - Style.space(8), card.border.width)
 
         // The capture's frame as this window's still, at about the card's
         // logical size in pixels. grabToImage renders targetSize times the
@@ -547,8 +618,8 @@ Item {
         Text {
           id: title
           objectName: "cardTitle"
-          anchors.left: card.left
-          anchors.right: card.right
+          anchors.left: parent.left
+          anchors.right: parent.right
           anchors.bottom: card.top
           anchors.bottomMargin: Style.space(8)
           opacity: card.opacity
@@ -566,9 +637,12 @@ Item {
         Rectangle {
           id: card
 
-          width: parent.width
-          height: parent.height - title.height - Style.space(8)
-          y: title.height + Style.space(8) + drag.lift
+          objectName: "card"
+          width: slot.cardSize.width
+          height: slot.cardSize.height
+          x: Math.round((slot.width - width) / 2)
+          // In the middle of the row, under its title.
+          y: Math.round((slot.height + title.height + Style.space(8) - height) / 2) + drag.lift
           radius: Style.cornerRadius
           clip: true
           color: Commons.Color.background
@@ -578,6 +652,7 @@ Item {
 
           // The window's still from an earlier frame, until the capture has one.
           Image {
+            id: still
             objectName: "cardStill"
             anchors.fill: parent
             anchors.margins: card.border.width

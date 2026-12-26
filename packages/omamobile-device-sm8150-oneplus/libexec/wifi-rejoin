@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""When Wi-Fi comes back after a short loss, new connections stay on mobile data until Wi-Fi really passes data.
+
+NetworkManager keeps Wi-Fi's routes while the phone moves to another access point. The kernel skips them as long as the link
+is lost (sysctl.d/60-omamobile-sm8150-net.conf) and prefers them again the moment it is back, 2-3 s before data passes: every
+connection begun in between hung. So, from the loss on, these rules, after Tailscale's (5210-5270) and after 5300, which keeps
+a connection on the link it began on (dispatcher.d/60-omamobile-sm8150-links):
+  5309  who asks for one of the two interfaces itself gets it
+  5310  the main table without its default routes: the local network stays reachable
+  5311  mobile data's own table; for IPv6 "unreachable" if mobile data has none, so that apps take IPv4 at once
+Back on the link, a connection to NetworkManager's test address is tried over Wi-Fi every half second. The first answer of any
+kind (a refusal or a sign-in page too) takes the rules out. No answer in 15 s, or no link for a minute: out as well, the rest is
+for NetworkManager and wifi-no-internet. Without mobile data, or when a VPN carries new connections, nothing happens at all.
+
+What began on mobile data that way would run on there to its end, a long download too. So once Wi-Fi has answered every 5 s for a
+minute, those connections are ended, and the app makes a new one over Wi-Fi. Which ones: they weren't there before the loss and were
+when it ended. Left alone is who chose mobile data itself, bound to its interface or address, and Tailscale, the modem's programs
+MMS and ssh (a terminal session can't resume and costs little). For an address the kernel doesn't say it outright, but it gives connect() an even port and bind() an odd one
+(inet_hash_connect, inet_csk_find_open_port), and it says so where the port was left to connect(). UDP has no such sign: ended are
+only connected sockets to port 443 (HTTP/3) of a user's programs.
+
+It also tells that dispatcher script about an IPv6 address that comes after NetworkManager's "up", often seconds later. NetworkManager
+has no event for it unless DHCPv6 gives a lease, so connections from it did not end when Wi-Fi was turned off.
+    wifi-rejoin          the service
+    wifi-rejoin clear    take the rules out
+"""
+import errno, ipaddress, json, os, re, select, signal, socket, struct, subprocess, sys, threading, time
+
+LINKS = os.environ.get('OMAMOBILE_LINKS_STATE', '/run/omamobile-links')
+WIFI = os.environ.get('WIFI_REJOIN_DEVICES', 'wl')      # how a Wi-Fi interface's name begins
+SCRIPT = os.environ.get('OMAMOBILE_LINKS_SCRIPT', '/usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links')
+PREFS = 5311, 5310, 5309
+STEADY, STEP, LATER = float(os.environ.get('WIFI_REJOIN_STEADY', 60)), 5, float(os.environ.get('WIFI_REJOIN_LATER', 30))
+LIMIT = 3600                            # then what is left stays where it is
+USERS = int(os.environ.get('WIFI_REJOIN_USERS', 1000))       # the first uid of a person
+NEVER = re.compile(r'"(ssh|tailscaled|ModemManager|mms[^"]*|omamobile-(mmd|modem)[^"]*)"')
+EVERY, ANSWER_IN, LINK_IN = .5, 15, 60
+RTMGRP_LINK, RTM_NEWLINK, RTM_DELLINK, IFLA_IFNAME, IFF_LOWER_UP = 1, 16, 17, 3, 0x10000
+RTMGRP_IPV6_IFADDR, RTMGRP_IPV6_ROUTE, RTM_NEWADDR, RTM_NEWROUTE, RTA_OIF, RT_TABLE_MAIN = 0x100, 0x400, 20, 24, 4, 254
+SETTLED = 1                             # seconds from the last IPv6 change to a look
+
+
+def log(text):
+    print('wifi-rejoin: ' + text, flush=True)
+
+
+PATIENCE = 5                            # seconds for any program: one that hangs must not hold us up with the rules in
+
+
+def ip(*argv):
+    try:
+        p = subprocess.run(('ip',) + argv, capture_output=True, text=True, timeout=PATIENCE)
+    except subprocess.TimeoutExpired:
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def clear():
+    for family in '-4', '-6':
+        for pref in PREFS:
+            while ip(family, 'rule', 'del', 'pref', str(pref)) is not None:
+                pass
+
+
+def table(dev):
+    """the table the dispatcher script made for this link, or None"""
+    try:
+        with open(os.path.join(LINKS, dev)) as f:
+            return str(int(f.readline()))
+    except (OSError, ValueError):
+        return None
+
+
+def other_link(wifi):
+    """(interface, table) of the best other link with a way out over IPv4, or None"""
+    for line in (ip('-4', 'route', 'show', 'default') or '').splitlines():     # by metric, best first
+        words = line.split()
+        dev = words[words.index('dev') + 1] if 'dev' in words[:-1] else wifi
+        if not dev.startswith(WIFI) and 'linkdown' not in words and table(dev):
+            return dev, table(dev)
+
+
+def look_at(dev, names):
+    """{cookie: (kind, from, to, programs)} of the connections from this link's addresses whose program didn't choose the link
+    itself. The kernel gives a cookie to one connection only, so the same ports used again are another one. Without names: cheaper, and with those that NEVER leaves out.
+    None: ss failed or hung, so nothing is known."""
+    out = {}
+    try:
+        with open(os.path.join(LINKS, dev)) as f:
+            addresses = f.read().split()[1:]
+        with open('/proc/sys/net/ipv4/ip_local_port_range') as f:
+            low, high = map(int, f.read().split())
+    except (OSError, ValueError):
+        addresses = []
+    if not addresses:
+        yield
+        yield out
+        return
+    # one call for all: with the names of programs it is slow (0.1 s on the phone)
+    p = subprocess.Popen(['ss', '-H', '-n', '-e', '-O', '--inet-sockopt', '-t', '-u'] + ['-p'] * names + ' or '.join('src ' + a for a in addresses).split(),
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    end = time.monotonic() + PATIENCE
+    yield
+    try:
+        text = p.communicate(timeout=max(.1, end - time.monotonic()))[0]
+    except subprocess.TimeoutExpired:
+        p.kill()                        # not waited for: that could hang too
+        text = None
+    if text is None or p.returncode != 0:
+        log('ss gave no answer')
+        yield None
+        return
+    for line in text.splitlines():
+        f = line.split(None, 6)                 # tcp|udp, state, 2 queues, from, to, the rest
+        if len(f) < 7 or '%' in f[4] or 'fwmark:' in f[6] or 'bind_addr_no_port' in f[6] or NEVER.search(f[6]):
+            continue
+        cookie, uid = re.search(r'\bsk:(\w+)', f[6]), re.search(r'\buid:(\d+)', f[6])     # uid not shown: root
+        if f[0] == 'tcp':
+            port = int(f[4].rpartition(':')[2])
+            ours = low <= port <= high and (port - low) % 2 == 0 and not f[5].endswith(':22')     # ssh: a terminal can't resume
+        else:
+            ours = f[5].endswith(':443') and int(uid[1] if uid else 0) >= USERS
+        if cookie and ours:
+            out[cookie[1]] = (f[0], f[4], f[5], frozenset(re.findall(r'\("([^"]*)",pid=(\d+)', f[6])))
+    yield out
+
+
+def chosen_for(dev, names=True):
+    look = look_at(dev, names)
+    next(look)                          # ss is running
+    return next(look)                   # its answer
+
+
+def messages(data):
+    """(kind, body, offset of the attributes in it) of each netlink message we know"""
+    while len(data) >= 16:
+        size, kind = struct.unpack_from('=IH', data)
+        if size < 16:
+            return
+        fixed = {RTM_NEWLINK: 16, RTM_DELLINK: 16, RTM_NEWADDR: 8, RTM_NEWROUTE: 12}.get(kind)
+        if fixed and size >= 16 + fixed:
+            yield kind, data[16:size], fixed
+        data = data[(size + 3) & ~3:]
+
+
+def attribute(body, at, wanted):
+    while at + 4 <= len(body):
+        n, what = struct.unpack_from('=HH', body, at)
+        if n < 4:
+            return None
+        if what == wanted:
+            return body[at + 4:at + n]
+        at += (n + 3) & ~3
+
+
+def links(data):
+    """(interface, has a link) of each link message; None as the second: it is gone"""
+    for kind, body, at in messages(data):
+        name = attribute(body, at, IFLA_IFNAME) if kind in (RTM_NEWLINK, RTM_DELLINK) else None
+        if name:
+            up = bool(struct.unpack_from('=I', body, 8)[0] & IFF_LOWER_UP) if kind == RTM_NEWLINK else None
+            yield name.split(b'\0')[0].decode(errors='replace'), up
+
+
+def ipv6_changes(data):
+    """the interfaces with a new IPv6 address, or a new IPv6 default route in the main table"""
+    for kind, body, at in messages(data):
+        if kind == RTM_NEWADDR and body[0] == socket.AF_INET6 and body[3] == 0:     # scope global
+            index = struct.unpack_from('=I', body, 4)[0]
+        elif kind == RTM_NEWROUTE and body[0] == socket.AF_INET6 and body[1] == 0 and body[4] == RT_TABLE_MAIN:
+            index = struct.unpack('=I', attribute(body, at, RTA_OIF) or bytes(4))[0]
+        else:
+            continue
+        try:
+            yield socket.if_indextoname(index)
+        except OSError:
+            pass
+
+
+def tell_ipv6(dev):
+    """has the dispatcher script take in this link's IPv6 addresses, if it doesn't know them all"""
+    if 'via' not in (ip('-6', 'route', 'show', 'default', 'dev', dev) or '').split():
+        return
+    lines = (ip('-6', '-o', 'addr', 'show', 'dev', dev, 'scope', 'global') or '').splitlines()
+    have = {ipaddress.ip_interface(x.split()[3]).network for x in lines}
+    known = set()
+    try:
+        with open(os.path.join(LINKS, dev)) as f:
+            known = {ipaddress.ip_interface(x.strip()).network for x in f.readlines()[1:]}
+    except (OSError, ValueError):
+        pass
+    if have - known:
+        try:
+            subprocess.run([SCRIPT, dev, 'address'], timeout=3 * PATIENCE)
+        except subprocess.TimeoutExpired:
+            log('the links script hung')
+        log('took in the IPv6 address that came later')
+
+
+class Target:
+    """the test address; looked up while mobile data carries the question, kept for the next time"""
+    def __init__(self):
+        self.found, self.none, self.busy = [], False, None
+
+    def look_up(self):
+        if not (self.busy and self.busy.is_alive()):
+            self.busy = threading.Thread(target=self._look_up, daemon=True)
+            self.busy.start()
+
+    def _look_up(self):
+        nm = 'org.freedesktop.NetworkManager'
+        try:
+            p = subprocess.run(['busctl', '--system', '--json=short', 'get-property', nm, '/org/freedesktop/NetworkManager', nm, 'ConnectivityCheckUri'],
+                               capture_output=True, text=True, timeout=10)
+            url = json.loads(p.stdout)['data']
+            self.none = not url
+            host = url.split('://', 1)[-1].split('/', 1)[0]
+            name, _, port = host.rpartition(':') if host.rpartition(':')[2].isdigit() else (host, '', 80)
+            got = socket.getaddrinfo(name.strip('[]'), int(port), type=socket.SOCK_STREAM)
+            first = {}
+            for family, _, _, _, address in got:
+                first.setdefault(family, address)
+            self.found = list(first.items())
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            pass
+
+
+class Probe:
+    """connections over one interface; an answer to any of them, also a late one, counts"""
+    def __init__(self, dev):
+        self.dev, self.open = dev, []
+
+    def send(self, targets):
+        for family, address in targets:
+            s = socket.socket(family, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.dev.encode())
+                if s.connect_ex(address) == errno.EINPROGRESS:
+                    self.open.append(s)
+                    continue
+            except OSError:
+                pass
+            s.close()
+
+    def answered(self, s):
+        self.open.remove(s)
+        error = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        s.close()
+        return error in (0, errno.ECONNREFUSED)
+
+    def close(self):
+        for s in self.open:
+            s.close()
+        self.open = []
+
+
+class Rejoin:
+    def __init__(self):
+        self.up = {}                    # Wi-Fi interface: has a link
+        self.dev = self.other = None    # the rules are in for this Wi-Fi, over that link
+        self.end = self.next = 0
+        self.target, self.probe = Target(), None
+        self.ipv6 = {}                  # interface: when to look at its IPv6 addresses
+        self.wifi = self.mobile = None  # connections begun on this mobile link wait to be ended until this Wi-Fi is steady
+        self.old, self.ours = set(), {}         # there before the loss (cookies); begun on mobile data because of it (as chosen_for)
+        self.steady = self.check = None # answers since; the connection tried just now
+        self.at = self.until = self.heard = 0
+        self.again = False              # look whether any are left before a new minute
+
+    def link(self, dev, up):
+        before, self.up[dev] = self.up.get(dev), up
+        if up is None:
+            del self.up[dev]
+        if dev == self.wifi and up != before:
+            self.unsteady(0)
+        if self.dev is None:
+            if before and up is False:
+                self.lost(dev)
+        elif dev == self.dev and up != before:
+            if up is None:
+                self.done('Wi-Fi is gone')
+            else:
+                self.wait_for(up)
+
+    def lost(self, dev):
+        other = table(dev) and other_link(dev)
+        if other:                       # first of all, and beside the rules: apps connect again at once, and that already counts
+            before = look_at(other[0], names=False)
+            next(before)
+        # a VPN carries new connections: these rules come before most VPNs' and would lead around it
+        now = (ip('-4', 'route', 'get', '192.0.2.1') or '').split()
+        if not other or 'dev' not in now or now[now.index('dev') + 1] not in (dev, other[0]):
+            return
+        self.dev, self.other = dev, other[0]
+        for family in '-4', '-6':
+            way = ['lookup', other[1]]
+            if family == '-6' and not ip('-6', 'route', 'show', 'default', 'table', other[1]):
+                way = ['unreachable']
+            ip(family, 'rule', 'add', 'pref', '5309', 'oif', dev, 'lookup', 'main')
+            ip(family, 'rule', 'add', 'pref', '5309', 'oif', other[0], 'lookup', other[1])
+            ip(family, 'rule', 'add', 'pref', '5310', 'lookup', 'main', 'suppress_prefixlength', '0')
+            ip(family, 'rule', 'add', 'pref', '5311', *way)
+        if self.wifi is None:           # else: some still wait since the loss before
+            self.ours = {}
+        before = next(before)           # without it nobody knows what was there: nothing is ended after this drop
+        self.old = None if before is None else set(before) - set(self.ours)
+        self.target.look_up()
+        self.wait_for(False)
+
+    def wait_for(self, up):
+        now = time.monotonic()
+        if self.probe:
+            self.probe.close()
+        self.probe = Probe(self.dev) if up else None
+        self.since, self.next, self.end = now, now, now + (ANSWER_IN if up else LINK_IN)
+
+    def done(self, why):
+        clear()
+        if self.probe:
+            self.probe.close()
+        if self.old is not None:
+            self.ours.update((k, x) for k, x in (chosen_for(self.other) or {}).items() if k not in self.old)
+        if self.dev in self.up and self.ours:
+            self.wifi, self.mobile = self.dev, self.other
+            self.unsteady(0)
+            self.until = time.monotonic() + LIMIT
+            self.again = False          # just looked
+        self.dev = self.other = self.probe = None
+        log(why)
+
+    def unsteady(self, wait):
+        if self.check:
+            self.check.close()
+        self.steady = self.check = None
+        self.again = True
+        self.at = time.monotonic() + wait
+
+    def settle(self):
+        """ends what we put on mobile data, once Wi-Fi is steady; returns how long to wait"""
+        if self.wifi is None or self.dev is not None:
+            return None
+        if self.wifi not in self.up or table(self.mobile) is None:
+            self.unsteady(0)
+            self.wifi = None
+            return None
+        if not self.up[self.wifi]:
+            return None                 # the link event wakes us
+        now = time.monotonic()
+        if now < self.at:
+            return self.at - now
+        if self.check:                  # no answer since the last step
+            self.unsteady(LATER)
+            return LATER
+        minute = self.steady is not None and now - self.steady >= STEADY
+        # a VPN, a dead Wi-Fi, or someone prefers mobile data: ended connections would only begin there again, so don't even ask
+        if (minute or self.steady is None) and not self.over_wifi():
+            there = chosen_for(self.mobile, names=False)
+            if now >= self.until or there is not None and not set(self.ours) & set(there):
+                self.wifi = None
+                return None
+            # right after Wi-Fi's return its route can be a second late: that is none of these
+            wait = 2 if now < self.until - LIMIT + 15 else LATER
+            self.unsteady(wait)
+            return wait
+        # the phone slept since the last answer: that one says nothing about now, so ask once more
+        if minute and time.clock_gettime(time.CLOCK_BOOTTIME) - self.heard < STEP + 2:
+            left = self.still_ours()
+            for kind, here, there, _ in left:
+                try:
+                    subprocess.run(['ss', '-K', '-H', '-n', '-t' if kind == 'tcp' else '-u', 'src', here, 'dst', there], capture_output=True, timeout=PATIENCE)
+                except subprocess.TimeoutExpired:
+                    log('ss hung: the rest stays where it is')
+                    break
+            if left:
+                log('Wi-Fi is steady: ended %d connections that began on mobile data while it was away' % len(left))
+            self.wifi = None
+            return None
+        # looking at the connections costs far more than asking over Wi-Fi: only here, when a minute begins anew, and at its end
+        if self.again and (now >= self.until or not self.still_ours()):
+            self.wifi = None
+            return None
+        self.again = False
+        self.check = Probe(self.wifi)
+        self.check.send(self.target.found)
+        self.at = now + STEP
+        return STEP
+
+    def still_ours(self):
+        """those of self.ours that are there now, with the same addresses and a program that had them then"""
+        now = chosen_for(self.mobile) or {}
+        return [x for k, x in self.ours.items() if k in now and now[k][:3] == x[:3] and (now[k][3] & x[3] or now[k][3] == x[3])]
+
+    def over_wifi(self):
+        """new connections use Wi-Fi"""
+        words = (ip('-4', 'route', 'get', '192.0.2.1') or '').split()
+        return 'dev' in words and words[words.index('dev') + 1] == self.wifi
+
+    def look(self):
+        """IPv6 addresses that are due; returns how long until the next"""
+        now = time.monotonic()
+        for dev in [d for d, at in self.ipv6.items() if at <= now]:
+            del self.ipv6[dev]
+            tell_ipv6(dev)
+        return max(0, min(self.ipv6.values()) - time.monotonic()) if self.ipv6 else None
+
+    def tick(self):
+        """what is due now; returns how long to wait (None: for the next link event)"""
+        if self.dev is None:
+            return None
+        now = time.monotonic()
+        if now >= self.end:
+            self.done('no answer over Wi-Fi in %d s: left to NetworkManager' % ANSWER_IN if self.probe else 'no Wi-Fi for %d s' % LINK_IN)
+        elif table(self.other) is None or not os.path.exists('/sys/class/net/' + self.other):
+            self.done('mobile data is gone')
+        elif self.probe and self.target.none:
+            self.done('no test address: new connections use Wi-Fi')
+        elif now >= self.next:
+            if self.probe:
+                self.probe.send(self.target.found)
+            self.next = now + EVERY
+        return None if self.dev is None else max(0, self.next - time.monotonic())
+
+    def run(self):
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+        s.bind((0, RTMGRP_LINK | RTMGRP_IPV6_IFADDR | RTMGRP_IPV6_ROUTE))
+        for dev in os.listdir('/sys/class/net'):
+            if dev.startswith(WIFI):
+                try:
+                    with open('/sys/class/net/%s/carrier' % dev) as f:
+                        self.up[dev] = f.read().strip() == '1'
+                except OSError:         # not switched on
+                    self.up[dev] = False
+        self.ipv6 = {dev: 0 for dev in os.listdir(LINKS)} if os.path.isdir(LINKS) else {}
+        while True:
+            wait = min((x for x in (self.tick(), self.look(), self.settle()) if x is not None), default=None)
+            tried = [x for p in (self.probe, self.check) if p for x in p.open]
+            for r in select.select([s], tried, [], wait):
+                for x in r:
+                    if x is s:
+                        try:
+                            data = s.recv(65536)
+                        except OSError as e:
+                            if e.errno != errno.ENOBUFS:
+                                raise
+                            sys.exit('wifi-rejoin: missed link events')     # systemd starts it again
+                        for dev, up in links(data):
+                            if dev.startswith(WIFI):
+                                self.link(dev, up)
+                        for dev in ipv6_changes(data):
+                            self.ipv6[dev] = time.monotonic() + SETTLED
+                    elif self.check and x in self.check.open:
+                        if self.check.answered(x):
+                            self.check.close()
+                            self.check = None
+                            self.steady = self.steady or time.monotonic()
+                            self.heard = time.clock_gettime(time.CLOCK_BOOTTIME)
+                    elif self.probe and x in self.probe.open and self.probe.answered(x):
+                        self.done('Wi-Fi passes data %.1f s after it came back' % (time.monotonic() - self.since))
+
+
+def main():
+    clear()
+    if sys.argv[1:] == ['clear']:
+        return
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        Rejoin().run()
+    finally:
+        clear()
+
+
+if __name__ == '__main__':
+    main()

@@ -949,6 +949,7 @@ Item {
               base = 0
               root.pullMoved = false
               candidate = root.opened && !root.homeSwipe && at.y < searchTop && (!onGrid || !root.hasQuery)
+                && !(onGrid && letters.visible && at.x >= letters.x)
               return
             }
             candidate = false
@@ -1042,7 +1043,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: askRow.visible ? askRow.top : inputRow.top
         anchors.leftMargin: Style.spacing.lg
-        anchors.rightMargin: Style.spacing.lg
+        anchors.rightMargin: letters.visible ? letters.width : Style.spacing.lg
         anchors.bottomMargin: Style.spacing.lg
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -1063,9 +1064,22 @@ Item {
           height: grid.cellHeight
           entry: modelData
           highlighted: index === 0 && root.hasQuery && !root.promptMode
+          // A finger on the strip: the letter's apps stand out, also at the
+          // list's end, where it can't scroll them to the top.
+          opacity: letters.letter && LauncherModel.letterOf(root.appLibrary.entryName(modelData)) !== letters.letter ? 0.35 : 1
           onTapped: root.launchApp(modelData)
           onHeld: root.addToHome(modelData)
         }
+      }
+
+      LetterStrip {
+        id: letters
+        visible: !root.hasQuery && root.apps.length >= LauncherModel.LETTERS_FROM
+        anchors.top: grid.top
+        anchors.bottom: grid.bottom
+        anchors.right: parent.right
+        letters: visible ? LauncherModel.letterIndex(root.apps.map(function(entry) { return root.appLibrary ? root.appLibrary.entryName(entry) : "" })) : []
+        onPicked: function(index) { grid.positionViewAtIndex(index, GridView.Beginning) }
       }
 
       Text {

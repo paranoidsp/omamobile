@@ -733,13 +733,16 @@ test("Back is the home screen's only with nothing open over it", () => {
   let over = {}
   for (const ns of M.BACK_FURNITURE) over = M.overAfter(over, "openlayer", ns)
   assert.deepStrictEqual(over, {}, "the bar, the dock, the pill, toasts and the keyboard are part of the screen")
-  over = M.overAfter(over, "openlayer", "omamobile-quicksettings")
-  assert.deepStrictEqual(over, { "omamobile-quicksettings": 1 })
+  // always mapped on a phone: counted, they took Back from an open folder and from edit mode
+  for (const ns of ["omarchy-dock", "omamobile-bubble"]) assert.deepStrictEqual(M.overAfter({}, "openlayer", ns), {}, ns)
+  assert.deepStrictEqual(M.overAfter({}, "openlayer", "omamobile-bubble-popup"), { "omamobile-bubble-popup": 1 }, "the voice button's popup is something open")
+  over = M.overAfter(over, "openlayer", "omamobile-switcher")
+  assert.deepStrictEqual(over, { "omamobile-switcher": 1 })
   over = M.overAfter(over, "openlayer", "omarchy-menu")
   over = M.overAfter(over, "openlayer", "some-surface-nobody-listed")
   assert.strictEqual(Object.keys(over).length, 3, "an unknown surface counts: Back is left to it")
   assert.strictEqual(M.homeTakesBack(true, "page", over), false)
-  over = M.overAfter(over, "closelayer", "omamobile-quicksettings")
+  over = M.overAfter(over, "closelayer", "omamobile-switcher")
   over = M.overAfter(over, "closelayer", "omarchy-menu")
   over = M.overAfter(over, "closelayer", "some-surface-nobody-listed")
   assert.deepStrictEqual(over, {})
@@ -750,6 +753,187 @@ test("Back is the home screen's only with nothing open over it", () => {
   assert.strictEqual(M.homeTakesBack(true, "", over), false, "at rest")
   assert.strictEqual(M.homeTakesBack(false, "edit", over), false, "under an app or the drawer")
   assert.strictEqual(M.homeTakesBack(true, "sheet", undefined), true)
+})
+
+// ---------- folders
+{
+const app = (id, a, x, y) => ({ id, kind: "app", app: a, x, y, w: 1, h: 1 })
+const folder = (id, name, apps, x, y) => ({ id, kind: "folder", name, apps, x, y, w: 1, h: 1 })
+const grid46 = { columns: 4, rows: 6 }
+const pages = (...items) => ({ version: 1, grid: grid46, home: 0, nextId: 20, pages: items.map(i => ({ items: i })) })
+const load = raw => M.parse(JSON.stringify(raw))
+
+test("a layout without folders reads and writes as before", () => {
+  const raw = pages([app("a1", "x", 0, 0), app("a2", "y", 1, 0)], [app("a3", "z", 0, 0)])
+  const l = load(raw)
+  assert.deepStrictEqual(JSON.parse(M.serialize(l)), raw)
+  assert.strictEqual(M.hasFolders(l), false)
+  assert.strictEqual(M.lostItems(raw, l), false)
+})
+
+test("a folder survives a round trip and the turn on its side", () => {
+  const raw = pages([folder("f1", "Google", ["Gmail", "Google Keep"], 2, 3), app("a2", "y", 1, 0)])
+  const l = load(raw)
+  assert.deepStrictEqual(JSON.parse(M.serialize(l)), raw)
+  assert.strictEqual(M.hasFolders(l), true)
+  const side = M.findItem(M.transposeLayout(l), "f1").item
+  assert.deepStrictEqual([side.x, side.y, side.w, side.h, side.name, side.apps.length], [3, 2, 1, 1, "Google", 2])
+})
+
+test("a broken folder costs nothing but what is broken in it", () => {
+  const raw = pages([
+    app("a1", "keep", 0, 0),
+    folder("f2", 7, ["one", null, "one", "one.desktop", { a: 1 }, "two", ""], 1, 0),
+    folder("f3", "alone", ["single"], 2, 0),
+    { id: "f4", kind: "folder", name: "none", apps: "nonsense", x: 3, y: 0 },
+    { kind: "folder", apps: ["p", "q"] },
+    { kind: "somethingnew", x: 1, y: 1 }
+  ])
+  const l = load(raw)
+  const items = l.pages[0].items
+  assert.deepStrictEqual(items.map(i => i.kind), ["app", "folder", "app", "folder"])
+  assert.deepStrictEqual([items[1].name, items[1].apps], ["Folder", ["one", "two"]])
+  assert.strictEqual(items[2].app, "single")
+  assert.ok(/^f\d+$/.test(items[3].id))
+  assert.strictEqual(M.lostItems(raw, l), true, "the caller keeps the file before writing over it")
+  assert.strictEqual(M.folderName("  a\nb  "), "a b")
+  assert.strictEqual(M.folderName("x".repeat(99)).length, M.FOLDER_NAME_MAX)
+})
+
+test("where a dropped app goes: folder, new folder, or swap", () => {
+  const items = [app("a1", "x", 0, 0), app("a2", "y", 1, 0), folder("f3", "F", ["p", "q"], 2, 0), app("a4", "x", 3, 0),
+                 { id: "w5", kind: "widget", type: "battery", x: 0, y: 1, w: 1, h: 1 }]
+  const at = (it, x, y, dx, dy) => { const t = M.dropTarget(items, it, x, y, dx || 0, dy || 0); return t ? t.id : null }
+  assert.strictEqual(at(items[0], 1, 0, 0.1, -0.2), "a2")
+  assert.strictEqual(at(items[0], 1, 0, 0.4, 0), null, "off the middle: the two swap")
+  assert.strictEqual(at(items[0], 2, 0, 0.45, 0.45), "f3", "a folder takes it anywhere on its cell")
+  assert.strictEqual(at(items[0], 3, 0), null, "not a folder of one app twice")
+  assert.strictEqual(at(items[0], 0, 0), null, "not on itself")
+  assert.strictEqual(at(items[0], 0, 1), null, "not on a widget")
+  assert.strictEqual(at(items[2], 1, 0), null, "a folder doesn't go into anything")
+})
+
+test("an app on an app makes a folder, on a folder joins it", () => {
+  const l = load(pages([app("a1", "x", 0, 0), app("a2", "y", 1, 0)], [app("a3", "z", 0, 0), app("a4", "x", 1, 1)]))
+  let n = M.dropInto(l, "a1", "a2")
+  assert.deepStrictEqual(n.pages[0].items, [folder(n.folder, "Folder", ["y", "x"], 1, 0)])
+  assert.strictEqual(l.pages[0].items.length, 2, "the old layout is untouched")
+  n = M.dropInto(n, "a3", n.folder)
+  assert.deepStrictEqual(n.pages[0].items[0].apps, ["y", "x", "z"])
+  assert.strictEqual(n.pages[1].items.length, 1)
+  n = M.dropInto(n, "a4", n.folder)
+  assert.deepStrictEqual(n.pages[0].items[0].apps, ["y", "x", "z"], "each app once")
+  assert.strictEqual(M.dropInto(l, "a1", "a4"), l, "the same app twice makes no folder")
+  assert.strictEqual(M.dropInto(l, "a1", "a1"), l)
+  assert.strictEqual(M.dropInto(l, "a1", "gone"), l)
+})
+
+test("out of a folder; it dissolves with one app left", () => {
+  const l = load(pages([folder("f1", "F", ["x", "y", "z"], 0, 0), app("a2", "k", 1, 1)]))
+  let n = M.takeOut(l, "f1", "y", 0, 1, 1, ["x", "y", "z", "k"])
+  assert.deepStrictEqual(M.findItem(n, "f1").item.apps, ["x", "z"])
+  const out = M.findItem(n, n.placed.id).item
+  assert.strictEqual(out.app, "y")
+  assert.ok(out.x !== 1 || out.y !== 1, "the cell was taken: beside it")
+  n = M.takeOut(n, "f1", "x", 0, 3, 3)
+  assert.strictEqual(M.findItem(n, "f1"), null)
+  assert.deepStrictEqual(n.pages[0].items.map(i => [i.kind, i.app, i.x, i.y]).filter(i => i[1] !== "y" && i[1] !== "k"),
+                         [["app", "z", 0, 0], ["app", "x", 3, 3]])
+  assert.strictEqual(new Set(n.pages[0].items.map(i => i.id)).size, 4)
+  assert.strictEqual(M.takeOut(l, "f1", "nope", 0, 0, 0), null)
+  assert.strictEqual(M.takeOut(l, "a2", "k", 0, 0, 0), null)
+  // Only uninstalled ones are left beside the last: they go with the folder.
+  const gone = M.takeOut(l, "f1", "x", 0, 3, 3, ["x", "z"])
+  assert.deepStrictEqual(gone.pages[0].items.filter(i => i.x === 0 && i.y === 0).map(i => i.app), ["z"])
+  assert.strictEqual(M.hasFolders(gone), false)
+})
+
+test("a full screen refuses to take an app out, and loses nothing", () => {
+  const full = []
+  for (let p = 0; p < M.LIMITS.maxPages; p++) {
+    const items = []
+    for (let i = 0; i < 24; i++) items.push(app("a" + (p * 24 + i + 1), "app" + (p * 24 + i), i % 4, Math.floor(i / 4)))
+    full.push(items)
+  }
+  full[0][0] = folder("f999", "F", ["x", "y", "z"], 0, 0)
+  assert.strictEqual(M.takeOut(load(pages(...full)), "f999", "x", 0, 2, 2), null)
+  assert.strictEqual(M.addFolder(load(pages(...full)), 0, "New", ["p", "q"]).status, "full")
+})
+
+test("order and name in a folder; uninstalled apps are hidden, not forgotten", () => {
+  const l = load(pages([folder("f1", "F", ["x", "y", "z"], 0, 0)]))
+  const apps = n => M.findItem(n, "f1").item.apps.join("")
+  assert.strictEqual(apps(M.moveInFolder(l, "f1", "x", "z")), "yzx")
+  assert.strictEqual(apps(M.moveInFolder(l, "f1", "z", "x")), "zxy")
+  assert.strictEqual(M.moveInFolder(l, "f1", "x", "x"), l)
+  assert.strictEqual(M.findItem(M.renameFolder(l, "f1", " Work "), "f1").item.name, "Work")
+  assert.strictEqual(M.findItem(M.renameFolder(l, "f1", "  "), "f1").item.name, "Folder")
+  assert.deepStrictEqual(M.folderShown(["x", "y"], ["y.desktop"]), ["y"])
+  assert.deepStrictEqual(M.folderShown(["x", "y"], []), ["x", "y"], "the app list isn't read yet")
+  assert.deepStrictEqual(M.missingApps(l, ["x"]), ["y", "z"])
+})
+
+test("add-folder with move leaves no doubles and touches nothing else", () => {
+  const raw = pages([app("a1", "x", 0, 0), app("a2", "Gmail", 1, 0), folder("f8", "Mine", ["Gmail", "x"], 3, 3)], [app("a3", "Keep", 2, 2)], [app("a4", "z", 0, 0)])
+  const l = load(raw), text = M.serialize(l)
+  const r = M.addFolder(l, 0, "Google", ["Gmail", "Keep", "Maps"], true)
+  assert.deepStrictEqual([r.status, r.added, r.moved], ["made", 3, 2])
+  assert.deepStrictEqual(r.layout.pages[0].items.map(i => i.id), ["a1", "f8", "f20"], "the other folder keeps its app")
+  assert.deepStrictEqual([r.layout.pages[0].items[2].x, r.layout.pages[0].items[2].y], [1, 0], "the freed cell is used")
+  assert.deepStrictEqual([r.layout.pages.length, r.layout.pages[1].items.length], [3, 0], "an emptied page stays")
+  assert.deepStrictEqual(r.layout.pages[2], l.pages[2])
+  assert.strictEqual(M.serialize(l), text, "the old layout is untouched, for Undo")
+  assert.strictEqual(M.addFolder(r.layout, 0, "Google", ["Gmail", "Keep", "Maps"], true).status, "same")
+  // The folder is there already, and the apps still stand on the pages.
+  const plain = M.addFolder(l, 0, "Google", ["Gmail", "Keep", "Maps"]).layout
+  const later = M.addFolder(plain, 0, "Google", ["Gmail", "Keep", "Maps"], true)
+  assert.deepStrictEqual([later.status, later.added, later.moved], ["added", 0, 2])
+  const few = M.addFolder(l, 0, "Google", ["Gmail"], true)
+  assert.deepStrictEqual([few.status, few.moved, few.layout === l], ["few", 0, true], "no folder: nothing leaves its page")
+})
+
+test("a folder's name isn't repeated in it", () => {
+  assert.strictEqual(M.nameInFolder("Google Calendar", "Google"), "Calendar")
+  assert.strictEqual(M.nameInFolder("Gmail", "Google"), "Gmail")
+  assert.strictEqual(M.nameInFolder("Google", "Google"), "Google")
+  assert.strictEqual(M.nameInFolder("Googlewhack x", "google"), "Googlewhack x")
+  assert.strictEqual(M.nameInFolder("Files", ""), "Files")
+})
+
+test("undo of a removed folder brings its apps back", () => {
+  const l = load(pages([folder("f1", "F", ["x", "y"], 0, 0)]))
+  const back = M.restoreItem(M.removeItem(l, "f1"), M.findItem(l, "f1"))
+  assert.deepStrictEqual(back.pages[0].items, l.pages[0].items)
+})
+
+test("a ready folder is added without touching anything else", () => {
+  const entries = [{ id: "Google Calendar", name: "Google Calendar" }, { id: "Gmail.desktop", name: "Gmail" },
+                   { id: "org.kde.messages", name: "Messages" }, { id: "webapp-7", name: "Google Keep" }]
+  const ids = M.resolveApps([["Gmail", "Google Mail"], "google calendar", "Google Keep", "Google Messages", "constructor"], entries)
+  assert.deepStrictEqual(ids, ["Gmail", "Google Calendar", "webapp-7"])
+  const l = load(pages([app("a1", "x", 0, 0), app("a2", "Gmail", 1, 0)], [app("a3", "z", 0, 0)]))
+  const r = M.addFolder(l, 0, "Google", ids)
+  assert.strictEqual(r.status, "made")
+  assert.deepStrictEqual(r.layout.pages[0].items.slice(0, 2), l.pages[0].items)
+  assert.deepStrictEqual(r.layout.pages[1], l.pages[1])
+  const made = r.layout.pages[0].items[2]
+  assert.deepStrictEqual([made.name, made.apps, made.x, made.y], ["Google", ids, 2, 0])
+  assert.strictEqual(M.addFolder(r.layout, 0, "google", ids).status, "same", "asked twice: once")
+  const more = M.addFolder(r.layout, 0, "Google", ids.concat("YouTube"))
+  assert.deepStrictEqual([more.status, more.added, more.layout.pages[0].items[2].apps.length], ["added", 1, 4])
+  assert.strictEqual(M.addFolder(l, 0, "Google", ["Gmail"]).status, "few")
+})
+}
+
+test("the pages keep their size whatever stands at the bottom of the screen", () => {
+  assert.strictEqual(M.homeHeight(1000, 44), 956)
+  assert.strictEqual(M.homeHeight(0, 44), 0, "no screen yet")
+  assert.strictEqual(M.homeHeight(undefined, 44), 0)
+  // The surface at its full height, then beside a keyboard of 374 for a sheet.
+  assert.strictEqual(M.pagesInset(72, 956, 956), 72)
+  for (const surface of [956, 900, 582]) assert.strictEqual(surface - M.pagesInset(72, 956, surface), 884, "at " + surface)
+  assert.strictEqual(M.pagesInset(72, 0, 582), 72, "no height known: as the surface")
+  assert.strictEqual(M.pagesInset(72, 956, 0), 72, "no surface size yet")
 })
 
 let failed = 0

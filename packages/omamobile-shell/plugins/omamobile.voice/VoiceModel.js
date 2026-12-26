@@ -70,7 +70,7 @@ function voxState(text) {
 // delivered: the words have gone where the chip said, and the bar shows them
 // for a moment (DELIVERED_MS) in the preview's place before it closes.
 function step(phase, mine, vox) {
-  var stays = phase === "result" || phase === "error" || phase === "delivered"
+  var stays = phase === "result" || phase === "error" || phase === "delivered" || phase === "desk"
   if (!mine) return { phase: stays ? phase : "idle", read: false }
   if (vox === "recording" || vox === "streaming") return { phase: "listening", read: false }
   if (vox === "transcribing") return { phase: "transcribing", read: false }
@@ -120,7 +120,8 @@ function isAgent(appId) {
 // the agent (typed into its prompt, then Enter); any other app, Type here
 // (into the focused field); the home screen, Ask the agent (a new prompt,
 // checked first).
-function contextDestination(appOnScreen, agentInFront) {
+function contextDestination(appOnScreen, agentInFront, deskOn) {
+  if (deskOn && !appOnScreen) return "do"
   if (appOnScreen && agentInFront) return "agent"
   if (appOnScreen) return "type"
   return "ask"
@@ -128,11 +129,12 @@ function contextDestination(appOnScreen, agentInFront) {
 
 // The choices the destination chip offers: the context's own, then the
 // two that work anywhere.
-function destinations(appOnScreen, agentInFront) {
+function destinations(appOnScreen, agentInFront, deskOn) {
   var list
   if (appOnScreen && agentInFront) list = ["agent", "type"]
   else if (appOnScreen) list = ["type"]
   else list = ["ask"]
+  if (deskOn) list = appOnScreen ? list.concat(["do"]) : ["do"].concat(list)
   return list.concat(["copy", "search"])
 }
 
@@ -143,6 +145,7 @@ function agentLabel(agentName) {
 // The chip's words, the list's second column, and the primary button's verb.
 function destinationLabel(dest, agentName) {
   switch (dest) {
+  case "do": return "Do it"
   case "type": return "Type here"
   case "agent": return "Send to " + agentLabel(agentName)
   case "ask": return "Ask " + agentLabel(agentName)
@@ -154,6 +157,7 @@ function destinationLabel(dest, agentName) {
 
 function destinationNote(dest) {
   switch (dest) {
+  case "do": return "on this phone"
   case "type": return "into the focused field"
   case "agent": return "prompt, then Enter"
   case "ask": return "new prompt"
@@ -165,6 +169,7 @@ function destinationNote(dest) {
 
 function doneVerb(dest) {
   switch (dest) {
+  case "do": return "do it"
   case "type": return "type it"
   case "agent": return "send"
   case "ask": return "ask"
@@ -185,11 +190,14 @@ function destinationHint(dest) {
 // The text goes on stdin or as one argv element, never into a shell
 // string. Typing needs no wait: the bar never takes the keyboard focus, so
 // the app still has it.
+// osk-outside (keyboard 1.43.1-38) tells the keyboard first: a word it
+// corrects while the text comes in would lose letters of it.
 function deliveryArgv(dest, text) {
   var t = String(text || "")
+  var quiet = 'o=; command -v osk-outside >/dev/null 2>&1 && o="osk-outside run"; '
   switch (dest) {
-  case "type": return ["sh", "-c", 'printf %s "$1" | exec wtype -', "sh", t]
-  case "agent": return ["sh", "-c", 'printf %s "$1" | wtype - && exec wtype -k Return', "sh", t]
+  case "type": return ["sh", "-c", quiet + 'printf %s "$1" | $o wtype -', "sh", t]
+  case "agent": return ["sh", "-c", quiet + 'printf %s "$1" | $o wtype - && exec wtype -k Return', "sh", t]
   case "copy": return ["sh", "-c", 'printf %s "$1" | exec wl-copy', "sh", t]
   case "search": return ["omarchy-shell", "shell", "summon", "omamobile.launcher", JSON.stringify({ query: t })]
   default: return null
@@ -212,6 +220,49 @@ function feedbackArgv(launch, text) {
   return [launch, "cmd", "--", "omamobile-voice-feedback", cleanTranscript(text)]
 }
 
+// What the bar shows while the desk works: { status, text, id }, from where
+// it was and the desk's event. status: working | confirm | done | error.
+// Events that say nothing new to the owner change nothing.
+function deskStep(was, e) {
+  var text = String((e && e.text) || "").trim().slice(0, 400)
+  switch (e && e.event) {
+  // No words yet: what the owner said stays. text: the answer as it is written.
+  case "doing": return { status: "working", text: text || (was && was.text) || "", id: 0 }
+  case "text": return { status: "working", text: text, id: 0 }
+  case "confirm": return { status: "confirm", text: text, id: Number(e.id) || 0 }
+  case "done": return { status: "done", text: text || "Done.", id: 0 }
+  case "error": return { status: "error", text: text || "That didn't work.", id: 0 }
+  default: return was
+  }
+}
+
+// The page's rows from omamobile-voice-jobs' file: newest first, each with its
+// questions and answers. live: a follow-up may still go to the same session
+// (an hour from its last use; the desk decides, this only draws the button).
+var SEARCH_KEEP_MS = 60 * 60 * 1000
+function searchRows(text, now) {
+  var list = []
+  try { list = JSON.parse(text) } catch (e) { return [] }
+  if (!Array.isArray(list)) return []
+  return list.filter(function(j) { return j && Array.isArray(j.turns) }).map(function(j) {
+    var lines = []
+    j.turns.forEach(function(t, i) {
+      lines.push({ text: String(t.q || ""), question: true, bad: false })
+      var last = i === j.turns.length - 1
+      var a = String(t.a || (last && j.status === "running" ? "Searching\u2026" : ""))
+      if (a) lines.push({ text: a, question: false, bad: last && j.status === "error" })
+    })
+    var age = now - Number(j.used) * 1000
+    var d = new Date(Number(j.at) * 1000)
+    function two(n) { return (n < 10 ? "0" : "") + n }
+    return { id: String(j.id), running: j.status === "running", live: j.status === "done" && age >= 0 && age < SEARCH_KEEP_MS,
+             when: two(d.getDate()) + "." + two(d.getMonth() + 1) + ". " + two(d.getHours()) + ":" + two(d.getMinutes()), lines: lines }
+  })
+}
+
+// An answer stays this long, then the bar closes; questions and errors stay.
+var DESK_SHOWN_MS = 8000
+
 // How long the bar offers "Send as feedback" for words that went elsewhere.
 var OFFER_MS = 6000
 
@@ -227,6 +278,11 @@ function afterRead(dest, text, confirmAsk) {
   var t = cleanTranscript(text)
   if (!t) return { phase: "error", text: "", error: NOTHING_HEARD, argv: null, send: false }
   var spoken = spokenAction(t)
+  // Do it: the desk (DeskLink.qml), unless it is one of the bar's own rules.
+  if (dest === "do") {
+    if (spoken) return { phase: "delivered", text: t, error: "", argv: null, send: false, run: spoken }
+    return { phase: "desk", text: t, error: "", argv: null, send: false, say: t }
+  }
   if (dest === "ask") {
     if (spoken) return { phase: "delivered", text: t, error: "", argv: null, send: false, run: spoken }
     if (confirmAsk === false) return { phase: "delivered", text: t, error: "", argv: null, send: true }
@@ -544,12 +600,12 @@ if (typeof module !== "undefined") {
   module.exports = {
     VOXTYPE: VOXTYPE, MAX_SECONDS: MAX_SECONDS, DURATIONS: DURATIONS, TRANSCRIPT_NAME: TRANSCRIPT_NAME, HOLD_MS: HOLD_MS,
     LEVEL_BARS: LEVEL_BARS, STOP_ARGV: STOP_ARGV, CANCEL_ARGV: CANCEL_ARGV, NOTHING_HEARD: NOTHING_HEARD,
-    startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step, startedLate: startedLate,
+    searchRows: searchRows, startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step, startedLate: startedLate,
     cleanTranscript: cleanTranscript, releaseStops: releaseStops,
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
     doneVerb: doneVerb, destinationHint: destinationHint, deliveryArgv: deliveryArgv, afterRead: afterRead,
-    spokenAction: spokenAction, feedbackArgv: feedbackArgv, OFFER_MS: OFFER_MS,
+    deskStep: deskStep, DESK_SHOWN_MS: DESK_SHOWN_MS, spokenAction: spokenAction, feedbackArgv: feedbackArgv, OFFER_MS: OFFER_MS,
     permissionText: permissionText, clock: clock, elapsedText: elapsedText, statusText: statusText,
     modelShort: modelShort, pushLevel: pushLevel, meterBars: meterBars, parseLevel: parseLevel,
     themeWarning: themeWarning, SETTINGS_VERSION: SETTINGS_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS,

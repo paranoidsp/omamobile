@@ -2,6 +2,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.Pipewire
@@ -65,7 +66,7 @@ Item {
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth" || payload.page === "tailscale" || payload.page === "timer") {
+    if (["wifi", "bluetooth", "tailscale", "history", "timer", "reading", "stay-awake"].indexOf(payload.page) >= 0) {
       openPage(payload.page)
       // Let the host finish delivering this open before it hears a hide.
       Qt.callLater(root.dismiss)
@@ -75,6 +76,7 @@ Item {
     bluetoothPanelItem.close()
     tailscalePage.close()
     timerPage.close()
+    awakePage.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -162,6 +164,8 @@ Item {
     onLoaded: {
       item.name = "quick settings"
       item.handler = function() { return root.back() }
+      item.sheet = "omamobile-quicksettings"
+      item.sheetOpen = Qt.binding(function() { return root.settled })
       item.active = Qt.binding(function() { return root.opened })
     }
   }
@@ -292,11 +296,11 @@ Item {
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
     "hotspot": hotspot, "tailscale": tailscale, "dnd": dnd, "sound": sound, "torch": torch, "rotation-lock": rotationLock,
-    "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
+    "location": location, "nfc": nfc, "battery-saver": batterySaver, "reading": reading, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
     "clipboard": clipboard, "dictation": dictation, "sysmon": sysmon,
-    "timer": timer, "sleep-now": sleepNow
+    "timer": timer, "sleep-now": sleepNow, "sleep-power": sleepPower
   })
 
   // ---------------------------------------------------------------- layout
@@ -636,17 +640,49 @@ Item {
     onExitRequested: function(choice) { tailscale.chooseExit(choice) }
   }
 
-  // Battery saver: power-profiles-daemon's power-saver profile.
+  // Battery saver: omamobile-saver; without it, power-profiles-daemon's power-saver profile.
   QtObject {
     id: batterySaver
-    readonly property bool available: root.probedHas("powerprofile")
+    readonly property bool ours: root.probedHas("saver")
+    readonly property bool available: ours || root.probedHas("powerprofile")
     readonly property bool enabled: available && (root.optimistic["battery-saver"] !== undefined
-      ? root.optimistic["battery-saver"] : root.probed.powerprofile === "power-saver")
+      ? root.optimistic["battery-saver"] : ours ? root.probed.saver === "on" : root.probed.powerprofile === "power-saver")
     readonly property string icon: enabled ? "󰂃" : "󰁹"
     readonly property string status: !available ? "No power profiles"
-      : root.optimistic["battery-saver"] !== undefined ? (enabled ? "On" : "Off")
+      : ours || root.optimistic["battery-saver"] !== undefined ? (enabled ? "On" : "Off")
       : TilesModel.powerStatus(root.probed.powerprofile)
     function toggle() { if (available) root.runTileAction("battery-saver", !enabled) }
+  }
+
+  // Reading mode, for the least power with the screen lit (tile-action.sh reading). A tap switches the kind that stays connected, or
+  // whatever is on off. Offline, which is airplane mode too, is only ever chosen on the page behind the chevron.
+  QtObject {
+    id: reading
+    readonly property bool available: root.probedHas("reading")
+    readonly property bool switching: root.optimistic["reading"] !== undefined
+    readonly property string mode: !available ? "" : switching ? root.optimistic["reading"] : root.probed.reading
+    readonly property bool enabled: available && mode !== "off"
+    readonly property bool busy: switching
+    readonly property string icon: String.fromCodePoint(0xF00BD)
+    readonly property string status: TilesModel.readingStatus(mode)
+    readonly property bool details: available
+    function choose(want) {
+      if (!available || (want !== "on" && want !== "offline" && want !== "off")) return
+      root.setOptimistic("reading", want)
+      root.actionQueue = root.actionQueue.concat([["reading", want]])
+      if (!actionProc.running) root.nextTileAction()
+    }
+    function toggle() { choose(enabled ? "off" : "on") }
+    function openDetails() { root.openPage("reading"); root.dismiss() }
+  }
+
+  ReadingPanel {
+    id: readingPage
+    mode: reading.mode
+    busy: reading.switching
+    foreground: root.foreground
+    onChosen: function(want) { reading.choose(want) }
+    onBackRequested: { close(); if (root.shell && typeof root.shell.summon === "function") root.shell.summon(root.pluginId, "{}") }
   }
 
   // Dark theme: swaps between the last light and last dark Omarchy theme.
@@ -690,12 +726,32 @@ Item {
     readonly property string status: TilesModel.stayAwakeStatus(enabled, until, root.probeClock)
     readonly property bool longPress: available
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
+    property double now: Date.now()
     function openDetails() {
       if (!available) return
       root.setOptimistic("stay-awake", true)
       root.actionQueue = root.actionQueue.concat([["stay-awake", "more"]])
       if (!actionProc.running) root.nextTileAction()
     }
+  }
+
+  // Its page, behind the time left in the status bar.
+  StayAwakePanel {
+    id: awakePage
+    awake: stayAwake.enabled
+    remaining: stayAwake.enabled ? TimerModel.minutesLeft(stayAwake.until * 1000, stayAwake.now) : ""
+    canSleep: sleepNow.available
+    onBackRequested: root.backToSheet(awakePage)
+    onMoreRequested: stayAwake.openDetails()
+    onAlwaysRequested: root.runTileAction("stay-awake", true)
+    onOffRequested: { root.runTileAction("stay-awake", false); awakePage.close() }
+    onSleepRequested: { root.runTileAction("stay-awake", false); awakePage.close(); sleepNow.toggle() }
+  }
+  Timer {
+    interval: 5000
+    repeat: true
+    running: awakePage.opened
+    onTriggered: stayAwake.now = Date.now()
   }
 
   // The default microphone's mute, through PipeWire.
@@ -836,6 +892,16 @@ Item {
       sleepNowLater.restart()
     }
   }
+  // Whether the power key puts the phone to sleep, and 30 s dark and locked does (omamobile-sleepd reads the flag each time).
+  // Sleep now beside it is one sleep; Stay awake holds both off.
+  QtObject {
+    id: sleepPower
+    readonly property bool available: root.probedHas("sleep_power")
+    readonly property bool enabled: available && root.probedOn("sleep-power", "sleep_power")
+    readonly property string icon: String.fromCodePoint(0xF0904)
+    readonly property string status: !available ? "Not installed" : enabled ? "On · also when idle" : "Off"
+    function toggle() { if (available) root.runTileAction("sleep-power", !enabled) }
+  }
   Timer {
     id: sleepNowLater
     interval: 450
@@ -952,6 +1018,9 @@ Item {
 
   // ---------------------------------------------------------------- Wi-Fi
 
+  // The header's second line: battery power, what the charger gives, the network's speed. Read only while the sheet is open.
+  Bar.Meter { id: meter; active: root.opened }
+
   Bar.WifiInternet {
     id: wifiInternet
     connected: !!wifi.network
@@ -1007,11 +1076,17 @@ Item {
     if (page !== "record") recordPanelItem.close()
     if (page !== "tailscale") tailscalePage.close()
     if (page !== "timer") timerPage.close()
+    if (page !== "stay-awake") awakePage.close()
+    if (page !== "history") historyPage.close()
+    if (page !== "reading") readingPage.close()
     if (page === "wifi") wifiPicker.open()
+    else if (page === "history") historyPage.open()
     else if (page === "bluetooth") bluetoothPanelItem.open()
     else if (page === "record") recordPanelItem.open()
     else if (page === "tailscale") { tailscale.refresh(); tailscalePage.open() }
+    else if (page === "reading") { refreshProbe(); readingPage.open() }
     else if (page === "timer") { timer.failure = ""; timerFile.reload(); timerHow.running = true; timerPage.open() }
+    else if (page === "stay-awake") { stayAwake.now = Date.now(); probeProc.readAgain(); awakePage.open() }
   }
 
   RecordPanel {
@@ -1262,6 +1337,24 @@ Item {
       item.name = "reply"
       item.handler = function() { if (!replyPanel.opened) return false; replyPanel.close(); return true }
       item.active = Qt.binding(function() { return replyPanel.opened })
+    }
+  }
+
+  // Notifications that are no longer in the list (NotificationHistory.qml); it watches the service from the start.
+  NotificationHistory {
+    id: historyPage
+    service: root.noticeService
+    foreground: root.foreground
+    twelveHour: root.twelveHour
+    onBackRequested: root.backToSheet(historyPage)
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "notification history"
+      item.handler = function() { if (!historyPage.opened) return false; root.backToSheet(historyPage); return true }
+      item.active = Qt.binding(function() { return historyPage.opened })
     }
   }
 
@@ -1825,8 +1918,8 @@ Item {
 
   // ---------------------------------------------------------------- surface
 
-  // 0 = tucked above the screen, 1 = fully down. Driving the window's
-  // visibility from this lets the sheet finish sliding up before it unmaps.
+  // 0 = tucked above the screen, 1 = fully down. Where the window unmaps on
+  // closing, this lets the sheet finish sliding up first.
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { id: revealAnimation; duration: Style.duration(220); easing.type: Easing.OutCubic } }
 
@@ -1848,10 +1941,48 @@ Item {
   // Edit mode scrolls past this, so the sheet stays on screen.
   readonly property real editMaxHeight: Math.max(200, window.height - Style.gapsOut * 2 - root.pad * 4 - Math.max(44, Style.space(48)) - Style.space(40))
 
+  // Closed, the window stays mapped and empty, as the drawer's does
+  // (omamobile.launcher): Quickshell drops an unmapped layer window with all
+  // it had drawn, so every opening built the shaders, the glyphs and the
+  // buffers again and lost the first 100 ms of a 220 ms slide. Not while the
+  // shell is starting (it has enough to do), and not for a software renderer,
+  // which pays for each layer on every repaint.
+  readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
+  property bool keepMapped: false
+  Timer {
+    id: keepTimer
+    interval: 5000
+    // Never while the sheet is out: it has to go once, to be mapped again on top.
+    running: !root.softwareRender && !root.keepMapped && !root.opened && root.reveal <= 0
+    onTriggered: root.keepMapped = true
+  }
+
+  // Small windows of the same layer that can be there when the sheet is pulled
+  // down. Hyprland puts the one mapped last on top, so after one of them the
+  // closed sheet is mapped again.
+  readonly property var besides: ["omamobile-call-top", "omamobile-call", "omamobile-rotate", "omamobile-recording", "omamobile-in-use"]
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name !== "openlayer" || !root.keepMapped || root.besides.indexOf(event.data) < 0) return
+      keepTimer.interval = 1000
+      root.keepMapped = false
+    }
+  }
+
+  // Down and at rest: only now Back lays its strips over the sheet. Making
+  // their two windows takes 50 ms, which the slide would lose, and they have
+  // to be mapped after this window. They go when the sheet is up again.
+  property bool settled: false
+  onRevealChanged: if (reveal <= 0) settled = false
+  Timer { interval: 60; running: root.opened && root.reveal >= 1 && !root.settled; onTriggered: root.settled = true }
+
   PanelWindow {
     id: window
 
-    visible: root.opened || root.reveal > 0
+    visible: root.keepMapped || root.opened || root.reveal > 0
+    // Closed (or on its way up) it takes no touch.
+    mask: Region { item: root.opened ? touchArea : null }
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -1866,6 +1997,7 @@ Item {
     }
 
     MouseArea {
+      id: touchArea
       anchors.fill: parent
       onClicked: root.dismiss()
     }
@@ -1937,18 +2069,19 @@ Item {
             width: parent.width
             height: visible ? doneButton.height : 0
 
-            Text {
+            FitText {
               anchors.left: parent.left
+              anchors.right: editButtons.left
+              anchors.rightMargin: Style.spacing.sm
               anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
               text: "Edit tiles"
+              size: Style.font.title
               color: root.foreground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.title
               font.bold: true
             }
 
             Row {
+              id: editButtons
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.spacing.lg
@@ -2041,6 +2174,35 @@ Item {
               glyph: "󰒓"
               foreground: root.foreground
               onTapped: root.openSettings()
+            }
+          }
+
+          // ---------- Battery power on the left, network speed on the right. The line keeps its height while the numbers come.
+          Item {
+            objectName: "meterLine"
+            visible: !root.editing && meter.files.battery !== ""
+            width: parent.width
+            implicitHeight: visible ? powerText.implicitHeight : 0
+            Text {
+              id: powerText
+              anchors.left: parent.left
+              anchors.right: speedText.left
+              anchors.rightMargin: Style.spacing.md
+              textFormat: Text.PlainText
+              text: (batterySaver.enabled ? "Saver on  \u00b7  " : "") + (meter.powerLine || " ")
+              elide: Text.ElideRight
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+            Text {
+              id: speedText
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: meter.speedLine
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
             }
           }
 
@@ -2454,18 +2616,29 @@ Item {
           width: parent.width
           height: clearButton.touchSize
 
-          Text {
+          FitText {
             anchors.left: parent.left
-            anchors.right: clearButton.left
+            anchors.right: historyButton.visible ? historyButton.left : clearButton.left
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
             text: NotificationsModel.title(root.notifications.length)
+            size: Style.font.subtitle
+            maximumLineCount: 1
             color: root.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.subtitle
             font.bold: true
-            elide: Text.ElideRight
+          }
+
+          SheetButton {
+            id: historyButton
+            objectName: "openHistory"
+            visible: historyPage.keeping
+            anchors.right: clearButton.left
+            anchors.rightMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(88, Style.space(92))
+            label: "History"
+            foreground: root.foreground
+            onTapped: { root.openPage("history"); root.dismiss() }
           }
 
           SheetButton {

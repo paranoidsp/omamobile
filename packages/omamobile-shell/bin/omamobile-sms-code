@@ -18,7 +18,7 @@ The code and the message are never printed or logged, also not on an error.
 
   omamobile-sms-code watch
   omamobile-sms-code clear
-  omamobile-sms-code setting get|set enabled [true|false]
+  omamobile-sms-code setting get|set enabled [on|off]
 """
 
 import json
@@ -246,8 +246,8 @@ def watch():
 def setting(args):
     if args == ["get", "enabled"]:
         print("false" if os.path.exists(off_flag()) else "true")
-    elif args[:2] == ["set", "enabled"] and args[2:] in (["true"], ["false"]):
-        if args[2] == "true":
+    elif args[:2] == ["set", "enabled"] and args[2:] in (["on"], ["off"], ["true"], ["false"]):  # Settings sends on or off
+        if args[2] in ("on", "true"):
             if os.path.exists(off_flag()):
                 os.unlink(off_flag())
         else:
@@ -267,7 +267,7 @@ def main(argv):
     elif argv[:1] == ["setting"] and setting(argv[1:]) == 0:
         pass
     else:
-        print("usage: omamobile-sms-code watch | clear | setting get enabled | setting set enabled true|false", file=sys.stderr)
+        print("usage: omamobile-sms-code watch | clear | setting get enabled | setting set enabled on|off", file=sys.stderr)
         return 2
     return 0
 

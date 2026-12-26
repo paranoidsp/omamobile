@@ -10,5 +10,6 @@ Description=Omamobile weather for the lock screen
 
 [Service]
 Type=oneshot
+ExecCondition=/bin/sh -c '! grep -qs "on.: true" %S/omamobile/saver.json'
 ExecStart=/usr/bin/omamobile-weather
 TimeoutStartSec=150

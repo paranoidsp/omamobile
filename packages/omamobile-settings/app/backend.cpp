@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marsel Nenaj
 #include "backend.h"
+#include "changelog.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDir>
@@ -173,6 +174,27 @@ QVariantList Backend::credits() const {
     if (!file.open(QIODevice::ReadOnly)) return {};
     return parseCredits(file.read(1 << 20));
 }
+QVariantList Backend::changelogs() const {
+    const QDir dir(qEnvironmentVariable("OMAMOBILE_CHANGES", QStringLiteral("/usr/share/omamobile/changes")));
+    const QDir db(qEnvironmentVariable("OMAMOBILE_PACMAN_LOCAL", QStringLiteral("/var/lib/pacman/local")));
+    QVariantList all;
+    const auto add = [&](const QString &path, const QString &package, const QString &title) {
+        QFile f(path);
+        // pacman keeps a folder NAME-VERSION-RELEASE for each package
+        const auto found = db.entryList({package + "-[0-9]*"}, QDir::Dirs);
+        if (found.isEmpty() || !f.open(QIODevice::ReadOnly)) return;
+        const auto text = QString::fromUtf8(f.read(1 << 20));
+        // "# Changelog: phone shell (whose it is)"
+        auto name = title.isEmpty() ? text.section('\n', 0, 0).section(':', 1).section(" (", 0, 0).trimmed() : title;
+        if (name.isEmpty()) name = package;
+        name[0] = name[0].toUpper();
+        const auto changes = parseChangelog(text);
+        if (!changes.isEmpty()) all.append(QVariantMap{{"title", name}, {"version", found.first().mid(package.size() + 1)}, {"changes", changes}});
+    };
+    for (const auto &file : dir.entryInfoList({"*.md"}, QDir::Files, QDir::Name)) add(file.filePath(), file.completeBaseName(), {});
+    add(qEnvironmentVariable("OMAMOBILE_KEYBOARD_CHANGES", QStringLiteral("/usr/share/omamobile/keyboard-changelog.md")), "squeekboard-omamobile", tr("Keyboard"));
+    return all;
+}
 QStringList Backend::catalogProblems() const {
     QStringList problems;
     if (!m_catalog.contains("root")) problems.append("Missing root page");
@@ -195,6 +217,9 @@ void Backend::reloadTheme() {
         QFile shell(QFileInfo(m_themeFile).absolutePath() + "/shell.toml");
         QByteArray shellBytes;
         if (shell.open(QIODevice::ReadOnly)) shellBytes = shell.read(262145);
+        // the person's own file goes over the theme's, as in Omarchy's shell: the font size is in it
+        QFile own(QDir::homePath() + "/.config/omarchy/shell.toml");
+        if (own.open(QIODevice::ReadOnly)) shellBytes += "\n" + own.read(262144 - shellBytes.size());
         QString family = qEnvironmentVariable("OMARCHY_MENU_FONT").trimmed();
         if (family.isEmpty()) family = "monospace";
         m_themeTokens = SettingsTheme::tokens(file.read(262145), shellBytes, family, m_themeTokens);
@@ -205,7 +230,8 @@ void Backend::reloadTheme() {
     }
     const auto existing = m_watcher.files() + m_watcher.directories();
     for (const auto &path : {m_themeFile, QFileInfo(m_themeFile).absolutePath()+"/shell.toml", QFileInfo(m_themeFile).absolutePath(),
-                            QDir::homePath() + "/.local/state/omarchy/current"})
+                            QDir::homePath() + "/.local/state/omarchy/current",
+                            QDir::homePath() + "/.config/omarchy/shell.toml", QDir::homePath() + "/.config/omarchy"})
         if (QFileInfo::exists(path) && !existing.contains(path)) m_watcher.addPath(path);
     if (m_roundingQuery.state() == QProcess::NotRunning) {
         const auto generation = ++m_roundingGeneration;

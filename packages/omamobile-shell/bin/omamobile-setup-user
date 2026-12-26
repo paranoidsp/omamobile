@@ -580,6 +580,11 @@ fi
 if omarchy-done ensure omamobile-bubble-plugin; then
   add_plugin omamobile.bubble
 fi
+# The keyboard key at the end of the pill's strip (omamobile.keyboardkey):
+# shows and hides the on-screen keyboard. Once.
+if omarchy-done ensure omamobile-keyboardkey-plugin; then
+  add_plugin omamobile.keyboardkey
+fi
 # The turn button (omamobile.rotate): with auto-rotate off, a phone held on
 # its side offers the turn. Once.
 if omarchy-done ensure omamobile-rotate-plugin; then
@@ -665,7 +670,9 @@ fi
 # they open; this is for the notifications between their openings.
 units=${OMAMOBILE_USER_UNITS:-/usr/lib/systemd/user}
 if [[ -f $units/omatel-agent.service ]]; then
-  systemctl --user enable --now omatel-agent.service ||
+  # enable reloads the whole user manager, 1.4 s of every login: only when it isn't enabled yet
+  { systemctl --user is-enabled --quiet omatel-agent.service && systemctl --user start omatel-agent.service; } ||
+    systemctl --user enable --now omatel-agent.service ||
     echo "omamobile-setup-user: could not enable omatel-agent.service; trying again at the next login" >&2
 fi
 # Omarchy's bt-agent.service (`bt-agent -c NoInputNoOutput`, accepting every
@@ -717,6 +724,17 @@ if [[ -f $voxconf ]]; then
     else
       printf '\n[whisper]\ncontext_window_optimization = true\n' >>"$voxconf"
     fi
+    voxrestart=1
+  fi
+  # Voxtype's own typing (the Dictation tile) tells the keyboard before and
+  # after, so that it corrects no word meanwhile (osk-outside, keyboard
+  # 1.43.1-38). Once, and only where no such commands are set.
+  if command -v osk-outside >/dev/null && grep -c '^\[output\]$' "$voxconf" >/dev/null &&
+    ! grep -cE '^[[:space:]]*(pre|post)_output_command[[:space:]]*=' "$voxconf" >/dev/null &&
+    omarchy-done ensure omamobile-voxtype-outside; then
+    sed -i -e '/^\[output\]$/a # Omamobile: the keyboard corrects nothing while the text comes in' \
+      -e '/^\[output\]$/a pre_output_command = "osk-outside begin"' \
+      -e '/^\[output\]$/a post_output_command = "osk-outside end"' "$voxconf"
     voxrestart=1
   fi
   if ((voxrestart)); then

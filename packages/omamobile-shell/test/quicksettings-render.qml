@@ -99,6 +99,14 @@ ShellRoot {
     return false
   }
 
+  // Every shown text that is cut short, as "name: text"; tiles on the pager's other pages count too.
+  function cut(item, out) {
+    if (!item || !item.visible || item.opacity === 0) return out
+    if (item.truncated === true) out.push((item.objectName || "text") + ": " + item.text)
+    for (var i = 0; i < item.children.length; i++) shell.cut(item.children[i], out)
+    return out
+  }
+
   function next() {
     shell.index++
     if (shell.index >= shell.job.shots.length) { Qt.quit(); return }
@@ -106,7 +114,7 @@ ShellRoot {
     qs.close()
     qs.media.players = s.media ? [fakePlayer.createObject(shell, s.media)] : []
     Qt.callLater(function() {
-      qs.open(JSON.stringify({ expanded: s.expanded === true, page: s.edit ? "edit" : "" }))
+      qs.open(JSON.stringify({ expanded: s.expanded === true, page: s.edit ? "edit" : s.page || "" }))
       settle.restart()
     })
   }
@@ -118,7 +126,7 @@ ShellRoot {
     var parts = shell.describe(qs, {})
     console.log("geometry " + s.name + " " + screen.width + "x" + screen.height
                 + " " + JSON.stringify({ parts: parts, columns: qs.tileColumns, expanded: qs.expanded, edit: qs.editing, notifications: qs.notifications.length,
-                                     media: !!s.media, titleElided: shell.elided(qs, "mediaTitle") }))
+                                     media: !!s.media, titleElided: shell.elided(qs, "mediaTitle"), cut: shell.cut(qs, []) }))
     screen.grabToImage(function(result) {
       result.saveToFile(s.png)
       console.log("shot " + s.png)

@@ -87,6 +87,10 @@ Item {
   // The transcript is being read: once for each recording, or its words are
   // delivered twice.
   property bool reading: false
+  // The search (omamobile-voice-jobs) the next words are a follow-up to.
+  property string jobTarget: ""
+  // What the sheet shows: settings | searches
+  property string page: "settings"
   // The live preview's words so far (omamobile-voice-preview), and the
   // final words shown for a moment once they are delivered.
   property string partial: ""
@@ -98,7 +102,7 @@ Item {
 
   readonly property bool busy: phase === "starting" || phase === "listening" || phase === "transcribing"
   readonly property bool listening: phase === "listening"
-  readonly property bool barShown: busy || phase === "result" || phase === "error" || phase === "delivered"
+  readonly property bool barShown: busy || phase === "result" || phase === "error" || phase === "delivered" || phase === "desk"
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string transcriptPath: VoiceModel.transcriptPath(runtimeDir)
   readonly property string statePath: runtimeDir + "/voxtype/state"
@@ -106,7 +110,7 @@ Item {
   // The app in front is an agent's terminal (Omarchy's one class for them).
   readonly property bool agentInFront: appOnScreen && !!ToplevelManager.activeToplevel
     && VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)
-  readonly property var choices: VoiceModel.destinations(appOnScreen, agentInFront)
+  readonly property var choices: VoiceModel.destinations(appOnScreen, agentInFront, desk.on)
 
   readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property int pad: Style.spacing.panelPadding
@@ -288,7 +292,15 @@ Item {
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(payloadJson || "{}") || ({}) } catch (e) { payload = ({}) }
+    if (payload.page === "searches") {
+      page = "searches"
+      opened = true
+      settingsOpen = false
+      jobsFile.reload()
+      return
+    }
     if (payload.page === "settings") {
+      page = "settings"
       opened = true
       settingsOpen = true
       refreshModels()
@@ -409,6 +421,7 @@ Item {
 
   function choose(d) {
     if (choices.indexOf(d) >= 0) dest = d
+    if (dest === "do" && busy) desk.ready()
     chooserOpen = false
   }
 
@@ -417,7 +430,9 @@ Item {
   function listen(hold) {
     if (busy) return
     undoTimeout.stop()
-    dest = VoiceModel.contextDestination(appOnScreen, agentInFront)
+    // The next sentence of a conversation goes where the last one went.
+    dest = phase === "desk" ? "do" : VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
+    if (dest === "do") desk.ready()
     mine = true
     reading = false
     phase = "starting"
@@ -446,6 +461,7 @@ Item {
     phase = "idle"
     mine = false
     reading = false
+    jobTarget = ""
     chooserOpen = false
     pendingStop = false
     pushToTalk = false
@@ -456,6 +472,7 @@ Item {
     offer = null
     deliveredTimer.stop()
     startTimeout.stop()
+    if (desk.on) desk.close()
     editor.focus = false
   }
 
@@ -514,6 +531,11 @@ Item {
     if (r.send) sendAsk(r.text)
     if (r.run) runSpoken(r.run)
     offer = r.offer || null
+    if (r.say) {
+      deskView = { status: "working", text: "“" + r.say + "”", id: 0 }
+      desk.say(r.say, jobTarget)
+      jobTarget = ""
+    }
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
     // closes.
@@ -521,6 +543,51 @@ Item {
       deliveredText = r.text
       deliveredTimer.restart()
     }
+  }
+
+  // Do it: the words go to the desk, its answers and questions come here.
+  property var deskView: ({ status: "working", text: "", id: 0 })
+  onDeskViewChanged: {
+    if (deskView.status === "confirm") yesGuard.restart()
+    if (deskView.status === "done") deskShown.restart()
+    else deskShown.stop()
+  }
+  DeskLink {
+    id: desk
+    onEvent: function(e) { if (root.phase === "desk") root.deskView = VoiceModel.deskStep(root.deskView, e) }
+    onLost: if (root.phase === "desk" && root.deskView.status !== "done")
+      root.deskView = { status: "error", text: "The voice agent stopped.", id: 0 }
+  }
+  function deskAnswer(yes) {
+    if (deskView.status !== "confirm") return
+    desk.answer(deskView.id, yes)
+    deskView = { status: "working", text: deskView.text, id: 0 }
+  }
+  Timer {
+    id: deskShown
+    interval: VoiceModel.DESK_SHOWN_MS
+    onTriggered: if (root.phase === "desk" && root.deskView.status === "done") root.reset()
+  }
+  // A question that comes up under a finger isn't answered by it.
+  Timer { id: yesGuard; interval: 700 }
+
+  // The searches in the background, as omamobile-voice-jobs keeps them. The
+  // page only shows them, as plain text: a web page may have had a hand in them.
+  property var searches: []
+  FileView {
+    id: jobsFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omamobile/voice-jobs/jobs.json"
+    printErrors: false
+    onLoaded: root.searches = VoiceModel.searchRows(text(), Date.now())
+    onLoadFailed: root.searches = []
+  }
+  Timer { interval: 2000; repeat: true; running: root.opened && root.page === "searches"; onTriggered: jobsFile.reload() }
+  function askMore(id) {
+    dismissSettings()
+    reset()
+    listen(false)
+    dest = "do"
+    jobTarget = id
   }
 
   // A spoken action: feedback opens the agent with the feedback skill.
@@ -907,6 +974,46 @@ Item {
           urgent: true
         }
 
+        // ---------- the desk: what it does, asks or answers
+        InfoRow {
+          objectName: "deskText"
+          width: parent.width
+          visible: root.phase === "desk"
+          glyph: root.deskView.status === "confirm" ? "󰋗" : root.deskView.status === "done" ? "󰄬" : root.deskView.status === "error" ? "󰀦" : "󰔟"
+          text: root.deskView.text || "One moment"
+          urgent: root.deskView.status === "error"
+        }
+
+        Row {
+          objectName: "deskButtons"
+          width: parent.width
+          height: root.touchSize
+          spacing: Style.spacing.lg
+          layoutDirection: Qt.RightToLeft
+          visible: root.phase === "desk"
+
+          SheetAction {
+            objectName: "deskYes"
+            width: (parent.width - parent.spacing) / 2
+            label: root.deskView.status === "confirm" ? "Yes" : "Talk"
+            primary: root.deskView.status !== "working"
+            tone: root.deskView.status === "confirm" ? root.warning : Commons.Color.accent
+            enabled: root.deskView.status !== "confirm" || !yesGuard.running
+            onTapped: root.deskView.status === "confirm" ? root.deskAnswer(true) : root.again()
+          }
+
+          SheetAction {
+            objectName: "deskNo"
+            width: (parent.width - parent.spacing) / 2
+            label: root.deskView.status === "confirm" ? "No" : root.deskView.status === "working" ? "Stop" : "Close"
+            onTapped: {
+              if (root.deskView.status === "confirm") root.deskAnswer(false)
+              else if (root.deskView.status === "working") desk.stop()
+              else root.reset()
+            }
+          }
+        }
+
         // ---------- delivered, and it could be feedback too
         SheetAction {
           objectName: "sendAsFeedback"
@@ -1059,7 +1166,7 @@ Item {
             anchors.right: settingsClose.left
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: "Voice"
+            text: root.page === "searches" ? "Searches" : "Voice"
             color: root.foreground
             font.family: Style.font.family
             font.pixelSize: Style.font.title
@@ -1086,6 +1193,7 @@ Item {
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.bottom: parent.bottom
+          visible: root.page === "settings"
           contentHeight: settingsColumn.implicitHeight
           clip: true
           boundsBehavior: Flickable.StopAtBounds
@@ -1162,6 +1270,83 @@ Item {
             SettingRow { objectName: "setting-powerVolumeUp"; title: "Power + Volume Up"; note: "hold both to talk; not on the lock screen"; checked: root.settings.powerVolumeUp === true; onToggled: root.setSetting("powerVolumeUp", !checked) }
             SettingRow { objectName: "setting-livePreview"; title: "Show words as you speak"; note: "a rough draft from the Fast model while you talk; your speech model writes the final text. Uses more battery while listening"; checked: root.settings.livePreview !== false; onToggled: root.setSetting("livePreview", !checked) }
             SettingRow { objectName: "setting-confirmSend"; title: "Check before asking the agent"; note: "off: on the home screen, what you say goes to the agent as soon as it is text"; checked: root.settings.confirmSend === true; onToggled: root.setSetting("confirmSend", !checked) }
+            SheetAction { objectName: "openSearches"; width: parent.width; visible: desk.jobs || root.searches.length > 0; label: "Searches in the background"; onTapped: root.open('{"page":"searches"}') }
+          }
+        }
+
+        Flickable {
+          id: searchFlick
+          objectName: "voiceSearches"
+          anchors.top: headerRow.bottom
+          anchors.topMargin: Style.spacing.lg
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          visible: root.page === "searches"
+          contentHeight: searchColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          Column {
+            id: searchColumn
+            width: searchFlick.width
+            spacing: Style.spacing.lg
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.searches.length ? "From the web, by Claude: check what matters." : desk.jobs ? "Nothing yet. Say \u201cfind out\u201d and what you want to know." : "Searches in the background are off."
+              color: root.foreground
+              opacity: 0.8
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+
+            Repeater {
+              model: root.searches
+              delegate: Column {
+                id: searchItem
+                required property var modelData
+                width: searchColumn.width
+                spacing: Style.spacing.lg
+
+                SectionLabel { text: searchItem.modelData.when }
+                Repeater {
+                  model: searchItem.modelData.lines
+                  delegate: Text {
+                    required property var modelData
+                    width: searchItem.width
+                    textFormat: Text.PlainText
+                    text: modelData.text
+                    color: modelData.bad ? Commons.Color.urgent : root.foreground
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.body
+                    font.bold: modelData.question
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Row {
+                  width: parent.width
+                  spacing: Style.spacing.lg
+                  SheetAction {
+                    objectName: "searchMore"
+                    width: (parent.width - parent.spacing) / 2
+                    visible: searchItem.modelData.running || desk.jobs
+                    enabled: searchItem.modelData.running || searchItem.modelData.live
+                    label: searchItem.modelData.running ? "Stop" : searchItem.modelData.live ? "Ask more" : "Ended"
+                    onTapped: searchItem.modelData.running ? desk.hand({ jobStop: searchItem.modelData.id }) : root.askMore(searchItem.modelData.id)
+                  }
+                  SheetAction {
+                    objectName: "searchForget"
+                    width: (parent.width - parent.spacing) / 2
+                    visible: desk.on && !searchItem.modelData.running
+                    label: "Delete"
+                    onTapped: desk.hand({ jobForget: searchItem.modelData.id })
+                  }
+                }
+              }
+            }
           }
         }
       }

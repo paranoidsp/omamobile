@@ -82,15 +82,37 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
   assert.ok(M.isTerminal("foot") && M.isTerminal("org.omarchy.terminal") && !M.isTerminal("") && !M.isTerminal("Foot"))
 })
 
+test("no sheet of ours is missing on the list", () => {
+  // Every window of ours that fills the screen on the strips' layer is on the
+  // list, or Back from the edge does nothing in it (the share sheet, until 1.65).
+  const fs = require("fs"), path = require("path"), dir = path.join(__dirname, "../plugins")
+  const own = ["omamobile-quicksettings",   // says itself when it opens
+               "omamobile-call",            // Back doesn't close a call
+               "omamobile-bubble"]          // takes touch only on its button
+  let seen = 0
+  for (const plugin of fs.readdirSync(dir)) for (const name of fs.existsSync(path.join(dir, plugin, "manifest.json")) ? fs.readdirSync(path.join(dir, plugin)) : []) {
+    if (!name.endsWith(".qml")) continue
+    for (const part of fs.readFileSync(path.join(dir, plugin, name), "utf8").split("PanelWindow {").slice(1)) {
+      const ns = /WlrLayershell\.namespace: "([^"]+)"/.exec(part)
+      const upTo = ns ? part.slice(0, ns.index + 300) : ""
+      if (!ns || !upTo.includes("WlrLayer.Overlay") || !/anchors \{ top: true; bottom: true; left: true; right: true \}/.test(upTo)) continue
+      seen++
+      assert.ok(M.SHEETS.includes(ns[1]) || own.includes(ns[1]), ns[1] + " fills the screen over Back's strips, but isn't in BackModel.SHEETS")
+    }
+  }
+  assert.ok(seen >= 6, "found only " + seen + " such windows")
+})
+
 test("the open sheets that lie over the strips", () => {
-  let s = M.sheetsAfter([], "openlayer", "omamobile-quicksettings")
-  assert.deepStrictEqual(s, ["omamobile-quicksettings"])
+  let s = M.sheetsAfter([], "openlayer", "omamobile-switcher")
+  assert.deepStrictEqual(s, ["omamobile-switcher"])
+  assert.strictEqual(M.sheetsAfter(s, "openlayer", "omamobile-quicksettings"), s)   // stays mapped: it says itself when it opens
   assert.strictEqual(M.sheetsAfter(s, "openlayer", "omarchy-notifications"), s)   // not a sheet: nothing changes
-  assert.strictEqual(M.sheetsAfter(s, "activewindow", "omamobile-quicksettings"), s)
+  assert.strictEqual(M.sheetsAfter(s, "activewindow", "omamobile-switcher"), s)
   s = M.sheetsAfter(s, "openlayer", "omamobile-access")
   s = M.sheetsAfter(s, "openlayer", "omamobile-access")
-  assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-quicksettings"])
-  assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-switcher"), [])
+  assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-switcher"])
+  assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-access"), [])
 })
 
 test("home is the shell's one command, with nothing of Hyprland in it", () => {

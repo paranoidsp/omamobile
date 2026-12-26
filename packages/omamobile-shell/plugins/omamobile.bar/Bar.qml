@@ -10,6 +10,7 @@ import Quickshell.Services.UPower
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "Readable.js" as Readable
 import "StatusModel.js" as StatusModel
 import "TimerModel.js" as TimerModel
 import "WakeLink.js" as WakeLink
@@ -63,6 +64,7 @@ Item {
   // and iconShown). The shell hands a new barConfig on
   // `omarchy-shell shell reloadConfig`.
   readonly property string batteryStyle: StatusModel.batteryStyle(barConfig)
+  readonly property var ringLook: StatusModel.ringLook(barConfig)
   readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
   readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
   readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
@@ -72,6 +74,15 @@ Item {
   readonly property bool cardsOnTap: setting("cardsOnTap", false) === true
   readonly property bool showDnd: StatusModel.iconShown(barConfig, "dnd")
   readonly property bool showUnread: StatusModel.iconShown(barConfig, "unread")
+  readonly property bool showPower: StatusModel.iconShown(barConfig, "power")
+  readonly property bool showSpeed: StatusModel.iconShown(barConfig, "speed")
+  // The battery's watts and the network's speed. A fullscreen app covers the bar: nothing is read then.
+  Meter {
+    id: meter
+    active: (root.showPower || root.showSpeed) && !root.fullscreenOnScreen
+    power: root.showPower
+    speed: root.showSpeed
+  }
   readonly property string quickSettingsId: String(setting("quickSettings", "omamobile.quicksettings"))
 
   // A camera hole in a corner of the panel (OnePlus 8T: top left) sits where
@@ -266,7 +277,32 @@ Item {
   }
   Connections {
     target: clock
-    function onDateChanged() { timerFile.reload() }
+    function onDateChanged() { root.nowMs = Date.now(); timerFile.reload(); awakeFile.reload() }
+  }
+
+  // Stay awake, in a chip: the minutes left when it has an end (a long press on
+  // its tile), else only the cup; a tap opens its page. Counted with the clock's
+  // minute, not by the second. Its timer doesn't outlive a restart of the phone,
+  // so at the bar's start and when the end has passed "due" sees to it.
+  property double awakeEnd: 0
+  property bool awakeOn: false
+  property bool awakeSeen: false
+  readonly property string awakeChip: awakeOn ? TimerModel.minutesLeft(awakeEnd, nowMs) : ""
+  FileView {
+    id: awakeFile
+    path: Quickshell.env("HOME") + TimerModel.AWAKE_ON
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      root.nowMs = Date.now()
+      root.awakeEnd = TimerModel.awakeEnd(text())
+      root.awakeOn = true
+      if (root.awakeEnd > 0 && (!root.awakeSeen || root.awakeEnd <= root.nowMs))
+        Quickshell.execDetached(["sh", decodeURIComponent(String(Qt.resolvedUrl("../omamobile.quicksettings/tile-action.sh")).replace(/^file:\/\//, "")), "stay-awake", "due"])
+      root.awakeSeen = true
+    }
+    onLoadFailed: { root.awakeOn = false; root.awakeEnd = 0; root.awakeSeen = true }
   }
 
   // A recording whose watchers were killed leaves its chip and sound link.
@@ -500,6 +536,29 @@ Item {
   readonly property bool hasBattery: !!battery && battery.isPresent === true
   readonly property int batteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
   readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
+
+  // The battery saver hears of each new percentage and of the cable: it goes on and off by itself at the levels set.
+  readonly property string saverNews: hasBattery ? batteryPercent + " " + (UPower.onBattery ? "off" : "on") : ""
+  onSaverNewsChanged: if (saverNews !== "") saverTell.restart()
+  Timer {
+    id: saverTell
+    interval: 3000
+    onTriggered: {
+      if (root.saverNews === "") return
+      var news = root.saverNews.split(" ")
+      // The cable came or went and is back as it was: the news read the same, but Omarchy has set its own profile meanwhile
+      if (root.cableMoved && root.cableTold === news[1]) news.push("moved")
+      root.cableMoved = false
+      root.cableTold = news[1]
+      Quickshell.execDetached(["omamobile-saver", "level"].concat(news))
+    }
+  }
+  property bool cableMoved: false
+  property string cableTold: ""
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() { root.cableMoved = true; saverTell.restart() }
+  }
 
   // ------------------------------------------------- Omarchy's power panel
   // A tap on the battery opens Omarchy's own power panel (plugins/panels/power,
@@ -789,6 +848,50 @@ Item {
           }
         }
 
+        // Stay awake, with the minutes left if it ends. The other chips come first: no room for two before the camera.
+        Rectangle {
+          id: awakeChipPill
+          objectName: "awakeChip"
+          visible: root.awakeOn && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible
+          z: 2
+          anchors.left: unreadPill.visible ? unreadPill.right : useSign.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          height: Math.round(root.barSize * 0.66)
+          width: awakeRow.implicitWidth + Style.spacing.lg * 2
+          radius: height / 2
+          color: awakeTap.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+
+          Row {
+            id: awakeRow
+            anchors.centerIn: parent
+            spacing: Style.spacing.xs
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: String.fromCodePoint(0xF0176); color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+            Text { visible: root.awakeChip !== ""; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: root.awakeChip; color: root.background; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+          }
+
+          MouseArea {
+            id: awakeTap
+            anchors.centerIn: parent
+            width: parent.width
+            height: Math.max(parent.height, root.barSize)
+            onClicked: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.quicksettings", "{\"page\":\"stay-awake\"}"])
+          }
+        }
+
+        // The network's speed, down over up, last in the row so that its coming and going moves nothing. A call's,
+        // recording's or timer's chip needs the room before the camera, and so do Stay awake's minutes: no speed then.
+        Column {
+          id: speedText
+          objectName: "speed"
+          visible: meter.speedShown && !callChipPill.visible && !recChipPill.visible && !timerChipPill.visible && root.awakeChip === ""
+          anchors.left: awakeChipPill.visible ? awakeChipPill.right : unreadPill.visible ? unreadPill.right : useSign.right
+          anchors.leftMargin: Style.spacing.lg
+          anchors.verticalCenter: parent.verticalCenter
+          Text { textFormat: Text.PlainText; text: meter.down; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Readable.px(Style.font.caption) }
+          Text { textFormat: Text.PlainText; text: meter.up; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Readable.px(Style.font.caption) }
+        }
+
         Row {
           id: status
           anchors.right: parent.right
@@ -944,6 +1047,10 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               style: root.batteryStyle
               percent: root.batteryPercent
+              watts: meter.wattText
+              ringNumber: root.ringLook.number
+              ringBolt: root.ringLook.bolt
+              ringEmptiesClockwise: root.ringLook.emptiesClockwise
               charging: root.charging
               full: root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
               foreground: root.foreground

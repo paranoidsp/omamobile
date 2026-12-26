@@ -25,6 +25,7 @@ Item {
       property string title: "~"
       property bool honoursClose: true
       property int closes: 0
+      property var pixels: null   // the size of its picture
       property int activations: 0
       // How many cards still showed a live copy of this window when it was
       // asked to close (the shell died of one).
@@ -586,6 +587,44 @@ Item {
       compare(cap.starts, first, "a capture with a frame is left alone")
       cap.hasContent = false
       tryVerify(function() { return cap.starts === first + 1 }, 2000, "a lost frame starts it again")
+    }
+
+    // The card is as its window is: no bands around the picture of a window
+    // that stands beside the keyboard. The pictures are taken again when the
+    // keyboard goes, and only then.
+    function test_a_card_fits_its_picture_and_follows_the_keyboard() {
+      var a = fakeWindow.createObject(top, { appId: "a", pixels: Qt.size(1080, 1398) })
+      openWith([a])
+      tryVerify(function() { return captures().length === 1 })
+      var cap = captures()[0], cards = cardsList()
+      cap.hasContent = true
+      function fits(w, h) { return Math.abs(cap.width / cap.height - w / h) < 0.01 }
+      tryVerify(function() { return fits(1080, 1398) }, 1000, "the picture fills its card")
+      verify(test.offCentre(cards) < 1, "still centred")
+      wait(1200)
+      compare(cap.retakes, 0, "no second picture without a reason")
+
+      a.pixels = Qt.size(1080, 2160)
+      Hyprland.rawEvent({ name: "closelayer", data: "osk" })
+      tryVerify(function() { return fits(1080, 2160) }, 1000, "the card takes the window's new shape")
+      var before = sw.stills[0].still
+      tryCompare(cap, "retakes", 2, 1000, "and a second look, for a window that draws late")
+      tryVerify(function() { return released(before) }, 2000, "the still follows")
+      wait(1000)
+      compare(cap.retakes, 2, "then no more")
+
+      // The keyboard came and went while recent apps were closed: one.
+      sw.close()
+      Hyprland.rawEvent({ name: "openlayer", data: "osk" })
+      wait(600)
+      compare(cap.retakes, 2, "closed: nothing")
+      openWith([a])
+      cap = captures()[0]
+      cap.hasContent = true
+      var from = cap.retakes
+      tryVerify(function() { return cap.retakes === from + 1 }, 1000)
+      wait(1000)
+      compare(cap.retakes, from + 1)
     }
 
     // A window that gets its size after it is shown still opens centred.

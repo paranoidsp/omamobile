@@ -4,6 +4,7 @@
 # ten healthy minutes, or ~/.local/state/omamobile-settings/safe-mode, roll back to the last good/<phone>/* tag).
 # ExecStop marks a session that ended because the system shut down or rebooted on purpose, so deliberate reboots
 # never count as unhealthy starts (OP7 2026-12-20: a 20-reboot test rolled the settings back four times).
+# A restart of this unit in a running session (an update) is not a start: one is counted per boot and compositor run.
 [Unit]
 Description=Omamobile settings: apply journaled values
 PartOf=graphical-session.target

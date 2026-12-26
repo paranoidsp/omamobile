@@ -2,6 +2,76 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.71 (unreleased)
+
+- The Night light tile uses the warmth and dimming chosen in Settings > Display > Night light.
+- Stay awake shows in the status bar: how long it still lasts when you gave it an end (hold its tile), else only the cup. A tap there gives 30 minutes more, no end, off, or sleep now.
+- Stay awake with an end also ends after a restart of the phone. Before, it stayed on for good.
+- The Night light tile stays on while the screen is still darkened, as after switching off in Omarchy's menu; a tap takes that away too.
+- Notification history: pull down and tap "History" to read notifications of the last 24 hours again, also the ones you swiped away or cleared, by accident too. Sign-in codes are not kept. "Clear history" deletes it for good. Settings > Sound & Haptics > Notifications: 24 hours, 3 or 7 days, or off, which deletes it.
+- Settings > Display > Status bar: the battery as a circle with the level, the watts and a charging sign inside, each if you want it; 24 or 12 hours; and which signs are shown. The look stays as it was until you change it.
+- Tile "Reading": a program `reading-mode` (not in this package; without it the tile says "Not installed") is switched on and off with a tap. Its offline kind, with airplane mode, is only on the page behind the chevron.
+- Tile "Sleep on power": whether the power key, and 30 s dark and locked, puts the phone to sleep. "Sleep now" is still one sleep.
+- The Dictation tile stays usable where voice typing is only started on demand.
+- Airplane mode off no longer switches Wi-Fi and Bluetooth on when both were off before.
+- The battery saver keeps its slower processor when the cable goes out and in again within three seconds.
+- Recent apps: a card has the shape of its window. Beside the keyboard a window is shorter, and its picture stood small in a tall card with empty room around it; the pictures are also taken again when the keyboard goes.
+- Home screen: icons and widgets stay as they are when you come home. The page was laid out for the app's screen first and then again, so icons changed size and loaded anew each time.
+- Settings > System > Keyboard > "Codes from messages" can be switched off. Before, the switch was refused.
+- A keyboard sign at the right end of the strip with the pill, over an app: a tap brings the on-screen keyboard back or hides it. Also in a terminal, which never asks for it again.
+- Airplane mode, and reading mode without a connection, let Tailscale wait too. It comes back with the radios.
+
+## 0.2.185-1.70 (unreleased)
+
+- The update sheet says when some phone patches were left out, and that the lock screen is complete.
+
+## 0.2.185-1.69 (unreleased)
+
+- Voice typing tells the keyboard before it writes, so that a correction at that moment no longer takes a letter of what you said (needs keyboard 1.43.1-38).
+
+## 0.2.185-1.68 (unreleased)
+
+- Quick settings: a tile's name is no longer cut at a large font size ("Blu…"). It takes two lines, and a long word gets a little smaller. The same goes for the tiles while you arrange them and for the heading of the notifications.
+
+## 0.2.185-1.67 (unreleased)
+
+- The battery saver also goes on above its level when the phone finds the battery weaker than shown (OnePlus 7 and 7T). Switched off by hand after that, it stays off until the phone was on the cable; the notice still comes. That notice stays until you swipe it away or tap "Turn saver off".
+
+## 0.2.185-1.66 (unreleased)
+
+- Battery saver: apps no longer wait while the screen is off, unless you switch that on (Settings > Power & Battery > Battery saver). With it on, chat messages in web apps arrive late, only when the screen lights.
+- Battery saver: animations go off with it whoever starts it, and come back when it ends. Before, they could stay off for good; Settings > Display > Animations switches them on again.
+- Back closes the share sheet.
+- Receive from your devices, a new switch in Settings (System, Sharing), off at first. Files that your own devices send with Tailscale go to Downloads, with a notification that opens them. A text comes as a notification with Copy, and is not saved. Nothing opens by itself, and the lock screen shows neither names nor text. What doesn't fit waits until there is room. Files are loaded on mobile data too.
+
+## 0.2.185-1.64 (unreleased)
+
+- Back closes an open folder on the home screen, and leaves edit mode and a second page. Before, the home screen took Omarchy's hidden dock and the floating voice button for something open over it and left Back alone.
+
+## 0.2.185-1.63 (unreleased)
+
+- App drawer: letters at the right edge. Touch one or slide along them, and the list jumps there. Only letters that have apps are shown, # is for the rest. They appear from 20 apps on, and not while you search.
+- Home screen: folders. Hold an app and drop it on the middle of another, in one movement. A tap opens the folder; in it, hold an app to move it or drag it out to the page, and tap the name to change it. With one app left, the folder is that app again. Each change can be undone for five seconds. On its side the phone opens folders but doesn't change them.
+- Home screen: before the first folder is saved, the layout is kept as `home.json.before-folders`. An older shell doesn't know folders and drops them from what it saves; the apps stay installed.
+- Home screen: with a full disk, a layout file this version can't read in full is no longer replaced without a copy. If the file disappears while the shell runs, the home screen keeps its layout instead of starting over with the default one.
+- `omamobile-home add-folder NAME APP...` adds a folder to the home screen and changes nothing else on it. `--google` makes one of the Google apps that are installed; with `--move` those standing on a page go into it, one Undo for all, and the layout is kept as `home.json.before-move` first.
+- Apps open about a tenth of a second sooner.
+- Status bar: under the battery's percentage stands its power. −1.9W: the phone takes that out of the battery. +7.4W: that much really goes into it.
+- Status bar: the network's speed, down over up, while more than 5 kB a second pass. Not during a call, a recording or a timer, which need the room.
+- Quick settings: both below the clock, on the cable also what the charger gives. Settings > Display > Status bar switches the two in the bar off.
+- Battery saver does more than slow the processor: brightness up to 40 %, the dark theme, no animations; automatic updates, indexing and the weather pause.
+- With it on, apps wait while the screen is off and locked, and go on when it lights: messages in web apps arrive then. Never waiting: calls, texts, alarms, the terminal and what runs in it, remote access, maps and music. While sound plays, the microphone, location or a download runs, or on the cable, no app waits.
+- It goes on by itself at 20 % and says so, with "Turn off" in the notice; off again at 80 % on the cable. Switched on by hand, it stays until you switch it off. Off puts everything back as it was, but what you changed meanwhile stays. The pull-down says when it's on. Settings > Power & Battery > Battery saver has the level and the parts.
+
+## 0.2.185-1.61 (unreleased)
+
+- Voice agent, off by default (`{"on": true}` in `~/.config/omamobile/voice-agent.json`): ask by the voice button and read the answer in the voice bar as it comes; a tap or a new sentence cuts it off. A sentence no rule on the phone knows goes to Claude only after a tap on "Ask Claude"; with asking Claude switched off on this phone nothing is sent. Anything that reaches others or opens something waits for a tap. On a locked phone it only sets timers, alarms, volume, sound mode, brightness and night light.
+- Timers by voice: set one, stop it, ask what is left. It is the one timer of quick settings, so a new one takes the place of the running one.
+- "Directions to ..." opens the place in Maps, after a tap.
+- Quick settings slides down without stuttering, from the second opening on.
+- Turning Wi-Fi, mobile data or Bluetooth off by voice waits for a tap.
+- Searches in the background by voice, off by default: each one needs a tap, reads the web and nothing else, stops after ten minutes, at most ten a day.
+
 ## 0.2.185-1.53 (unreleased)
 
 - Notifications in the pull-down are grouped by app: the newest on top, a tap shows the others, "Clear these" takes them all. The list keeps a day.

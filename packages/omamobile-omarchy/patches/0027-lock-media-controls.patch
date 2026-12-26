@@ -117,7 +117,7 @@ diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.q
              model: glance.shownCards
 @@ -508,6 +551,7 @@
              width: parent.width
-             visible: glance.cards.length === 0
+             visible: glance.cards.length === 0 && cardsArea.height >= implicitHeight
              horizontalAlignment: Text.AlignHCenter
 +            topPadding: glanceMedia.visible ? Style.space(14) : 0
              textFormat: Text.PlainText

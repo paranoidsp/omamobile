@@ -74,4 +74,35 @@ home --help | grep -c 'show the home screen' >/dev/null || fail "--help explains
 if home sideways 2>/dev/null; then fail "an unknown argument is refused"; fi
 [[ ! -s $log ]] || fail "help and a bad argument call nothing"
 
+# add-folder: one call to the home screen with the name and the apps, and
+# its answer in words; nothing goes home.
+cat >"$t/bin/omarchy-shell" <<STUB
+#!/bin/bash
+printf '%s\n' "\$@" >>"$log"
+cat "$t/answer"
+STUB
+: >"$log"; echo "made 2" >"$t/answer"
+[[ $(home add-folder 'My "own"' 'App one' two) == "Folder made, 2 apps" ]] || fail "add-folder says what it did"
+[[ $(tail -1 "$log") == '{"name":"My \"own\"","apps":["App one","two"]}' ]] || fail "the name and apps as JSON ($(tail -1 "$log"))"
+[[ $(head -4 "$log" | paste -sd' ') == "shell call omamobile.home addFolder" ]] || fail "through the home screen's own call"
+[[ $(wc -l <"$log") -eq 5 ]] || fail "one call and no more"
+: >"$log"
+home add-folder --google >/dev/null || fail "add-folder --google"
+tail -1 "$log" | jq -e '.name == "Google" and (.apps | flatten | index("Gmail") and index("Google Keep"))' >/dev/null || fail "--google names Google's apps"
+tail -1 "$log" | jq -e 'has("move") | not' >/dev/null || fail "nothing moves unless asked"
+echo "made 7 2" >"$t/answer"
+[[ $(home add-folder --google --move) == "Folder made, 7 apps, 2 moved off the pages" ]] || fail "--move says what moved"
+tail -1 "$log" | jq -e '.move == true and .name == "Google" and (.apps | length) == 8' >/dev/null || fail "--move is asked for"
+echo "same 0" >"$t/answer"; home add-folder --google >/dev/null || fail "asked twice is no failure"
+for answer in "few 0" "full 0" wait unreadable ""; do
+  echo "$answer" >"$t/answer"
+  if home add-folder --google >/dev/null 2>&1; then fail "'$answer' is a failure"; fi
+done
+: >"$log"
+for args in "" "One" "--google x" "--google --move x" "--move" "-x y"; do
+  # shellcheck disable=SC2086
+  if home add-folder $args 2>/dev/null; then fail "add-folder $args is refused"; fi
+done
+[[ ! -s $log ]] || fail "a bad add-folder calls nothing"
+
 echo "ok - omamobile-home: the empty workspace, then the home page; status, help"

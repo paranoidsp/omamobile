@@ -35,6 +35,7 @@ case "$1 $2" in
   "notifications setDnd") echo "$3" >$FAKE_STATE/dnd; echo "$3" ;;
 esac
 F
+printf "#!/bin/sh\necho ok\n" >"$t/bin/hyprctl"
 printf "#!/bin/sh\nexit 0\n" >"$t/bin/omarchy-network-wifi"   # present: the omarchy path, never the real nmcli
 cat >"$t/bin/gsettings" <<'F'
 #!/bin/bash

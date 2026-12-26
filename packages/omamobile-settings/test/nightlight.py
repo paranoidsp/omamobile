@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Night light over made-up evenings, with a stand-in for Omarchy's toggle and hyprsunset."""
+import os
+import subprocess
+import tempfile
+
+prog = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'backends', 'nightlight.py')
+with tempfile.TemporaryDirectory() as d:
+    os.mkdir(d + '/bin')
+
+    def put(name, v):
+        with open(d + '/' + name, 'w') as f:
+            f.write(v)
+
+    def text(name):
+        with open(d + '/' + name) as f:
+            return f.read().strip()
+
+    # Like Omarchy's: off is 6500, on is always 4000, the dimming (gamma) is left alone
+    put('bin/omarchy', '''#!/bin/sh
+t=$(cat %s/temperature)
+[ "$3" = --status ] && { [ "$t" -lt 6000 ] && echo '{"enabled":true}' || echo '{"enabled":false}'; exit; }
+[ -e %s/stuck ] && exit
+[ "$t" -lt 6000 ] && t=6500 || t=4000
+echo $t > %s/temperature
+''' % (d, d, d))
+    put('bin/hyprctl', '#!/bin/sh\n[ $# = 3 ] || { cat %s/"$2"; exit; }\necho "$3" > %s/"$2"\necho ok\n' % (d, d))
+    for f in ('omarchy', 'hyprctl'):
+        os.chmod(d + '/bin/' + f, 0o755)
+    env = {**os.environ, 'PATH': d + '/bin:' + os.environ['PATH'], 'XDG_STATE_HOME': d + '/state', 'XDG_CONFIG_HOME': d + '/config',
+           'NIGHTLIGHT_NOW': '2026-12-24T12:00', 'NIGHTLIGHT_BOOT': '1'}
+    put('temperature', '6500'); put('gamma', '100')
+
+    def run(*a, rc=0):
+        r = subprocess.run([prog, *a], env=env, capture_output=True, text=True)
+        assert r.returncode == rc, (a, r)
+        return r.stdout.strip()
+
+    def screen():
+        return int(text('temperature')), int(text('gamma'))
+
+    def at(t, want):
+        env['NIGHTLIGHT_NOW'] = '2026-12-' + t
+        run('tick')
+        assert screen() == want, (t, screen())
+
+    off = (6500, 100)
+    assert [run('get', k) for k in ('warmth', 'dim', 'schedule', 'from', 'to')] == ['50', '0', 'off', '22:00', '06:30']
+    run('switch', 'on')
+    assert screen() == (4000, 100)              # as Omarchy's
+    run('set', 'warmth', '100'); run('set', 'dim', '40')
+    assert screen() == (2500, 60)               # seen at once
+    run('switch', 'on')
+    assert screen() == (2500, 60)
+    run('switch', 'off')
+    assert screen() == off                      # the dimming goes too
+    run('set', 'warmth', '0'); run('set', 'dim', '10')
+    assert screen() == off                      # chosen while it is off: nothing changes yet
+    lit = (5500, 90)                            # and the mildest still counts as on
+    at('24T23:00', off)                         # no evening times yet
+    env['NIGHTLIGHT_NOW'] = '2026-12-24T12:00'
+    run('set', 'schedule', 'on')
+    assert screen() == off
+    at('24T21:59', off); at('24T22:00', lit); at('25T06:29', lit); at('25T06:30', off)
+    at('25T23:40', lit)                         # late: the phone slept through the start
+    run('switch', 'off')
+    at('26T01:00', off)                         # by hand: off until the next evening
+    env['NIGHTLIGHT_BOOT'] = '2'
+    at('26T01:10', off)                         # also after a restart
+    at('26T06:30', off); at('26T22:00', lit)
+    put('temperature', '6500'); put('gamma', '100'); env['NIGHTLIGHT_BOOT'] = '3'
+    at('27T02:00', lit)                         # a restart in the night
+    at('27T09:00', off)                         # late: slept through the end
+    run('switch', 'on')
+    at('27T12:00', lit)                         # on by hand in the day stays
+    at('27T22:00', lit); at('28T06:30', off)
+    at('28T22:00', lit)
+    run('set', 'schedule', 'off')
+    assert screen() == off
+    run('set', 'from', '13:00'); run('set', 'to', '14:00'); run('set', 'schedule', 'on')
+    at('29T13:30', lit); at('29T14:00', off)    # within one day
+    run('set', 'to', '13:00'); at('29T13:30', off)      # no time at all
+    run('set', 'dim', '30'); run('switch', 'on'); assert run('status') == 'on'
+    put('temperature', '6500'); assert run('status') == 'on'    # Omarchy's own switch leaves it darkened
+    run('switch', 'off'); assert screen() == off and run('status') == 'off'
+    for bad in (('warmth', '101'), ('warmth', '-1'), ('dim', '61'), ('dim', 'x'), ('from', '24:00'), ('to', '7:00'), ('schedule', '1')):
+        run('set', *bad, rc=2)
+    run('get', 'x', rc=1)
+    put('stuck', '')
+    r = subprocess.run([prog, 'switch', 'on'], env=env, capture_output=True, text=True)
+    assert r.returncode == 1 and 'did not go on' in r.stderr, r         # the tile goes back
+    os.unlink(d + '/stuck')
+    put('state/omamobile/nightlight.json', '{"warmth": 7000, "dim": true, "from": 3, "schedule": "yes"}')
+    assert [run('get', k) for k in ('warmth', 'dim', 'schedule', 'from')] == ['50', '0', 'off', '22:00']
+    put('state/omamobile/nightlight.json', '[')
+    assert run('get', 'dim') == '0'
+print('ok - night light: warmth, dimming and evenings')

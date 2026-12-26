@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A tap right before the app is closed is saved, offscreen
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - closing right after a tap # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"; cp "$here/close-page.qml" "$t/test/"
+"$runner" -input "$t/test/close-page.qml"

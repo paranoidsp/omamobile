@@ -69,6 +69,8 @@ test("patches line: in place, upstream, failed", () => {
   assert.ok(M.patchesText({ result: "ok", applied: ["a"], upstream: ["0000"] }).includes("1 now part of Omarchy"))
   const failed = M.patchesText({ result: "failed", failed: "0003-x.patch", log: "/var/log/omamobile/omarchy-patches.log" })
   assert.ok(failed.includes("PIN pad") && failed.includes("0003-x.patch") && failed.includes("/var/log/omamobile/omarchy-patches.log"))
+  assert.strictEqual(M.patchesText({ result: "partial", left_out: ["0068-x.patch"], log: "/l" }),
+    "The lock screen's patches are in place, 1 other is left out: 0068-x.patch. Log: /l")
   assert.ok(M.patchesText(null).includes("not applied yet"))
 })
 
@@ -84,6 +86,8 @@ test("result: updated, restart, patches failed, wrong PIN, refused, stopped", ()
   assert.ok(reboot.body.includes("Hyprland was updated"))
   const patches = M.resultView({ result: "patches-failed", message: "Updated, but ...", patches: { result: "failed" } })
   assert.strictEqual(patches.tone, "warn")
+  const some = M.resultView({ result: "patches-partial", message: "Updated. The lock ...", needs_reboot: true })
+  assert.deepStrictEqual([some.title, some.tone, some.restart], ["Updated, without some phone patches", "warn", true])
   assert.ok(patches.patches.includes("PIN pad"))
   assert.strictEqual(M.resultView({ result: "auth-failed" }).title, "Wrong PIN or password")
   assert.strictEqual(M.resultView({ result: "refused", message: "Battery at 12%" }).body, "Battery at 12%")

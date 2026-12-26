@@ -191,8 +191,8 @@ function batteryIcon(percent, charging, full) {
 }
 
 // The bar's own keys in shell.json's bar object (batteryStyle, statusIcons).
-var BATTERY_STYLES = ["icon", "percent", "icon-percent", "horizontal", "horizontal-percent"]
-var STATUS_ICONS = ["bluetooth", "wifi", "cell", "dnd", "unread"]
+var BATTERY_STYLES = ["icon", "percent", "icon-percent", "horizontal", "horizontal-percent", "ring"]
+var STATUS_ICONS = ["bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed"]
 
 // bar.batteryStyle, one of BATTERY_STYLES. Without one (or an unknown one)
 // the older bar.showBatteryPercent decides, as it did before: false is the
@@ -202,6 +202,13 @@ function batteryStyle(config) {
   var s = c.batteryStyle
   if (typeof s === "string" && BATTERY_STYLES.indexOf(s) >= 0) return s
   return c.showBatteryPercent === false ? "icon" : "icon-percent"
+}
+
+// bar.ring {number, bolt, direction}: only an explicit false hides one. What is used up grows clockwise from the top;
+// with direction "fills" the charge does.
+function ringLook(config) {
+  var r = config && typeof config === "object" && config.ring && typeof config.ring === "object" ? config.ring : {}
+  return { number: r.number !== false, bolt: r.bolt !== false, emptiesClockwise: r.direction !== "fills" }
 }
 
 // bar.statusIcons.<name>: only an explicit false hides an icon.
@@ -239,7 +246,7 @@ if (typeof module !== "undefined") {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, wifiLevel: wifiLevel, wifiTrouble: wifiTrouble, networkIcon: networkIcon,
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
     callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
-    batteryStyle: batteryStyle, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
+    batteryStyle: batteryStyle, ringLook: ringLook, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,
     parseCutout: parseCutout

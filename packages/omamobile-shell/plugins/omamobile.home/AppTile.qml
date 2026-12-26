@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
+import "HomeModel.js" as HomeModel
 
 // An app shortcut: icon over its name, launched the way the app drawer
 // launches apps (omamobile-launch: uwsm-app -- gtk-launch on a new empty
@@ -15,6 +16,11 @@ Item {
   property var home: null
   property var entry: null
   property bool editing: false
+  // Who moves this tile when it is held and dragged (TileTouch.qml).
+  property var carrier: null
+  property bool carryOnHold: false
+  // The open folder this tile is in, if any: its name isn't repeated.
+  property string inFolder: ""
 
   readonly property var desktopEntry: home && entry ? home.entryFor(entry.app) : null
   readonly property bool missing: !desktopEntry
@@ -63,7 +69,8 @@ Item {
     anchors.rightMargin: Style.spacing.xs
     horizontalAlignment: Text.AlignHCenter
     textFormat: Text.PlainText
-    text: tile.missing ? (tile.entry ? tile.entry.app : "") : (tile.library ? tile.library.entryName(tile.desktopEntry) : tile.desktopEntry.name)
+    text: tile.missing ? (tile.entry ? tile.entry.app : "")
+      : HomeModel.nameInFolder(tile.library ? tile.library.entryName(tile.desktopEntry) : tile.desktopEntry.name, tile.inFolder)
     color: tile.home ? tile.home.foreground : "white"
     // An outline keeps the name readable on a light wallpaper; it costs
     // nothing like a blur or a drop shadow would.
@@ -76,17 +83,15 @@ Item {
     maximumLineCount: 1
   }
 
-  MouseArea {
+  TileTouch {
     id: touch
     anchors.fill: parent
-    enabled: !tile.editing
-    // A hold is the long press (LongPressEdit, over the pages, asks for
-    // edit mode), not a click: taking it here keeps its release from
-    // launching the app. Qt 6.12 still sent the click after edit mode had
-    // disabled this MouseArea mid-press.
-    pressAndHoldInterval: 500
-    onPressAndHold: function(mouse) { mouse.accepted = true }
-    onClicked: {
+    editing: tile.editing
+    carryOnHold: tile.carryOnHold
+    carrier: tile.carrier
+    // The app, for a folder that carries it.
+    readonly property string app: tile.entry && tile.entry.app ? tile.entry.app : ""
+    onTapped: {
       if (!tile.home) return
       if (tile.missing) tile.home.flash("Not installed: hold to edit")
       else tile.home.launch(tile.entry.app)

@@ -2,6 +2,52 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-67 (unreleased)
+
+- Night light, now with settings of its own in Display: how warm, and how much darker, also below the lowest brightness of the screen. "Every evening" switches it on and off at the times you choose; switched off by hand, it stays off until the next evening.
+- System information > Version and changes: which version of the shell, the lock screen, Settings and the keyboard is on the phone, and what each version changed.
+
+## 0.2.0-66 (unreleased)
+
+- "Reset to default" does what it says also when the phone has another value than Settings recorded, as Touch vibration after the update. The button is there then too. Before, nothing happened.
+
+## 0.2.0-65 (unreleased)
+
+- Keyboard > Vibrate on key press is about the keyboard only. Back, holding an icon and the lock pattern have a switch and a strength of their own: Sound & Haptics > Touch vibration. It starts as the key press switch was, so nothing begins to buzz that was quiet. Needs keyboard 1.43.1-38.
+
+## 0.2.0-63 (unreleased)
+
+- Several updates in a row no longer take every setting back to an older state.
+- A change made right before Settings is closed is kept. Before, it was lost when the app was closed within half a second, or while it was still being saved. The same goes for alarms, apps, words and notes.
+
+## 0.2.0-62 (unreleased)
+
+- While you tap minus or plus the page stands still; Settings takes the new size a moment after the last tap. The line below shows it at once.
+
+## 0.2.0-61 (unreleased)
+
+- Settings itself follows the font size, at once. Its text said so before, but only the size in the theme counted.
+- At a large font size nothing hangs over the edge any more: buttons go under each other, and a long value takes two lines.
+- Coming back to Settings from another app costs a tenth of the processor time it did, and less memory. The values shown stay as they were until the new ones are read; one that takes over a second is marked.
+
+## 0.2.0-60 (unreleased)
+
+- Keyboard is an entry of its own on the first page of Settings, with everything about it: vibration, height, one-handed, language, swiping, corrections, words and version. It was at the bottom of System.
+- New switch: Keyboard > Vibrate on key press. The strength keeps its value while it is off; a strength of 0 from before counts as off.
+- The strength of a key press can be felt over the whole range: a weaker one is also shorter, a stronger one longer. Between 50 and 100 % nothing changed before.
+- Font size is at the top of Display now, with minus and plus in single steps from 9 to 18 and a line that shows the size. Before, it was "Text size" further down, with four sizes. It changes the home screen, the bar, quick settings, the lock screen, Settings and most apps at once. Chromium and web apps keep their own size for now.
+- Terminal font size, below it: the same as the font size, as before, or a size of its own in half steps. A size you wrote in foot.ini yourself is shown there and stays when you change the font size. A terminal that is open keeps its size; the next one you open has the new one.
+- Choosing the default in Settings also works when something else had been set outside Settings. Before, nothing happened. `omamobile-set list` shows what the phone has now.
+- Search in Settings finds both by "font", "text", "size", "letters", "zoom" or "terminal", and takes several words in any order.
+
+## 0.2.0-59 (unreleased)
+
+- System > Keyboard > Version and changes: which keyboard is on the phone, and what each version changed (with keyboard 1.43.1-34).
+
+## 0.2.0-58 (unreleased)
+
+- Auto-brightness keeps to the battery saver's limit. Move the brightness by hand meanwhile and that is the limit until the saver ends; what auto-brightness has learned from you stays as it was.
+
 ## 0.2.0-56 (unreleased)
 
 - Alarms follow only the sound mode: on ring and vibrate they ring out loud, on silent they stay off. Do not disturb never keeps them quiet; its row on the Alarms page is gone.

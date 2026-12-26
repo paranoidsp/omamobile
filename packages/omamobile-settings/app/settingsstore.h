@@ -25,6 +25,7 @@ class SettingsStore : public QObject {
     // loading state, not the classic page
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool quiet READ quiet NOTIFY busyChanged)   // busy with a look on return: no busy sign for that
     // some of the shown page's values are not known to be the phone's current ones yet (their rows say `checking`)
     Q_PROPERTY(bool checking READ checking NOTIFY changed)
     // counts the changes: a QML binding that calls setting(id) reads this to be run again
@@ -46,6 +47,8 @@ class SettingsStore : public QObject {
     Q_PROPERTY(bool passwordChangeable READ passwordChangeable NOTIFY changed)
     Q_PROPERTY(bool historyDeletable READ historyDeletable NOTIFY changed)
     Q_PROPERTY(bool keyboardWords READ keyboardWords NOTIFY changed)
+    Q_PROPERTY(QVariantList keyboardChanges READ keyboardChanges NOTIFY changed)
+    Q_PROPERTY(QString keyboardVersion READ keyboardVersion NOTIFY changed)
     Q_PROPERTY(QString patternState READ patternState NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
@@ -59,6 +62,7 @@ public:
     bool ready() const { return m_ready; }
     bool loading() const { return m_loading; }
     bool busy() const { return m_busy > 0; }
+    bool quiet() const { return m_quiet; }
     bool checking() const { return m_checking; }
     int revision() const { return m_revision; }
     QVariantList settings() const { return m_settings; }
@@ -74,6 +78,8 @@ public:
     bool passwordChangeable() const;
     bool historyDeletable() const;
     bool keyboardWords() const;
+    QVariantList keyboardChanges() const;
+    QString keyboardVersion() const;
     QString patternState() const { return m_patternState; }
     QString shotFile() const { return m_shotFile; }
     QString version() const;
@@ -127,6 +133,7 @@ private:
     void streamEnded();
     void afterBuild();
     void fetchPending();
+    void fetchPattern();
     void changedNow();
     bool derive();
     void loadCache();
@@ -150,6 +157,8 @@ private:
     bool m_stale = false;       // the rows are the last run's: not even the journal's values are read yet
     bool m_begun = false;
     bool m_full = true;         // the next build line is followed by history, pending changes, profiles and pattern
+    bool m_quiet = false;
+    bool m_returned = false;    // the window came back: the next build line is followed by less than that
     bool m_ownChange = false;   // the next build differs because of our own change, which was read back
     bool m_checking = false;
     int m_revision = 0;
@@ -158,6 +167,7 @@ private:
     QTimer m_flush;
     bool m_ready = false;
     bool m_loading = true;
+    bool m_closing = false;   // the app is about to go
     int m_busy = 0, m_changedCount = 0;
     QVariantList m_settings, m_categories, m_history, m_pending;
     QString m_phone, m_profile, m_head, m_message, m_shotFile, m_shotRoute;

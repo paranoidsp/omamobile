@@ -125,6 +125,9 @@ class Logic:
 class Hyprland:
     """Hyprland's two sockets: no process per question."""
 
+    rate = 0        # the panel's refresh rate
+    nudge = 0       # what we ask for on top of it, see transform()
+
     def __init__(self):
         self.dir = os.path.join(os.environ.get('XDG_RUNTIME_DIR', ''), 'hypr',
                                 os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', ''))
@@ -158,9 +161,19 @@ class Hyprland:
         m = self.panel()
         if not m:
             return 'no panel'
+        if abs(m['refreshRate'] - self.rate) > 0.1:     # some outputs take the nudge as their rate
+            self.rate = m['refreshRate']
+        # Hyprland 0.57 sends a lock screen its new size only with a change of
+        # mode, not with a turn alone: made on its side, it stays there,
+        # stretched. A hundredth of a hertz more or less picks the same mode of
+        # the panel and counts as a change. Asked now, not remembered: the lock
+        # may be newer than our last look. (packages/hyprland's 0003 mends the
+        # cause; phones with the distribution's Hyprland don't have it.)
+        if self.locked():
+            self.nudge = 0 if self.nudge else 0.01
         lua = ('hl.monitor({ output = "%s", mode = "%dx%d@%.3f", position = "%dx%d", scale = %.6g, transform = %d }); '
                'hl.config({ input = { touchdevice = { transform = %d, output = "%s" } } })'
-               % (m['name'], m['width'], m['height'], m['refreshRate'], m['x'], m['y'], m['scale'], t, t, m['name']))
+               % (m['name'], m['width'], m['height'], self.rate + self.nudge, m['x'], m['y'], m['scale'], t, t, m['name']))
         return self.ask('eval ' + lua).strip()
 
 

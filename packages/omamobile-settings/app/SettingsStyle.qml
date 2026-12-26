@@ -20,10 +20,17 @@ QtObject {
     readonly property string fontFamily: token("fontFamily", "monospace")
     readonly property real cornerRadius: typeof backend === "undefined" ? 0 : backend.radius
     function radius(width, height) { return Math.min(Math.max(0, cornerRadius), width / 2, height / 2) }
+    // This app's own size waits while somebody taps minus or plus, or the button would move away from under the finger.
+    readonly property real wantedScale: token("fontScale", 1)
+    property real fontScale: 1
+    onWantedScaleChanged: if (!still.running) fontScale = wantedScale
+    Component.onCompleted: fontScale = wantedScale
+    function holdSize() { still.restart() }
+    property Timer still: Timer { interval: 1500; onTriggered: SettingsStyle.fontScale = SettingsStyle.wantedScale }
     function fontPx(reference) {
         const roles = ({10:"caption", 12:"body-small", 14:"body-small", 15:"body", 16:"subtitle", 18:"title", 22:"heading", 24:"display", 34:"display-large"})
         const pinned = token("font." + roles[reference], 0)
-        return Math.max(1, Math.round(pinned > 0 ? pinned : reference * token("fontScale", 1)))
+        return Math.max(1, Math.round(pinned > 0 ? pinned : reference * fontScale))
     }
     function fill(state) {
         const alpha = ({normal:.04, "hover-cursor":.08, focus:.08, selected:.18, pressed:.22})

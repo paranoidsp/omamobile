@@ -3,7 +3,7 @@
 # in oianmol's PR 1159: omamobile-sensors brings a proxy of its own.
 pkgname=omamobile-autorotate
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2
 pkgdesc="Turn the screen with the phone, or offer the turn at the edge (Hyprland)"
 arch=(any)
 url="https://github.com/omamobile/omamobile"

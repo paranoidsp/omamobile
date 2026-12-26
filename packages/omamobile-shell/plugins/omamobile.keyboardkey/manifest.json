@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omamobile.keyboardkey",
+  "name": "Keyboard key",
+  "version": "0.1.0",
+  "author": "Omamobile",
+  "license": "MIT",
+  "description": "A key at the right end of the pill's strip that brings the on-screen keyboard back after it was hidden, and hides it. Also in apps that never ask again, such as a terminal.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "KeyboardKey.qml"
+  }
+}

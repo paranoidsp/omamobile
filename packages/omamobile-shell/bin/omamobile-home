@@ -14,21 +14,59 @@
 # recents) and the home screens' home page: the same two calls as the pill
 # (plugins/omamobile.launcher goHome) and the switcher's Home button.
 #
-#   omamobile-home          go home
+#   omamobile-home                          go home
+#   omamobile-home add-folder NAME APP...   a folder of these apps (desktop
+#                                           ids or names) on the home page
+#   omamobile-home add-folder --google [--move]
+#                                           "Google", with the Google apps
+#                                           that are installed; --move takes
+#                                           those standing on a page off it
 #   omamobile-home --help
 #
-# Exit status: 0 when Hyprland took the switch, 1 when it didn't (no
-# Hyprland: a desktop session, a test). The home page call is best effort.
-# OMAMOBILE_HYPRCTL names another hyprctl, for the tests.
+# add-folder asks the running home screen, which adds the folder to the
+# layout it has and changes nothing else; a folder of that name gets the apps
+# it lacks, so asking twice is harmless. Apps already on a page stay there
+# without --move. With it the layout is copied to home.json.before-move first.
+#
+# Exit status: 0 when Hyprland took the switch or the folder is there, 1
+# when not (no Hyprland: a desktop session, a test). The home page call is
+# best effort. OMAMOBILE_HYPRCTL names another hyprctl, for the tests.
 
 case ${1:-} in
   -h|--help)
-    sed -n '3,19s/^# \{0,1\}//p' "$0"
+    sed -n '3,33s/^# \{0,1\}//p' "$0"
     exit 0
     ;;
   "") ;;
+  add-folder)
+    shift
+    if [[ ${1:-} == --google && ( $# -eq 1 || ( $# -eq 2 && $2 == --move ) ) ]]; then
+      # Each app under the names it may have; the first installed one counts.
+      json='{"name":"Google","apps":["Google Calendar",["Gmail","Google Mail"],"Google Keep","Google Maps","Google Photos","Google Messages","Google Contacts","YouTube"]}'
+      [[ ${2:-} != --move ]] || json="${json%\}},\"move\":true}"
+    elif [[ $# -ge 2 && $1 != -* ]]; then
+      json=$(jq -cn '{name: $ARGS.positional[0], apps: $ARGS.positional[1:]}' --args -- "$@") || exit 1
+    else
+      echo "usage: omamobile-home add-folder NAME APP... | --google [--move]" >&2
+      exit 2
+    fi
+    answer=$(omarchy-shell shell call omamobile.home addFolder "$json" 2>/dev/null) || answer=
+    read -r _ count moved <<<"$answer"
+    note=; ((${moved:-0} == 0)) || note=", $moved moved off the pages"
+    case $answer in
+      made\ *) echo "Folder made, $count apps$note" ;;
+      added\ *) echo "$count more in the folder$note" ;;
+      same\ *) echo "Already there" ;;
+      few\ *) echo "Fewer than two of these apps are installed: no folder" >&2; exit 1 ;;
+      full\ *) echo "No room on the home screen" >&2; exit 1 ;;
+      wait) echo "The home screen is still starting: try again" >&2; exit 1 ;;
+      unreadable) echo "home.json can't be read: nothing changed" >&2; exit 1 ;;
+      *) echo "The home screen didn't answer: nothing changed" >&2; exit 1 ;;
+    esac
+    exit 0
+    ;;
   *)
-    echo "usage: omamobile-home" >&2
+    echo "usage: omamobile-home [add-folder ...]" >&2
     exit 2
     ;;
 esac

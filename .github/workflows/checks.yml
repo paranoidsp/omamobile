@@ -90,6 +90,16 @@ jobs:
             node --version
           fi
       - uses: actions/checkout@v5
+      - name: The Omarchy the phones run
+        if: contains(matrix.tests, 'packages/omamobile-omarchy')
+        run: |
+          mkdir -p /tmp/omarchy-pkgs
+          grep '^[0-9]' packages/omamobile-omarchy/test/omarchy-on-phones | while read -r v sum; do
+            f=omarchy-$v-aarch64.pkg.tar.zst
+            curl -sSfL --retry 5 -o "/tmp/omarchy-pkgs/$f" "https://pkgs.omarchy.org/stable/aarch64/$f"
+            echo "$sum  /tmp/omarchy-pkgs/$f" | sha256sum -c
+          done
+          echo OMARCHY_PKGS=/tmp/omarchy-pkgs >> "$GITHUB_ENV"
       - name: A normal user (some tests check what a user may not do)
         run: |
           useradd -m ci

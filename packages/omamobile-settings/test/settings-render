@@ -159,6 +159,7 @@ export HOME=$demo/home OMAMOBILE_SETTINGS_STATE=$demo/state QT_QPA_PLATFORM=offs
   OMAMOBILE_PROFILE_TOOL=$demo/bin/profile OMAMOBILE_PASSWORD_CLI=$demo/bin/password OMAMOBILE_PASSWORD_SOCK=$demo/password.sock
 export OMAMOBILE_ROOT_ACTION=$demo/bin/root-action OMAMOBILE_ROOT_ACTIONS=$demo/root.d
 export OMAMOBILE_KEYBOARD_WORDS=$demo/root.d   # any file there is
+export OMAMOBILE_KEYBOARD_CHANGES=${OMAMOBILE_KEYBOARD_CHANGES:-$demo/changes.md}; printf '## 2.0-9\n\n- A made-up change.\n' >"$demo/changes.md"; mkdir -p "$demo/pac/squeekboard-omamobile-2.0-9"; export OMAMOBILE_PACMAN_LOCAL=$demo/pac
 export XDG_RUNTIME_DIR=$demo/run; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 routes=${SETTINGS_RENDER_ROUTES:-"home,home+end,category:Power & Battery,category:Display,category:Desktop mode,detail:haptics.keypress.strength,detail:lock.fingerprint_sudo,recent,advanced,search:sleep,profile"}
 rc=0

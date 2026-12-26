@@ -71,13 +71,21 @@ Item {
   property bool loaded: false
   property bool editing: false
   property int currentPage: 0
-  // "", "widgets", "apps", "pages", "settings", "create"
+  // "", "widgets", "apps", "pages", "settings", "create", "folder"
   property string sheet: ""
   property string settingsId: ""
   property string notice: ""
   // The item removed last, as findItem saw it, while its Undo chip shows.
   property var undoRemoved: null
-  readonly property bool wantsKeyboard: sheet === "apps" || sheet === "settings" || sheet === "create" || owlTyping
+  // The layout before the last change to a folder, while its Undo chip shows
+  // and nothing else has changed since.
+  property var undoLayout: null
+  // The open folder (sheet "folder"), whether its name is being typed, and
+  // the cell an app carried out of it would land on.
+  property string openFolderId: ""
+  property bool folderNaming: false
+  property var folderPreview: null
+  readonly property bool wantsKeyboard: sheet === "apps" || sheet === "settings" || sheet === "create" || (sheet === "folder" && folderNaming) || owlTyping
 
   // Bumped when desktop entries change, so app tiles look themselves up again.
   property int appsRevision: 0
@@ -127,6 +135,7 @@ Item {
   readonly property string layoutPath: configDir + "/home.json"
   property string lastWritten: ""
   property bool corrupt: false
+  property bool lossy: false
   property bool waitingForApps: false
 
   Process {
@@ -143,7 +152,9 @@ Item {
     printErrors: false
     onFileChanged: reload()
     onLoaded: root.loadText(text())
-    onLoadFailed: root.makeDefault(true)
+    // Gone while the shell runs (an editor swapping it, a move): the layout
+    // we have stays, and the next edit writes it.
+    onLoadFailed: if (!root.loaded) root.makeDefault(true)
   }
 
   function loadText(text) {
@@ -162,8 +173,16 @@ Item {
       if (!loaded) makeDefault(false)
       return
     }
+    // Items this shell can't read (a newer one's, a hand edit's) are not in
+    // `parsed`: the file is kept as home.json.bad too before the next save.
+    var raw = null
+    try { raw = JSON.parse(text) } catch (e) { raw = null }
     corrupt = false
+    lossy = HomeModel.lostItems(raw, parsed)
+    if (HomeModel.hasFolders(parsed)) foldersKept = true
+    undoLayout = null
     layout = parsed
+    waitingForApps = false // no default any more: there is a file after all
     if (ports.length) saveTimer.restart()
     if (!loaded) { loaded = true; goToPage(layout.home, false) }
     else if (currentPage >= viewLayout.pages.length) goToPage(viewLayout.pages.length - 1, false)
@@ -202,13 +221,43 @@ Item {
 
   Process {
     id: backupProc
-    command: ["cp", "-f", root.layoutPath, root.layoutPath + ".bad"]
-    onExited: { root.corrupt = false; root.flush() }
+    command: ["sh", "-c", "[ ! -e \"$1\" ] || { cp -p \"$1\" \"$1.bad.new\" && mv \"$1.bad.new\" \"$1.bad\"; }", "sh", root.layoutPath]
+    // No copy (a full disk), no save: that file is the only good one.
+    onExited: function(code) {
+      if (code !== 0) { root.flash("Couldn't save the home screen: no copy of the old one"); return }
+      root.corrupt = false
+      root.lossy = false
+      root.flush()
+    }
+  }
+
+  // The layout as it was before its first folder, kept once: a shell from
+  // before folders drops them from what it saves. No copy, no save.
+  // Before add-folder takes apps off the pages, a copy of its own each time
+  // (home.json.before-move).
+  property bool foldersKept: false
+  property bool keepBeforeMove: false
+  Process {
+    id: folderBackupProc
+    property bool forMove: false
+    command: ["sh", "-c", "[ ! -e \"$1\" ] || [ -e \"$1.before-folders\" ] || { cp -p \"$1\" \"$1.before-folders.new\" && mv \"$1.before-folders.new\" \"$1.before-folders\"; } || exit 1; [ -z \"$2\" ] || [ ! -e \"$1\" ] || { cp -p \"$1\" \"$1.before-move.new\" && mv \"$1.before-move.new\" \"$1.before-move\"; }", "sh", root.layoutPath, forMove ? "move" : ""]
+    onExited: function(code) {
+      if (code === 0) {
+        root.foldersKept = true
+        if (forMove) root.keepBeforeMove = false
+        root.flush()
+      }
+      else root.flash("Couldn't save the home screen: no copy of the old one")
+    }
   }
 
   function flush() {
     if (!loaded) return
-    if (corrupt) { if (!backupProc.running) backupProc.running = true; return }
+    if (corrupt || lossy) { if (!backupProc.running) backupProc.running = true; return }
+    if (keepBeforeMove || (!foldersKept && HomeModel.hasFolders(layout))) {
+      if (!folderBackupProc.running) { folderBackupProc.forMove = keepBeforeMove; folderBackupProc.running = true }
+      return
+    }
     lastWritten = HomeModel.serialize(layout)
     store.path = layoutPath
     store.setText(lastWritten)
@@ -217,6 +266,7 @@ Item {
   // Every edit goes through here.
   function commit(next) {
     if (!next) return false
+    undoLayout = null
     layout = next
     if (currentPage >= viewLayout.pages.length) goToPage(viewLayout.pages.length - 1, false)
     saveTimer.restart()
@@ -677,9 +727,25 @@ Item {
   // height free here instead: the drawer's dockHeight, nothing while the
   // on-screen keyboard (which covers the dock) is up, and the same formula
   // as the launcher's when the drawer is out of reach.
-  readonly property int dockInset: drawer && drawer.dockHeight !== undefined
-    ? (drawer.oskOpen ? 0 : drawer.dockHeight)
+  readonly property int dockHeight: drawer && drawer.dockHeight !== undefined
+    ? drawer.dockHeight
     : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
+  readonly property int dockInset: fitsKeyboard && drawer && drawer.oskOpen ? 0 : dockHeight
+
+  // The pages keep one size. What reserves room at the bottom of the screen
+  // comes and goes with every way home: the pill's strip while an app is up,
+  // the keyboard. The surface used to follow, so each time the home screen
+  // appeared it was laid out for the app's screen and then again, every icon
+  // resized and loaded anew. Now it hangs from the top (under the bar) with
+  // the height it has with nothing below it, and only gives way to the
+  // keyboard while something on it is typed in (a sheet, a folder's name, a
+  // widget's field); of those only a widget's field moves the pages too.
+  // The bar is as high as omamobile.bar makes it (its barSize).
+  readonly property int homeHeight: HomeModel.homeHeight(screenInfo ? screenInfo.height : 0, Math.max(44, Style.bar.sizeHorizontal))
+  readonly property bool fitsKeyboard: wantsKeyboard || homeHeight <= 0
+  function pagesInset(surfaceHeight) {
+    return owlTyping ? dockInset : HomeModel.pagesInset(dockHeight, homeHeight, surfaceHeight)
+  }
 
   // The pages are being swiped, or slide to a page: the neighbours show too.
   readonly property bool pagesMoving: !!pager && pager.swiping
@@ -1009,7 +1075,7 @@ Item {
   readonly property string backLevel: HomeModel.backLevel(sheet, editing, currentPage, layout.home)
   function backOneLevel() {
     switch (backLevel) {
-    case "sheet": return homeSheets.back()
+    case "sheet": return sheet === "folder" ? folderView.back() : homeSheets.back()
     case "edit": setEditing(false); return true
     case "page": goToPage(layout.home, true); return true
     }
@@ -1043,6 +1109,7 @@ Item {
   function launch(appId) {
     var entry = entryFor(appId)
     if (!entry || !entry.id) return false
+    if (sheet === "folder") sheet = ""
     if (appLibrary && typeof appLibrary.beginLaunchFeedback === "function" && !HomeModel.opensShellSurface(entry))
       appLibrary.beginLaunchFeedback(appLibrary.entryName(entry))
     Quickshell.execDetached(HomeModel.appLaunchArgv(entry.id))
@@ -1083,12 +1150,19 @@ Item {
     commit(HomeModel.removeItem(layout, id))
     if (settingsId === id) { sheet = ""; settingsId = "" }
     undoRemoved = found
-    notice = found.item.kind === "app" ? "App removed" : "Widget removed"
+    notice = found.item.kind === "app" ? "App removed" : found.item.kind === "folder" ? "Folder removed" : "Widget removed"
     noticeTimer.interval = 5000
     noticeTimer.restart()
   }
 
   function undoRemove() {
+    var before = undoLayout
+    if (before) {
+      notice = ""
+      noticeTimer.stop()
+      commit(before)
+      return "layout"
+    }
     var removed = undoRemoved
     undoRemoved = null
     notice = ""
@@ -1108,6 +1182,82 @@ Item {
     commit(next)
     var found = HomeModel.findItem(next, id)
     if (found && found.page !== currentPage) goToPage(found.page, true)
+  }
+
+  // ---------- folders (HomeModel.js has the rules)
+
+  function folderItem(id) {
+    var found = HomeModel.findItem(layout, id)
+    return found && found.item.kind === "folder" ? found.item : null
+  }
+  function folderApps(folder) {
+    var revision = appsRevision // re-evaluated when apps change
+    return HomeModel.folderShown(folder.apps, availableAppIds())
+  }
+  function openFolder(id) {
+    if (!folderItem(id)) return "none"
+    openFolderId = id
+    folderNaming = false
+    sheet = "folder"
+    return id
+  }
+  // A folder change can be undone for a few seconds, as a remove can.
+  function commitFolder(next, text) {
+    var before = layout
+    commit(next)
+    flash(text)
+    undoLayout = before
+    noticeTimer.interval = 5000
+    noticeTimer.restart()
+  }
+  function dropInto(id, targetId) {
+    var next = HomeModel.dropInto(layout, id, targetId)
+    if (next === layout) return
+    commitFolder(next, next.folder === targetId ? "Added to " + folderNameIn(next, targetId) : "Folder made: open it to name it")
+  }
+  function folderNameIn(inLayout, id) {
+    var found = HomeModel.findItem(inLayout, id)
+    return found && found.item.name ? found.item.name : "the folder"
+  }
+  function renameFolder(id, name) {
+    var next = HomeModel.renameFolder(layout, id, name)
+    if (next !== layout) commit(next)
+  }
+  function moveInFolder(id, app, targetApp) {
+    var next = HomeModel.moveInFolder(layout, id, app, targetApp)
+    if (next !== layout) commit(next)
+  }
+  // Out of the open folder, to cell (x, y) of the page that shows.
+  function takeOut(id, app, x, y) {
+    if (landscape) { flash("Turn the phone upright to edit"); return }
+    var next = HomeModel.takeOut(layout, id, app, currentPage, x, y, availableAppIds())
+    if (!next) { flash("No room for that"); return }
+    sheet = ""
+    commitFolder(next, "Moved out of " + folderNameIn(layout, id))
+    if (next.placed.page !== currentPage) goToPage(next.placed.page, true)
+  }
+  function cellUnder(px, py, w, h) {
+    var grid = viewLayout.grid
+    return { x: Math.max(0, Math.min(grid.columns - 1, Math.floor(px / (w / grid.columns)))),
+             y: Math.max(0, Math.min(grid.rows - 1, Math.floor(py / (h / grid.rows)))), w: 1, h: 1 }
+  }
+  // `shell call omamobile.home addFolder '{"name":"Google","apps":["Gmail",
+  // ["Google Keep","Keep"]]}'` (omamobile-home add-folder): one folder more
+  // on the home page, or the apps it lacks into the one of that name; nothing
+  // else changes. Apps by desktop id or name, a list being alternatives.
+  // With "move":true its apps leave the pages they stand on; one Undo.
+  function addFolder(json) {
+    var want = null
+    try { want = JSON.parse(String(json || "")) } catch (e) { want = null }
+    if (!want || !want.name || !Array.isArray(want.apps)) return "bad"
+    if (corrupt) return "unreadable"
+    var entries = (DesktopEntries.applications.values || []).map(function(e) { return { id: String(e.id || ""), name: String(e.name || "") } })
+    if (!loaded || entries.length === 0) return "wait"
+    var result = HomeModel.addFolder(layout, layout.home, want.name, HomeModel.resolveApps(want.apps, entries), want.move === true)
+    if (result.moved > 0) keepBeforeMove = true
+    if (result.status === "made" || result.status === "added")
+      commitFolder(result.layout, result.status === "made" ? "New folder: " + HomeModel.folderName(want.name) : "Added to " + HomeModel.folderName(want.name))
+    return result.status + " " + result.added + (want.move === true ? " " + result.moved : "")
   }
 
   function resizeItem(id, w, h) {
@@ -1134,11 +1284,12 @@ Item {
 
   function flash(text) {
     undoRemoved = null
+    undoLayout = null
     notice = text
     noticeTimer.interval = 2200
     noticeTimer.restart()
   }
-  Timer { id: noticeTimer; interval: 2200; onTriggered: { root.notice = ""; root.undoRemoved = null } }
+  Timer { id: noticeTimer; interval: 2200; onTriggered: { root.notice = ""; root.undoRemoved = null; root.undoLayout = null } }
 
   // ---------------------------------------------------------------- host lifecycle and IPC
 
@@ -1208,6 +1359,8 @@ Item {
       loaded: loaded, path: layoutPath, page: currentPage, pages: layout.pages.length, home: layout.home,
       grid: layout.grid, landscape: landscape, viewGrid: viewLayout.grid, editing: editing, sheet: sheet, settings: settingsId, fpBusy: fpBusy,
       items: layout.pages.map(function(p) { return p.items.length }),
+      // The pages' place in this surface, for a test that touches a cell.
+      pageRect: [pager.x, pager.y, pager.width, pager.height],
       missing: HomeModel.missingApps(layout, availableAppIds())
     })
   }
@@ -1220,8 +1373,9 @@ Item {
     id: surface
 
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
-    anchors { top: true; bottom: true; left: true; right: true }
-    // Normal: between the bar and the dock, which reserve their space.
+    anchors { top: true; bottom: root.fitsKeyboard; left: true; right: true }
+    implicitHeight: Math.max(1, root.homeHeight)
+    // Normal: under the bar, which reserves its space (homeHeight).
     exclusionMode: ExclusionMode.Normal
     // Under QT_QUICK_BACKEND=software, a full-output PanelWindow created with
     // alpha < 1 allocates an ARGB32 Wayland SHM buffer and triggers a ~4.5 Hz
@@ -1301,7 +1455,7 @@ Item {
         objectName: "pageDots"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: toolbar.visible ? toolbar.top : parent.bottom
-        anchors.bottomMargin: toolbar.visible ? 0 : root.dockInset
+        anchors.bottomMargin: toolbar.visible ? 0 : root.pagesInset(screenItem.height)
         height: root.viewLayout.pages.length > 1 || root.editing ? 28 : Style.spacing.lg
         spacing: 0
 
@@ -1338,7 +1492,7 @@ Item {
         visible: root.editing
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottomMargin: Style.spacing.sm + root.dockInset
+        anchors.bottomMargin: Style.spacing.sm + root.pagesInset(screenItem.height)
         height: visible ? root.touch + Style.spacing.lg : 0
         spacing: Style.spacing.sm
 
@@ -1428,7 +1582,7 @@ Item {
         objectName: "notice"
         z: 60
         visible: root.notice !== ""
-        readonly property bool canUndo: root.undoRemoved !== null
+        readonly property bool canUndo: root.undoRemoved !== null || root.undoLayout !== null
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dots.top
         anchors.bottomMargin: Style.spacing.lg
@@ -1481,6 +1635,17 @@ Item {
         }
       }
 
+      // ---------- an open folder
+      // Below the notice, so its Undo stays in reach.
+      FolderView {
+        id: folderView
+        z: 55
+        anchors.fill: parent
+        anchors.bottomMargin: root.dockInset
+        home: root
+        page: pager
+      }
+
       // ---------- sheets
       HomeSheets {
         id: homeSheets
@@ -1506,8 +1671,10 @@ Item {
     readonly property int rows: root.viewLayout.grid.rows
     readonly property real cellW: width / columns
     readonly property real cellH: height / rows
-    // Where a dragged item would land, in cells (null: not dragging).
-    property var preview: null
+    // Where a dragged item would land, in cells (null: not dragging). One
+    // carried out of the open folder lands on the page that shows.
+    property var dragPreview: null
+    readonly property var preview: dragPreview || (index === root.currentPage ? root.folderPreview : null)
 
     // Empty space in edit mode: a tap leaves it, a swipe changes page.
     Item {
@@ -1553,8 +1720,10 @@ Item {
       width: page.preview ? page.preview.w * page.cellW - root.gap * 2 : 0
       height: page.preview ? page.preview.h * page.cellH - root.gap * 2 : 0
       radius: Style.cornerRadius
-      color: Util.alpha(Commons.Color.accent, 0.22)
-      border.width: 2
+      // Into a folder: filled, and a heavier border.
+      readonly property bool into: !!page.preview && !!page.preview.into
+      color: Util.alpha(Commons.Color.accent, into ? 0.45 : 0.22)
+      border.width: into ? 4 : 2
       border.color: Commons.Color.accent
     }
 
@@ -1634,11 +1803,12 @@ Item {
       source: (cell.isUser && root.isOwlType(cell.modelData.type)) || HomeModel.isOwlType(cell.modelData.type) ? Qt.resolvedUrl("OwlCell.qml")
         : cell.isUser ? Qt.resolvedUrl("UserWidgetCell.qml")
         : cell.isWidget ? Qt.resolvedUrl(cell.modelData.type.charAt(0).toUpperCase() + cell.modelData.type.slice(1) + "Widget.qml")
-        : Qt.resolvedUrl("AppTile.qml")
+        : Qt.resolvedUrl(cell.modelData.kind === "folder" ? "FolderTile.qml" : "AppTile.qml")
       onLoaded: {
         item.home = root
         item.entry = Qt.binding(function() { return cell.modelData })
         item.editing = Qt.binding(function() { return root.editing })
+        if ("carrier" in item) item.carrier = cell
         // Widgets stop their timers while nobody can see them, and pulse off
         // on logind wake so SystemClock re-reads wall time without dropping
         // Home's Back handler or pausing Owl.
@@ -1657,36 +1827,49 @@ Item {
       border.color: Commons.Color.accent
     }
 
-    // Drag to move; a tap on a widget opens its settings.
+    // ---------- the drag, by the area below or by the tile's own touch when
+    // the hold that began edit mode goes on to drag (TileTouch.qml)
+    property point carryFrom
+    function carryStart(from, x, y) {
+      carryFrom = from.mapToItem(owner, x, y)
+      dragging = true
+    }
+    function carry(from, x, y) {
+      var p = from.mapToItem(owner, x, y)
+      dragX = p.x - carryFrom.x
+      dragY = p.y - carryFrom.y
+      owner.dragPreview = target()
+    }
+    function carryEnd() {
+      var t = target(), id = modelData.id
+      carryCancel()
+      if (t.into) root.dropInto(id, t.into)
+      else root.moveItem(id, t.page, t.x, t.y)
+    }
+    function carryCancel() { dragging = false; dragX = 0; dragY = 0; owner.dragPreview = null }
+
+    // Drag to move; a tap on a widget opens its settings, on a folder the
+    // folder.
     MouseArea {
+      id: mover
       anchors.fill: parent
       enabled: root.editing
       preventStealing: true
       property point start
-      onPressed: function(mouse) {
-        start = mapToItem(cell.owner, mouse.x, mouse.y)
-      }
+      onPressed: function(mouse) { start = Qt.point(mouse.x, mouse.y) }
       onPositionChanged: function(mouse) {
-        var p = mapToItem(cell.owner, mouse.x, mouse.y)
-        var dx = p.x - start.x, dy = p.y - start.y
-        if (!cell.dragging && Math.abs(dx) + Math.abs(dy) < 10) return
-        cell.dragging = true
-        cell.dragX = dx
-        cell.dragY = dy
-        cell.owner.preview = cell.target()
+        if (!cell.dragging) {
+          if (Math.abs(mouse.x - start.x) + Math.abs(mouse.y - start.y) < 10) return
+          cell.carryStart(mover, start.x, start.y)
+        }
+        cell.carry(mover, mouse.x, mouse.y)
       }
       onReleased: {
-        if (cell.dragging) {
-          var t = cell.target()
-          cell.owner.preview = null
-          cell.dragging = false
-          cell.dragX = 0; cell.dragY = 0
-          root.moveItem(cell.modelData.id, t.page, t.x, t.y)
-        } else if (cell.isWidget) {
-          root.openSettings(cell.modelData.id)
-        }
+        if (cell.dragging) cell.carryEnd()
+        else if (cell.isWidget) root.openSettings(cell.modelData.id)
+        else if (cell.modelData.kind === "folder") root.openFolder(cell.modelData.id)
       }
-      onCanceled: { cell.dragging = false; cell.dragX = 0; cell.dragY = 0; cell.owner.preview = null }
+      onCanceled: cell.carryCancel()
     }
 
     // Where the dragged item lands: { page, x, y, w, h }.
@@ -1699,7 +1882,10 @@ Item {
       var p = owner.index + shift
       if (p < 0) { p = 0; shift = 0 }
       if (shift !== 0) cellAt.x = shift < 0 ? grid.columns - modelData.w : 0
-      return { page: p, x: cellAt.x, y: cellAt.y, w: modelData.w, h: modelData.h, shift: shift }
+      // An app over a folder, or over the middle of another app, goes into it.
+      var into = shift !== 0 ? null : HomeModel.dropTarget(owner.items, modelData, cellAt.x, cellAt.y,
+                                                           cx - cellAt.x, (modelData.y * owner.cellH + dragY) / owner.cellH - cellAt.y)
+      return { page: p, x: cellAt.x, y: cellAt.y, w: modelData.w, h: modelData.h, shift: shift, into: into ? into.id : "" }
     }
 
     // Remove.
@@ -1758,7 +1944,7 @@ Item {
           var p = mapToItem(cell.owner, mouse.x, mouse.y)
           cell.growX = p.x - start.x
           cell.growY = p.y - start.y
-          cell.owner.preview = { x: cell.modelData.x, y: cell.modelData.y,
+          cell.owner.dragPreview = { x: cell.modelData.x, y: cell.modelData.y,
                                 w: Math.max(1, Math.round(cell.width / cell.owner.cellW)),
                                 h: Math.max(1, Math.round(cell.height / cell.owner.cellH)) }
         }
@@ -1766,10 +1952,10 @@ Item {
           var w = Math.round(cell.width / cell.owner.cellW)
           var h = Math.round(cell.height / cell.owner.cellH)
           cell.growX = 0; cell.growY = 0; cell.resizing = false
-          cell.owner.preview = null
+          cell.owner.dragPreview = null
           root.resizeItem(cell.modelData.id, w, h)
         }
-        onCanceled: { cell.growX = 0; cell.growY = 0; cell.resizing = false; cell.owner.preview = null }
+        onCanceled: { cell.growX = 0; cell.growY = 0; cell.resizing = false; cell.owner.dragPreview = null }
       }
     }
   }

@@ -125,9 +125,12 @@ class Tailscale(unittest.TestCase):
         rows = [l.split() for l in (HERE / "settings-root.d/60-tailscale.conf").read_text().splitlines() if l and l[0] != "#"]
         rx = {r[0]: r[1] for r in rows}
         self.assertEqual({r[0]: r[2:] for r in rows}, {"tailscale": ["/usr/bin/omamobile-tailscale", "switch", "{value}"],
-                                                       "tailscale_exit": ["/usr/bin/omamobile-tailscale", "exit", "{value}"]})
+                                                       "tailscale_exit": ["/usr/bin/omamobile-tailscale", "exit", "{value}"],
+                                                       "tailscale_service": ["/usr/bin/systemctl", "--no-block", "{value}", "tailscaled.service"]})
         ok = lambda name, v: bool(re.fullmatch(rx[name], v))
         self.assertTrue(ok("tailscale", "on") and ok("tailscale", "off") and ok("tailscale_exit", "none") and ok("tailscale_exit", "100.127.255.254"))
+        self.assertTrue(ok("tailscale_service", "start") and ok("tailscale_service", "stop"))
+        self.assertFalse(ok("tailscale_service", "restart") or ok("tailscale_service", "mask"))
         self.assertFalse(ok("tailscale", "logout") or ok("tailscale_exit", "10.0.0.1") or ok("tailscale_exit", "home"))
 
 

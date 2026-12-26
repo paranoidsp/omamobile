@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: MIT
+# How the status bar looks and which signs it shows (omamobile-bar-item, plugins/omamobile.bar).
+["bar.battery_style"]
+title = "Battery"
+short = "battery"
+summary = "How the status bar shows the battery."
+page = "Display"
+section = "Status bar"
+order = 70
+type = "enum"
+choices = ["icon-percent", "ring", "icon", "percent", "horizontal", "horizontal-percent"]
+labels = { icon-percent = "battery and number", ring = "circle", icon = "battery", percent = "number", horizontal = "lying battery", horizontal-percent = "lying battery, number inside" }
+default = "icon-percent"
+get = ["/usr/bin/omamobile-bar-item", "get", "battery"]
+set = ["/usr/bin/omamobile-bar-item", "set", "battery", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "battery"]
+apply = "live"
+
+["bar.ring_number"]
+title = "Circle: number"
+short = "circle number"
+summary = "The battery's level inside the circle. The watts below it have a switch of their own, Battery power."
+page = "Display"
+section = "Status bar"
+order = 71
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "ring-number"]
+set = ["/usr/bin/omamobile-bar-item", "set", "ring-number", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "ring-number"]
+apply = "live"
+
+["bar.ring_bolt"]
+title = "Circle: charging sign"
+short = "circle bolt"
+summary = "A small bolt at the top of the circle while the battery charges."
+page = "Display"
+section = "Status bar"
+order = 72
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "ring-bolt"]
+set = ["/usr/bin/omamobile-bar-item", "set", "ring-bolt", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "ring-bolt"]
+apply = "live"
+
+["bar.ring_direction"]
+title = "Circle: direction"
+short = "circle direction"
+summary = "What grows clockwise from the top: the charge, or the part that is used up."
+page = "Display"
+section = "Status bar"
+order = 73
+type = "enum"
+choices = ["fills", "empties"]
+labels = { fills = "charge clockwise", empties = "used part clockwise" }
+default = "empties"
+get = ["/usr/bin/omamobile-bar-item", "get", "ring-direction"]
+set = ["/usr/bin/omamobile-bar-item", "set", "ring-direction", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "ring-direction"]
+apply = "live"
+
+["bar.clock"]
+title = "Clock"
+short = "clock"
+summary = "24 or 12 hours, in the status bar and on the home screen."
+page = "Display"
+section = "Status bar"
+order = 74
+type = "enum"
+choices = ["24", "12"]
+labels = { "24" = "24 hours", "12" = "12 hours" }
+default = "24"
+get = ["/usr/bin/omamobile-bar-item", "get", "clock"]
+set = ["/usr/bin/omamobile-bar-item", "set", "clock", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "clock"]
+apply = "live"
+
+["bar.wifi"]
+title = "Wi-Fi sign"
+short = "wi-fi sign"
+summary = "The Wi-Fi and cable sign. Hidden, the connection stays as it is."
+page = "Display"
+section = "Status bar"
+order = 82
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "wifi"]
+set = ["/usr/bin/omamobile-bar-item", "set", "wifi", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "wifi"]
+apply = "live"
+
+["bar.cell"]
+title = "Mobile network sign"
+short = "mobile network sign"
+summary = "Signal bars and the network's name. Hidden, calls and data stay as they are."
+page = "Display"
+section = "Status bar"
+order = 83
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "cell"]
+set = ["/usr/bin/omamobile-bar-item", "set", "cell", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "cell"]
+apply = "live"
+
+["bar.bluetooth"]
+title = "Bluetooth sign"
+short = "bluetooth sign"
+summary = "Shown while Bluetooth is on."
+page = "Display"
+section = "Status bar"
+order = 84
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "bluetooth"]
+set = ["/usr/bin/omamobile-bar-item", "set", "bluetooth", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "bluetooth"]
+apply = "live"
+
+["bar.dnd"]
+title = "Do not disturb sign"
+short = "do not disturb sign"
+summary = "Shown while Do not disturb is on."
+page = "Display"
+section = "Status bar"
+order = 85
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "dnd"]
+set = ["/usr/bin/omamobile-bar-item", "set", "dnd", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "dnd"]
+apply = "live"
+
+["bar.unread"]
+title = "Unread count"
+short = "unread count"
+summary = "How many notifications you haven't seen, beside the clock."
+page = "Display"
+section = "Status bar"
+order = 86
+type = "bool"
+default = true
+get = ["/usr/bin/omamobile-bar-item", "get", "unread"]
+set = ["/usr/bin/omamobile-bar-item", "set", "unread", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "unread"]
+apply = "live"

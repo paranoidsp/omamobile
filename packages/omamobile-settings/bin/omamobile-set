@@ -139,7 +139,7 @@ def now_iso():
 
 BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
                 "choices_from", "enforce", "user_data", "confirm")
-PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "order", "advanced", "widget", "unit", "glance", "labels", "preview")
+PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "keywords", "order", "advanced", "widget", "unit", "glance", "labels", "preview", "needs")
 SCHEMA_ERRORS = []
 
 
@@ -219,10 +219,37 @@ def load_schema(repo_fragments=()):
         if err:
             bad.append(f"{sid}: {err}")
             del schema[sid]
+    for s in schema.values():
+        keyboard_page(s)
     for b in bad:
         SCHEMA_ERRORS.append(f"entry dropped, {b}")
         print(f"omamobile-set: schema entry dropped, {b}", file=sys.stderr)
     return schema
+
+
+# The keyboard has a page of its own. Its package and the shell's say page System, section Keyboard (that also works with
+# an older Settings), so they are moved here, and put in groups; an id not listed goes to the last group.
+KEYBOARD_GROUPS = (
+    ("Vibration", ("haptics.keypress.enabled", "haptics.keypress.strength")),
+    ("Size and language", ("keyboard.key-height", "keyboard.one-handed", "keyboard.number-row", "keyboard.layout")),
+    ("Typing", ("keyboard.swipe-typing", "keyboard.key-popups", "keyboard.hold-symbols", "keyboard.space-moves-cursor",
+                "keyboard.backspace-words", "keyboard.likely-keys")),
+    ("Corrections", ("keyboard.autocorrect", "keyboard.contractions", "keyboard.capitalize-first", "keyboard.capitalize-i",
+                     "keyboard.capitalize-after-stop", "keyboard.double-space-stop")),
+    ("Suggestions and words", ("keyboard.suggestions", "keyboard.next-word", "keyboard.emoji-suggestions", "keyboard.copied-text",
+                               "keyboard.sms_code", "keyboard.learn-words", "keyboard.forget-learned")),
+)
+
+
+def keyboard_page(s):
+    if s.get("page") != "Keyboard" and (s.get("page"), s.get("section")) != ("System", "Keyboard"):
+        return
+    s["page"] = "Keyboard"
+    for g, (name, ids) in enumerate(KEYBOARD_GROUPS):
+        if s["id"] in ids:
+            s.update(section=name, order=100 * g + ids.index(s["id"]))
+            return
+    s.update(section=KEYBOARD_GROUPS[-1][0], order=900 + min(99, max(0, int(s.get("order", 99)))))
 
 
 _CHOICES = {}
@@ -945,7 +972,7 @@ def cmd_set(ctx, a, reset=False):
             n.layers[sc][sid] = v
         if w.effective(sid) == n.effective(sid) and w.layers[sc].get(sid, DEFAULT) == n.layers[sc].get(sid, DEFAULT):
             v = n.effective(sid)
-            live = v if reset else live_elsewhere(s, v)
+            live = live_elsewhere(s, v)
             if live != v:   # changed outside Settings (a tile, Omarchy's menu): the journal is right, the phone isn't
                 if asks_to_keep(s, a, actor):
                     return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
@@ -960,6 +987,10 @@ def cmd_set(ctx, a, reset=False):
             return 0
         if asks_to_keep(s, a, actor) and not reset:
             return start_pending(ctx, s, w, n, sc, actor, a.get("reason"))
+        v = n.effective(sid)
+        if w.effective(sid) == v and live_elsewhere(s, v) != v:
+            apply_one(s, v)   # the default, chosen for the first time or by a reset, over what was set outside Settings: no change in the
+            once_note(ctx.schema, {sid: v})   # journal's values, so commit_world wouldn't apply it
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
                               actor, a.get("reason"))
@@ -969,6 +1000,8 @@ def cmd_set(ctx, a, reset=False):
 
 def live_elsewhere(s, v):
     """The live value of a setting that is also changed outside Settings; v where that can't be or isn't known."""
+    if v is None:   # a reset of what has no default: there is nothing to put in its place
+        return v
     if s.get("enforce") not in (False, "once") or s.get("user_data") is True or not ("get" in s or "toggle" in s) or not available(s):
         return v
     try:
@@ -1338,6 +1371,19 @@ def good_tags(ctx):
     return [l for l in out.splitlines() if l]
 
 
+def session_id():
+    """Which start of the phone this is: the kernel's boot and the compositor's run in it. None if it can't be told."""
+    if TEST:
+        return os.environ.get("OMAMOBILE_SETTINGS_SESSION_ID") or None
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    except OSError:
+        return None
+    hypr = session_env()[0].get("HYPRLAND_INSTANCE_SIGNATURE")
+    return f"{boot} {hypr}" if boot and hypr else None
+
+
 def cmd_restore(ctx, a):
     """Session start: count the start, fall back to last known good after repeated unhealthy starts, then apply."""
     ctx.repo.ensure()
@@ -1346,18 +1392,29 @@ def cmd_restore(ctx, a):
         starts = int(open(cpath).read().strip() or 0)
     except (OSError, ValueError):
         starts = 0
+    # An update restarts the unit in the middle of a session. That is no start: it adds nothing to the count and clears
+    # nothing from it, and the ten healthy minutes go on (OP7 2026-12-25: three updates in a row rolled everything back).
+    ipath, now = os.path.join(STATE, "session-id"), session_id()
+    try:
+        again = now is not None and open(ipath).read().strip() == now
+    except OSError:
+        again = False
     clean = os.path.join(STATE, "clean-stop")
     if os.path.exists(clean):
         # the last session ended in a clean shutdown or reboot: that is not a failed start
         os.unlink(clean)
-        starts = 0
-    starts += 1
-    with open(cpath, "w") as f:
-        f.write(f"{starts}\n")
-    with open(os.path.join(STATE, "session-started"), "w") as f:
-        f.write(f"{time.time()}\n")
+        if not again:
+            starts = 0
+    if not again:
+        starts += 1
+        with open(cpath, "w") as f:
+            f.write(f"{starts}\n")
+        with open(os.path.join(STATE, "session-started"), "w") as f:
+            f.write(f"{time.time()}\n")
+        with open(ipath, "w") as f:
+            f.write(f"{now or ''}\n")
     safe = os.path.exists(os.path.join(STATE, "safe-mode")) or os.environ.get("OMAMOBILE_SETTINGS_SAFE") == "1"
-    if starts >= BOOT_FAILS or safe:
+    if (starts >= BOOT_FAILS and not again) or safe:
         tags = good_tags(ctx)
         tip = ctx.repo.tip()
         if tags and tip and ctx.repo.rev(tags[0]) != tip:
@@ -1441,16 +1498,41 @@ def row(ctx, w, s, probe=False):
     return d
 
 
+def lives(ctx, ids):
+    """{id: what the phone has now} for the settings its own controls change too (a tile, the keyboard's menu):
+    there the journal only knows what Settings last wrote. No answer: not in it, and the journal's value is shown."""
+    ask = [s for s in (ctx.schema.get(i) for i in ids) if s and s.get("enforce") in (False, "once")
+           and not s.get("secret") and ("get" in s or "toggle" in s)]
+    got = {}
+    if not ask:
+        return {}
+    tiles = tempfile.mkdtemp(prefix="omamobile-set-list.")
+    pr = Prober(tiles)
+    ts = [threading.Thread(target=probe_one, args=(pr, s, "default", lambda d: got.update({d["id"]: d})), daemon=True) for s in ask]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(PROBE_S + 2)
+    shutil.rmtree(tiles, ignore_errors=True)
+    return {i: d["live"] for i, d in list(got.items()) if d.get("available") and "live" in d}
+
+
 def cmd_list(ctx, a):
     w = ctx.world()
     rows = [row(ctx, w, s, a.get("probe")) for _, s in sorted(ctx.schema.items())
             if not a.get("page") or s.get("page") == a["page"]]
+    now = lives(ctx, [r_["id"] for r_ in rows])
+    for r_ in rows:
+        if r_["id"] in now:
+            r_["live"] = now[r_["id"]]
     if a.get("json"):
         print(json.dumps({"phone": ctx.repo.phone, "profile": ctx.profile, "head": ctx.repo.tip(), "settings": rows},
                          indent=1))
     else:
         for r_ in rows:
-            print(f"{r_['id']:40} {fmt(r_['value']):>12}  {r_['layer'] or 'default':8} {r_.get('title', '')}")
+            v = r_.get("live", r_["value"])
+            note = f"  (changed outside Settings; recorded: {fmt(r_['value'])})" if v != r_["value"] else ""
+            print(f"{r_['id']:40} {fmt(v):>12}  {r_['layer'] or 'default':8} {r_.get('title', '')}{note}")
     return 0
 
 
@@ -1468,6 +1550,10 @@ def cmd_get(ctx, a):
     sid = a["pos"][0]
     s = need(ctx, sid)
     v = live_get(s) if a.get("live") else ctx.world().effective(sid)
+    if not a.get("live"):
+        now = lives(ctx, [sid]).get(sid, v)
+        if now != v:
+            print(f"omamobile-set: {sid} is {fmt(now)} on the phone now, changed outside Settings (--live)", file=sys.stderr)
     print(json.dumps({"id": sid, "value": v}) if a.get("json") else fmt(v))
     return 0
 
@@ -1563,7 +1649,7 @@ def cmd_build(ctx, a):
 # ---------- build --stream: the Settings app's reader ----------
 
 # the app's categories and the short page names that land in them (settingsstore.cpp has the same table)
-PAGES = ("Display", "Sound & Haptics", "Power & Battery", "Connectivity", "Calls", "Lock & Security", "Desktop mode", "System")
+PAGES = ("Display", "Keyboard", "Sound & Haptics", "Power & Battery", "Connectivity", "Calls", "Lock & Security", "Desktop mode", "System")
 PAGE_ALIAS = {"Lock": "Lock & Security", "Security": "Lock & Security", "Power": "Power & Battery",
               "Battery": "Power & Battery", "Sound": "Sound & Haptics", "Haptics": "Sound & Haptics"}
 
@@ -1642,11 +1728,266 @@ class Prober:
             self.kill(p)
 
 
+# ---------- quick answers ----------
+# What the first page shows, read here instead of by a command for each value: a bash or Python start costs 60 to 250 ms
+# of processor time on a phone, and the app reads them all again each time its window comes back (settings-return-rereads:
+# 2.75 s for 24 values). None = not the plain case, or something odd: the setting's own command answers, as it always
+# does for `get`, `set` and `apply`. So a wrong value here can only be a wrong picture, and only of a shape known below.
+
+QUICK_ROOT = os.environ.get("OMAMOBILE_QUICK_ROOT", "")   # tests: made-up /sys and /usr/bin
+_BACKENDS = "/usr/lib/omamobile-settings/backends/"
+_BUSCTL = ["busctl", "--system", "--json=short", "--timeout=3", "--auto-start=no"]
+
+
+def _have(*names):
+    return all(os.access(f"{QUICK_ROOT}/usr/bin/{n}", os.X_OK) for n in names)
+
+
+def _dir(var, default):
+    return os.environ.get(var) or os.path.expanduser(default)
+
+
+def _json_file(path):
+    with open(path) as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        raise ValueError(path)
+    return d
+
+
+def _bus(pr, *call):
+    rc, out, _ = pr.run([*_BUSCTL, *call])
+    if rc != 0:
+        raise ValueError("no answer on the bus")
+    return json.loads(out)["data"]
+
+
+def _objects(pr, service, path):
+    return _bus(pr, "call", service, path, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
+
+
+def _gsettings(pr, *a):
+    rc, out, _ = pr.run(["gsettings", *a])
+    if rc != 0:
+        raise ValueError("gsettings")
+    return out
+
+
+def _feedback(pr):
+    return {ln.split(" ", 2)[1]: ln.split(" ", 2)[2].strip().strip("'")
+            for ln in _gsettings(pr, "list-recursively", "org.sigxcpu.feedbackd").splitlines() if ln.count(" ") >= 2}
+
+
+def _hypr(pr, sock, words):
+    """One question on a Hyprland socket: what hyprctl does."""
+    sig = pr.env.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+        c.settimeout(1)
+        c.connect(os.path.join(pr.env["XDG_RUNTIME_DIR"], "hypr", sig, sock))
+        c.sendall(words)
+        out = b""
+        while sock == ".socket.sock" or not out:   # hyprsunset answers once and may keep the line open
+            part = c.recv(65536)
+            if not part:
+                break
+            out += part
+    return out.decode()
+
+
+def _modem(pr):
+    """The only modem's properties, as ModemManager has them; anything else is the tile script's to judge."""
+    if _have("omamobile-sit") or not _have("mmcli", "nmcli"):
+        raise ValueError("another modem program")
+    ms = [i["org.freedesktop.ModemManager1.Modem"] for i in
+          _objects(pr, "org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1").values() if "org.freedesktop.ModemManager1.Modem" in i]
+    if len(ms) != 1:
+        raise ValueError(f"{len(ms)} modems")
+    return {k: ms[0][k]["data"] for k in ("PowerState", "State", "StateFailedReason")}
+
+
+def _active(pr):
+    rc, out, _ = pr.run(["nmcli", "-t", "-f", "TYPE,STATE,NAME", "connection", "show", "--active"])
+    if rc != 0:
+        raise ValueError("nmcli")
+    return [ln.split(":", 2) for ln in out.splitlines()]
+
+
+def _q_brightness(pr):
+    lights = os.listdir(QUICK_ROOT + "/sys/class/backlight")
+    if len(lights) != 1:
+        return None   # which one is the screen: omarchy-hw-display knows
+    d = f"{QUICK_ROOT}/sys/class/backlight/{lights[0]}/"
+    with open(d + "brightness") as a, open(d + "max_brightness") as b:
+        return json.dumps({"brightness": int(int(a.read()) * 100 / int(b.read()) + .5)})
+
+
+def _q_saver(pr):
+    if not _have("omamobile-saver"):
+        return None
+    try:
+        return json.dumps({"on": _json_file(_dir("XDG_STATE_HOME", "~/.local/state") + "/omamobile/saver.json").get("on") is True})
+    except FileNotFoundError:
+        return '{"on": false}'
+
+
+def _q_theme(pr):
+    with open(os.path.expanduser("~/.local/state/omarchy/current/theme.name")) as f:
+        return f.read()
+
+
+def _q_dnd(pr):
+    return _onoff(_json_file(os.path.expanduser("~/.local/state/omarchy/notifications/quiet.json"))["dnd"])
+
+
+def _q_wifi(pr):
+    return _onoff(_bus(pr, "get-property", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+                       "org.freedesktop.NetworkManager", "WirelessEnabled"))
+
+
+def _q_bluetooth(pr):
+    return _onoff(any(i["org.bluez.Adapter1"]["Powered"]["data"] is True for i in _objects(pr, "org.bluez", "/").values() if "org.bluez.Adapter1" in i))
+
+
+def _q_airplane(pr):
+    return {1: "on", 2: "on", 3: "off"}.get(_modem(pr)["PowerState"])
+
+
+def _q_mobile_data(pr):
+    m = _modem(pr)
+    if m["State"] == -1:   # failed. 2 is "no SIM", the backend's own words for it; another reason is the backend's to tell
+        return (2, '{"error":"no SIM in this phone"}\n', "") if m["StateFailedReason"] == 2 else None
+    return _onoff(any(c[:2] == ["gsm", "activated"] for c in _active(pr)))
+
+
+def _q_hotspot(pr):
+    return _onoff(any(c[2:] == ["Hotspot"] for c in _active(pr)))
+
+
+def _q_nightlight(pr):
+    m = re.search(r"\d+", _hypr(pr, ".hyprsunset.sock", b"temperature"))
+    return _onoff(int(m[0]) < 6000) if m else None
+
+
+def _q_scale(pr):
+    return next(f"{m['scale']:g}" for m in json.loads(_hypr(pr, ".socket.sock", b"j/monitors")) if m.get("focused"))
+
+
+def _q_sound_mode(pr):
+    return {"full": "ring", "quiet": "vibrate", "silent": "silent"}.get(_feedback(pr)["profile"])
+
+
+def _haptics(pr):
+    """Our own theme's values, else what feedbackd's own theme does (as haptics.py has it)."""
+    if _feedback(pr)["theme"] != "omamobile-settings":
+        return {"keys": True, "notification": 100}
+    return _json_file(_dir("XDG_STATE_HOME", "~/.local/state") + "/omamobile/haptics.json")
+
+
+def _q_keys(pr):
+    d = _haptics(pr)
+    return _onoff(d["keys"]) if isinstance(d.get("keys"), bool) else None
+
+
+def _q_notification(pr):
+    return str(int(_haptics(pr)["notification"]))
+
+
+def _q_layout(pr):
+    m = re.match(r"\[\('xkb', '([\w+-]+)'\)", _gsettings(pr, "get", "org.gnome.desktop.input-sources", "sources"))
+    return m[1] if m else None
+
+
+def _q_autobrightness(pr):
+    for f in (_dir("XDG_CONFIG_HOME", "~/.config") + "/omamobile/autobrightness.conf", QUICK_ROOT + "/usr/share/omamobile/autobrightness.default"):
+        try:
+            with open(f) as fh:
+                m = re.search(r"^on=(.+)$", fh.read(), re.M)
+        except FileNotFoundError:
+            continue
+        if m:
+            return _onoff(m[1] == "1")
+    return "off"
+
+
+def _q_light_sensor(pr):
+    has = _bus(pr, "get-property", "net.hadess.SensorProxy", "/net/hadess/SensorProxy", "net.hadess.SensorProxy", "HasAmbientLight")
+    return "" if has is True else None
+
+
+def _q_bar(name):
+    def read(pr):
+        icons = _json_file(_dir("XDG_CONFIG_HOME", "~/.config") + "/omarchy/shell.json")["bar"].get("statusIcons")
+        return _onoff(not (isinstance(icons, dict) and icons.get(name) is False))
+    return read
+
+
+def _q_bubble(pr):
+    try:
+        return _onoff(_json_file(_dir("XDG_CONFIG_HOME", "~/.config") + "/omamobile/bubble.json").get("enabled") is not False)
+    except FileNotFoundError:
+        return "on"
+
+
+def _q_dock(pr):
+    try:
+        v = _json_file(os.path.expanduser("~/.config/mobile-os/dock.json")).get("enabled", True)
+    except FileNotFoundError:
+        v = True
+    return json.dumps(v) if isinstance(v, bool) else None
+
+
+def _onoff(v):
+    return "on" if v else "off"
+
+
+QUICK = {
+    (_BACKENDS + "display.sh", "get", "brightness"): _q_brightness,   # the last word is get_path: display.sh answers more than this
+    ("/usr/bin/omamobile-saver", "status", "on"): _q_saver,
+    ("/usr/bin/omamobile-saver", "status"): _q_saver,
+    (_BACKENDS + "omarchy.sh", "get", "theme"): _q_theme,
+    (_BACKENDS + "omarchy.sh", "get", "dnd"): _q_dnd,
+    (_BACKENDS + "omarchy.sh", "get", "wifi"): _q_wifi,
+    (_BACKENDS + "omarchy.sh", "get", "bluetooth"): _q_bluetooth,
+    (_BACKENDS + "omarchy.sh", "get", "nightlight"): _q_nightlight,
+    (_BACKENDS + "system.sh", "get", "airplane"): _q_airplane,
+    (_BACKENDS + "system.sh", "get", "mobile_data"): _q_mobile_data,
+    (_BACKENDS + "system.sh", "get", "hotspot"): _q_hotspot,
+    (_BACKENDS + "haptics.py", "get", "profile"): _q_sound_mode,
+    (_BACKENDS + "haptics.py", "get", "keys"): _q_keys,
+    (_BACKENDS + "haptics.py", "get", "notification"): _q_notification,
+    (_BACKENDS + "input.sh", "get", "layout"): _q_layout,
+    (_BACKENDS + "autobrightness.sh", "get", "on"): _q_autobrightness,
+    ("/usr/lib/omamobile-settings/autobrightness", "--probe"): _q_light_sensor,
+    ("omarchy", "hyprland", "monitor", "scaling"): _q_scale,
+    ("/usr/bin/omamobile-bar-item", "get", "power"): _q_bar("power"),
+    ("/usr/bin/omamobile-bar-item", "get", "speed"): _q_bar("speed"),
+    ("/usr/bin/omamobile-bubble", "setting", "get", "enabled"): _q_bubble,
+    ("/usr/bin/omamobile-sm8150-dock", "get", "enabled"): _q_dock,
+}
+
+
+def ask(pr, argv, path=None):
+    """(rc, stdout, stderr) like pr.run, without starting the command where the answer is simple to get."""
+    if len(argv) == 3 and argv[0] in ("test", "/usr/bin/test") and argv[1] in ("-x", "-f", "-d", "-e"):
+        p = argv[2]
+        there = {"-x": lambda: os.access(p, os.X_OK), "-f": lambda: os.path.isfile(p), "-d": lambda: os.path.isdir(p), "-e": lambda: os.path.exists(p)}
+        return (0 if there[argv[1]]() else 1), "", ""
+    fn = QUICK.get((*argv, path) if path else tuple(argv))
+    if fn and not os.environ.get("OMAMOBILE_SETTINGS_NO_QUICK"):
+        try:
+            v = fn(pr)
+        except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration, AttributeError):
+            v = None
+        if v is not None:
+            return v if isinstance(v, tuple) else (0, v, "")
+    return pr.run(argv)
+
+
 def probe_one(pr, s, layer, emit):
     t0 = time.monotonic()
     d = {"type": "live", "id": s["id"], "available": True}
     if "requires" in s:
-        rc, out, err = pr.run(s["requires"])
+        rc, out, err = ask(pr, s["requires"])
         if rc is None:   # not the same as "not on this phone": nothing is known
             emit(dict(d, available=None, error=err, ms=round(1000 * (time.monotonic() - t0))))
             return
@@ -1654,7 +1995,7 @@ def probe_one(pr, s, layer, emit):
             emit(dict(d, available=False, ms=round(1000 * (time.monotonic() - t0))))
             return
     if "note_path" in s and "get" in s:   # also when the journal's value counts; a missing note is no error
-        rc, out, err = pr.run(s["get"])
+        rc, out, err = ask(pr, s["get"])
         try:
             d["note"] = str(json_get(out, s["note_path"]) or "")[:200] if rc == 0 else ""
         except Fail:
@@ -1664,7 +2005,7 @@ def probe_one(pr, s, layer, emit):
             if "toggle" in s:
                 d["live"] = live_get(s)
             else:
-                rc, out, err = pr.run(s["get"])
+                rc, out, err = ask(pr, s["get"], s.get("get_path"))
                 if rc != 0:
                     raise Fail((err or out).strip()[:200] or f"exit {rc}")
                 d["live"] = coerce(s, json_get(out, s["get_path"]) if "get_path" in s else out.strip())

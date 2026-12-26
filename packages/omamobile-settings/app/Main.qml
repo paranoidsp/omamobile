@@ -33,14 +33,14 @@ ApplicationWindow {
     // --page and D-Bus Open() name a catalogue page (backend.page). The journal draws over the catalogue, so it
     // has to open the matching category itself, at start and on every Open(); before this, --page Display changed
     // only the window title.
-    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery", keyboard: "System" })
+    readonly property var journalCategories: ({ display: "Display", battery: "Power & Battery", keyboard: "Keyboard" })
     function routeJournal() {
         if (!journal || !journalLoader.item) return
         const page = backend.page
         journalAbout = page === "about"
         journalClassic = page !== "root" && page !== "about" && !journalCategories[page]
         if (journalAbout) deviceInfo.refresh()
-        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page], page === "keyboard" ? "Keyboard" : "")
+        if (journalCategories[page]) journalLoader.item.showCategory(journalCategories[page])
         else if (page === "root") journalLoader.item.home()
     }
     readonly property string drawnView: journalAbout ? "about"
@@ -65,7 +65,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", alarms: "AlarmsPage.qml", whatsnew: "WhatsNewPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", alarms: "AlarmsPage.qml", whatsnew: "WhatsNewPage.qml", changes: "ChangesPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
@@ -114,7 +114,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         spacing: 16
         visible: window.loadingJournal
-        BusyIndicator { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
+        SettingsBusy { anchors.horizontalCenter: parent.horizontalCenter; running: window.loadingJournal }
         SettingsLabel { text: qsTr("Settings"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(20); anchors.horizontalCenter: parent.horizontalCenter }
     }
     ColumnLayout {

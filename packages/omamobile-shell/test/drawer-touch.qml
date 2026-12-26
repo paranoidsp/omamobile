@@ -242,6 +242,94 @@ Item {
       tryCompare(harness, "progress", 0, 3000)
     }
 
+    // Eighty apps: twenty under each of # A M Z, in the drawer's order.
+    function lettered(run) {
+      var apps = harness.apps, names = []
+      for (var i = 0; i < 80; i++) names.push({ id: "l" + i, name: ["7 ", "Al ", "Mo ", "Zu "][Math.floor(i / 20)] + i, icon: "" })
+      harness.apps = names
+      openSettled()
+      try { run(findChild(harness, "letterStrip")) } finally { harness.apps = apps }
+    }
+    function letterPoint(strip, n) { return strip.mapToItem(view, 12, strip.from + (n + 0.5) * strip.step) }
+
+    function test_letters_jump_and_slide() {
+      lettered(function(strip) {
+        compare(strip.letters.map(function(l) { return l.letter }).join(""), "#AMZ")
+        var bubble = findChild(strip, "letterBubble")
+        verify(!bubble.visible)
+        var p = letterPoint(strip, 2)
+        var t = touchEvent(view)
+        t.press(0, view, p.x, p.y).commit()
+        compare(strip.letter, "M")
+        verify(bubble.visible)
+        verify(bubble.mapToItem(view, 0, 0).x >= 0 && bubble.mapToItem(view, bubble.width, 0).x < p.x, "beside the finger")
+        compare(grid.contentY - grid.originY, 40 / 4 * grid.cellHeight, "the first M's row is on top")
+        // Down to the first letter and past it: no pull on the drawer.
+        var to = letterPoint(strip, 1)
+        for (var i = 1; i <= 8; i++) { wait(16); view.now += 16; t.move(0, view, p.x, p.y + (to.y - p.y) * i / 8).commit() }
+        compare(strip.letter, "A")
+        compare(grid.contentY - grid.originY, 20 / 4 * grid.cellHeight)
+        for (var j = 1; j <= 8; j++) { wait(16); view.now += 16; t.move(0, view, p.x - 10 * j, to.y - 40 * j).commit() }
+        compare(strip.letter, "#", "past the end the last one stays, also with the finger off the strip")
+        compare(grid.contentY - grid.originY, 0)
+        for (var k = 1; k <= 8; k++) { wait(16); view.now += 16; t.move(0, view, p.x, 60 + 60 * k).commit() }
+        verify(!harness.pulling && harness.progress === 1, "a slide down the strip never pulls the drawer")
+        t.release(0, view, p.x, 540).commit()
+        verify(!bubble.visible)
+        compare(harness.launched, [])
+        compare(harness.calls, [])
+      })
+    }
+
+    function test_letters_keep_clear_of_back_and_apps() {
+      lettered(function(strip) {
+        var area = findChild(strip, "letterTouch")
+        verify(area.mapToItem(view, area.width, 0).x <= view.width - 14, "Back's strip at the edge stays free")
+        verify(grid.mapToItem(view, grid.width, 0).x <= area.mapToItem(view, 0, 0).x, "no app under the letters")
+        var t = touchEvent(view)
+        t.press(0, view, 60, 110).commit()
+        t.release(0, view, 60, 110).commit()
+        tryCompare(harness, "launched", ["l0"])
+      })
+    }
+
+    function test_no_letters_while_searching() {
+      lettered(function(strip) {
+        verify(strip.visible)
+        harness.query = "a"
+        verify(!strip.visible)
+        harness.query = ""
+        verify(strip.visible)
+      })
+    }
+
+    function test_letters_fit_a_low_drawer() {
+      var apps = harness.apps, names = []
+      for (var i = 0; i < 52; i++) names.push({ id: "z" + i, name: String.fromCharCode(65 + i / 2) + i, icon: "" })
+      harness.apps = names
+      view.height = 420
+      openSettled()
+      try {
+        var strip = findChild(harness, "letterStrip")
+        compare(strip.letters.length, 26)
+        verify(strip.step * 26 <= strip.height + 0.5, "all in reach")
+        verify(strip.each > 1 && strip.step * strip.each >= strip.fontPx, "none over another")
+        var p = letterPoint(strip, 25)
+        var t = touchEvent(view)
+        t.press(0, view, p.x, p.y).commit()
+        compare(strip.letter, "Z")
+        verify(grid.atYEnd)
+        t.release(0, view, p.x, p.y).commit()
+      } finally { view.height = 892; harness.apps = apps }
+    }
+
+    function test_few_apps_have_no_letters() {
+      var apps = harness.apps
+      harness.apps = apps.slice(0, 8)
+      openSettled()
+      try { verify(!findChild(harness, "letterStrip").visible) } finally { harness.apps = apps }
+    }
+
     function test_an_app_still_takes_its_tap() {
       openSettled()
       var t = touchEvent(view)

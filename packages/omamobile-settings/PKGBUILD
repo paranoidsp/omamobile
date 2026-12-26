@@ -4,7 +4,7 @@
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=56
+pkgrel=67
 pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
@@ -24,6 +24,8 @@ package_omamobile-settings() {
   arch=(any)
   depends=(bash coreutils git jq python systemd)
   install=omamobile-settings.install
+  # Older ones send button-pressed for a key: their keys would go by Touch vibration, not by Vibrate on key press.
+  conflicts=('squeekboard-omamobile<1.43.1-38')
   optdepends=('omarchy: the Omarchy-backed settings (theme, font, idle, night light, ...)'
               'brightnessctl: display brightness'
               'polkit: root-backed settings and pattern enrolment'

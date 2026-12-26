@@ -5,6 +5,8 @@
   omamobile-share FILE...            opens the share sheet for the files
   omamobile-share --text TEXT        ... for a text or a link; "-" reads it
                                      from standard input
+  omamobile-share --link -           shows a link from standard input, whole,
+                                     with where it leads; a tap opens it
   omamobile-share --clipboard        ... for what is on the clipboard
   omamobile-share --history N        ... for entry N of the clipboard page
   omamobile-share do ID ACTION [--to MACHINE] [--keep-place]
@@ -599,6 +601,8 @@ def main(argv):
             return show(*history(int(argv[1])))
         elif argv[:1] == ["--text"] and len(argv) == 2:
             return show([], sys.stdin.read(MAX_TEXT + 1) if argv[1] == "-" else argv[1])
+        elif argv == ["--link", "-"]:
+            return show([], sys.stdin.read(MAX_TEXT + 1).strip(), code=True)
         elif argv[:1] == ["close"] and len(argv) == 2:
             return close(argv[1])
         elif argv == ["sweep"]:

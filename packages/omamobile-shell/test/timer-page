@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: MIT
 # The Timer page in the real quick settings, offscreen, by touch, with the real
 # mobile-os and a stand-in systemctl: start, one minute more, stop.
+# "stay-awake" as an argument: the page behind Stay awake's chip, with the real tile scripts.
 # SHOTS=DIR keeps pictures. Skips without quickshell or Omarchy's shell; about 8 s.
 set -euo pipefail
+page=${1:-timer}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 plugins=$here/../plugins omarchy=/usr/share/omarchy
 command -v quickshell >/dev/null && [[ -d $omarchy/shell/Ui && -d $omarchy/themes/tokyo-night ]] || { echo "skip - timer-page: no quickshell or no Omarchy shell"; exit 0; }
@@ -17,26 +19,37 @@ for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/d
 cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/omamobile.bar" "$plugins/omamobile.back" "$h/"
 for f in "$h"/quicksettings/*.qml; do
   grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
-  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
 done
-sed -i "s/^  TimerPanel {\$/  TimerPanel { anchors.fill: parent/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
-cp "$here/timer-page.qml" "$h/"
+sed -i -E "s/^  (Timer|StayAwake)Panel \{\$/  \1Panel { anchors.fill: parent/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
+cp "$here/$page-page.qml" "$h/page.qml"
 export HOME=$h/home
 mkdir -p "$h/bin" "$h/run"
 printf '#!/bin/sh\nexit 0\n' >"$h/bin/systemctl"
 printf '#!/bin/sh\nexec python3 -B "%s" "$@"\n' "$here/../../omamobile-settings/bin/mobile-os" >"$h/bin/mobile-os"
 printf '#!/bin/sh\ncat "%s/how"\n' "$h" >"$h/bin/omamobile-alarm-ring"; echo "${HOW:-loud}" >"$h/how"
+for c in omamobile-sleepd systemd-run; do printf '#!/bin/sh\necho "%s $*" >>"%s/did"\n' "$c" "$h" >"$h/bin/$c"; done
+cat >"$h/bin/omarchy-toggle-idle" <<'EOS'
+#!/bin/sh
+d=$HOME/.local/state/omarchy/indicators; mkdir -p "$d"
+case $1 in stay-awake) : >"$d/stay-awake" ;; *) rm -f "$d/stay-awake" ;; esac
+EOS
 chmod +x "$h"/bin/*
 export PATH=$h/bin:$PATH SHOTS=${SHOTS:-}
-unset MOBILE_OS_CONF MOBILE_OS_STATE
+unset MOBILE_OS_CONF MOBILE_OS_STATE XDG_STATE_HOME
 mkdir -p "$HOME/.local/state/omarchy/current"
 ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
 XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 150 quickshell -p "$h/timer-page.qml" >"$h/log" 2>&1 || true
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 150 quickshell -p "$h/page.qml" >"$h/log" 2>&1 || true
 sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
 grep -oE '(GOOD|BAD) .*' "$h/log" || true
 if grep -E 'TypeError|ReferenceError|is not a type|BAD ' "$h/log" >/dev/null || ! grep -c DONE "$h/log" >/dev/null; then
   grep -E 'Error|ERROR' "$h/log" | sed -n 1,10p || true
-  echo "not ok - timer-page" >&2; exit 1
+  echo "not ok - $page-page" >&2; exit 1
+fi
+if [[ $page == stay-awake ]]; then
+  grep -cx 'omamobile-sleepd once' "$h/did" >/dev/null || { echo "not ok - Sleep now sleeps" >&2; exit 1; }
+  [[ ! -e $HOME/.local/state/omarchy/indicators/stay-awake ]] || { echo "not ok - Sleep now ends Stay awake" >&2; exit 1; }
+  echo "ok - the Stay awake page: more, no end, off, sleep now"; exit 0
 fi
 echo "ok - the timer page: a tap starts, +1 minute adds, Stop ends, and on silent it says it won't ring"

@@ -1,6 +1,28 @@
-# Changelog: our patches on Omarchy (on top of upstream's omamobile-omarchy)
+# Changelog: lock screen and Omarchy (our patches on Omarchy, on top of upstream's omamobile-omarchy)
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
+
+## 0.1.66-1.45 (unreleased)
+
+- Settings shows these changes: System information > Version and changes.
+
+## 0.1.66-1.44 (unreleased)
+
+- When one of our changes doesn't fit an Omarchy, only that one is left out, and a notice says which. The lock screen keeps its pattern and number pad. Before, a new series was left out as a whole.
+- An update that brings another Omarchy is tried first, before anything is installed. If the lock screen's parts wouldn't fit, the update waits and says so. The same for the updater's own parts and the graphics settings.
+- An update that was cut off while the phone's changes were made says so and makes them once more, instead of "Updated".
+
+## 0.1.66-1.43 (unreleased)
+
+- Pasting from the clipboard page tells the keyboard, so that it doesn't correct a word at that moment and take a pasted letter with it (needs keyboard 1.43.1-38).
+
+## 0.1.66-1.41 (unreleased)
+
+- Lock screen on its side: "No new notifications" no longer lies over the line about the fingerprint sensor. It shows only where it fits.
+
+## 0.1.66-1.40 (unreleased)
+
+- After a restart the lock screen comes about 15 seconds sooner: it no longer waits for the modem.
 
 ## 0.1.66-1.30 (unreleased)
 

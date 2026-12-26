@@ -172,6 +172,23 @@ private slots:
         QTRY_COMPARE(done.count(), 3);
         QCOMPARE(done.at(2).at(1).toMap()["error"].toString(), QString("bad argument"));
     }
+    // an alarm saved, the app closed at once: the tool goes on, also past lines of output nobody reads
+    void aChangeOutlivesTheRunner() {
+        QTemporaryDir d;
+        QFile f(d.filePath("alarms.sh"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("cat >\"$0.in\"; sleep 0.5; echo one || exit 1; echo two >&2 || exit 1; echo \"$*\" >\"$0.$1\"\n");
+        f.close();
+        {
+            ActionRunner runner;
+            runner.setBackendDir(d.path());
+            runner.run("alarms", {"add", "07:00"}, "note");
+            runner.run("alarms", {"list"});   // a question ends with the app
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(d.filePath("alarms.sh.add")).size() > 0, 5000);
+        QTest::qWait(300);
+        QVERIFY(!QFileInfo::exists(d.filePath("alarms.sh.list")));
+    }
     void batteryPageLoadsAndShowsTheBackendAnswer_data() {
         QTest::addColumn<QString>("stub");
         QTest::newRow("available") << "on";
@@ -418,6 +435,8 @@ private slots:
         };
         QVERIFY(save(directory+"/colors.toml","background='#112233'\nforeground='#eeeeee'\naccent='#66aa88'\nmuted='#778899'\n"));
         QVERIFY(save(directory+"/shell.toml","[font]\nbase-size=12\n[controls]\nnormal-fill-alpha=0.04\n"));
+        const auto own=QDir::homePath()+"/.config/omarchy";
+        QVERIFY(QDir().mkpath(own));
         Backend backend;
         backend.setBackendDir(stubs("off"));
         QCOMPARE(backend.themeTokens()["fontScale"].toDouble(),1.0);
@@ -428,6 +447,12 @@ private slots:
         QCOMPARE(backend.themeTokens()["font.body"].toInt(),19);
         QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
         QCOMPARE(backend.page(),page);
+        // the person's own shell.toml, where the font size is set, goes over the theme's, also when it appears later
+        QVERIFY(save(own+"/shell.toml","[font]\nbase-size = 15\n"));
+        QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.25);
+        QCOMPARE(backend.themeTokens()["focusBorderWidth"].toInt(),2);
+        QVERIFY(QFile::remove(own+"/shell.toml"));
+        QTRY_COMPARE(backend.themeTokens()["fontScale"].toDouble(),1.5);
     }
     void neutralPreviewAndUnknownValues() {
         DeviceInfoController info(true);
@@ -481,6 +506,61 @@ private slots:
             QVERIFY2(Backend::parseCredits(bad, &why).isEmpty(), bad);
             QVERIFY2(!why.isEmpty(), bad);
         }
+    }
+    void versionAndChanges() {
+        QTemporaryDir t;
+        QDir d(t.path());
+        for (const char *p : {"changes", "db/omamobile-shell-0.2-1.70", "db/omamobile-settings-app-9-9", "db/omamobile-settings-0.3-66", "db/squeekboard-omamobile-1.43-38"}) QVERIFY(d.mkpath(p));
+        const auto put = [&](const char *name, const char *text) { QFile f(d.filePath(name)); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(text); };
+        put("changes/omamobile-shell.md", "# Changelog: phone shell (our patches: many)\n\nFor readers.\n\n## 0.2-1.70 (unreleased)\n\n- One,\n  goes on.\n- <b>Two</b>\n\n## 0.2-1.69 (2026-12-01)\n\n- Old.\n");
+        put("changes/omamobile-settings.md", "# Changelog: Settings (ours)\n## 0.3-66\n- S.\n");
+        put("changes/omamobile-gone.md", "# Changelog: gone\n## 1\n- Not installed.\n");
+        put("keyboard.md", "# Keyboard, what changed\n## 1.43-38\nIn the terminal:\n- K.\n");
+        qputenv("OMAMOBILE_CHANGES", d.filePath("changes").toUtf8());
+        qputenv("OMAMOBILE_PACMAN_LOCAL", d.filePath("db").toUtf8());
+        qputenv("OMAMOBILE_KEYBOARD_CHANGES", d.filePath("keyboard.md").toUtf8());
+        const auto end = qScopeGuard([] { for (const char *v : {"OMAMOBILE_CHANGES", "OMAMOBILE_PACMAN_LOCAL", "OMAMOBILE_KEYBOARD_CHANGES"}) qunsetenv(v); });
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        backend.setHomeCommand({});
+        const auto all = backend.changelogs();
+        QStringList seen;
+        for (const auto &p : all) seen << p.toMap()["title"].toString() + " " + p.toMap()["version"].toString();
+        QCOMPARE(seen, QStringList({"Settings 0.3-66", "Phone shell 0.2-1.70", "Keyboard 1.43-38"}));
+        const auto shell = all[1].toMap()["changes"].toList();
+        QCOMPARE(shell.size(), 2);
+        QCOMPARE(shell[0].toMap()["version"].toString(), QString("0.2-1.70"));
+        QCOMPARE(shell[0].toMap()["lines"].toStringList(), QStringList({"\u2022 One, goes on.", "\u2022 <b>Two</b>"}));
+        QCOMPARE(all[2].toMap()["changes"].toList()[0].toMap()["lines"].toStringList(), QStringList({"In the terminal:", "\u2022 K."}));
+        // The page: a row for each, a tap shows the versions, Back goes to the rows and then to About
+        DeviceInfoController info(true);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("deviceInfo", &info);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = engine.rootObjects().first();
+        QVERIFY(backend.navigate("about"));
+        QTRY_VERIFY(window->findChild<QObject *>("changesRow"));
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject *>("changesRow"), "clicked"));
+        QCOMPARE(backend.title(), QString("Version and changes"));
+        QTRY_VERIFY(window->findChild<QQuickItem *>("changesList"));
+        auto *list = window->findChild<QQuickItem *>("changesList");
+        QTRY_COMPARE(list->property("count").toInt(), 3);
+        auto *page = list->parentItem();
+        QVERIFY(page->setProperty("shown", all[1]));
+        QTRY_VERIFY(page->property("inner").toBool() && !list->isVisible());
+        std::function<QString(QQuickItem *)> text = [&](QQuickItem *at) {
+            QString out = at->isVisible() ? at->property("text").toString() + "\n" : QString();
+            for (auto *child : at->childItems()) out += text(child);
+            return out;
+        };
+        QTRY_VERIFY(text(page).contains("0.2-1.70, on this phone") && text(page).contains("One, goes on."));
+        QVERIFY(QMetaObject::invokeMethod(window, "goBack"));
+        QCOMPARE(backend.page(), QString("changes"));
+        QTRY_VERIFY(list->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(window, "goBack"));
+        QCOMPARE(backend.page(), QString("about"));
     }
     void bundledCreditsAndCreditsPage() {
         Backend backend;

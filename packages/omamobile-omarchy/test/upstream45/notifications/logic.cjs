@@ -387,6 +387,8 @@ function newCapacityScope() {
     Style: { space: n => n, duration: n => n },
     departureDeadline: { running: false, start() {}, restart() {} },
     holding: () => s.pointerHolding === true,
+    // ours (0065): a toast that left can still be answered; here nothing is kept, test/notifications-answer-later has that part
+    parked: {}, park: () => false, letGo: () => {},
     snapshot: () => ({}), deckHeight: 0, retarget: () => {}, land: () => {}, layout: { placements: {} },
   }
   // Bare QML properties and service-qualified accesses are the same object.

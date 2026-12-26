@@ -41,7 +41,7 @@ os.chmod(os.path.join(tmp, 'bin', 'omarchy-shell'), 0o755)
 os.environ.update(XDG_RUNTIME_DIR=run, XDG_STATE_HOME=state, HYPRLAND_INSTANCE_SIGNATURE='test',
                   PATH=os.path.join(tmp, 'bin') + ':' + os.environ['PATH'], GIO_USE_VFS='local')
 
-screen = {'locked': False, 'transform': 0, 'touch': 0, 'mode': ''}
+screen = {'locked': False, 'transform': 0, 'touch': 0, 'mode': '', 'rate': 60.0}
 
 
 def serve(s):
@@ -53,12 +53,16 @@ def serve(s):
             a = json.dumps({'locked': screen['locked']})
         elif q == 'j/monitors':
             a = json.dumps([{'name': 'DP-1', 'transform': 0},
-                            {'name': 'DSI-1', 'width': 1080, 'height': 2340, 'refreshRate': 60.0, 'x': 0, 'y': 0,
+                            {'name': 'DSI-1', 'width': 1080, 'height': 2340, 'refreshRate': screen['rate'], 'x': 0, 'y': 0,
                              'scale': 2.5, 'transform': screen['transform']}])
         else:
             t = [int(n) for n in re.findall(r'transform = (\d)', q)]
             screen['transform'], screen['touch'] = t
-            screen['mode'] = re.search(r'output = "(\S+)", mode = "([^"]+)"', q).groups()
+            before, screen['mode'] = screen['mode'], re.search(r'output = "(\S+)", mode = "([^"]+)"', q).groups()
+            screen['rate'] = float(screen['mode'][1].split('@')[1])     # a nested or virtual output takes any rate
+            # Hyprland 0.57 tells a lock screen its size when it is made and with a change of mode, not with a turn
+            if screen['locked'] and screen['mode'] != before:
+                screen['lock'] = t[0]
             a = 'ok'
         c.sendall(a.encode())
         c.close()
@@ -89,6 +93,11 @@ def expect(what, cond, limit=4):
     ok = cond()
     bad += not ok
     print(('ok - ' if ok else 'not ok - ') + what, '' if ok else (screen, text(tmp + '/claims'), text(tmp + '/shell')), flush=True)
+
+
+def near(hz):
+    """The mode Hyprland picks is the nearest one, within a hertz."""
+    return abs(float(screen['mode'][1].split('@')[1]) - hz) < 0.1
 
 
 def hold(how):
@@ -131,8 +140,10 @@ try:
     screen['transform'] = 0
     events.sendall(b'configreloaded>>\n')
     expect('a config reload keeps the turn', lambda: screen['transform'] == 3)
-    screen['locked'] = True
+    screen.update(lock=3, locked=True)
     expect('locked: upright, sensor released', lambda: screen['transform'] == 0 and claims()[-1] == 'ReleaseAccelerometer')
+    expect('the lock screen is told', lambda: screen['lock'] == 0)
+    expect('the panel keeps its mode', lambda: near(60))
     put(bl + '/bl_power', '4')
     n = len(claims())
     hold('left-up')
@@ -142,6 +153,23 @@ try:
     screen['locked'] = False
     events.sendall(b'activewindow>>a,b\n')
     expect('unlocked: follows again at once', lambda: screen['transform'] == 1, 1.5)
+    mode = screen['mode']
+    hold('right-up')
+    expect('turned while unlocked: no change of mode', lambda: screen['transform'] == 3 and screen['mode'] == mode)
+    screen.update(lock=3, locked=True)
+    expect('locked a second time: told again', lambda: screen['transform'] == screen['lock'] == 0)
+    screen['locked'] = False
+    events.sendall(b'activewindow>>a,b\n')
+    expect('and it follows again', lambda: screen['transform'] == 3)
+    hold('normal')
+    time.sleep(0.2)
+    events.sendall(b'activewindow>>a,b\n')
+    screen.update(lock=3, locked=True)      # between two of our looks
+    expect('locked just as it turns: told too', lambda: screen['transform'] == screen['lock'] == 0)
+    screen['locked'] = False
+    events.sendall(b'activewindow>>a,b\n')
+    hold('left-up')
+    expect('and it follows once more', lambda: screen['transform'] == 1)
     put(bl + '/bl_power', '4')
     expect('dark without a lock: released', lambda: claims()[-1] == 'ReleaseAccelerometer')
     put(bl + '/bl_power', '0')

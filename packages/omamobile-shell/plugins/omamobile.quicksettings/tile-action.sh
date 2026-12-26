@@ -32,7 +32,8 @@ owner_action() {
 }
 case $want in on | off) ;;
   none | 100.*) [ "$tile" = tailscale-exit ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
-  more) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  more | due) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  offline) [ "$tile" = reading ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
 
@@ -79,12 +80,18 @@ case $tile in
       fi
       mkdir -p "$state_dir"
       # on while already on keeps the first one's memory
-      [ -s "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
+      [ -e "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
         | sort -u >"$restore"
       for type in wlan bluetooth wwan; do rfkill block "$type" 2>/dev/null; done
+      # Tailscale would go on looking for its servers. Its service waits, still signed in; a restart of the phone starts it too.
+      if [ "$(systemctl is-active tailscaled.service 2>/dev/null)" = active ]; then
+        : >"$state_dir/airplane-tailscale"
+        owner_action tailscale_service stop
+      fi
     else
-      types=$(cat "$restore" 2>/dev/null)
-      [ -n "$types" ] || types="wlan bluetooth"
+      # an empty list: both were off before, so both stay off. No list: airplane mode came from somewhere else
+      types="wlan bluetooth"
+      [ ! -e "$restore" ] || types=$(cat "$restore")
       for type in $types; do rfkill unblock "$type" 2>/dev/null; done
       rm -f "$restore"
       # Also with no answer from ModemManager (it may be restarting): the
@@ -100,6 +107,10 @@ case $tile in
           *) timeout 14 mmcli -m any --timeout=12 --enable >/dev/null 2>&1 ;;
         esac
         owner_action cellular_back on
+      fi
+      if [ -e "$state_dir/airplane-tailscale" ]; then
+        owner_action tailscale_service start
+        rm -f "$state_dir/airplane-tailscale"
       fi
     fi
     exit 0
@@ -124,12 +135,22 @@ case $tile in
     exit 0
     ;;
   battery-saver)
+    command -v omamobile-saver >/dev/null 2>&1 && exec omamobile-saver "$want"
     # Through Omarchy's setter, which remembers the choice for AC or battery.
     if [ "$want" = on ]; then
       exec omarchy-powerprofiles-set autodetect power-saver
     else
       exec omarchy-powerprofiles-set autodetect balanced
     fi
+    ;;
+  reading)
+    # reading-mode, a program of its own: saver and pauses for reading; offline: airplane mode as well. It remembers and
+    # puts back what was there. It says why when it refuses.
+    tool=$(command -v reading-mode || echo "$HOME/.local/bin/reading-mode")
+    case $want in on) set -- on ;; offline) set -- on --offline ;; off) set -- off ;; esac
+    said=$("$tool" "$@" 2>&1) && exit 0
+    notify-send -a "Reading mode" "Reading mode: not everything worked" "${said#reading-mode: }" 2>/dev/null || true
+    exit 1
     ;;
   dark-theme)
     # Swap between the user's last light and last dark Omarchy theme. The
@@ -150,6 +171,9 @@ case $tile in
     exec omarchy-theme-set "$target"
     ;;
   night-light)
+    # Settings' own way knows the warmth, the dimming and the evening times.
+    ours=${OMAMOBILE_NIGHTLIGHT:-/usr/lib/omamobile-settings/backends/nightlight.py}
+    [ ! -x "$ours" ] || exec "$ours" switch "$want"
     # Omarchy's toggle flips between its on and off temperatures.
     on=$(omarchy-toggle-nightlight --status 2>/dev/null | grep -c '"enabled":true')
     if { [ "$want" = on ] && [ "$on" = 0 ]; } || { [ "$want" = off ] && [ "$on" != 0 ]; }; then
@@ -160,29 +184,47 @@ case $tile in
   stay-awake)
     # on and off as Omarchy's idle toggle; "more" (the tile's long press)
     # keeps the screen on for 30 more minutes, then lets it sleep: from now,
-    # or from the end already set, up to 4 hours ahead. The end is a
-    # transient user timer (omamobile-stay-awake-end) and its time, in
-    # seconds since the epoch, is in $state_dir/stay-awake-until for the
-    # tile's status. A plain on or off clears both, so a tap means "until I
-    # say".
-    until_file="$state_dir/stay-awake-until"
+    # or from the end already set, up to 4 hours ahead. The end, in seconds
+    # since the epoch, is written into Omarchy's own "on" file, so whatever
+    # switches it off takes the end along. A plain on or off has none.
+    # "due" switches it off once the end has passed: a transient user timer
+    # (omamobile-stay-awake-end) runs it, and the status bar, at its start and
+    # when it sees an end go by. The timer is gone after a restart of the
+    # phone; before the end, "due" sets it again.
+    on_file="$HOME/.local/state/omarchy/indicators/stay-awake"
     unit=omamobile-stay-awake-end
-    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
-    if [ "$want" = more ]; then
-      now=$(date +%s)
-      prev=$(cat "$until_file" 2>/dev/null)
-      case $prev in '' | *[!0-9]*) prev=0 ;; esac
-      [ "$prev" -gt "$now" ] && [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || prev=$now
-      end=$((prev + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
-      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
-      mkdir -p "$state_dir"
-      echo "$end" >"$until_file"
-      [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ] || omarchy-toggle-idle stay-awake
-      exec systemd-run --user --quiet --collect --unit="$unit" --on-active=$((end - now)) \
-        --timer-property=AccuracySec=5s sh -c 'rm -f "$1"; exec omarchy-toggle-idle allow-idle' sh "$until_file"
+    now=$(date +%s)
+    end=$(cat "$on_file" 2>/dev/null)
+    case $end in '' | *[!0-9]*) end=0 ;; esac
+    ends_at() {
+      systemd-run --user --quiet --collect --unit="$unit" --on-active=$(($1 - now)) --timer-property=AccuracySec=5s \
+        sh "$(CDPATH= cd -- "${0%/*}" && pwd)/tile-action.sh" stay-awake due
+    }
+    if [ "$want" = due ]; then
+      [ "$end" -gt 0 ] || exit 0
+      [ "$end" -gt "$now" ] || exec omarchy-toggle-idle allow-idle
+      systemctl --user is-active --quiet "$unit.timer" "$unit.service" || ends_at "$end"
+      exit
     fi
-    rm -f "$until_file"
-    if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
+    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
+    rm -f "$state_dir/stay-awake-until"    # where the end was before 0.2.185-1.71
+    if [ "$want" = more ]; then
+      [ "$end" -gt "$now" ] || end=$now
+      end=$((end + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
+      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
+      [ -e "$on_file" ] || omarchy-toggle-idle stay-awake
+      echo "$end" >"$on_file"
+      ends_at "$end"
+      exit
+    fi
+    [ "$want" = off ] || { omarchy-toggle-idle stay-awake; : >"$on_file"; exit; }
+    exec omarchy-toggle-idle allow-idle
+    ;;
+  sleep-power)
+    # An off by hand is written down, for whatever switches it on at login
+    mkdir -p "$state_dir"
+    if [ "$want" = off ]; then : >"$state_dir/sleep-on-power-off"; else rm -f "$state_dir/sleep-on-power-off"; fi
+    exec omarchy-toggle omamobile-sleep "$want"
     ;;
   screen-record)
     # omamobile-screenrecord: Omarchy's gpu-screen-recorder can't drive the

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Offline tests for bin/omamobile-set: fake backends, a scratch user repo, no hardware, no network."""
+import glob
 import json
 import os
 import shutil
@@ -369,6 +370,38 @@ for _ in range(3):
     cli("_session-end", env={"OMAMOBILE_SETTINGS_SYSTEM_STATE": "running"}, check=0)
     cli("restore", check=0)
 ok(val("audio.volume") == 90, "three starts after sessions that died (system still running) still roll back")
+# an update restarts the unit in the middle of a session: one start, however often
+def start(sid, **kw):
+    return cli("restore", env={"OMAMOBILE_SETTINGS_SESSION_ID": sid, **kw}, check=0)
+def count():
+    return open(os.path.join(state, "session-starts")).read().strip()
+cli("set", "audio.volume", "16", check=0)
+start("boot1 hypr1")
+first, began = count(), open(os.path.join(state, "session-started")).read()
+for _ in range(4):
+    start("boot1 hypr1")
+ok(val("audio.volume") == 16 and count() == first, "four updates in one session: no start counted, nothing rolled back", count())
+ok(open(os.path.join(state, "session-started")).read() == began, "the ten healthy minutes go on through an update")
+open(os.path.join(fake, "vol"), "w").write("33\n")
+start("boot1 hypr1")
+ok(stored("vol") == "16", "an update in a session still applies the values")
+open(os.path.join(state, "session-starts"), "w").write("2\n")
+open(os.path.join(state, "clean-stop"), "w").close()          # phone-offer.sh leaves one before it restarts the unit
+start("boot1 hypr1")
+ok(val("audio.volume") == 16 and count() == "2" and not os.path.exists(os.path.join(state, "clean-stop")),
+   "a clean-stop mark in the same session is used up and forgives no failed start", count())
+start("boot1 hypr2")
+ok(val("audio.volume") == 90, "the compositor's third start in the same boot still rolls back")
+cli("set", "audio.volume", "14", check=0)
+for b in ("boot2", "boot3", "boot4"):
+    ok(val("audio.volume") == 14, f"before {b}: nothing rolled back yet")
+    start(f"{b} hypr1")
+    start(f"{b} hypr1")
+ok(val("audio.volume") == 90, "three boots that died, with an update in each: rolled back")
+cli("set", "audio.volume", "15", check=0)
+start("boot5 hypr1", OMAMOBILE_SETTINGS_SAFE="1")
+start("boot5 hypr1", OMAMOBILE_SETTINGS_SAFE="1")
+ok(val("audio.volume") == 90, "safe mode works in a session that was counted already")
 # what a start never puts back (enforce = false: radios), its fallback leaves too; a rollback by hand restores it
 with open(os.path.join(schema, "35-tile.toml"), "w") as f:
     be = os.path.join(fakebin, "fake-backend")
@@ -514,6 +547,14 @@ ok(row["radio.wifi"].get("live") == 0, "build --probe reports its live state", s
 cli("set", "radio.wifi", "1", check=0)
 ok(open(os.path.join(fake, "radio")).read().strip() == "1", "choosing the recorded value again brings the phone to it")
 
+open(os.path.join(schema, "31-size.toml"), "w").write(
+    '["size.own"]\ntype = "int"\ndefault = 9\nenforce = false\nset = ["%s", "set", "size", "{value}"]\nget = ["%s", "get", "size"]\nget_path = "v"\n'
+    % (os.path.join(fakebin, "fake-backend"), os.path.join(fakebin, "fake-backend")))
+open(os.path.join(fake, "size"), "w").write("12\n")   # written by hand, never set in Settings
+r = cli("set", "size.own", "9")
+ok(r.returncode == 0 and open(os.path.join(fake, "size")).read().strip() == "9", "the default can be chosen over a value set elsewhere", r.stderr)
+os.remove(os.path.join(schema, "31-size.toml"))
+
 # --- enforce = "once": applied once per value; a change made outside Settings then stays (theme, font)
 def once_schema(enforce):
     open(os.path.join(schema, "32-once.toml"), "w").write(
@@ -539,8 +580,15 @@ cli("reapply", "--actor", "boot", check=0)
 ok(stored("accent") == "2", "the first start after the update keeps a change made outside Settings", stored("accent"))
 cli("reapply", "--actor", "boot", check=0)
 ok(stored("accent") == "2" and live_row()["live"] == 2, "it stays, and Settings shows it", str(live_row()))
+line = [x for x in cli("list").stdout.splitlines() if x.startswith("look.accent ")][0]
+ok(line.split()[1] == "2" and "recorded: 1" in line and "is 2 on the phone now" in cli("get", "look.accent").stderr,
+   "list shows what the phone has, as Settings does; get says so", line)
+jrow = {x["id"]: x for x in json.loads(cli("list", "--json").stdout)["settings"]}["look.accent"]
+ok(jrow["value"] == 1 and jrow["live"] == 2, "list --json has both", str(jrow))
 r = cli("set", "look.accent", "1", check=0)
 ok(stored("accent") == "1" and '"changed": true' in r.stdout, "choosing the recorded one in Settings applies it", r.stdout)
+line = [x for x in cli("list").stdout.splitlines() if x.startswith("look.accent ")][0]
+ok(line.split()[1] == "1" and "recorded" not in line, "the same in both places: nothing more to say", line)
 cli("set", "look.accent", "3", check=0)
 outside(4)
 cli("reapply", "--actor", "boot", check=0)
@@ -568,6 +616,119 @@ cli("set", "look.accent", "7", env=P, check=0)     # recorded only
 once_schema('enforce = "once"\n')
 cli("reapply", "--actor", "boot", env=P, check=0)
 ok(stored("accent") == "7", "a value recorded since the last start is applied at the next", stored("accent"))
+# --- the switch "Vibrate on key press" arrives on a phone whose journal says strength 0 (that was "off"): it stays off
+buzz = {k: v for k, v in tomllib.load(open(os.path.join(HERE, "..", "settings.d/10-omamobile-settings.toml"), "rb")).items() if k.startswith(("haptics.keypress", "haptics.touch"))}
+bfake = os.path.join(home, "haptics-fake")
+os.makedirs(bfake)
+open(os.path.join(bfake, "gsettings"), "w").write("#!/bin/sh\n[ $1 = set ] || echo \"'omamobile-settings'\"\n")
+os.chmod(os.path.join(bfake, "gsettings"), 0o755)
+hstate = os.path.join(home, ".local/state/omamobile/haptics.json")
+HB = os.path.join(HERE, "..", "backends", "haptics.py")
+H = {"HAPTICS_FAKE": bfake, "HAPTICS_DT_COMPAT": "/nonexistent", "HAPTICS_SYSTEM_THEMES": "/nonexistent"}
+
+
+def buzz_schema(ids, enforce=True):
+    out = ""
+    for i in ids:
+        s = buzz[i]
+        out += f'["{i}"]\ntype = "{s["type"]}"\ndefault = {json.dumps(s["default"])}\n'
+        out += f'enforce = {json.dumps(s["enforce"])}\n' if enforce else ""
+        out += f'min = {s["min"]}\nmax = {s["max"]}\nstep = {s["step"]}\n' if "min" in s else ""
+        for k in ("get", "set"):
+            out += f"{k} = {json.dumps([HB] + s[k][1:])}\n"
+    open(os.path.join(schema, "35-buzz.toml"), "w").write(out)
+
+
+def keys(what="keys"):
+    return subprocess.run([sys.executable, HB, "get", what], capture_output=True, text=True, env=dict(ENV, **H)).stdout.strip()
+
+
+STRENGTH, SWITCH = "haptics.keypress.strength", "haptics.keypress.enabled"
+old10 = open(os.path.join(schema, "10-test.toml")).read()
+open(os.path.join(schema, "10-test.toml"), "w").write(old10[old10.index('["audio.volume"]'):])
+buzz_schema([STRENGTH], enforce=False)             # the version before
+cli("set", STRENGTH, "0", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+open(hstate, "w").write('{"keypress": 0, "notification": 70}\n')   # as that version wrote it
+buzz_schema([SWITCH, STRENGTH])
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "off", "an old strength of 0 stays off over the update", open(hstate).read())
+cli("set", SWITCH, "on", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "on" and json.load(open(hstate))["keypress"] == 40, "switched on it stays on, at the default strength", open(hstate).read())
+cli("set", SWITCH, "off", env=H, check=0)
+cli("set", STRENGTH, "60", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys() == "off" and json.load(open(hstate))["keypress"] == 60, "switched off, the strength is kept", open(hstate).read())
+# "Touch vibration" arrives where the key press switch is off (its strength 60): off too, over two starts, then on its own
+open(hstate, "w").write('{"keypress": 60, "notification": 70, "keys": false}\n')
+buzz_schema([SWITCH, STRENGTH, "haptics.touch.enabled", "haptics.touch.strength"])
+for _ in range(2):
+    cli("reapply", "--actor", "boot", env=H, check=0)
+    ok([keys(k) for k in ("keys", "touch", "touch-strength")] == ["off", "off", "60"], "touch vibration starts as the key press switch was", open(hstate).read())
+cli("set", SWITCH, "on", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok((keys(), keys("touch")) == ("on", "off"), "and doesn't follow it afterwards", open(hstate).read())
+cli("set", "haptics.touch.enabled", "on", env=H, check=0)
+cli("set", SWITCH, "off", env=H, check=0)
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok((keys(), keys("touch")) == ("off", "on"), "nor the other way round", open(hstate).read())
+# "Reset to default" on a phone whose journal has nothing for it, while the update took the switch over as off
+cli("reset", "haptics.touch.enabled", env=H, check=0)
+open(hstate, "w").write('{"keypress": 60, "notification": 70, "keys": false}\n')
+ok(keys("touch") == "off", "the update took it over as off", open(hstate).read())
+r = cli("reset", "haptics.touch.enabled", env=H, check=0)
+ok(keys("touch") == "on" and json.loads(r.stdout)["changed"] is True, "reset does what the page says: the default, on", r.stdout + open(hstate).read())
+ok(keys() == "off", "and leaves the keyboard's switch", open(hstate).read())
+cli("reapply", "--actor", "boot", env=H, check=0)
+ok(keys("touch") == "on", "over the next start too", open(hstate).read())
+r = cli("reset", "haptics.touch.enabled", env=H, check=0)
+ok(json.loads(r.stdout)["changed"] is False, "a second reset has nothing to do", r.stdout)
+cli("set", "haptics.touch.enabled", "on", env=H, check=0)      # recorded, the same as the default
+open(hstate, "w").write('{"keypress": 60, "notification": 70, "keys": false}\n')
+cli("reset", "haptics.touch.enabled", env=H, check=0)
+ok(keys("touch") == "on", "also when the default itself was recorded", open(hstate).read())
+os.unlink(os.path.join(schema, "35-buzz.toml"))
+# a reset of what has no default and no value of its own has nothing to give the backend: every such setting we ship, with a stand-in
+shipped = {}
+for f in glob.glob(os.path.join(HERE, "..", "..", "*", "settings.d", "*.toml")):
+    shipped.update(tomllib.load(open(f, "rb")))
+bare = {k: s for k, s in shipped.items() if isinstance(s, dict) and "type" in s and "default" not in s and ("set" in s or "toggle" in s)}
+ok("power.sleep_now" in bare and any("airplane" in k for k in bare) and any("wifi" in k for k in bare), "the settings without a default are found", str(sorted(bare)))
+log = os.path.join(tmp, "bare.log")
+standin = os.path.join(fakebin, "bare")
+open(standin, "w").write(f'#!/bin/sh\n[ "$1" = get ] && {{ echo "$2"; exit; }}\necho "$@" >>{log}\n')
+os.chmod(standin, 0o755)
+now = {"bool": "on", "int": "3", "float": "3"}
+with open(os.path.join(schema, "36-bare.toml"), "w") as f:
+    for i, (k, s) in enumerate(sorted(bare.items())):
+        kind = s["type"] if s["type"] in now else "string"
+        extra = "".join(f"{x} = {json.dumps(s[x])}\n" for x in ("enforce", "risk", "per_device") if x in s)
+        f.write(f'["bare{i}.x"]   # {k}\ntype = "{kind}"\n{extra}set = ["{standin}", "set", "{{value}}"]\nget = ["{standin}", "get", "{now.get(kind, "text")}"]\n')
+said = [(k, cli("reset", f"bare{i}.x")) for i, k in enumerate(sorted(bare))]
+ok(all('"changed": false' in r.stdout for _, r in said), f"reset without a default: nothing to change, {len(bare)} settings",
+   str([(k, r.stdout, r.stderr) for k, r in said if '"changed": false' not in r.stdout]))
+ok(not os.path.exists(log), "and no backend is asked to set anything", os.path.exists(log) and open(log).read())
+os.unlink(os.path.join(schema, "36-bare.toml"))
+open(os.path.join(schema, "10-test.toml"), "w").write(old10)
+# --- the keyboard's settings have a page of their own, also from a fragment that still says System > Keyboard
+open(os.path.join(schema, "36-kbd.toml"), "w").write(''.join(
+    f'["{i}"]\ntype = "bool"\npage = "System"\nsection = "Keyboard"\norder = 30\n' for i in ("keyboard.autocorrect", "keyboard.brand-new")))
+rows = {x["id"]: x for x in json.loads(cli("build", "--out", "-").stdout)["settings"]}
+ok([(rows[i]["page"], rows[i]["section"]) for i in ("keyboard.autocorrect", "keyboard.brand-new")] ==
+   [("Keyboard", "Corrections"), ("Keyboard", "Suggestions and words")], "System > Keyboard is the Keyboard page, in groups")
+os.unlink(os.path.join(schema, "36-kbd.toml"))
+# the default chosen in Settings, never recorded before, while the phone has something else (the keyboard's own menu)
+def row_schema(text):
+    open(os.path.join(schema, "33-row.toml"), "w").write(text)
+
+
+row_schema('["look.row"]\ntype = "int"\ndefault = 0\nenforce = "once"\nset = ["%s", "set", "row", "{value}"]\nget = ["%s", "get", "row"]\nget_path = "v"\n'
+           % ((os.path.join(fakebin, "fake-backend"),) * 2))
+open(os.path.join(fake, "row"), "w").write("1\n")
+cli("set", "look.row", "0", check=0)
+ok(stored("row") == "0", "the default chosen in Settings for the first time is applied, not only recorded", stored("row"))
+os.unlink(os.path.join(schema, "33-row.toml"))
 # --- confirm = "remote": asked about over ssh, from an agent or the command line, not from the Settings app (airplane mode)
 def plane(confirm):
     open(os.path.join(schema, "34-plane.toml"), "w").write(

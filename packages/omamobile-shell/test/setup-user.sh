@@ -31,6 +31,7 @@ fi'
 fake systemctl 'echo "systemctl $*" >>"$HOME/calls"; [[ ! -e $HOME/systemctl-fails ]] || exit 1
 if [[ $2 == show ]]; then [[ -e $HOME/drop-ins ]] && cat "$HOME/drop-ins"; exit 0; fi
 if [[ $2 == is-active ]]; then [[ -e $HOME/active-${4:-} ]]; exit; fi
+if [[ $2 == is-enabled ]]; then [[ -e $HOME/enabled-${4:-} ]]; exit; fi
 exit 0'
 ln -s "$pkg/bin/omamobile-browser-setup" "$F/omamobile-browser-setup"
 fake hyprctl 'exit 1'
@@ -433,6 +434,18 @@ sed -i '/^context_window_optimization = true$/d' "$hv/.config/voxtype/config.tom
 RUN_HOME=$hv run
 if vc "$hv" | grep -cx 'context_window_optimization = true' >/dev/null; then fail "a user who removed the setting keeps it removed"; fi
 [[ $(grep -c 'systemctl --user try-restart voxtype.service' "$hv/calls") == 1 ]] || fail "voxtype isn't restarted for nothing"
+# Voxtype's own typing tells the keyboard (osk-outside): once, under [output],
+# only with a keyboard that has the command and no such commands set
+ho=$t/voice-outside; vhome "$ho"; printf '[whisper]\ncontext_window_optimization = true\n\n[output]\nmode = "type"\n' >"$ho/.config/voxtype/config.toml"
+oc() { sed -n '/^\[output\]$/,/^\[/p' "$ho/.config/voxtype/config.toml" | grep -cxE '(pre_output_command = "osk-outside begin"|post_output_command = "osk-outside end")'; }
+hu=$t/voice-own-hook; cp -r "$ho" "$hu"; echo 'post_output_command = "true"' >>"$hu/.config/voxtype/config.toml"
+if [[ ! -e /usr/bin/osk-outside ]]; then RUN_HOME=$ho run; [[ $(oc) == 0 ]] || fail "voxtype isn't told of a command that isn't there"; fi
+fake osk-outside 'exit 0'
+RUN_HOME=$ho run; [[ $(oc) == 2 ]] || fail "voxtype tells the keyboard before and after it types"
+python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$ho/.config/voxtype/config.toml" || fail "voxtype's config stays valid"
+sed -i '/osk-outside/d' "$ho/.config/voxtype/config.toml"; RUN_HOME=$ho run; [[ $(oc) == 0 ]] || fail "a user who removed them keeps them removed"
+RUN_HOME=$hu run; grep -c osk-outside "$hu/.config/voxtype/config.toml" >/dev/null && fail "a user's own commands stay"
+rm "$F/osk-outside"
 # 0.2.62's switch to tiny.en, untouched since: back to base.en, once
 h2=$t/voice-tiny; vhome "$h2"
 printf '[whisper]\nmodel = "tiny.en"\ncontext_window_optimization = false\n' >"$h2/.config/voxtype/config.toml"
@@ -656,6 +669,12 @@ cp "$H"/.config/hypr/{looknfeel,autostart,monitors}.lua "$hm/.config/hypr/"
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 [[ $(grep -cx 'systemctl --user enable --now omatel-agent.service' "$hm/calls") == 2 ]] || fail "omatel-agent.service is enabled and started at every login"
+# already enabled: only started (enable reloads the whole user manager, over a second of each login)
+touch "$hm/enabled-omatel-agent.service"; : >"$hm/calls"
+RUN_HOME=$hm RUN_USER_UNITS=$U run
+grep -cx 'systemctl --user start omatel-agent.service' "$hm/calls" >/dev/null || fail "an enabled agent is started"
+if grep -c 'enable --now omatel-agent' "$hm/calls" >/dev/null; then fail "an enabled agent isn't enabled again"; fi
+rm "$hm/enabled-omatel-agent.service"
 touch "$hm/systemctl-fails"
 RUN_HOME=$hm RUN_USER_UNITS=$U run
 grep -c 'could not enable omatel-agent.service' "$t/out" >/dev/null || fail "a failed enable is reported, not fatal"

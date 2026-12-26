@@ -40,7 +40,7 @@ stub omarchy-powerprofiles-set 'echo "powerprofiles $*" >>'"$log"
 stub omamobile-sit 'echo "sit $*" >>'"$log"
 stub pgrep 'exit 1'
 
-run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
+run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" OMAMOBILE_NIGHTLIGHT="${NL:-/none}" sh "$@"; }
 
 printf 'wlan unblocked\nbluetooth blocked\nnfc unblocked\n' >"$tmp/state/rfkill"
 echo dark >"$tmp/state/mode"
@@ -63,7 +63,51 @@ grep -cx "airplane=on" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "tile
 run "$dir/tile-action.sh" airplane off
 grep -cx "wlan unblocked" "$tmp/state/rfkill" >/dev/null || fail "airplane off unblocks Wi-Fi"
 grep -cx "bluetooth blocked" "$tmp/state/rfkill" >/dev/null || fail "airplane off keeps Bluetooth off when it was off before"
+printf 'wlan blocked\nbluetooth blocked\n' >"$tmp/state/rfkill.both"; cp "$tmp/state/rfkill" "$tmp/state/rfkill.was"; cp "$tmp/state/rfkill.both" "$tmp/state/rfkill"
+run "$dir/tile-action.sh" airplane on; run "$dir/tile-action.sh" airplane on; run "$dir/tile-action.sh" airplane off
+grep -q unblocked "$tmp/state/rfkill" && fail "airplane off keeps Wi-Fi and Bluetooth off when both were off before"
+cp "$tmp/state/rfkill.was" "$tmp/state/rfkill"; rm "$tmp"/state/rfkill.*
 pass "airplane mode restores the radios it found on"
+
+# Tailscale's service waits during airplane mode, only when it ran, and comes back once
+(
+  a=$tmp/airts; mkdir -p "$a/bin" "$a/home" "$a/root.d"; echo 'tailscale_service (start|stop) x' >"$a/root.d/60.conf"; echo active >"$a/is"
+  printf '#!/bin/sh\n[ "$*" = "is-active tailscaled.service" ] && cat "%s/is"\n' "$a" >"$a/bin/systemctl"
+  printf '#!/bin/sh\necho "$*" >>"%s/asked"\n' "$a" >"$a/root.sh"
+  for c in rfkill nmcli; do printf '#!/bin/sh\nexit 0\n' >"$a/bin/$c"; done
+  printf '#!/bin/sh\nexit 0\n' >"$a/bin/omamobile-sit"; chmod +x "$a"/bin/* "$a/root.sh"
+  go() { env -i HOME="$a/home" PATH="$a/bin:/usr/bin" OMAMOBILE_ROOT_ACTIONS="$a/root.d" OMAMOBILE_ROOT_SH="$a/root.sh" sh "$dir/tile-action.sh" airplane "$1"; }
+  go on; echo inactive >"$a/is"; go on; go off; go off
+  [[ $(cat "$a/asked") == $'tailscale_service stop\ntailscale_service start' ]] || exit 1
+  : >"$a/asked"; go on; go off; [[ ! -s $a/asked ]]
+) || fail "Tailscale waits during airplane mode"
+pass "Tailscale waits during airplane mode and comes back, and stays off when it was off"
+
+# reading: the tile's state is reading-mode's own file, and offline only while airplane mode is on
+rd() { run "$dir/tile-state.sh" | sed -n 's/^reading=//p'; }
+[[ $(rd) == none ]] || fail "reading: no program, no tile"
+mkdir -p "$tmp/home/.local/bin" "$tmp/home/.local/state/omamobile"; rs=$tmp/home/.local/state/omamobile
+printf '#!/bin/sh\necho "$*" >>"%s/reading-calls"\n' "$tmp" >"$tmp/home/.local/bin/reading-mode"; chmod +x "$tmp/home/.local/bin/reading-mode"
+[[ $(rd) == off ]] || fail "reading off"
+echo '{"on": true, "offline": false, "before": {}}' >"$rs/reading-mode.json"; [[ $(rd) == on ]] || fail "reading on"
+echo '{"on": true, "offline": true, "before": {}}' >"$rs/reading-mode.json"; : >"$rs/airplane-restore"; [[ $(rd) == offline ]] || fail "reading offline"
+rm "$rs/airplane-restore"; [[ $(rd) == on ]] || fail "airplane mode ended with its own tile"
+echo '{"on": false, "before": {"blur": true}}' >"$rs/reading-mode.json"; [[ $(rd) == unfinished ]] || fail "reading unfinished"
+rm "$rs/reading-mode.json"; for w in on offline off; do run "$dir/tile-action.sh" reading $w; done
+[[ $(cat "$tmp/reading-calls") == $'on\non --offline\noff' ]] || fail "reading: only offline asks for airplane mode"
+if run "$dir/tile-action.sh" airplane offline 2>/dev/null; then fail "offline is reading's only"; fi
+rm "$tmp/home/.local/bin/reading-mode"
+pass "reading mode: state and switch"
+
+stub omamobile-sleepd 'exit 1'
+stub omarchy-toggle 'f=$HOME/.local/state/omarchy/toggles/$1; mkdir -p "${f%/*}"; if [ "$2" = on ]; then : >"$f"; else rm -f "$f"; fi'
+sp() { run "$dir/tile-state.sh" | sed -n 's/^sleep_power=//p'; }
+[[ $(sp) == off ]] || fail "sleep on power: off"
+run "$dir/tile-action.sh" sleep-power on; [[ $(sp) == on && ! -e $rs/sleep-on-power-off ]] || fail "sleep on power: on"
+run "$dir/tile-action.sh" sleep-power off; [[ $(sp) == off && -e $rs/sleep-on-power-off ]] || fail "sleep on power: an off is written down"
+run "$dir/tile-action.sh" sleep-power on; [[ ! -e $rs/sleep-on-power-off ]] || fail "sleep on power: and forgotten by an on"
+rm "$fake/omamobile-sleepd" "$fake/omarchy-toggle"
+pass "sleep on power: state, switch, and a remembered off"
 
 # Dark theme: the theme being left is remembered for its mode.
 run "$dir/tile-action.sh" dark-theme off
@@ -80,6 +124,15 @@ run "$dir/tile-action.sh" night-light off
 [[ $(grep -c nightlight-toggle "$log") == 0 ]] || fail "night light off when already off does nothing"
 run "$dir/tile-action.sh" night-light on
 [[ $(grep -c nightlight-toggle "$log") == 1 ]] || fail "night light on toggles once"
+stub nightlight.py 'echo "ours $*" >>'"$log"
+NL=$fake/nightlight.py run "$dir/tile-action.sh" night-light on
+[[ $(grep -c nightlight-toggle "$log") == 1 ]] && grep -qx "ours switch on" "$log" || fail "with Settings installed, night light goes through its script"
+# Omarchy's own switch leaves the darkening: the tile is on as long as that lasts
+for g in "70 on" "100 off" "100.000000 off" "Couldn't connect to /run/user/1000/hypr (3) off"; do
+  stub hyprctl "[ \"\$*\" = 'hyprsunset gamma' ] && echo \"${g% *}\""
+  stub omarchy-toggle-nightlight 'echo "{\"enabled\":false}"'
+  grep -cx "nightlight=${g##* }" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "night light at gamma ${g% *} is ${g##* }"
+done
 pass "night light follows the asked direction"
 
 run "$dir/tile-action.sh" battery-saver on
@@ -99,8 +152,8 @@ stub date '[ "$1" = +%s ] && echo 1000000'
 stub systemctl 'echo "systemctl $*" >>'"$log"
 stub systemd-run 'echo "systemd-run $*" >>'"$log"
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"'; case $1 in stay-awake) mkdir -p '"$tmp"'/home/.local/state/omarchy/indicators; : >'"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; allow-idle) rm -f '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; esac'
-until_file=$tmp/home/.local/state/omamobile/stay-awake-until
-rm -f "$tmp/home/.local/state/omarchy/indicators/stay-awake" "$until_file"; : >"$log"
+until_file=$tmp/home/.local/state/omarchy/indicators/stay-awake   # Omarchy's "on", with the end in it
+rm -f "$until_file"; : >"$log"
 run "$dir/tile-action.sh" stay-awake more
 [[ $(cat "$until_file") == 1001800 ]] || fail "more from off: 30 minutes from now"
 grep -cx "idle stay-awake" "$log" >/dev/null || fail "more from off turns Stay awake on"
@@ -112,9 +165,19 @@ run "$dir/tile-action.sh" stay-awake more
 for i in 1 2 3 4 5 6 7 8 9; do run "$dir/tile-action.sh" stay-awake more; done
 [[ $(cat "$until_file") == 1014400 ]] || fail "the end is capped at 4 hours ahead"
 run "$dir/tile-action.sh" stay-awake on
-[[ ! -e $until_file ]] || fail "a plain on is until switched off"
+[[ -e $until_file && ! -s $until_file ]] || fail "a plain on is until switched off"
 grep -c "systemctl --user stop omamobile-stay-awake-end.timer" "$log" >/dev/null || fail "on or off stops the end timer"
 [[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "no end, no stayawake_until"
+# the end after a restart of the phone (no timer), and once it has passed
+stub systemctl 'echo "systemctl $*" >>'"$log"'; case "$*" in *is-active*) exit 3 ;; esac'
+: >"$log"; run "$dir/tile-action.sh" stay-awake due; [[ -e $until_file && ! -s $log ]] || fail "due leaves one without an end alone"
+echo 1000600 >"$until_file"; run "$dir/tile-action.sh" stay-awake due
+grep -c -- "--on-active=600 .*tile-action.sh stay-awake due" "$log" >/dev/null && [[ $(cat "$until_file") == 1000600 ]] || fail "due sets the timer again before the end (got: $(tr '\n' ' ' <"$log"))"
+stub systemctl 'echo "systemctl $*" >>'"$log"
+: >"$log"; run "$dir/tile-action.sh" stay-awake due; ! grep -c systemd-run "$log" >/dev/null || fail "due leaves a running timer alone"
+echo 999999 >"$until_file"; run "$dir/tile-action.sh" stay-awake due; [[ ! -e $until_file ]] || fail "due switches off once the end has passed"
+run "$dir/tile-action.sh" stay-awake more; omarchy_off() { rm -f "$until_file"; : >"$until_file"; }; omarchy_off
+[[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "off and on by Omarchy's switch: no end"
 if run "$dir/tile-action.sh" dnd more 2>/dev/null; then fail "more is only for stay-awake"; fi
 rm -f "$fake/date" "$fake/systemctl" "$fake/systemd-run" "$tmp/home/.local/state/omarchy/indicators/stay-awake"
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"
@@ -250,6 +313,10 @@ stub omamobile-voice 'echo "omamobile-voice $*" >>'"$log"
 stub systemctl '[ -e '"$tmp"'/state/voxtype-up ] || exit 3; echo "systemctl $*" >>'"$log"
 mkdir -p "$tmp/run/voxtype"; echo recording >"$tmp/run/voxtype/state"
 grep -cx "dictation=down" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "dictation is down while voxtype.service isn't active"
+cp "$fake/systemctl" "$tmp/systemctl.was"; stub systemctl 'case "$*" in *is-enabled*) echo disabled ;; esac; exit 3'
+[[ $(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_VOICE_DEMAND=/bin/true PATH="$fake:$basic" sh "$dir/tile-state.sh" | grep ^dictation=) == dictation=off ]] || fail "started on demand, a stopped voxtype is only off"
+[[ $(env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" OMAMOBILE_VOICE_DEMAND=/none PATH="$fake:$basic" sh "$dir/tile-state.sh" | grep ^dictation=) == dictation=down ]] || fail "disabled, and nothing starts it: down"
+cp "$tmp/systemctl.was" "$fake/systemctl"
 touch "$tmp/state/voxtype-up"
 grep -cx "dictation=on" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "dictation is on while voxtype records"
 grep -cxF "systemctl --user is-active --quiet voxtype.service" "$log" >/dev/null || fail "the probe asks the user manager about voxtype.service"
@@ -403,6 +470,8 @@ silent tile-action.sh airplane on || fail "ModemManager is back in time: airplan
 silent tile-action.sh airplane off
 # ModemManager answers that there is no modem: a tablet's switches count alone, a phone set up for one waits
 printf '#!/bin/sh\n[ "$1" = -L ]\n' >"$tmp/dead/mmcli"
+grep -q unblocked "$tmp/state/rfkill" && fail "both were off before: they stay off"
+printf 'wlan unblocked\nbluetooth unblocked\n' >"$tmp/state/rfkill"
 [[ $(silent tile-state.sh | sed -n 's/^airplane=//p') == off ]] || fail "switches on: off"
 silent tile-action.sh airplane on || fail "no modem at all: airplane mode works"
 [[ $(silent tile-state.sh | sed -n 's/^airplane=//p') == on ]] || fail "no modem at all: the switches count"

@@ -23,6 +23,7 @@ logical at scale 3).
 | `omamobile.voice` | `panel` (keepLoaded) | The voice bar, through Voxtype: hold the pill, or the keyboard's Mic key; it types, sends to an agent, or asks it |
 | `omamobile.access` | `panel` (keepLoaded) | The permission sheet: xdg-desktop-portal's "Allow Camera to use the camera?", in place of GTK's desktop dialog |
 | `omamobile.share` | `panel` (keepLoaded) | The share sheet, for `omamobile-share FILE...`, `--text` and `--clipboard`; nothing is sent before a tap, and each row names the receiver |
+| `omamobile.keyboardkey` | `panel` (keepLoaded) | A key at the right end of the pill's strip, over an app: a tap calls `omamobile.keyboard toggleKeyboard`. For apps that never ask for the keyboard again once it was hidden, such as a terminal. Reserves no space |
 | `omamobile.rotate` | `panel` (keepLoaded) | The turn button: with auto-rotate off, a phone held on its side offers the turn at the edge for 6 s (`omamobile-autorotate` calls `offer` and `withdraw`) |
 | `omamobile.back` | `panel` (keepLoaded) | The back gesture: swipe in from the left or right edge for Escape (in a browser or a web app Alt+Left, the page before); an app at its top level then asks for home (`omamobile-home`) |
 | `omamobile.mobilenetwork` | `panel` (keepLoaded) | The Mobile network page: carrier, signal, mobile data, data roaming, the APN and (under Advanced) the attach APN, the SIM PIN lock; Setup > Mobile network or the Mobile data tile's chevron. "No modem" without the modem stack (docs/TELEPHONY-APPS-PLAN.md 7.6) |
@@ -95,8 +96,9 @@ Settings live on the `bar` object in `shell.json`:
 | --- | --- | --- |
 | `clockFormat` | `"HH:mm"` | Qt date format |
 | `showBatteryPercent` | `true` | Older switch: `false` is `batteryStyle: "icon"`; used only without `batteryStyle` |
-| `batteryStyle` | `"icon-percent"` | `icon`, `percent`, `icon-percent`, `horizontal`, `horizontal-percent` |
-| `statusIcons` | all shown | `{"bluetooth","wifi","cell","dnd","unread"}`: `false` hides one (Wi-Fi covers Ethernet too) |
+| `batteryStyle` | `"icon-percent"` | `icon`, `percent`, `icon-percent`, `horizontal`, `horizontal-percent`, `ring` |
+| `ring` | all shown | For `batteryStyle` `ring`: `{"number","bolt"}`, `false` hides one (its watts: `statusIcons.power`); `"direction": "fills"`: the charge grows clockwise from the top, not the empty gap |
+| `statusIcons` | all shown | `{"bluetooth","wifi","cell","dnd","unread","power","speed"}`: `false` hides one (Wi-Fi covers Ethernet too). `power`: the battery's watts under its percentage; `speed`: the network's, from 5 kB/s |
 | `quickSettings` | `"omamobile.quicksettings"` | Plugin id the bar opens |
 | `cardsOnTap` | `false` | A tap on an item opens its card (below); a pull opens quick settings |
 | `cutoutLeft`, `cutoutRight` | the device's, else the stock inset | Logical px kept clear at each end of the strip for a camera hole in a corner. A device package sets its phone's in `/usr/share/omamobile/shell/bar-cutout.json` (`{"left": 56}`); never less than the stock inset |
@@ -169,7 +171,7 @@ existed finds them under "Add tiles" too.
 | Battery saver | power-profiles-daemon's `power-saver` profile, through `omarchy-powerprofiles-set autodetect power-saver/balanced` (remembered per AC or battery). omamobile-omarchy's follower (`lib/power-profile`) turns the profile into each CPU cluster's frequency limits. A device whose own thermal guard writes the same limits (the Pixel 8 Pro's, #946) ships `/usr/share/omamobile/power-profile-off`, so only one of them writes |
 | Dark theme | Swaps between the user's last dark and last light Omarchy theme (`omarchy-theme-set`; defaults Tokyo Night and Catppuccin Latte, choices kept in `~/.local/state/omamobile/theme-{dark,light}`). Long-press opens Omarchy's theme picker |
 | Night light | `omarchy-toggle-nightlight` (hyprsunset); "No hyprsunset" without it |
-| Stay awake | `omarchy-toggle-idle stay-awake/allow-idle`, Omarchy's idle indicator. It also keeps the phone out of sleep: `omamobile-sleepd` refuses while it is on, even with the screen off (a download, a long task) |
+| Stay awake | `omarchy-toggle-idle stay-awake/allow-idle`, Omarchy's idle indicator. It also keeps the phone out of sleep: `omamobile-sleepd` refuses while it is on, even with the screen off (a download, a long task) A chip in the bar shows that it is on, with the minutes left when it has an end (a long press; it is in Omarchy's indicator file, and holds after a restart); a tap on it opens a page: 30 minutes more, no end, off, sleep now. |
 | Microphone | Mute of PipeWire's default source; "No microphone" without one |
 | Screenshot | Puts the sheet away, then `omarchy-capture-screenshot fullscreen` (file, clipboard and a notification) |
 | Screen record | A page (whole screen or an area; no sound, apps, microphone or both), then `omamobile-screenrecord start`; a second tap stops, and so does the red chip in the bar (over a fullscreen window a red dot, top right, only says that it records). It stops by itself and keeps the file when the screen goes off, at the lock, after 30 min, at 2 GB or below 1 GB free. The lock stops it and shows no pressed key until the recorder has ended (omamobile-omarchy 0059) (`~/.config/omamobile/screenrecord.conf`); "No recorder" without wf-recorder |
@@ -359,6 +361,7 @@ IPC:
 | --- | --- |
 | `omarchy-shell shell toggle omamobile.quicksettings '{}'` | Open or close |
 | `omarchy-shell shell summon omamobile.quicksettings '{}'` / `hide omamobile.quicksettings` | Open / close |
+| `omarchy-shell shell summon omamobile.quicksettings '{"page": "history"}'` | The notification history (`NotificationHistory.qml`): what the shade no longer lists. In `~/.local/state/omamobile/notification-history`, mode 600, for 1, 3 or 7 days or off (`omamobile-notification-history`) |
 | `omarchy-shell shell call omamobile.quicksettings state ''` | JSON: open state, Wi-Fi, Bluetooth, DND, brightness, volume |
 | `omarchy-shell shell summon omamobile.quicksettings '{"page":"wifi"}'` | Open the Wi-Fi picker |
 | `omarchy-shell shell call omamobile.quicksettings openWifi ''` | The same; returns the picker's state, or `unavailable` |
@@ -366,7 +369,7 @@ IPC:
 | `omarchy-shell shell summon omamobile.quicksettings '{"page":"bluetooth"}'` | Open the Bluetooth panel |
 | `omarchy-shell shell call omamobile.quicksettings openBluetooth ''` | The same; returns the panel's state, or `unavailable` |
 | `omarchy-shell shell call omamobile.quicksettings bluetoothPanel ''` | JSON: panel open, adapter name, power, discovering, visible, helper, paired, available (with RSSI and type), unnamed count, action, failure, sheet, pairing phase |
-| `omarchy-shell shell call omamobile.quicksettings toggleTile <name>` | Same as tapping a tile, shown or not. Names are the ids in `TilesModel.js`: `wifi`, `bluetooth`, `mobile-data`, `airplane`, `hotspot`, `dnd`, `torch`, `rotation-lock`, `location`, `nfc`, `battery-saver`, `dark-theme`, `night-light`, `stay-awake`, `mic`, `screenshot`, `screen-record`, `fingerprint`, `keyboard`, `clipboard`, `dictation`, `sysmon`. Returns the new state, `unavailable` or `unknown` |
+| `omarchy-shell shell call omamobile.quicksettings toggleTile <name>` | Same as tapping a tile, shown or not. Names are the ids in `TilesModel.js`: `wifi`, `bluetooth`, `mobile-data`, `airplane`, `hotspot`, `dnd`, `torch`, `rotation-lock`, `location`, `nfc`, `battery-saver`, `reading`, `sleep-power`, `dark-theme`, `night-light`, `stay-awake`, `mic`, `screenshot`, `screen-record`, `fingerprint`, `keyboard`, `clipboard`, `dictation`, `sysmon`. Returns the new state, `unavailable` or `unknown` |
 | `omarchy-shell shell summon omamobile.quicksettings '{"expanded":true}'` / `'{"page":"edit"}'` | Open expanded / in edit mode |
 | `omarchy-shell shell call omamobile.quicksettings showPage <n>` | Expand and show page n (from 0) |
 | `omarchy-shell shell call omamobile.quicksettings tiles ''` | JSON: every tile with shown, available, enabled and status |
@@ -653,7 +656,10 @@ edit and watched, so a hand edit shows up at once. `HomeModel.js` documents
 the format and repairs what it reads: unknown widgets and broken items are
 dropped, sizes are clamped, overlapping items move to the first free cell.
 An unreadable file is left alone and the default is shown; the next edit
-saves the old file as `home.json.bad` first. The first start puts a clock and
+saves the old file as `home.json.bad` first, and so does the first edit of a
+file with items this shell had to drop. Before the first folder is saved the
+layout is kept as `home.json.before-folders`; to go back to it, copy it over
+`home.json`. The first start puts a clock and
 the first four of a short list of installed apps on page 1, and the media and
 battery widgets on page 2.
 

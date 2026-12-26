@@ -183,7 +183,26 @@ function prunedStills(stills, windows) {
   return (stills || []).filter(function(s) { return (windows || []).indexOf(s.window) >= 0 })
 }
 
+// The on-screen keyboard came or went: its layer ("osk") in Hyprland's
+// openlayer and closelayer events.
+function keyboardEvent(event) {
+  return !!event && (event.name === "openlayer" || event.name === "closelayer") && String(event.data) === "osk"
+}
+
+// Width over height, 0 where there is no picture (yet).
+function shapeOf(w, h) { return w > 0 && h > 0 ? w / h : 0 }
+
+// The largest card that fits width x height with a picture of `shape`
+// inside its border, filled by it.
+function cardSize(shape, width, height, border) {
+  var b = 2 * (border || 0)
+  if (!(shape > 0) || width <= b || height <= b) return { width: Math.max(0, width), height: Math.max(0, height) }
+  var w = Math.min(width - b, (height - b) * shape)
+  return { width: Math.round(w + b), height: Math.round(w / shape + b) }
+}
+
 if (typeof module !== "undefined") {
   module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl, byLastUse: byLastUse, sameList: sameList,
-                     stillOf: stillOf, withStill: withStill, prunedStills: prunedStills, droppedStills: droppedStills }
+                     stillOf: stillOf, withStill: withStill, prunedStills: prunedStills, droppedStills: droppedStills,
+                     keyboardEvent: keyboardEvent, shapeOf: shapeOf, cardSize: cardSize }
 }

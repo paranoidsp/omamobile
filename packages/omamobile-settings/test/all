@@ -25,7 +25,8 @@ if [ -n "$part" ] && [ "$part" != rest ]; then
   cmd=$(sed -nE "s/^[^#]*\\bci_part $part (.*)/\\1/p" "$source_dir/test/all" | sed -E 's/( [0-9]*>|\)| \|\||;).*//')
   [ -n "$cmd" ] || { echo "not ok - no part $part" >&2; exit 1; }
   rc=0; eval "$cmd" || rc=$?
-  if [ "$rc" = 77 ]; then echo "ok - $part # SKIP by its own word (exit 77)"; exit 0; fi
+  # 77 is a skip only where the line itself takes it for one (|| rc=$?); elsewhere it fails, as it does in place
+  if [ "$rc" = 77 ] && grep -E "\bci_part $part " "$source_dir/test/all" | grep -cF '|| rc=$?' >/dev/null; then echo "ok - $part # SKIP by its own word (exit 77)"; exit 0; fi
   if [ "$rc" != 0 ]; then echo "not ok - $part (exit $rc)" >&2; exit 1; fi
   echo "ok - $part"; exit 0
 fi
@@ -33,6 +34,7 @@ fi
 "$source_dir/test/display-backend.sh"
 "$source_dir/test/charge-backend.sh"
 ci_part settings-cli python3 "$source_dir/test/settings-cli.py"
+python3 "$source_dir/test/quick-values.py"
 ci_part keep-review python3 "$source_dir/test/keep-review.py"
 python3 "$source_dir/test/settings-backends.py"
 python3 "$source_dir/test/pattern-model-sync.py"
@@ -43,6 +45,7 @@ python3 "$source_dir/test/pattern-model-sync.py"
 "$source_dir/test/haptics-backend.sh"
 python3 -B "$source_dir/test/dnd-schedule.py"
 python3 -B "$source_dir/test/dnd-night.py"
+python3 -B "$source_dir/test/nightlight.py"
 ci_part alarm-ring "$source_dir/test/alarm-ring.sh"
 "$source_dir/test/alarm-card.sh"
 python3 "$source_dir/test/alarm-no-notifications.py"
@@ -56,11 +59,15 @@ python3 "$source_dir/test/apps-backend.py"
 python3 "$source_dir/test/whatsnew-backend.py"
 "$source_dir/test/whatsnew-page"
 "$source_dir/test/apps-page"
+"$source_dir/test/fontsize-page"
+"$source_dir/test/reset-button"
 python3 "$source_dir/test/alarms-list.py"
 python3 "$source_dir/test/alarms-review.py"
 "$source_dir/test/alarms-page"
 python3 "$source_dir/test/kbdwords-backend.py"
 "$source_dir/test/kbdwords-page"
+"$source_dir/test/kbdversion-page"
+"$source_dir/test/busy-sign"
 "$source_dir/test/version.sh"
 "$source_dir/test/user-preset.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure
@@ -83,6 +90,7 @@ HOME="$fixture" XDG_STATE_HOME="$fixture/state" XDG_DATA_HOME="$fixture/data" XD
 # the open app follows profile switches and sets made elsewhere
 mkdir -p "$build_dir/store-watch" && (cd "$build_dir/store-watch" && qmake6 "$source_dir/tests/store_watch_tests.pro" && make -j"${OMAMOBILE_SETTINGS_JOBS:-4}")
 HOME="$fixture" XDG_RUNTIME_DIR="$fixture/runtime" QT_QPA_PLATFORM=offscreen "$build_dir/store-watch/settings-store-watch-tests"
+"$source_dir/test/close-page"
 
 # The guard bites: a HOME outside TMPDIR must stop the tests with exit 2. Every
 # path is inside the fixture and the run keeps the main run's protections, so a
