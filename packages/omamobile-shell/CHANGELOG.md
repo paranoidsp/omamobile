@@ -8,6 +8,11 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
 - A swipe up from the bottom no longer closes the Wi-Fi or Bluetooth page while a password is typed or a device is being paired.
 
+## 0.2.185-1.73 (unreleased)
+
+- Stay awake's page: a tap on "30 more minutes" also counts when the page has only just opened. Before, right after the phone or its screen program had started, that first tap could be lost.
+- Stay awake's page no longer says 31 minutes for a few seconds when you choose 30.
+
 ## 0.2.185-1.72 (unreleased)
 
 - The Hotspot tile uses the name and password saved in Settings.

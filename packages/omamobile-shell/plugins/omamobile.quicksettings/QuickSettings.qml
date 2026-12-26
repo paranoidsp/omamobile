@@ -727,8 +727,9 @@ Item {
     readonly property bool longPress: available
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
     property double now: Date.now()
+    onUntilChanged: now = Date.now()   // an older clock would say 31 minutes
+    // Also before the first read of the state: its page is a tap away then.
     function openDetails() {
-      if (!available) return
       root.setOptimistic("stay-awake", true)
       root.actionQueue = root.actionQueue.concat([["stay-awake", "more"]])
       if (!actionProc.running) root.nextTileAction()
