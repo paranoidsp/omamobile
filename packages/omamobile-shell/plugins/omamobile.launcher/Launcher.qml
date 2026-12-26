@@ -754,6 +754,14 @@ Item {
     interval: 1500
     onTriggered: if (!lockCheck.running) lockCheck.running = true
   }
+  // A keyboard that stays up from the lock to the app says nothing at the
+  // unlock: the strip would reserve nothing until it is hidden once.
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.oskOpen && root.sessionLocked
+    onTriggered: if (!lockCheck.running) lockCheck.running = true
+  }
 
   // The strip is on screen (each screen's window shows with it), and it is
   // the keyboard's strip: the keyboard is up above it.

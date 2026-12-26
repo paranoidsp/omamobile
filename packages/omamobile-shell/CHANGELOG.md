@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.72 (unreleased)
 
 - The Hotspot tile uses the name and password saved in Settings.
+- After an unlock with an app open the keyboard no longer covers the strip with the pill.
 
 ## 0.2.185-1.71 (unreleased)
 

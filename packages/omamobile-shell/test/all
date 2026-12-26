@@ -248,6 +248,7 @@ def vis(w):
 v = vis(strip)
 for need in ("(root.appOnScreen || root.oskOpen)", "(!root.opened || root.oskOpen)", "!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
     assert need in v, (need, v)
+assert re.search(r"repeat: true\n    running: root.oskOpen && root.sessionLocked\n    onTriggered: if \(!lockCheck.running\) lockCheck.running = true", src), "a keyboard up from the lock to the app: the lock is asked again until it is gone"
 assert "!root.oskOpen" not in v, "the keyboard doesn't unmap the strip: " + v
 assert "!root.appOnScreen" in vis(dock), "the dock and the strip never reserve together"
 assert strip.count("HomeSwipe {") == 1 and "HomePill" in strip, "one swipe logic"
