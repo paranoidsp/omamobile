@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.11.1 (unreleased)
+
+- Reminders come on time while the phone sleeps, in airplane mode too: they wake it, as alarms do. Before, a reminder was late by as long as the phone had slept. Reminders set before the update keep the old way.
+
 ## 0.11.0 (unreleased)
 
 - Automatic brightness gets the maker's own curve for this screen, about half as bright indoors. It is used from Settings 0.2.0-68 on.
