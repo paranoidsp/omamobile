@@ -18,6 +18,11 @@ The gauge chip vouches for itself: it answers, its two temperature registers agr
 voltage and current fit its last ones, and it doesn't repeat itself for 5 min while the phone charges. The kernel's own gauge has no say: its temperature never moves, and after an empty
 battery its level was 20 % away from this one for hours, which kept the charging slow for nothing (2026-12-24).
 
+A kernel with the supply bq27411-0 reads the same chip and limits the charge by it itself, with the same steps. This goes on
+all the same until that is proven on this phone. They don't get in each other's way: the kernel sets the battery's charge
+current and switch, this the current from the cable and the input, so the stricter one counts. Reading the chip beside the
+kernel's driver is safe, every read is one transfer. There is no second gauge then, so level() has nothing to say.
+
 It works with or without a charge limit. Both switch the input the same way: whoever wants it off holds a lock on its own
 file in /run/omamobile-charge (limit, heat). The input goes on only if nobody else holds one, so "off" wins, and the
 kernel drops the lock of a program that died. "mutex" keeps the two from writing at the same time.
@@ -58,7 +63,6 @@ BUSES = '/run/user/*/bus'
 RUN = os.environ.get('CHARGE_HEAT_RUN', '/run/omamobile-charge-heat')
 THERMAL = os.environ.get('THERMAL_SYSFS', '/sys/class/thermal')
 CHARGER, BATTERY, BOARD = 'pm8150b-charger', 'qcom-battery', 'pm8150b-thermal'
-NEW_GAUGE = 'bq27411-0'         # a kernel that reads the real sensor, and limits the charge by it itself
 
 NOTES = {
     'hot': "Not charging: the battery is hot (%s). That's normal under heavy use. It charges again at 42 °C.",
@@ -600,16 +604,9 @@ class System:
                 return charger
 
 
-def replaced():
-    return os.path.exists('%s/%s' % (SUPPLY, NEW_GAUGE))
-
-
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
-    if replaced():
-        log('this kernel watches the temperature itself')
-        return 0
     phone = System()
     try:
         guard = Guard(phone)
@@ -620,16 +617,10 @@ def main():
             event = phone.wait(wait)
             # our own writes may cause events: at most one look a second
             time.sleep(max(0.0, 1 - (time.monotonic() - began)))
-            if replaced():             # its driver came up after us
-                log('this kernel watches the temperature itself')
-                return 0
             wait = guard.step(event)
     finally:
         # never leave the input off without somebody watching; ExecStopPost does the same for the ends that miss this
-        if replaced():
-            phone.restore_current()
-        else:
-            phone.set_current(SLOW)
+        phone.set_current(SLOW)
         phone.set_input(True)
         phone.stay_awake(False)
 

@@ -614,12 +614,22 @@ class Program(unittest.TestCase):
         self.assertFalse(held())
 
     def test_new_kernel(self):
-        """A kernel that limits by temperature itself: the guard ends, with the driver's own current back."""
-        self.put('run/simulate', 'bad'); self.start()
-        self.until('notices', ch.NOTES['failed'])
-        os.mkdir(self.d + '/bq27411-0')
-        self.assertEqual(self.p.wait(40), 0)
-        self.assertEqual((self.get('pm8150b-charger/status'), self.get('pm8150b-charger/current_max')), ('Charging', '1500000'))
+        """A kernel that limits by temperature itself (its gauge has another name, qcom-battery is gone): the guard works all the same."""
+        shutil.rmtree(self.d + '/qcom-battery')
+        for f, v in {'capacity': '50', 'temp': '460', 'voltage_now': '3900000'}.items():
+            os.makedirs(self.d + '/bq27411-0', exist_ok=True); self.put('bq27411-0/' + f, v)
+        self.put('run/simulate', '46'); self.start()
+        self.until('pm8150b-charger/status', 'Unknown')
+        self.assertIsNone(self.p.poll())
+        self.put('run/simulate', '30')
+        self.until('pm8150b-charger/status', 'Charging'); self.until('pm8150b-charger/current_max', '1500000')
+        self.stop()
+        self.assertEqual((self.get('pm8150b-charger/status'), self.get('pm8150b-charger/current_max')), ('Charging', '500000'))
+
+    def test_unit(self):
+        """Nothing in the unit keeps it from running on such a kernel."""
+        with open(os.path.join(os.path.dirname(PROG), '../vendor/systemd/system/omamobile-hotdogb-charge-heat.service')) as f:
+            self.assertNotIn('/bq27411-0', f.read())
 
     def test_stop_respects_the_limit(self):
         self.put('run/simulate', '46'); self.start()

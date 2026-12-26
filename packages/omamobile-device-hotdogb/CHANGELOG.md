@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.8 (unreleased)
+
+- The battery temperature guard also runs on the next kernel, which has a guard of its own, until that one is proven on this phone.
+
 ## 0.2.7 (unreleased)
 
 - A temperature sensor that hangs is noticed in every state of the charger, except when the battery is full or charging is paused.
