@@ -40,7 +40,7 @@ ShellRoot {
   // Each step waits for its state, at most 25 s (a busy computer), then acts.
   readonly property var steps: [
     ["the page opens", () => ready("awakeMore") && left() === "Off", () => tap("awakeMore")],
-    ["30 minutes", () => left() === "30m", () => tap("awakeMore")],
+    ["30 minutes", () => { var l = left(); if (/^3[1-9]m$/.test(l)) more = l; return l === "30m" }, () => { check("never more than 30 " + more, more === ""); tap("awakeMore") }],
     ["30 more", () => /^(1h 00m|60m|59m)$/.test(left()), () => { shot("awake-on"); tap("awakeAlways") }],
     ["no end", () => left() === "No end" && !ready("awakeAlways"), () => { shot("awake-always"); tap("awakeOff") }],
     ["Turn off closes the page", () => { var b = named(screen, "awakeMore"); return !b || !b.visible }, () => qs.openPage("stay-awake")],
@@ -48,6 +48,7 @@ ShellRoot {
     ["on again", () => ready("awakeSleep") && left() === "30m", () => { tap("awakeSleep"); console.log("DONE"); end.start() }]
   ]
   property int step: 0
+  property string more: ""
   property double since: 0
   property real lastY: -1
   function ready(name) { var b = named(screen, name); return !!b && b.visible && b.enabled && still() }
