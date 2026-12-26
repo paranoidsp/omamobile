@@ -119,6 +119,24 @@ test("only the stills nothing shows any more are released", () => {
   assert.deepStrictEqual(M.droppedStills(null, before), [])
 })
 
+test("a card has its picture's shape", () => {
+  const whole = M.cardSize(1080 / 2160, 324, 700, 2), typing = M.cardSize(1080 / 1398, 324, 700, 2)
+  assert.deepStrictEqual(whole, { width: 324, height: 644 })
+  assert.deepStrictEqual(typing, { width: 324, height: 418 }, "shorter beside the keyboard, as wide")
+  assert.deepStrictEqual(M.cardSize(0.4, 324, 500, 2), { width: 202, height: 500 }, "a tall window takes the height")
+  assert.deepStrictEqual(M.cardSize(0, 324, 500, 2), { width: 324, height: 500 }, "no picture yet")
+  assert.strictEqual(M.shapeOf(-1, -1), 0)
+  assert.strictEqual(M.shapeOf(1080, 2160), 0.5)
+})
+
+test("only the keyboard's layer counts", () => {
+  assert.ok(M.keyboardEvent({ name: "openlayer", data: "osk" }))
+  assert.ok(M.keyboardEvent({ name: "closelayer", data: "osk" }))
+  assert.ok(!M.keyboardEvent({ name: "openlayer", data: "omarchy-bar" }))
+  assert.ok(!M.keyboardEvent({ name: "activewindow", data: "osk" }))
+  assert.ok(!M.keyboardEvent(null))
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - switcher model: " + name) } catch (e) { failed++; console.log("not ok - switcher model: " + name + "\n  " + (e.stack || e)) }

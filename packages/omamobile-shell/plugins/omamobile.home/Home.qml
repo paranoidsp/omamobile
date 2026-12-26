@@ -727,9 +727,25 @@ Item {
   // height free here instead: the drawer's dockHeight, nothing while the
   // on-screen keyboard (which covers the dock) is up, and the same formula
   // as the launcher's when the drawer is out of reach.
-  readonly property int dockInset: drawer && drawer.dockHeight !== undefined
-    ? (drawer.oskOpen ? 0 : drawer.dockHeight)
+  readonly property int dockHeight: drawer && drawer.dockHeight !== undefined
+    ? drawer.dockHeight
     : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
+  readonly property int dockInset: fitsKeyboard && drawer && drawer.oskOpen ? 0 : dockHeight
+
+  // The pages keep one size. What reserves room at the bottom of the screen
+  // comes and goes with every way home: the pill's strip while an app is up,
+  // the keyboard. The surface used to follow, so each time the home screen
+  // appeared it was laid out for the app's screen and then again, every icon
+  // resized and loaded anew. Now it hangs from the top (under the bar) with
+  // the height it has with nothing below it, and only gives way to the
+  // keyboard while something on it is typed in (a sheet, a folder's name, a
+  // widget's field); of those only a widget's field moves the pages too.
+  // The bar is as high as omamobile.bar makes it (its barSize).
+  readonly property int homeHeight: HomeModel.homeHeight(screenInfo ? screenInfo.height : 0, Math.max(44, Style.bar.sizeHorizontal))
+  readonly property bool fitsKeyboard: wantsKeyboard || homeHeight <= 0
+  function pagesInset(surfaceHeight) {
+    return owlTyping ? dockInset : HomeModel.pagesInset(dockHeight, homeHeight, surfaceHeight)
+  }
 
   // The pages are being swiped, or slide to a page: the neighbours show too.
   readonly property bool pagesMoving: !!pager && pager.swiping
@@ -1357,8 +1373,9 @@ Item {
     id: surface
 
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
-    anchors { top: true; bottom: true; left: true; right: true }
-    // Normal: between the bar and the dock, which reserve their space.
+    anchors { top: true; bottom: root.fitsKeyboard; left: true; right: true }
+    implicitHeight: Math.max(1, root.homeHeight)
+    // Normal: under the bar, which reserves its space (homeHeight).
     exclusionMode: ExclusionMode.Normal
     // Under QT_QUICK_BACKEND=software, a full-output PanelWindow created with
     // alpha < 1 allocates an ARGB32 Wayland SHM buffer and triggers a ~4.5 Hz
@@ -1438,7 +1455,7 @@ Item {
         objectName: "pageDots"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: toolbar.visible ? toolbar.top : parent.bottom
-        anchors.bottomMargin: toolbar.visible ? 0 : root.dockInset
+        anchors.bottomMargin: toolbar.visible ? 0 : root.pagesInset(screenItem.height)
         height: root.viewLayout.pages.length > 1 || root.editing ? 28 : Style.spacing.lg
         spacing: 0
 
@@ -1475,7 +1492,7 @@ Item {
         visible: root.editing
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottomMargin: Style.spacing.sm + root.dockInset
+        anchors.bottomMargin: Style.spacing.sm + root.pagesInset(screenItem.height)
         height: visible ? root.touch + Style.spacing.lg : 0
         spacing: Style.spacing.sm
 

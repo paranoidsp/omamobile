@@ -1332,8 +1332,23 @@ function settingsChanged(patch, config) {
   return Object.keys(p).some(function(key) { return text(p[key]) !== text(c[key]) })
 }
 
+// The home screen's height: the screen's under the bar, whatever stands at
+// the bottom of it just now. 0 while the screen isn't known.
+function homeHeight(screenHeight, barHeight) {
+  var h = Math.round(Number(screenHeight) || 0)
+  return h > 0 ? Math.max(0, h - Math.round(Number(barHeight) || 0)) : 0
+}
+
+// What the pages leave free at the bottom of their surface: the dock, less
+// what the surface is short of the home screen's height (it gave way to the
+// keyboard for a sheet). So the pages stay as they are behind the sheet.
+function pagesInset(dockHeight, home, surfaceHeight) {
+  return dockHeight - (home > 0 && surfaceHeight > 0 ? Math.max(0, home - surfaceHeight) : 0)
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    homeHeight: homeHeight, pagesInset: pagesInset,
     backLevel: backLevel, sheetBack: sheetBack, settingsChanged: settingsChanged,
     BACK_FURNITURE: BACK_FURNITURE, overAfter: overAfter, homeTakesBack: homeTakesBack,
     PAGE_FLING: PAGE_FLING, PAGE_FLING_MIN: PAGE_FLING_MIN, pageAfterSwipe: pageAfterSwipe, settleMs: settleMs,

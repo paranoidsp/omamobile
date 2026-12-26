@@ -18,6 +18,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.185-1.70 (unreleased)
 
+- Recent apps: a card has the shape of its window. Beside the keyboard a window is shorter, and its picture stood small in a tall card with empty room around it; the pictures are also taken again when the keyboard goes.
+- Home screen: icons and widgets stay as they are when you come home. The page was laid out for the app's screen first and then again, so icons changed size and loaded anew each time.
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.
 
 ## 0.2.185-1.69 (unreleased)
