@@ -1,2 +1,5 @@
 # Auto-brightness default for this device family (read by omamobile-settings' autobrightness daemon when the user has not chosen).
 on=1
+# The maker's own curve for these two panels (LineageOS 18.1, overlay config.xml of guacamoleb and hotdogb, the same in both: light to nits,
+# nits to backlight), as LUX:PERCENT. The general formula is about twice as bright indoors.
+curve=0:3 1:7 2:9 3:10 4:11 8:13 12:15 20:17 33:19 55:22 90:25 148:30 245:36 403:44 665:54 1097:67 1808:82 2981:99 5000:100

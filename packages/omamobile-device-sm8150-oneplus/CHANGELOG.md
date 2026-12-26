@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.11.0 (unreleased)
+
+- Automatic brightness gets the maker's own curve for this screen, about half as bright indoors. It is used from Settings 0.2.0-68 on.
+
 ## 0.10.0 (unreleased)
 
 - With Wi-Fi and mobile data both off, as in airplane mode, the phone no longer wakes every hour while it sleeps. Alarms and timers wake it as always, and it wakes at least every 6 hours. With either of them on it stays hourly.
