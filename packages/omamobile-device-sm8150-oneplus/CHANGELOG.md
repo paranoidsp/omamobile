@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.10.0 (unreleased)
+
+- With Wi-Fi and mobile data both off, as in airplane mode, the phone no longer wakes every hour while it sleeps. Alarms and timers wake it as always, and it wakes at least every 6 hours. With either of them on it stays hourly.
+- The volume keys no longer wake the phone from sleep. The power key and alarms do. While it is awake (music, a call) they work as before.
+
 ## 0.9.0 (unreleased)
 
 - A notice when the battery is weaker than its level says: "Battery is weaker than shown, charge soon". The phone can go dark at a shown 20 or 30 % when a short load pulls the voltage of an old battery down. It comes when that was seen twice within ten minutes, also on a cable that gives less than the phone uses, at most once an hour. The battery saver goes on with it, unless you switched that off.
