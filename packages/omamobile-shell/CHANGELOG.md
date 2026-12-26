@@ -19,11 +19,11 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - Home screen: icons and widgets stay as they are when you come home. The page was laid out for the app's screen first and then again, so icons changed size and loaded anew each time.
 - Settings > System > Keyboard > "Codes from messages" can be switched off. Before, the switch was refused.
 - A keyboard sign at the right end of the strip with the pill, over an app: a tap brings the on-screen keyboard back or hides it. Also in a terminal, which never asks for it again.
+- Airplane mode, and reading mode without a connection, let Tailscale wait too. It comes back with the radios.
 
 ## 0.2.185-1.70 (unreleased)
 
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.
-- Airplane mode, and reading mode without a connection, let Tailscale wait too. It comes back with the radios.
 
 ## 0.2.185-1.69 (unreleased)
 
