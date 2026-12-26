@@ -69,6 +69,20 @@ grep -q unblocked "$tmp/state/rfkill" && fail "airplane off keeps Wi-Fi and Blue
 cp "$tmp/state/rfkill.was" "$tmp/state/rfkill"; rm "$tmp"/state/rfkill.*
 pass "airplane mode restores the radios it found on"
 
+# Tailscale's service waits during airplane mode, only when it ran, and comes back once
+(
+  a=$tmp/airts; mkdir -p "$a/bin" "$a/home" "$a/root.d"; echo 'tailscale_service (start|stop) x' >"$a/root.d/60.conf"; echo active >"$a/is"
+  printf '#!/bin/sh\n[ "$*" = "is-active tailscaled.service" ] && cat "%s/is"\n' "$a" >"$a/bin/systemctl"
+  printf '#!/bin/sh\necho "$*" >>"%s/asked"\n' "$a" >"$a/root.sh"
+  for c in rfkill nmcli; do printf '#!/bin/sh\nexit 0\n' >"$a/bin/$c"; done
+  printf '#!/bin/sh\nexit 0\n' >"$a/bin/omamobile-sit"; chmod +x "$a"/bin/* "$a/root.sh"
+  go() { env -i HOME="$a/home" PATH="$a/bin:/usr/bin" OMAMOBILE_ROOT_ACTIONS="$a/root.d" OMAMOBILE_ROOT_SH="$a/root.sh" sh "$dir/tile-action.sh" airplane "$1"; }
+  go on; echo inactive >"$a/is"; go on; go off; go off
+  [[ $(cat "$a/asked") == $'tailscale_service stop\ntailscale_service start' ]] || exit 1
+  : >"$a/asked"; go on; go off; [[ ! -s $a/asked ]]
+) || fail "Tailscale waits during airplane mode"
+pass "Tailscale waits during airplane mode and comes back, and stays off when it was off"
+
 # reading: the tile's state is reading-mode's own file, and offline only while airplane mode is on
 rd() { run "$dir/tile-state.sh" | sed -n 's/^reading=//p'; }
 [[ $(rd) == none ]] || fail "reading: no program, no tile"

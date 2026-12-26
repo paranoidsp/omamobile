@@ -23,6 +23,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.70 (unreleased)
 
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.
+- Airplane mode, and reading mode without a connection, let Tailscale wait too. It comes back with the radios.
 
 ## 0.2.185-1.69 (unreleased)
 

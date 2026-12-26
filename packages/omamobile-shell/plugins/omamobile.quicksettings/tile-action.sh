@@ -83,6 +83,11 @@ case $tile in
       [ -e "$restore" ] || rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
         | sort -u >"$restore"
       for type in wlan bluetooth wwan; do rfkill block "$type" 2>/dev/null; done
+      # Tailscale would go on looking for its servers. Its service waits, still signed in; a restart of the phone starts it too.
+      if [ "$(systemctl is-active tailscaled.service 2>/dev/null)" = active ]; then
+        : >"$state_dir/airplane-tailscale"
+        owner_action tailscale_service stop
+      fi
     else
       # an empty list: both were off before, so both stay off. No list: airplane mode came from somewhere else
       types="wlan bluetooth"
@@ -102,6 +107,10 @@ case $tile in
           *) timeout 14 mmcli -m any --timeout=12 --enable >/dev/null 2>&1 ;;
         esac
         owner_action cellular_back on
+      fi
+      if [ -e "$state_dir/airplane-tailscale" ]; then
+        owner_action tailscale_service start
+        rm -f "$state_dir/airplane-tailscale"
       fi
     fi
     exit 0
