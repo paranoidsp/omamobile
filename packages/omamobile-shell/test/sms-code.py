@@ -162,13 +162,13 @@ def watcher():
         told()
         wait(lambda: code() == "7777")
         ok(run("setting", "get", "enabled").stdout == "true\n", "on by default")
-        run("setting", "set", "enabled", "false")
+        run("setting", "set", "enabled", "off")  # the word omamobile-set sends
         ok(code() is None and run("setting", "get", "enabled").stdout == "false\n", "switched off: gone at once")
         add("Your OTP is 8888")
         told()
         time.sleep(0.7)
         ok(code() is None, "and nothing is offered while it is off")
-        run("setting", "set", "enabled", "true")
+        ok(run("setting", "set", "enabled", "on").returncode == 0 and run("setting", "get", "enabled").stdout == "true\n", "switched on again")
         # the newest message is deleted: the store gives its number to the next one
         db.execute("DELETE FROM messages WHERE id = (SELECT max(id) FROM messages)")
         db.commit()

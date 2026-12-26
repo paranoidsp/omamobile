@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.185-1.70 (unreleased)
 
 - The update sheet says when some phone patches were left out, and that the lock screen is complete.
+- Settings > System > Keyboard > "Codes from messages" can be switched off. Before, the switch was refused.
 
 ## 0.2.185-1.69 (unreleased)
 
