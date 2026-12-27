@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.85 (unreleased)
+
+- Raise the `oskWatchGrace` startup delay from 5 s to 15 s in the fingerprint and keyboard plugins so cold boots that load the launcher around 8 s after `quickshell` starts do not spawn duplicate `omamobile-osk-watch` processes.
+
 ## 0.2.185-1.84 (unreleased)
 
 - Keep user and system Flatpak export directories in `XDG_DATA_DIRS` from session start (`environment.d/50-omamobile-flatpak.conf`) and pre-create both `exports/share/applications` folders (`tmpfiles.d`, `user-tmpfiles.d`, `omamobile-setup-user`) so Quickshell's `DesktopEntries` watches them from startup and store apps appear and disappear immediately without a new login.

@@ -178,7 +178,7 @@ Item {
 
   Timer {
     id: oskWatchGrace
-    interval: 5000
+    interval: 15000
     running: !root.launcher && !root.oskWatchGraceDone && drawerLink.status !== Loader.Error
     onTriggered: root.oskWatchGraceDone = true
   }
