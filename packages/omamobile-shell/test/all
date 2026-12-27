@@ -686,6 +686,12 @@ assert m.NAME == "sm.puri.OSK0" and m.PATH == "/sm/puri/OSK0"
 ' || fail "omamobile-osk-watch lines"
 grep -c "omamobile-osk-watch" plugins/omamobile.fingerprint/Fingerprint.qml >/dev/null || fail "the fingerprint plugin runs the keyboard watcher"
 grep -c "omamobile-osk-watch" plugins/omamobile.keyboard/Keyboard.qml >/dev/null || fail "the keyboard plugin follows the watcher"
+rc=0; out=$(python3 -B test/osk-watch-grace.py 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "osk-watch startup grace # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "osk-watch startup grace (test/osk-watch-grace.py)"
+fi
 python3 -c 'import json; assert {"id": "omamobile.keyboard"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile enables the keyboard plugin"
 # The keyboard plugin floats nothing over apps any more: its floating hide
 # button covered a terminal's input line. Its IPC stays, for the home pill.

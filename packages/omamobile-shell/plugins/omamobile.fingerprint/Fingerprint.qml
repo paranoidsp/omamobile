@@ -148,7 +148,8 @@ Item {
   // did not reach the plugin while the session was locked, which is when a
   // password is typed over the sensor. They are kept for the state call only.
   // Reuse the launcher's single omamobile-osk-watch process when loaded
-  // in the full shell; fall back to a local watcher only standalone.
+  // in the full shell; wait briefly for DrawerLinkClient and Launcher to
+  // publish before falling back (unless DrawerLinkClient fails to load).
   Loader {
     id: drawerLink
     source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
@@ -156,7 +157,16 @@ Item {
   readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
   property bool localOskOpen: false
   property bool oskWatchCooldown: false
+  property bool oskWatchGraceDone: false
+  readonly property bool oskWatchNeeded: !root.launcher && !root.oskWatchCooldown
+    && (root.oskWatchGraceDone || drawerLink.status === Loader.Error)
   readonly property bool oskOpen: launcher ? launcher.oskOpen === true : localOskOpen
+  onLauncherChanged: {
+    if (launcher) {
+      localOskOpen = false
+      oskWatchGraceDone = false
+    }
+  }
   property string lastLayerEvent: ""
   Connections {
     target: Hyprland
@@ -166,10 +176,17 @@ Item {
     }
   }
 
+  Timer {
+    id: oskWatchGrace
+    interval: 5000
+    running: !root.launcher && !root.oskWatchGraceDone && drawerLink.status !== Loader.Error
+    onTriggered: root.oskWatchGraceDone = true
+  }
+
   Process {
     id: oskWatch
     command: ["omamobile-osk-watch"]
-    running: !root.launcher && !root.oskWatchCooldown
+    running: root.oskWatchNeeded
     stdout: SplitParser {
       onRead: function(line) {
         var words = String(line).trim().split(" ")

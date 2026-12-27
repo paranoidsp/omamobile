@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.82 (unreleased)
+
+- Wait 5 s for the launcher's shared link before starting a fallback `omamobile-osk-watch` in the fingerprint and keyboard plugins (falling back immediately if the link fails to load), preventing a duplicate watcher process at shell startup.
+
 ## 0.2.185-1.81 (unreleased)
 
 - Combined release: includes the Omarchy 4.6 fixes (`0.2.185-1.80`) and the quiet-sleep and polling fixes.
