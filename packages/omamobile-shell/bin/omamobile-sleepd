@@ -63,9 +63,12 @@ after_off=$(int "${OMAMOBILE_SLEEP_AFTER_OFF:-30}" 30)
 ((after_off >= 5)) || after_off=5
 grace=$(int "${OMAMOBILE_SLEEP_GRACE:-5}" 5)
 now_delay=$(int "${OMAMOBILE_SLEEP_NOW_DELAY:-2}" 2)
-# Polls: every 2 s with the screen off and locked, every 5 s otherwise.
+# Polls: every 2 s with the screen off and locked, every 5 s while the toggle
+# is on and the screen is lit or unlocked, and every 60 s while the toggle is
+# off (auto-sleep disabled; USR1/USR2 still wake it immediately).
 poll=2
-idle_poll=5
+idle_poll=$(int "${OMAMOBILE_SLEEP_IDLE_POLL:-5}" 5)
+off_poll=$(int "${OMAMOBILE_SLEEP_OFF_POLL:-60}" 60)
 # While something refuses sleep (a held inhibitor, SSH, media, Stay awake) and
 # the screen stays dark, the refusal is checked again only this often; the 2 s
 # polls between read the backlight alone and start no process. A modem that
@@ -126,16 +129,20 @@ now() {
   if [[ -n ${OMAMOBILE_SLEEP_CLOCK:-} ]]; then read -r t <"$OMAMOBILE_SLEEP_CLOCK"; else printf -v t '%(%s)T' -1; fi
 }
 
-enabled() { [[ -e $asked ]] || omarchy-toggle-enabled omamobile-sleep; }
+# Pure-bash equivalent of `omarchy-toggle-enabled omamobile-sleep` (which is
+# just `[[ -f "$HOME/.local/state/omarchy/toggles/$1" ]]`): avoids forking bash
+# on every poll. Tests may override the path via OMAMOBILE_SLEEP_TOGGLE.
+toggle_file=$HOME/.local/state/omarchy/toggles/omamobile-sleep
+enabled() { [[ -e $asked || -f ${OMAMOBILE_SLEEP_TOGGLE:-$toggle_file} ]]; }
 
 # As omamobile-keys: off when the backlight's bl_power says so, or when
 # Hyprland has the display powered off. Only a positive "off" counts.
 screen_off() {
-  local device=${panel:-} mon
+  local device=${panel:-} mon v
   [[ -n $device ]] || device=$(omarchy-hw-display 2>/dev/null)
-  if [[ -n $device && -r $sys/class/backlight/$device/bl_power ]] &&
-     [[ $(<"$sys/class/backlight/$device/bl_power") != 0 ]]; then
-    return 0
+  if [[ -n $device && -r $sys/class/backlight/$device/bl_power ]]; then
+    read -r v 2>/dev/null <"$sys/class/backlight/$device/bl_power" || v=
+    [[ -n $v && $v != 0 ]] && return 0
   fi
   mon=$(hyprctl monitors -j 2>/dev/null) || return 1
   [[ $mon == *'"dpmsStatus": true'* || $mon == *'"dpmsStatus":true'* ]] && return 1
@@ -442,7 +449,7 @@ listen() {
     esac
   done
   # No trace otherwise: the watcher would quietly be back on the poll.
-  log "no more resume events from logind: back to polling every ${poll}-${idle_poll} s"
+  log "no more resume events from logind: back to polling every ${poll}-${off_poll} s"
 }
 
 want_now=0
@@ -535,19 +542,26 @@ watch() {
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
     if [[ -e $asked ]] && unlocked; then rm -f "$asked"; log "unlocked: sleep now is over"; fi
     [[ -e $asked ]] || tries=0
-    if ! enabled || ! screen_off || ! secure; then
+    local is_enabled=0
+    if enabled; then is_enabled=1; fi
+    if ((!is_enabled)) || ! screen_off || ! secure; then
       off_since= said= requested=-1 audio= last_ssh=
       # The one silent refusal that costs a battery: the toggle is off while
       # the phone sits dark and locked (the 7T spent 4.4 h that way on
       # 2026-12-20 with no line in the journal). Say so once per dark spell.
-      if [[ -z $off_said ]] && ! enabled && screen_off && secure; then
-        log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; Settings > Power & Battery > Sleep when the screen is off)"
-        off_said=1
-      elif [[ -n $off_said ]] && ! screen_off; then
-        off_said=
+      if ((!is_enabled)); then
+        if [[ -z $off_said ]] && screen_off && secure; then
+          log "not sleeping: the omamobile-sleep toggle is off (the screen is off and locked; Settings > Power & Battery > Sleep when the screen is off)"
+          off_said=1
+        elif [[ -n $off_said ]] && ! dark && ! screen_off; then
+          off_said=
+        fi
       fi
       if [[ -n $last_pmic_keys ]] && no_resume; then read_pmic_keys; last_pmic_keys=${pmic_keys:-$last_pmic_keys}; fi
-      if [[ -n $now_at ]]; then pause "$poll"; else pause "$idle_poll"; fi
+      if [[ -n $now_at ]]; then pause "$poll"
+      elif ((!is_enabled)); then pause "$off_poll"
+      else pause "$idle_poll"
+      fi
       continue
     fi
     if [[ -z $off_since ]]; then

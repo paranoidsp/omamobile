@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # omamobile-sleepd against stand-ins: a fake clock that only "sleep" moves,
 # a fake /sys and /proc, and stubs for systemctl, hyprctl, omarchy-shell,
-# omarchy-toggle-enabled, ss, busctl and pactl. "systemctl suspend" counts
+# ss, busctl and pactl (plus a tripwire stub proving omarchy-toggle-enabled
+# is never invoked). "systemctl suspend" counts
 # a successful suspend in the fake suspend_stats and moves the clock ten
 # minutes on, as a real sleep would.
 set -euo pipefail
@@ -12,7 +13,7 @@ F=$t/bin; mkdir -p "$F" "$t/sys/power/suspend_stats" "$t/sys/class/backlight/pan
 fail() { printf 'not ok - %s\n' "$1" >&2; sed 's/^/# /' "$t/log" "$t/out" >&2 2>/dev/null; exit 1; }
 fake() { printf '#!/bin/bash\nT=%q\n%s\n' "$t" "$2" >"$F/$1"; chmod +x "$F/$1"; }
 
-fake sleep 'echo $(( $(cat "$T/clock") + ${1%%.*} )) >"$T/clock"
+fake sleep 'echo "${1%%.*}" >>"$T/sleeps"; echo $(( $(cat "$T/clock") + ${1%%.*} )) >"$T/clock"
 # "the user presses power" at a given time: the watcher gets its signal.
 if [[ -f $T/now_at ]] && (( $(cat "$T/clock") >= $(cat "$T/now_at") )); then rm -f "$T/now_at"; kill -USR1 $PPID; fi
 # A one-shot real hang that moves no clock: the frozen sleep of a phone that
@@ -36,7 +37,9 @@ if [[ -f $T/ssh_end ]] && (( $(cat "$T/clock") >= $(cat "$T/ssh_end") )); then r
 # count of completed suspends goes up and the wake reason is set, with no signal to the watcher.
 if [[ -f $T/woke_at ]] && (( $(cat "$T/clock") >= $(cat "$T/woke_at") )); then rm -f "$T/woke_at"
   echo $(( $(cat "$T/sys/power/suspend_stats/success") + 1 )) >"$T/sys/power/suspend_stats/success"; cat "$T/wake_irq" >"$T/sys/power/pm_wakeup_irq"; fi'
-fake omarchy-toggle-enabled '[[ $1 == omamobile-sleep && -f $T/toggle ]]'
+# Tripwire: enabled() must check the toggle file directly in bash without forking.
+fake omarchy-toggle-enabled 'echo x >>"$T/togglecalls"; exit 99'
+TOGGLE=$t/home/.local/state/omarchy/toggles/omamobile-sleep
 fake omarchy-hw-display 'echo panel'
 fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 fake omarchy-shell '[[ "$*" == "lock status" ]] && echo x >>"$T/lockcalls" && printf "{\"locked\":true,\"secure\":%s}\n" "$(cat "$T/secure")"
@@ -72,7 +75,7 @@ esac'
 
 # A screen-off, locked phone with nothing holding it awake.
 reset() {
-  : >"$t/log"; echo 1000 >"$t/clock"; touch "$t/toggle"
+  : >"$t/log"; echo 1000 >"$t/clock"; mkdir -p "${TOGGLE%/*}"; touch "$TOGGLE"
   echo 4 >"$t/sys/class/backlight/panel/bl_power"; echo false >"$t/dpms"; echo true >"$t/secure"
   : >"$t/ssh"; : >"$t/inhibitors"
   printf '50\talsa_output.aoc\tPipeWire\ts16le 2ch 48000Hz\tSUSPENDED\n' >"$t/sinks"
@@ -82,7 +85,7 @@ reset() {
   printf ' 59:         12          0  gpa4   0 Edge      Power\n' >>"$t/proc/interrupts"
   printf ' 112:          4          0  spmi-arb-irq 0x800 Edge      pm8941_pwrkey\n' >>"$t/proc/interrupts"
   rm -f "$t/wake_irq" "$t/sys/power/pm_wakeup_irq" "$t/on_resume" "$t/now_at" "$t/off_at" "$t/lit_at" "$t/release_at" "$t/woke_at" "$t/active" "$t/home/.local/state/omarchy/indicators/stay-awake"
-  : >"$t/lockcalls"; : >"$t/comms"; : >"$t/cmdlines"; rm -f "$t/sinkseq" "$t/ssh_end"; rm -rf "$t/proc/net" "$t/inh"; mkdir "$t/inh"
+  : >"$t/lockcalls"; : >"$t/togglecalls"; : >"$t/sleeps"; : >"$t/comms"; : >"$t/cmdlines"; rm -f "$t/sinkseq" "$t/ssh_end"; rm -rf "$t/proc/net" "$t/inh"; mkdir "$t/inh"
 }
 tcp() { mkdir -p "$t/proc/net"; printf '  sl  local_address rem_address   st tx_queue\n   0: 0100007F:%s 0200A8C0:C822 %s 00000000:00000000\n' "$1" "$2" >"$t/proc/net/tcp"; }
 # Watch until the fake clock reaches 1000 + $1.
@@ -115,8 +118,22 @@ refused() { # NAME SETUP...
   reset; eval "$2"; watch 200
   [[ $(suspends) == 0 ]] || fail "$1: no sleep"
 }
-refused "the toggle is off" 'rm -f "$t/toggle"'
+refused "the toggle is off" 'rm -f "$TOGGLE"'
 [[ $(grep -c 'not sleeping: the omamobile-sleep toggle is off' "$t/out") == 1 ]] || fail "toggle off behind a dark secure lock: logged once (7t-sleeps-when-locked)"
+[[ ! -s $t/togglecalls ]] || fail "toggle off: omarchy-toggle-enabled must never be forked"
+[[ $(grep -c '^60$' "$t/sleeps") -ge 3 && $(wc -l <"$t/sleeps") -le 5 ]] || fail "toggle off: expected 60 s idle polls (got: $(tr '\n' ' ' <"$t/sleeps"))"
+# Custom OMAMOBILE_SLEEP_OFF_POLL and OMAMOBILE_SLEEP_TOGGLE work cleanly; dark screen skips hyprctl/jq.
+reset; rm -f "$TOGGLE"; : >"$t/hcalls"
+fake hyprctl 'echo x >>"$T/hcalls"; [[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
+watch 100 OMAMOBILE_SLEEP_OFF_POLL=25 OMAMOBILE_SLEEP_TOGGLE="$t/custom-toggle"
+[[ $(suspends) == 0 && ! -s $t/togglecalls && ! -s $t/hcalls ]] || fail "toggle off dark: no suspend, no toggle fork, no hyprctl fork"
+[[ $(grep -c '^25$' "$t/sleeps") == 4 ]] || fail "OMAMOBILE_SLEEP_OFF_POLL=25 not honored (got: $(tr '\n' ' ' <"$t/sleeps"))"
+# When custom toggle exists, it sleeps as normal without forking omarchy-toggle-enabled.
+reset; rm -f "$TOGGLE"; touch "$t/custom-toggle"
+watch 100 OMAMOBILE_SLEEP_TOGGLE="$t/custom-toggle"
+[[ $(suspends) -ge 1 && ! -s $t/togglecalls ]] || fail "OMAMOBILE_SLEEP_TOGGLE enabled: sleeps without forking omarchy-toggle-enabled"
+rm -f "$t/custom-toggle"
+fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 refused "the screen is on" 'echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"'
 refused "the lock isn't secure" 'echo false >"$t/secure"'
 refused "an SSH session is open" 'echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"'
@@ -347,7 +364,7 @@ rm -rf "$t/sys/class/net" "$t"/net_*
 
 # "now" from the key handler: nothing with the toggle off; a signal to the
 # watcher when it runs; one checked attempt of its own when it doesn't.
-reset; rm -f "$t/toggle"; sleepd now
+reset; rm -f "$TOGGLE"; sleepd now
 [[ ! -s $t/log ]] || fail "now with the toggle off does nothing"
 reset; touch "$t/active"; sleepd now
 grep -c 'systemctl --user kill --signal=USR1 --kill-whom=main omamobile-sleepd.service' "$t/log" >/dev/null || fail "now signals the running watcher"
@@ -371,7 +388,7 @@ esac'
 fake notify-send 'echo "notify $*" >>"$T/log"'
 fake omamobile-keys 'echo "omamobile-keys $* at $(cat "$T/clock")" >>"$T/log"
 case $1 in power-up) echo 4 >"$T/sys/class/backlight/panel/bl_power"; echo false >"$T/dpms"; cp "$T/lock_ok" "$T/secure" ;; wake) rm -f "$T/run/omamobile-sleep-now" ;; esac'
-lit() { reset; rm -f "$t/toggle" "$t/run/omamobile-sleep-now"; touch "$t/active"; echo true >"$t/lock_ok"; echo false >"$t/secure"
+lit() { reset; rm -f "$TOGGLE" "$t/run/omamobile-sleep-now"; touch "$t/active"; echo true >"$t/lock_ok"; echo false >"$t/secure"
   echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"; }
 says() { # NAME WORDS SETUP
   lit; eval "$3"; sleepd once >"$t/out" 2>&1 && fail "sleep now, $1: it refuses"
@@ -406,12 +423,12 @@ grep -c 'omamobile-keys wake' "$t/log" >/dev/null && fail "sleep now: a clock wa
 : >"$t/log"; echo 0 >"$t/sys/power/suspend_stats/success"; echo 1000 >"$t/clock"; echo 111 >"$t/wake_irq"; watch 2000
 [[ $(suspends) == 1 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: over once the power key woke it ($(suspends))"
 # Unlocked some other way (a finger, after an alarm): over as well.
-reset; rm "$t/toggle"; : >"$t/run/omamobile-sleep-now"
+reset; rm -f "$TOGGLE"; : >"$t/run/omamobile-sleep-now"
 fake omarchy-shell '[[ "$*" == "lock status" ]] && echo "{\"locked\":false,\"secure\":false}"; true'
 watch 100; [[ $(suspends) == 0 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: over once unlocked"
 fake omarchy-shell '[[ "$*" == "lock status" ]] && echo "{\"locked\":true,\"secure\":true}"; true'
 # No wake clock could be set, so systemd doesn't suspend: it gives up after three tries and says so.
-reset; rm "$t/toggle"; : >"$t/run/omamobile-sleep-now"
+reset; rm -f "$TOGGLE"; : >"$t/run/omamobile-sleep-now"
 fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"'
 watch 400; [[ $(suspends) == 3 && ! -e $t/run/omamobile-sleep-now ]] || fail "sleep now: gives up after three failed tries ($(suspends))"
 grep -c "notify -a Sleep now .*It couldn.t go to sleep" "$t/log" >/dev/null || fail "sleep now: says that it gave up, in the list for later"
@@ -463,6 +480,7 @@ echo "ok - sleepd: logind's PrepareForSleep(false) ends the wait at once, true i
 
 reset; out=$(sleepd check) || fail "check: exit 0 when nothing stops sleep"
 [[ $out == "nothing stops sleep" ]] || fail "check: says so ($out)"
+[[ ! -s $t/togglecalls ]] || fail "check: omarchy-toggle-enabled must never be forked"
 echo true >"$t/dpms"; echo 0 >"$t/sys/class/backlight/panel/bl_power"
 out=$(sleepd check) && fail "check: exit 1 with the screen on"
 [[ $out == "not sleeping: the screen is on" ]] || fail "check names the reason ($out)"

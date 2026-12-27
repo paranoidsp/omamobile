@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.83 (unreleased)
+
+- Check the `omamobile-sleep` toggle file and backlight `bl_power` directly in bash in `omamobile-sleepd` instead of forking `omarchy-toggle-enabled` and a subshell on every poll, and lengthen the idle poll to 60 s (`OMAMOBILE_SLEEP_OFF_POLL`) when auto-sleep is disabled while still waking immediately on `USR1`/`USR2`.
+
 ## 0.2.185-1.82 (unreleased)
 
 - Wait 5 s for the launcher's shared link before starting a fallback `omamobile-osk-watch` in the fingerprint and keyboard plugins (falling back immediately if the link fails to load), preventing a duplicate watcher process at shell startup.
