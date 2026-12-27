@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Quiet cellular data during suspend without touching VoLTE IMS or ModemManager.
+#   sleep-data down   before suspend (ExecStartPre): if $DATA_CONN is active, record state and bring it down
+#   sleep-data up     after suspend (ExecStopPost): if we brought it down and mobile data is still wanted, bring it up
+#
+# User-space data on qmapmux0.0 generates IPA wake interrupts during s2idle from background TCP/STUN traffic.
+# VoLTE IMS lives on a separate bearer (qmapmux0.1, managed by 81voltd), so dropping only $DATA_CONN stops
+# data wake storms while keeping calls and SMS registered and untouched.
+# Never blocks a suspend: the drop-in uses '-' and every nmcli call is bounded.
+set -u
+for f in /usr/share/omamobile/sm8150-oneplus/device.env /etc/omamobile/sm8150-oneplus.conf; do
+  # shellcheck source=/dev/null
+  [[ -r $f ]] && . "$f"
+done
+DATA_CONN=${DATA_CONN:-mobileos-cell}
+STATE=${SLEEP_DATA_STATE:-/run/omamobile-sleep-data.active}
+OFF=${SLEEP_DATA_OFF_FILE:-/var/lib/omamobile/mobile-data-off}
+
+say() { echo "sleep-data: $*" >&2; }
+is_active() {
+  timeout 10 nmcli -t -f NAME connection show --active 2>/dev/null | grep -Fxq -- "$DATA_CONN"
+}
+
+case ${1:-} in
+  down)
+    if is_active; then
+      mkdir -p "${STATE%/*}" 2>/dev/null || true
+      : >"$STATE" || { say "cannot write $STATE"; exit 1; }
+      timeout 15 nmcli --wait 10 connection down "$DATA_CONN" >/dev/null 2>&1 || say "could not bring $DATA_CONN down"
+      say "$DATA_CONN down for sleep (VoLTE IMS untouched)"
+    else
+      rm -f "$STATE"
+    fi
+    ;;
+  up)
+    [[ -e $STATE ]] || exit 0
+    rm -f "$STATE"
+    if [[ -e $OFF ]]; then
+      say "mobile data is switched off: leaving $DATA_CONN down"
+      exit 0
+    fi
+    if timeout 20 nmcli --wait 10 connection up "$DATA_CONN" >/dev/null 2>&1; then
+      say "$DATA_CONN restored after sleep"
+    else
+      say "could not restore $DATA_CONN after sleep"
+    fi
+    ;;
+  *) echo "Usage: sleep-data down|up" >&2; exit 2 ;;
+esac

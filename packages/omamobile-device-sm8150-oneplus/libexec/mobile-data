@@ -15,6 +15,7 @@ log() { logger -t omamobile-sm8150-mobile-data "$*" 2>/dev/null || true; echo "o
 # airplane mode, over restarts: NetworkManager keeps its mobile switch in this file (only root can read it)
 radio_off() { grep -qs '^WWANEnabled=false' "${NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"; }
 OFF=${DATA_OFF_FILE:-/var/lib/omamobile/mobile-data-off}
+SLEEP_STATE=${SLEEP_DATA_STATE:-/run/omamobile-sleep-data.active}
 if [ "${1:-}" = choice ]; then
 	case "${2:-}" in
 		off)
@@ -73,6 +74,7 @@ if [ "$i" -ge 120 ]; then
 	exit 0
 fi
 if [ -e "$OFF" ]; then log "mobile data was switched off meanwhile"; exit 0; fi
+if [ -e "$SLEEP_STATE" ]; then log "mobile data is down for sleep: skipping"; exit 0; fi
 if timeout 60 nmcli c up "$DATA_CONN" >/dev/null 2>&1; then
 	log "mobile data up"
 else

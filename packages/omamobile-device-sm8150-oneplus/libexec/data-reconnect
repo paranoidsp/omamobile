@@ -19,6 +19,7 @@ WAITS = (2, 10, 30, 60, 120, 300)
 LONG_SESSION = 600
 MIN_GAP = 30
 STATE = '/run/omamobile-data-reconnect'  # "tries, time of the last one": short sessions don't start the waits over
+SLEEP_STATE = '/run/omamobile-sleep-data.active'  # present while sleep-data holds mobileos-cell down across suspend
 USER_REQUESTED = 39                     # NM_DEVICE_STATE_REASON_USER_REQUESTED
 REGISTERED = 8                          # MM_MODEM_STATE_REGISTERED
 HOME, ROAMING = 1, 5                    # MMModem3gppRegistrationState
@@ -61,6 +62,9 @@ class System:
 
     def has_link(self, name):
         return os.path.exists('/sys/class/net/' + name)
+
+    def sleep_quiesced(self):
+        return os.path.exists(SLEEP_STATE)
 
     def listen(self):
         """follow the bus from now on"""
@@ -130,6 +134,8 @@ def meaning(msg, path):
 
 
 def follow(s):
+    if s.sleep_quiesced():
+        return 'mobile data is down for sleep'
     d = mobile(s)
     if not broken(s, d):
         return 'nothing to do'

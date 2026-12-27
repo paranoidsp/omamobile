@@ -110,6 +110,11 @@ bash test/arm-wake.sh >"$tmp/aw" 2>&1 || { cat "$tmp/aw" >&2; fail "no suspend w
 aw=$r/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf
 grep -c '^ExecStartPre=/usr/lib/omamobile/sm8150-oneplus/arm-wake arm$' "$aw" >/dev/null || fail "a failed arm-wake stops the suspend"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/arm-wake ]] || fail "arm-wake is where the drop-in looks for it"
+bash test/sleep-data.sh >"$tmp/sd" 2>&1 || { cat "$tmp/sd" >&2; fail "quiet mobile data across suspend (test/sleep-data.sh)"; }
+sd=$r/usr/lib/systemd/system/systemd-suspend.service.d/20-omamobile-sm8150-sleep-data.conf
+grep -c '^ExecStartPre=-/usr/lib/omamobile/sm8150-oneplus/sleep-data down$' "$sd" >/dev/null || fail "sleep-data down drop-in present and non-blocking"
+grep -c '^ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/sleep-data up$' "$sd" >/dev/null || fail "sleep-data up drop-in present and non-blocking"
+[[ -x $r/usr/lib/omamobile/sm8150-oneplus/sleep-data ]] || fail "sleep-data is where the drop-in looks for it"
 grep -c '^OMAMOBILE_SLEEP_CABLE=awake$' "$r/usr/lib/environment.d/50-omamobile-sm8150-sleep.conf" >/dev/null || fail "the cable keeps these phones awake"
 pass "every suspend has a wake armed, or doesn't happen; the cable keeps the phone awake"
 # heartbeat profiles write a drop-in and the hold

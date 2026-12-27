@@ -35,6 +35,7 @@ class Phone:
         self.state, self.reason, self.ends, self.radio = 100, 0, 0.0, 'enabled'
         self.tries, self.events, self.saved, self.listening = [], [], (0, None), False
         self.at_up = None
+        self.quiesced = False
 
     def now(self):
         return self.t
@@ -50,6 +51,9 @@ class Phone:
 
     def has_link(self, name):
         return self.state == 100 and (self.ends is None or self.t < self.ends)
+
+    def sleep_quiesced(self):
+        return self.quiesced
 
     def messages(self, seconds):
         assert self.listening
@@ -173,6 +177,12 @@ class Reconnect(unittest.TestCase):
     def test_radio_off(self):
         p = Phone(); p.radio = 'disabled'
         self.assertEqual(D.follow(p), 'the mobile radio is off')
+        self.assertEqual(p.tries, [])
+
+    def test_sleep_quiesced_stays_quiet(self):
+        p = Phone()
+        p.quiesced = True
+        self.assertEqual(D.follow(p), 'mobile data is down for sleep')
         self.assertEqual(p.tries, [])
 
     def test_starts_afresh(self):
