@@ -28,6 +28,7 @@ Item {
   function open(what) {
     entry = what
     failed = false
+    copied = false
     sending = false
     asked += 1
     field.text = ""
@@ -37,6 +38,7 @@ Item {
 
   function close() {
     opened = false
+    copied = false
     sending = false
     asked += 1
     field.text = ""
@@ -79,7 +81,7 @@ Item {
 
     ScrimTap {
       anchors.fill: parent
-      onTapped: if (!field.text.trim()) root.close()
+      onTapped: if (!field.text.trim() || root.copied) root.close()
     }
 
     BorderSurface {
@@ -161,6 +163,7 @@ Item {
             foreground: root.foreground
             placeholderText: "Reply"
             maximumLength: 4096
+            onTextChanged: if (root.copied) root.copied = false
             onAccepted: root.submit()
             readOnly: root.sending
             Keys.onEscapePressed: root.close()

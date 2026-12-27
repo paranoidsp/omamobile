@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: MIT
+# A reply typed into a live popup toast must not be lost when the sender has
+# already exited. Patch 0015 sends NotificationReplied directly, a signal nobody
+# confirms, and closes the toast as dismissed. Route popup sends through
+# askSender() (patch 0065): if the sender is still on the bus, deliver and close;
+# if not, keep the toast open with the typed text, show the same failure note
+# as ReplyPanel.qml, and turn Send into Copy / Copied.
+#
+# Against Omarchy 4.6.3 (after 0065).
+
+--- i/shell/plugins/notifications/Service.qml
++++ w/shell/plugins/notifications/Service.qml
+@@ -892,7 +892,7 @@
+   }
+ 
+   function finishClose(key, reason) {
+-    if (replyKey === key) replyKey = ""
++    if (replyKey === key) clearReply(key)
+     unmarkLeaving(key)
+     var at = rowIndexFor(key)
+     if (!liveKeys[key]) return
+@@ -1014,6 +1014,18 @@
+ 
+   // Only a live sender may receive an inline reply; restored rows have none.
+   property string replyKey: ""
++  property bool replySending: false
++  property bool replyFailed: false
++  property bool replyCopied: false
++  property int replyAsked: 0
++  function clearReply(key) {
++    if (key !== undefined && replyKey !== key) return
++    replyKey = ""
++    replySending = false
++    replyFailed = false
++    replyCopied = false
++    replyAsked += 1
++  }
+   function replyPlaceholder(key, revision) {
+     if (leaving[key]) return ""
+     var ref = refs[key]
+@@ -1025,6 +1037,10 @@
+   function beginReply(key) {
+     if (!replyPlaceholder(key, refsRevision)) return false
+     stopKeyboard()
++    replySending = false
++    replyFailed = false
++    replyCopied = false
++    replyAsked += 1
+     replyKey = key
+     return true
+   }
+@@ -1036,10 +1052,31 @@
+       if (!ref || !ref.tracked || !ref.hasInlineReply) return false
+       ref.sendInlineReply(text)
+     } catch (e) { return false }
+-    replyKey = ""
++    clearReply(key)
+     closeToast(key, "dismissed")
+     return true
+   }
++  // A popup answer goes out as a signal nobody confirms, so check whether
++  // the sender is still on the bus first (same as replyFromList in 0065).
++  function sendPopupReply(key, text) {
++    if (leaving[key] || !liveKeys[key]) return false
++    if (typeof text !== "string" || !text.trim() || text.length > 4096) return false
++    if (replyKey !== key || replySending) return false
++    if (replyFailed) {
++      Quickshell.clipboardText = text
++      replyCopied = true
++      return true
++    }
++    replySending = true
++    var mine = replyAsked
++    askSender(key, function(there) {
++      if (service.replyAsked !== mine || service.replyKey !== key) return
++      service.replySending = false
++      if (there) service.sendReply(key, text)
++      else { service.replyCopied = false; service.replyFailed = true }
++    })
++    return true
++  }
+ 
+   // ------------------------------------------------------- answering later
+   //
+@@ -2029,9 +2066,13 @@
+               actions: service.actionsOf(model.key, service.refsRevision)
+               replyPlaceholder: service.replyPlaceholder(model.key, service.refsRevision)
+               replyOpen: service.replyKey === model.key && replyPlaceholder.length > 0
++              replySending: service.replyKey === model.key && service.replySending
++              replyFailed: service.replyKey === model.key && service.replyFailed
++              replyCopied: service.replyKey === model.key && service.replyCopied
++              onReplyEdited: if (service.replyKey === model.key && service.replyCopied) service.replyCopied = false
+               onReplyRequested: service.beginReply(model.key)
+-              onReplyCancelled: if (service.replyKey === model.key) service.replyKey = ""
+-              onReplySent: function(text) { service.sendReply(model.key, text) }
++              onReplyCancelled: service.clearReply(model.key)
++              onReplySent: function(text) { service.sendPopupReply(model.key, text) }
+               hoverX: service.hoverX
+               hoverY: service.hoverY
+               // A click is the mouse taking over: it ends keyboard mode, which
+--- i/shell/plugins/notifications/Toast.qml
++++ w/shell/plugins/notifications/Toast.qml
+@@ -31,6 +31,9 @@
+   property real maxWidth: Style.space(560)
+   property string replyPlaceholder: ""
+   property bool replyOpen: false
++  property bool replySending: false
++  property bool replyFailed: false
++  property bool replyCopied: false
+   property real swipeOffset: 0
+   transform: Translate { x: card.swipeOffset }
+   DragHandler {
+@@ -50,6 +53,7 @@
+   }
+   signal replyRequested()
+   signal replyCancelled()
++  signal replyEdited()
+   signal replySent(string text)
+ 
+   property var actions: []                   // what the sender put on the wire
+@@ -660,7 +664,8 @@
+                 leftMargin: Style.space(10); rightMargin: Style.space(10)
+                 bottomMargin: plate.borderBottom }
+       readonly property real wanted: card.replyPlaceholder && (card.place.front || card.replyOpen)
+-          ? (card.replyOpen ? replyField.implicitHeight + replyButtons.implicitHeight + Style.space(12)
++          ? (card.replyOpen ? (replyFailedText.visible ? replyFailedText.implicitHeight + Style.space(4) : 0)
++                              + replyField.implicitHeight + replyButtons.implicitHeight + Style.space(12)
+                             : replyButton.implicitHeight + Style.space(8)) : 0
+       height: wanted
+       spacing: Style.space(4)
+@@ -674,20 +679,36 @@
+           Qt.callLater(function() { if (card.replyOpen) replyField.forceActiveFocus() })
+         }
+       }
++      Text {
++        id: replyFailedText
++        objectName: "replyFailed"
++        visible: card.replyOpen && card.replyFailed
++        width: parent.width
++        textFormat: Text.PlainText
++        text: card.replyCopied ? "Not sent. Your text is copied: open the app and paste it."
++                               : "Not sent: the app has closed this message. Copy your text and answer in the app."
++        color: Commons.Color.urgent
++        font.family: Style.font.family
++        font.pixelSize: Style.font.bodySmall
++        wrapMode: Text.Wrap
++      }
+       TextField {
+         id: replyField
+         visible: card.replyOpen
+         width: parent.width
+         placeholderText: card.replyPlaceholder
+         maximumLength: 4096
+-        onAccepted: if (text.trim()) card.replySent(text)
++        readOnly: card.replySending
++        onTextChanged: if (card.replyCopied) card.replyEdited()
++        onAccepted: if (text.trim() && !card.replySending) card.replySent(text)
+         Keys.onEscapePressed: card.replyCancelled()
+       }
+       Row {
+         id: replyButtons
+         visible: card.replyOpen
+         spacing: Style.space(8)
+-        Button { text: "Send"; enabled: replyField.text.trim().length > 0
++        Button { text: card.replyFailed ? (card.replyCopied ? "Copied" : "Copy") : "Send"
++                 enabled: replyField.text.trim().length > 0 && !card.replySending
+                  onClicked: card.replySent(replyField.text) }
+         Button { text: "Cancel"; onClicked: card.replyCancelled() }
+       }

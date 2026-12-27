@@ -578,6 +578,7 @@ if command -v node >/dev/null; then
   bash test/meter || fail "battery power and network speed in the bar (test/meter)"
   node test/bluetooth-model.js || fail "Bluetooth model"
   bash test/typed-password || fail "a finger beside a sheet with something typed (test/typed-password)"
+  bash test/reply-panel || fail "a tap beside ReplyPanel closes once copied (test/reply-panel)"
   node test/sensor-model.js || fail "fingerprint sensor model"
   node test/tiles-model.js || fail "quick-settings tile layout"
   node test/tailscale-model.js || fail "Tailscale tile model"
