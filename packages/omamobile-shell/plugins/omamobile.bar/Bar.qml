@@ -255,7 +255,7 @@ Item {
     onLoadFailed: root.recStarted = 0
   }
   Timer {
-    interval: root.recStarted > 0 ? 2000 : 10000
+    interval: root.recStarted > 0 ? 2000 : 60000
     repeat: true
     running: true
     onTriggered: recFile.reload()

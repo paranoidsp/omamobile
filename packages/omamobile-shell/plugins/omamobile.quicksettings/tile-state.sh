@@ -86,9 +86,11 @@ else
   echo "airplane=none"
 fi
 
-# hotspot
+# hotspot (cache active connections once so hotspot and mobile data share one nmcli call)
+active_conns=
 if have nmcli; then
-  if t nmcli -t -f NAME connection show --active | grep -cx Hotspot >/dev/null; then
+  active_conns=$(t nmcli -t -f NAME,TYPE,STATE connection show --active)
+  if printf '%s\n' "$active_conns" | grep -q '^Hotspot:'; then
     echo "hotspot=on"
   else
     echo "hotspot=off"
@@ -262,7 +264,7 @@ elif have python3 && [ -n "$mm" ]; then
   # "connected" state, which an IMS bearer (VoLTE) also holds with mobile
   # data off.
   echo "data_backend=mm"
-  if t nmcli -t -f TYPE,STATE connection show --active | grep -qx 'gsm:activated'; then
+  if printf '%s\n' "$active_conns" | grep -q ':gsm:activated$'; then
     echo "data=on"
   else
     echo "data=off"

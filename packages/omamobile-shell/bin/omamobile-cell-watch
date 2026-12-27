@@ -61,9 +61,9 @@ FOLLOW_UP = (1000, 3000, 10000)
 def interval():
     """Seconds between the periodic re-reads (OMAMOBILE_CELL_WATCH_INTERVAL for tests)."""
     try:
-        return max(1, int(os.environ.get("OMAMOBILE_CELL_WATCH_INTERVAL", "20")))
+        return max(1, int(os.environ.get("OMAMOBILE_CELL_WATCH_INTERVAL", "60")))
     except ValueError:
-        return 20
+        return 60
 
 
 def tech_label(bits):

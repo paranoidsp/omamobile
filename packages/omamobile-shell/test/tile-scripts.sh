@@ -283,13 +283,13 @@ printf '#!/bin/sh\ncat %s/mm/modem.json\n' "$tmp" > "$tmp/mm/mmcli"; chmod +x "$
 mm_state() { printf '%s\n' "$1" > "$tmp/mm/modem.json"; env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" \
   OMAMOBILE_SIT_STATE="$tmp/state/missing.json" OMAMOBILE_MODEM_REFUSED="$tmp/state/refused" \
   PATH="$fake:$tmp/mm:$basic" sh "$dir/tile-state.sh"; }
-printf 'gsm:activated\n802-11-wireless:activated\n' > "$tmp/state/active"
+printf 'mobileos-cell:gsm:activated\nHome:802-11-wireless:activated\n' > "$tmp/state/active"
 out=$(mm_state '{"modem":{"generic":{"state":"connected","power-state":"on","access-technologies":["umts","lte"],"signal-quality":{"value":"70","recent":"yes"}},"3gpp":{"operator-name":"Example"}}}')
 expect "$out" "data_backend=mm" "ModemManager is named as the backend"
 expect "$out" "data=on" "an active mobile connection is data on"
 expect "$out" "data_status=Example LTE" "the operator and the fastest technology"
 expect "$out" "data_signal=70" "the signal is ModemManager's quality"
-printf '802-11-wireless:activated\n' > "$tmp/state/active"
+printf 'Home:802-11-wireless:activated\n' > "$tmp/state/active"
 out=$(mm_state '{"modem":{"generic":{"state":"connected","access-technologies":["lte"]}}}')
 expect "$out" "data=off" "a modem connected only for IMS (VoLTE), with no mobile connection, is data off"
 out=$(mm_state '{"modem":{"generic":{"state":"registered","access-technologies":[],"signal-quality":{"value":"30"}},"3gpp":{"operator-name":"40445"}}}')
