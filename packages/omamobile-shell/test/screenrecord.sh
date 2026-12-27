@@ -420,3 +420,11 @@ pass "missing wf-recorder"
 # --- the tile passes the page's choices through
 grep -q 'exec omamobile-screenrecord start "\$@"' plugins/omamobile.quicksettings/tile-action.sh || fail "tile-action passes all arguments"
 pass "tile-action passes the page's choices"
+
+# --- Bar.qml watch dir exists before FileView starts watching (first recording fires immediately)
+grep -qx 'd %t/omamobile-screenrecord 0700 - - -' user-tmpfiles.d/omamobile-screenrecord.conf || fail "user-tmpfiles rule for screenrecord dir"
+grep -q 'user-tmpfiles.d/omamobile-screenrecord.conf' install || fail "install stages user-tmpfiles rule"
+grep -q 'command: \["mkdir", "-p", "-m", "0700", root.recStateDir\]' plugins/omamobile.bar/Bar.qml || fail "Bar.qml creates recStateDir before watching"
+grep -q 'path: root.recDirReady ? (root.recStateDir + "/started") : ""' plugins/omamobile.bar/Bar.qml || fail "recFile waits for recDirReady"
+grep -q 'every 60 s idle' plugins/omamobile.bar/Bar.qml || fail "Bar.qml comment matches 60 s idle timer"
+pass "screenrecord watch dir ready before FileView"

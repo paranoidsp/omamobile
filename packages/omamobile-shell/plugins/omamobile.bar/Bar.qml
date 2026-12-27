@@ -241,13 +241,23 @@ Item {
   // Screen recording (omamobile-screenrecord): its state directory holds
   // "started" (epoch seconds) while a recording runs. A red chip with the
   // time shows beside the clock; a tap stops and saves. Read through a
-  // watched file, re-read every 2 s while recording and every 10 s idle
+  // watched file, re-read every 2 s while recording and every 60 s idle
   // (a file read, no process), in case a watch misses the create/delete.
+  // Ensure the state directory exists before FileView starts watching:
+  // Quickshell's watch never fires if the directory is missing at startup.
+  readonly property string recStateDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omamobile-screenrecord"
+  property bool recDirReady: false
+  Process {
+    id: recDirInit
+    command: ["mkdir", "-p", "-m", "0700", root.recStateDir]
+    running: true
+    onExited: { root.recDirReady = true; recFile.reload() }
+  }
   property double recStarted: 0
   readonly property string recChip: recStarted > 0 ? StatusModel.recChip(recStarted, nowMs) : ""
   FileView {
     id: recFile
-    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/omamobile-screenrecord/started"
+    path: root.recDirReady ? (root.recStateDir + "/started") : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
