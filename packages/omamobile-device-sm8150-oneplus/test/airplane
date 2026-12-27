@@ -54,6 +54,17 @@ pass "a normal start is unchanged"
 
 airplane off; new; ./mobile-data >/dev/null
 has "nmcli c up mobileos-cell" && has "nmcli connection modify --temporary mobileos-cell connection.autoconnect yes" || fail "data comes up at a normal start"
+# qmapmux0.0 over rmnet_ipa0 max MTU is 1496: migrate auto/1500, leave 1496 alone
+new; stub nmcli '[[ $1 == -g ]] && printf "auto\nauto\n" || echo "nmcli $*" >>"$T/log"'
+./mobile-data >/dev/null
+has "nmcli connection modify mobileos-cell gsm.mtu 1496 ipv6.mtu 1496" || fail "auto MTU migrated to 1496"
+new; stub nmcli '[[ $1 == -g ]] && printf "1496\n1496\n" || echo "nmcli $*" >>"$T/log"'
+./mobile-data >/dev/null
+! grep -q "gsm.mtu" "$log" || fail "MTU already 1496 left alone"
+stub nmcli 'echo "nmcli $*" >>"$T/log"'
+pass "mobile-data sets gsm.mtu and ipv6.mtu to 1496 when needed"
+grep -q "gsm.mtu 1496 ipv6.mtu 1496" ../bin/omamobile-sm8150-cellular || fail "new cellular profiles set MTU 1496"
+pass "omamobile-sm8150-cellular sets MTU 1496 on new profiles"
 new; ./mobile-data choice off
 [[ -e $DATA_OFF_FILE ]] && has "nmcli connection modify --temporary mobileos-cell connection.autoconnect no" || fail "off is kept"
 new; ./mobile-data >/dev/null; [[ ! -s $log ]] || fail "data stays off at the next start"

@@ -31,7 +31,8 @@ on)
 	[ "$(systemctl is-enabled rmtfs.service 2>/dev/null || true)" = masked ] || { echo "rmtfs.service must be masked"; exit 1; }
 	if [ -n "${2:-}" ] && ! nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$DATA_CONN"; then
 		nmcli connection add type gsm con-name "$DATA_CONN" ifname '*' gsm.apn "$2" \
-			connection.autoconnect no ipv4.route-metric 700 ipv6.route-metric 700 >/dev/null
+			connection.autoconnect no gsm.mtu 1496 ipv6.mtu 1496 \
+			ipv4.route-metric 700 ipv6.route-metric 700 >/dev/null
 		echo "made NetworkManager profile $DATA_CONN"
 	fi
 	mkdir -p "${MARK%/*}"

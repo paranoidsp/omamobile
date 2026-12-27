@@ -75,6 +75,22 @@ if [ "$i" -ge 120 ]; then
 fi
 if [ -e "$OFF" ]; then log "mobile data was switched off meanwhile"; exit 0; fi
 if [ -e "$SLEEP_STATE" ]; then log "mobile data is down for sleep: skipping"; exit 0; fi
+# qmapmux0.0 over rmnet_ipa0 reserves 4 bytes for the QMAP header (max MTU 1496);
+# leaving gsm.mtu/ipv6.mtu at auto makes NetworkManager log EINVAL every 30 s.
+mtu_cur=$(nmcli -g gsm.mtu,ipv6.mtu connection show "$DATA_CONN" 2>/dev/null || true)
+if [ -n "$mtu_cur" ]; then
+	g_mtu=$(printf '%s\n' "$mtu_cur" | sed -n '1p')
+	v6_mtu=$(printf '%s\n' "$mtu_cur" | sed -n '2p')
+	mtu_fix=""
+	if [ -n "$g_mtu" ] && [ "$g_mtu" != 1496 ]; then mtu_fix="gsm.mtu 1496"; fi
+	if [ -n "$v6_mtu" ] && [ "$v6_mtu" != 1496 ]; then mtu_fix="${mtu_fix:+$mtu_fix }ipv6.mtu 1496"; fi
+	if [ -n "$mtu_fix" ]; then
+		# shellcheck disable=SC2086
+		timeout 20 nmcli connection modify "$DATA_CONN" $mtu_fix >/dev/null 2>&1 \
+			&& log "set $DATA_CONN $mtu_fix (QMAP headroom)" \
+			|| log "could not set $DATA_CONN $mtu_fix"
+	fi
+fi
 if timeout 60 nmcli c up "$DATA_CONN" >/dev/null 2>&1; then
 	log "mobile data up"
 else

@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.12.3 (unreleased)
+
+- Mobile data profiles (`mobileos-cell`) set `gsm.mtu 1496` and `ipv6.mtu 1496` to match the 4-byte QMAP header overhead over `rmnet_ipa0`, and existing profiles are updated on boot, stopping the NetworkManager MTU `EINVAL` warning logged every 30 seconds.
+
 ## 0.12.2 (unreleased)
 
 - Leaving "Network and console" USB mode stops the serial console cleanly without stalling systemd for ~15 s or printing a false stop error (`TTYReset=no` on `omamobile-sm8150-usb-console.service`).

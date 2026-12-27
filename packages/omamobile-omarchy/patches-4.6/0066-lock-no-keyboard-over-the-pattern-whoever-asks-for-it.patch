@@ -24,29 +24,65 @@ index 0608b0edc..4dfd53a49 100644
      Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
                               "sm.puri.OSK0", "SetVisible", "b", "false"])
    }
-@@ -224,6 +225,56 @@ Item {
+@@ -224,6 +225,94 @@ Item {
      onTriggered: if ((root.padShown || root.patternShown || root.holdKeyboard) && root.inputEnabled) root.foldKeyboard()
    }
  
-+  // omamobile (0065): one fold as the grid or the pad comes up was not
++  // omamobile (0065/0066): one fold as the grid or the pad comes up was not
 +  // enough. The keyboard forgets it as soon as anything asks for it, and
 +  // nothing folded it again, so it stayed over the pattern. So the lock
-+  // follows whether the keyboard is open (omamobile-osk-watch, one line per
-+  // change) and, while the pattern, the pad or the glance is up, folds it
-+  // until it is gone. Without the watcher the fold above is all there is, as
-+  // before. The password field is never part of this.
-+  property bool keyboardOpen: false
++  // follows whether the keyboard is open (reusing omamobile.launcher's single
++  // omamobile-osk-watch process via DrawerLinkClient when available, with a
++  // 15 s grace fallback or immediate fallback if the link is unavailable) and,
++  // while the pattern, the pad or the glance is up, folds it until it is gone.
++  // Without the watcher the fold above is all there is, as before. The
++  // password field is never part of this.
++  readonly property string drawerLinkBase: Quickshell.env("XDG_CONFIG_HOME")
++    || (Quickshell.env("HOME") ? (Quickshell.env("HOME") + "/.config") : "")
++  Loader {
++    id: drawerLink
++    objectName: "lockDrawerLink"
++    active: root.drawerLinkBase !== ""
++    source: root.drawerLinkBase !== ""
++      ? "file://" + root.drawerLinkBase + "/omarchy/plugins/omamobile.launcher/DrawerLinkClient.qml"
++      : ""
++  }
++  readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
++  readonly property bool drawerLinkUnavailable: !drawerLink.active || drawerLink.status === Loader.Error
++  property bool localKeyboardOpen: false
++  property bool keyboardWatchGraceDone: false
++  property bool keyboardWatchCooldown: false
++  readonly property bool watchKeyboard: keypad && inputEnabled
++  readonly property bool keyboardWatchNeeded: root.watchKeyboard && !root.launcher
++    && !root.keyboardWatchCooldown
++    && (root.keyboardWatchGraceDone || root.drawerLinkUnavailable)
++  readonly property bool keyboardOpen: launcher ? launcher.oskOpen === true : localKeyboardOpen
 +  property double foldedAt: 0
 +  readonly property bool keyboardAway: keypad && inputEnabled && (padShown || patternShown || holdKeyboard || glance.showing)
-+  readonly property bool watchKeyboard: keypad && inputEnabled
++  onLauncherChanged: {
++    if (launcher) {
++      localKeyboardOpen = false
++      keyboardWatchGraceDone = false
++    }
++  }
 +  onWatchKeyboardChanged: {
-+    keyboardWatch.running = watchKeyboard
-+    if (!watchKeyboard) keyboardOpen = false
++    if (!watchKeyboard) {
++      localKeyboardOpen = false
++      keyboardWatchGraceDone = false
++      keyboardWatchCooldown = false
++    }
 +  }
 +  // The other way: a fold that arrived late, after the password was chosen,
 +  // must not leave its field without a keyboard.
 +  onKeyboardOpenChanged: {
 +    if (!keyboardOpen && fieldWantsKeyboard && Date.now() - foldedAt < 2000) showTimer.restart()
++  }
++  Timer {
++    id: keyboardWatchGrace
++    objectName: "lockKeyboardWatchGrace"
++    interval: 15000
++    running: root.watchKeyboard && !root.launcher && !root.keyboardWatchGraceDone && !root.drawerLinkUnavailable
++    onTriggered: root.keyboardWatchGraceDone = true
 +  }
 +  Timer {
 +    objectName: "lockKeyboardAway"
@@ -60,22 +96,24 @@ index 0608b0edc..4dfd53a49 100644
 +    id: keyboardWatch
 +    objectName: "lockKeyboardWatch"
 +    command: ["omamobile-osk-watch"]
-+    running: root.watchKeyboard
++    running: root.keyboardWatchNeeded
 +    stdout: SplitParser {
 +      onRead: function(line) {
 +        var words = String(line).trim().split(" ")
-+        if (words[0] === "visible") root.keyboardOpen = words[1] === "true"
++        if (words[0] === "visible") root.localKeyboardOpen = words[1] === "true"
 +      }
 +    }
 +    onExited: {
-+      root.keyboardOpen = false
++      if (root.launcher || !root.watchKeyboard) return
++      root.localKeyboardOpen = false
++      root.keyboardWatchCooldown = true
 +      keyboardWatchAgain.restart()
 +    }
 +  }
 +  Timer {
 +    id: keyboardWatchAgain
 +    interval: 3000
-+    onTriggered: keyboardWatch.running = root.watchKeyboard
++    onTriggered: root.keyboardWatchCooldown = false
 +  }
 +
    // The other way round for a password: whenever the text field comes up on

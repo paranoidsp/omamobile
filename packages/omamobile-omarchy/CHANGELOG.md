@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.51 (unreleased)
+
+- The lock screen reuses the launcher's single `omamobile-osk-watch` process through `DrawerLinkClient.qml` (falling back after a 15 s grace timer or immediately if the launcher link is unavailable), avoiding a second watcher process while locked or on cold boot.
+
 ## 0.1.66-1.50 (unreleased)
 
 - An update whose Omarchy comes from the phone's own repository tries that one, not the older one of another repository.
