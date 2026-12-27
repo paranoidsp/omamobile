@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.12.2 (unreleased)
+
+- Leaving "Network and console" USB mode stops the serial console cleanly without stalling systemd for ~15 s or printing a false stop error (`TTYReset=no` on `omamobile-sm8150-usb-console.service`).
+
 ## 0.12.1 (unreleased)
 
 - Combined release: includes the Omarchy 4.6 settings (`0.12.0`) and mobile data quiescing across suspend (`0.11.2`).

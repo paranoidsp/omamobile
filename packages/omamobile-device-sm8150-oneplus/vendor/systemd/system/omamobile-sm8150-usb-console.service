@@ -15,7 +15,9 @@ UtmpIdentifier=ttyGS0
 StandardInput=tty
 StandardOutput=tty
 TTYPath=/dev/ttyGS0
-TTYReset=yes
+# TTYReset=yes makes systemd reset /dev/ttyGS0 on stop/start; with no host terminal draining
+# the gadget ACM port, closing it stalls PID 1 for ~15.5 s (past usb-mode's 8 s timeout).
+TTYReset=no
 TTYVHangup=yes
 IgnoreSIGPIPE=no
 SendSIGHUP=yes

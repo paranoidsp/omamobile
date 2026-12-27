@@ -314,6 +314,7 @@ for u in console charging; do
   ! find vendor -name "omamobile-sm8150-usb-$u.service" -type l | grep . >/dev/null || fail "usb-$u is never enabled"
 done
 ! grep -E '^ExecStart=.*(autologin|--login-options|-n )' vendor/systemd/system/omamobile-sm8150-usb-console.service || fail "the USB console asks for the password"
+grep -qxF 'TTYReset=no' vendor/systemd/system/omamobile-sm8150-usb-console.service || fail "the USB console avoids TTYReset (stalls stop ~15 s on ttyGS0)"
 grep -qx 'enforce = false' settings.d/55-usb-mode.toml || fail "Settings never puts the USB mode back"
 pass "USB connection: network after every restart, never cut off, back when a switch fails"
 # reboot-required: a restart marker for each regular user, none for system accounts or nologin
