@@ -33,4 +33,6 @@ install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-guacamo
 install -Dm644 version "$destination/usr/share/omamobile/device-guacamoleb/version"
 # "Sleep now" in quick settings and the power menu (omamobile-sleepd once).
 install -Dm644 /dev/null "$destination/usr/share/omamobile/sleep-now"
-# No auto-sleep-default: sleep stays off until it is switched on in Settings (Sleep when the screen is off).
+# Automatic sleep is on: the shell's user setup switches it on once where this file exists; Settings (Sleep when the
+# screen is off) switches it off for good. Every sleep has a wake clock set first, or it doesn't happen.
+install -Dm644 /dev/null "$destination/usr/share/omamobile/auto-sleep-default"

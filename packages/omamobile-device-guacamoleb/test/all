@@ -82,7 +82,7 @@ while IFS= read -r -d '' l; do
   [[ $t == /* ]] && continue
   [[ -f $(dirname "$l")/$t ]] || fail "dangling link $l"
 done < <(find "$r" -type l -print0)
-[[ ! -e $r/usr/share/omamobile/auto-sleep-default ]] || fail "sleep is off until the user turns it on"
+[[ -f $r/usr/share/omamobile/auto-sleep-default ]] || fail "automatic sleep is on, once"
 pass "install stages the layout"
 
 # shellcheck source=/dev/null

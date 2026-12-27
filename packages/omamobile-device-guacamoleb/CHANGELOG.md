@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.1 (2026-12-27)
+
+- Automatic sleep when the screen is off behind the lock is on by default on the OnePlus 7 (the user setup enables it once; turning it off in Settings keeps it off). The OnePlus 7T keeps it off.
+
 ## 0.3.0 (unreleased)
 
 - Sleep now, in quick settings and the menu of the held power key (with omamobile-shell 0.2.185-1.47 or newer).
