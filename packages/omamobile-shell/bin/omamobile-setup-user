@@ -147,6 +147,10 @@ fi
 # library honours. Still runnable from a terminal.
 sysapps=${OMAMOBILE_SYSTEM_APPLICATIONS:-/usr/share/applications}
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+# Quickshell's DesktopEntries only watches XDG_DATA_DIRS/*/applications folders
+# that exist when the shell starts; create Flatpak's user export dir ahead of
+# time so the first installed store app appears and disappears live.
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications"
 hide_app() {
   local id=$1 src=$sysapps/$1.desktop
   [[ -f $src && ! -e $apps/$id.desktop ]] || return 0

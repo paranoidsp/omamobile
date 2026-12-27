@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.84 (unreleased)
+
+- Keep user and system Flatpak export directories in `XDG_DATA_DIRS` from session start (`environment.d/50-omamobile-flatpak.conf`) and pre-create both `exports/share/applications` folders (`tmpfiles.d`, `user-tmpfiles.d`, `omamobile-setup-user`) so Quickshell's `DesktopEntries` watches them from startup and store apps appear and disappear immediately without a new login.
+
 ## 0.2.185-1.83 (unreleased)
 
 - Check the `omamobile-sleep` toggle file and backlight `bl_power` directly in bash in `omamobile-sleepd` instead of forking `omarchy-toggle-enabled` and a subshell on every poll, and lengthen the idle poll to 60 s (`OMAMOBILE_SLEEP_OFF_POLL`) when auto-sleep is disabled while still waking immediately on `USR1`/`USR2`.

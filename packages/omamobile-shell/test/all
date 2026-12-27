@@ -1903,3 +1903,4 @@ else
 fi
 ci_part power-overlap env -u OMAMOBILE_POWER_KEY_ANDROID bash test/power-overlap.sh || fail "overlapping power-key presses"
 bash test/desktop-mode.sh || fail "desktop mode flag in phone.lua"
+bash test/flatpak-desktop-dirs.sh || fail "flatpak desktop entry discovery"
