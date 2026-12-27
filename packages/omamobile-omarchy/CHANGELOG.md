@@ -2,6 +2,17 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.50 (unreleased)
+
+- An update whose Omarchy comes from the phone's own repository tries that one, not the older one of another repository.
+- The phone can move to Omarchy 4.6.2 or 4.6.3: every change of ours is ported to it, and the version that is installed decides which set is used.
+- Swap stays at half the memory. Omarchy 4.6 sets it to all of it on machines up to 16 GB.
+- The system log keeps up to 1 GB. Omarchy 4.6 keeps 100 MB, a few days on a phone.
+- A phone that hangs still restarts by itself. Omarchy 4.6 switches off what notices the hang.
+- No hidden browser runs all day. Omarchy 4.6 starts one at login so that it opens faster.
+- The phone keeps its login (SDDM), and what it needs for that now comes with this package. Omarchy 4.6 logs in with greetd.
+- Omarchy's changes for a computer are held during an update: its new file manager, extra apps, AI tools and a microphone panel in the bar.
+
 ## 0.1.66-1.46 (unreleased)
 
 - Lock screen while charging: the watts too, as "Charging · 1,234 mA · 5.1 W".

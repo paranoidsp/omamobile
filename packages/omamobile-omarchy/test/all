@@ -14,7 +14,7 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile test/update.sh \
-         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
+         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
 for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py; do
@@ -46,6 +46,7 @@ for f in omarchy-snapshot omarchy-update-aur-pkgs omarchy-update-orphan-pkgs oma
   [[ -x $t/stage/usr/lib/omamobile-omarchy/update-bin/$f ]] || fail "stand-in not staged: $f"
 done
 [[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches" | wc -l) == $(ls patches/*.patch | wc -l) ]] || fail "every patch staged"
+[[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches-4.6" | wc -l) == $(ls patches-4.6/*.patch | wc -l) ]] || fail "every 4.6 patch staged"
 pass "install stages the tools, stand-ins, series and hook"
 
 hook=libalpm/95-omamobile-omarchy-patches.hook
@@ -80,6 +81,7 @@ fi
 pass "install stages the module cleanup, its timer's wants link and the drop-in for Arch's"
 bash test/modules-cleanup.sh || fail "modules-cleanup"
 bash test/zram.sh || fail "zram drop-in"
+bash test/system-defaults.sh || fail "the system log and SDDM"
 bash test/firmware.sh || fail "rtl_nic firmware"
 bash test/run-mode.sh || fail "the /run mode rule"
 [[ -x $t/stage/usr/lib/omamobile-omarchy/power-profile ]] || fail "power-profile staged executable"
@@ -132,7 +134,7 @@ grep -c SKIP "$t/pw.out" >/dev/null && grep SKIP "$t/pw.out"
 pass "change password: checked, put back when it fails, never logged (test/password-change.py)"
 
 # Every patch file says what it is for, before its first diff
-for p in patches/*.patch; do
+for p in patches/*.patch patches-4.6/*.patch; do
   [[ $(sed -n '1p' "$p") == \#* || $(sed -n '1p' "$p") == commit* ]] || fail "$p starts with a header"
 done
 pass "every patch has a header"

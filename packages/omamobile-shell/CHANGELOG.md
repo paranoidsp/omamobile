@@ -2,6 +2,19 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.81 (unreleased)
+
+- Combined release: includes the Omarchy 4.6 fixes (`0.2.185-1.80`) and the quiet-sleep and polling fixes.
+- Reduced idle polling while dark-awake (`omamobile-cell-watch` and screenrecord idle fallback timer at 60 s) and combined duplicate `nmcli` calls in `tile-state.sh`.
+- Share the launcher's single `omamobile-osk-watch` process across plugins instead of spawning duplicates.
+- Create the screenrecord state directory before `Bar.qml`'s `FileView` watches it (and via `user-tmpfiles.d`), so the first recording indicator appears immediately.
+
+## 0.2.185-1.80 (unreleased)
+
+- A new phone gets the right screen scale on Omarchy 4.6 too, whose settings file no longer has a line for it.
+- Omarchy's own dock is off, as the phone has one. Omarchy 4.6 would show it on every empty screen.
+- A swipe up from the bottom no longer closes the Wi-Fi or Bluetooth page while a password is typed or a device is being paired.
+
 ## 0.2.185-1.73 (unreleased)
 
 - Stay awake's page: a tap on "30 more minutes" also counts when the page has only just opened. Before, right after the phone or its screen program had started, that first tap could be lost.

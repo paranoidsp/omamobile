@@ -3,7 +3,7 @@
 # Stage omamobile-omarchy into DESTDIR. The pacman hook applies the patch
 # series after the package transaction; the module-tree cleanup's timer is
 # enabled by the wants link staged here, and Arch's linux-modules-cleanup is
-# held off by a drop-in (lib/modules-cleanup says why). zram/91-omamobile.conf
+# held off by a drop-in (lib/modules-cleanup says why). zram/96-omamobile.conf
 # caps Omarchy's swap on zram at half the RAM. omamobile-power-profile makes
 # the power card's profiles set the CPU ceilings (lib/power-profile says how).
 #   ./install DESTDIR
@@ -51,7 +51,13 @@ ln -sfn ../omamobile-password.socket "$u/sockets.target.wants/omamobile-password
 for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
-install -Dm644 zram/91-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/91-omamobile.conf"
+install -Dm644 zram/96-omamobile.conf "$d/usr/lib/systemd/zram-generator.conf.d/96-omamobile.conf"
+install -Dm644 sddm/omamobile-wayland.conf "$d/usr/lib/sddm/sddm.conf.d/omamobile-wayland.conf"
+install -Dm644 sddm/hyprland.lua "$d/usr/share/omamobile/sddm/hyprland.lua"
+install -Dm644 sysctl/99-zz-omamobile.conf "$d/usr/lib/sysctl.d/99-zz-omamobile.conf"
+install -Dm644 systemd/user/omarchy-browser-prewarm.service.d/10-omamobile.conf \
+  "$d/usr/lib/systemd/user/omarchy-browser-prewarm.service.d/10-omamobile.conf"
+install -Dm644 journald/20-omamobile.conf "$d/usr/lib/systemd/journald.conf.d/20-omamobile.conf"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
 install -Dm644 tmpfiles/omamobile-lock-pattern.conf "$d/usr/lib/tmpfiles.d/omamobile-lock-pattern.conf"
 install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/hooks/95-omamobile-omarchy-patches.hook"
@@ -59,6 +65,10 @@ install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-omarchy/LICENSE"
 install -Dm644 CHANGELOG.md "$d/usr/share/omamobile/changes/omamobile-omarchy.md"
 install -Dm644 LICENSE.omarchy "$d/usr/share/licenses/omamobile-omarchy/omarchy-MIT"
 install -Dm644 version "$d/usr/share/omamobile/omarchy/version"
+# The same series for Omarchy 4.6.2; the installed version picks one.
+for f in patches-4.6/*.patch; do
+  install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches-4.6/${f##*/}"
+done
 for f in legacy-4.0.6/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/legacy-4.0.6/${f##*/}"
 done

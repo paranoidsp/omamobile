@@ -1,0 +1,71 @@
+# Share on each entry of the clipboard page (omamobile-share, in
+# omamobile-shell): it opens a sheet with the ways to share that text or
+# picture; nothing is sent by the tap on the entry.
+#
+# Omarchy 4.6.2: 4.6 has a delete button of its own at the row's end, for a
+# mouse: Share takes the end and Delete stands beside it.
+
+diff --git i/shell/plugins/clipboard/Clipboard.qml w/shell/plugins/clipboard/Clipboard.qml
+index c5c2d770c..f213d6515 100644
+--- i/shell/plugins/clipboard/Clipboard.qml
++++ w/shell/plugins/clipboard/Clipboard.qml
+@@ -360,6 +360,14 @@ Item {
+     root.openSelected(row)
+   }
+ 
++  // omamobile (0061): by its number, as the text can be a password and a
++  // command line is no place for one.
++  function shareIndex(index) {
++    if (index < 0 || index >= displayModel.count) return
++    root.opened = false
++    Quickshell.execDetached(["omamobile-share", "--history", String(displayModel.get(index).historyIndex)])
++  }
++
+   function applySelected(row) {
+     if (!row) return
+     root.opened = false
+@@ -693,7 +701,7 @@ Item {
+                   Row {
+                     anchors.fill: parent
+                     anchors.leftMargin: Style.space(12)
+-                    anchors.rightMargin: deleteButton.width + Style.space(14)
++                    anchors.rightMargin: shareButton.width + (deleteButton.visible ? deleteButton.width + Style.space(8) : 0)
+                     anchors.topMargin: Style.space(8)
+                     anchors.bottomMargin: Style.space(8)
+                     spacing: Style.space(10)
+@@ -739,8 +747,7 @@ Item {
+                   PanelActionButton {
+                     id: deleteButton
+                     visible: row.hasCursor && rowHover.hovered && !root.clearConfirmOpen
+-                    anchors.right: parent.right
+-                    anchors.rightMargin: Style.space(8)
++                    anchors.right: shareButton.left
+                     anchors.verticalCenter: parent.verticalCenter
+                     iconText: "✕"
+                     tooltipText: Commons.I18n.t("common.delete")
+@@ -750,6 +757,25 @@ Item {
+                     fontSize: Style.font.body
+                     onClicked: root.removeDisplayIndex(row.index)
+                   }
++
++                  // omamobile (0061): opens the share sheet, sends nothing.
++                  MouseArea {
++                    id: shareButton
++                    anchors.right: parent.right
++                    width: Style.space(44)
++                    height: parent.height
++                    cursorShape: Qt.PointingHandCursor
++                    onClicked: root.shareIndex(row.index)
++
++                    Text {
++                      anchors.centerIn: parent
++                      text: "\u{f0497}"
++                      color: row.hasCursor ? root.selectedText : root.foreground
++                      opacity: 0.72
++                      font.family: root.fontFamily
++                      font.pixelSize: Style.font.title
++                    }
++                  }
+                 }
+               }
+             }

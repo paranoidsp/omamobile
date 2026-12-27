@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT
+# Menu: on a touch-only device, open without focusing the search line. The
+# menu focused its search line at every open, and on a phone that brings up
+# the on-screen keyboard, which covered the lower half of the menu (Remove,
+# Update, About and System on a OnePlus 7, 2026-12-19) before anything was
+# typed. On a device with the lock-keypad toggle (the series' touch-only
+# signal, as the lock reads it) the line takes focus on a tap instead; a
+# dmenu that asks for text (mode "input") still focuses it at once.
+#
+# Against Omarchy 4.5.0 (4.5.0-3), after 0018.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
+
+diff --git i/shell/plugins/menu/Menu.qml w/shell/plugins/menu/Menu.qml
+index 0e78a8b4e..0b4741b96 100644
+--- i/shell/plugins/menu/Menu.qml
++++ w/shell/plugins/menu/Menu.qml
+@@ -59,6 +59,11 @@ Item {
+   // path doesn't have to shell out to bash + jq on every open.
+   property string defaultMenuPath: omarchyPath + "/default/omarchy/omarchy-menu.jsonc"
+   property string userMenuPath: Quickshell.env("HOME") + "/.config/omarchy/extensions/omarchy-menu.jsonc"
++  // Touch-only devices (the lock-keypad toggle, as the lock reads it): the
++  // menu opens without focusing its search line, so the on-screen keyboard
++  // doesn't come up over the lower half of the menu; a tap on the line
++  // still focuses it. A dmenu that asks for text keeps the focus.
++  property bool touchOnly: false
+   // Display language for the shipped rows. The code lives in
+   // ~/.config/omarchy/language (omarchy-language owns it); a missing file
+   // means English. The catalog at default/i18n/<code>/menu.json is applied
+@@ -1048,7 +1053,7 @@ Item {
+     // their icons. Refresh here even when the desktop entry list did not change.
+     if (root.appLibrary) root.appLibrary.refreshIcons()
+ 
+-    Qt.callLater(function() { filterInput.forceActiveFocus() })
++    if (!root.touchOnly) Qt.callLater(function() { filterInput.forceActiveFocus() })
+   }
+ 
+   function openDmenu(payload) {
+@@ -1078,7 +1083,7 @@ Item {
+     opened = true
+     rebuildDisplay()
+ 
+-    Qt.callLater(function() { filterInput.forceActiveFocus() })
++    if (!root.touchOnly || mode === "input") Qt.callLater(function() { filterInput.forceActiveFocus() })
+   }
+ 
+   function keybindingsTitle() {
+@@ -1342,6 +1347,15 @@ Item {
+   // The JSONC sources are watched so live edits to the default file (or the
+   // user extension at ~/.config/omarchy/extensions/omarchy-menu.jsonc) take
+   // effect without restarting the shell.
++  FileView {
++    path: Quickshell.env("HOME") + "/.local/state/omarchy/toggles/lock-keypad"
++    watchChanges: true
++    printErrors: false
++    onLoaded: root.touchOnly = true
++    onLoadFailed: root.touchOnly = false
++    onFileChanged: reload()
++  }
++
+   FileView {
+     id: defaultMenuFile
+     path: root.defaultMenuPath

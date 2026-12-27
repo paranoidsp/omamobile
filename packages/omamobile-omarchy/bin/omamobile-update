@@ -508,12 +508,20 @@ def patch_trial(targets):
     cant = "The phone's patches could not be tried on the new Omarchy (%s). Not updating."
     db = ["--dbpath", checkup_db(), "--logfile", "/dev/null"]
     try:
+        # Two repositories can have the same package; the plain name means the first one's, which may be older
+        listed = subprocess.run([PACMAN, "-Sl"] + db, capture_output=True, text=True, timeout=60).stdout.split("\n")
+        repo = {}
+        for l in listed:
+            r = l.split()
+            if len(r) >= 3 and r[1] in names and r[2] == new[r[1]]:
+                repo.setdefault(r[1], r[0] + "/")
+        want = [repo.get(n, "") + n for n in names]
         # pacman checks the signatures, and the update itself finds the packages in the cache
-        got = subprocess.run([SUDO, "-n", PACMAN, "-Swdd", "--noconfirm", "--noprogressbar"] + db + names,
+        got = subprocess.run([SUDO, "-n", PACMAN, "-Swdd", "--noconfirm", "--noprogressbar"] + db + want,
                              capture_output=True, text=True, timeout=1800)
         if got.returncode:
             return cant % ((got.stderr or got.stdout).strip()[-200:] or "download failed")
-        out = subprocess.run([PACMAN, "-Spdd"] + db + ["--print-format", "%n %v %f"] + names, capture_output=True, text=True, timeout=120)
+        out = subprocess.run([PACMAN, "-Spdd"] + db + ["--print-format", "%n %v %f"] + want, capture_output=True, text=True, timeout=120)
         files = {l.split()[0]: l.split()[1:] for l in out.stdout.splitlines() if len(l.split()) == 3}
         if any(files.get(n, [""])[0] != new[n] for n in names):
             return cant % "pacman has other versions than planned"
@@ -1011,6 +1019,11 @@ def inner(args):
             print("\n".join(ours), flush=True)
             code = subprocess.run([SUDO, "-n", GUARD, "ours"], env=env).returncode
         settle_patches(targets, began)
+        # Omarchy itself from the device's repository ([omamobile] holds an older one, and comes first):
+        # omarchy-update has run the old version's migrations, the new one's are still to do
+        if code == 0 and any(l.split()[0] in ("omarchy", "omarchy-dev") for l in ours):
+            print("\x1b[32m\nRunning Omarchy's migrations\x1b[0m", flush=True)
+            code = subprocess.run(["omarchy-migrate"], env=env).returncode
         guard_commit(code)
         return code
     finally:
