@@ -21,12 +21,21 @@ say() { echo "sleep-data: $*" >&2; }
 is_active() {
   timeout 10 nmcli -t -f NAME connection show --active 2>/dev/null | grep -Fxq -- "$DATA_CONN"
 }
+find_dev() {
+  timeout 10 nmcli -t -f DEVICE,CONNECTION device status 2>/dev/null |
+    awk -F: -v c="$DATA_CONN" '$2==c{print $1; exit}'
+}
 
 case ${1:-} in
   down)
     if is_active; then
+      wwan_dev=$(find_dev || true)
       mkdir -p "${STATE%/*}" 2>/dev/null || true
-      : >"$STATE" || { say "cannot write $STATE"; exit 1; }
+      printf '%s\n' "$wwan_dev" >"$STATE" || { say "cannot write $STATE"; exit 1; }
+      if [[ -n $wwan_dev ]]; then
+        timeout 10 nmcli device set "$wwan_dev" autoconnect no >/dev/null 2>&1 ||
+          say "could not disable autoconnect on $wwan_dev"
+      fi
       timeout 15 nmcli --wait 10 connection down "$DATA_CONN" >/dev/null 2>&1 || say "could not bring $DATA_CONN down"
       say "$DATA_CONN down for sleep (VoLTE IMS untouched)"
     else
@@ -35,10 +44,15 @@ case ${1:-} in
     ;;
   up)
     [[ -e $STATE ]] || exit 0
+    wwan_dev=$(head -n1 "$STATE" 2>/dev/null || true)
     rm -f "$STATE"
     if [[ -e $OFF ]]; then
       say "mobile data is switched off: leaving $DATA_CONN down"
       exit 0
+    fi
+    if [[ -n $wwan_dev ]]; then
+      timeout 10 nmcli device set "$wwan_dev" autoconnect yes >/dev/null 2>&1 ||
+        say "could not restore autoconnect on $wwan_dev"
     fi
     if timeout 20 nmcli --wait 10 connection up "$DATA_CONN" >/dev/null 2>&1; then
       say "$DATA_CONN restored after sleep"
