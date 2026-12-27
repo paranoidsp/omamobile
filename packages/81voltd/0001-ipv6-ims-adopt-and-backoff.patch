@@ -1,0 +1,1290 @@
+diff --git a/qvd-connection.c b/qvd-connection.c
+--- a/qvd-connection.c	2026-11-24 05:45:49.000000000 +0530
++++ b/qvd-connection.c	2026-12-27 22:16:00.112802601 +0530
+@@ -7,9 +7,12 @@
+ #include <stdbool.h>
+ 
+ #include "qvd-connection.h"
++#include "qvd-policy.h"
+ 
+ enum {
+ 	ADDR_CHANGED,
++	IPV6_FALLBACK,
++	RESCAN_BEARERS,
+ 	N_SIGNALS,
+ };
+ 
+@@ -18,9 +21,17 @@
+ 
+ 	MMBearer *bearer;
+ 	MMBearerIpFamily ip_type;
++	gchar *apn;
++	guint16 profile_id;
+ 	gchar *addr;
+ 	gboolean requested;
+ 	gboolean response_wait;
++	gboolean adopted_connected;
++	gboolean ipv6_fallback_tried;
++
++	guint retry_count;
++	gint64 next_retry_us;
++	guint emit_idle_id;
+ 
+ 	gulong signal;
+ 
+@@ -46,23 +57,53 @@
+ 						  0, NULL, NULL, NULL,
+ 						  G_TYPE_NONE,
+ 						  2, G_TYPE_INT, G_TYPE_STRING);
++	conn_signals[IPV6_FALLBACK] = g_signal_new("qvd-ipv6-fallback",
++						   QVD_TYPE_CONNECTION,
++						   G_SIGNAL_RUN_LAST,
++						   0, NULL, NULL, NULL,
++						   G_TYPE_NONE, 0);
++	conn_signals[RESCAN_BEARERS] = g_signal_new("qvd-rescan-bearers",
++						    QVD_TYPE_CONNECTION,
++						    G_SIGNAL_RUN_LAST,
++						    0, NULL, NULL, NULL,
++						    G_TYPE_NONE, 0);
+ }
+ 
+ static void qvd_connection_init(QVDConnection *conn)
+ {
++	conn->profile_id = 0xffff;
++}
++
++static void cancel_emit_idle(QVDConnection *conn)
++{
++	if (conn->emit_idle_id != 0) {
++		g_source_remove(conn->emit_idle_id);
++		conn->emit_idle_id = 0;
++	}
++}
++
++static void detach_bearer(QVDConnection *conn)
++{
++	if (conn->signal != 0 && conn->bearer != NULL) {
++		g_signal_handler_disconnect(conn->bearer, conn->signal);
++		conn->signal = 0;
++	}
++
++	g_clear_object(&conn->bearer);
++	conn->adopted_connected = FALSE;
+ }
+ 
+ static void qvd_connection_dispose(GObject *obj)
+ {
+ 	QVDConnection *conn = QVD_CONNECTION(obj);
+ 
+-	if (conn->addr != NULL)
+-		g_free(g_steal_pointer(&conn->addr));
++	cancel_emit_idle(conn);
++	detach_bearer(conn);
+ 
+-	if (conn->signal != 0)
+-		g_signal_handler_disconnect(conn->bearer, conn->signal);
++	g_clear_pointer(&conn->apn, g_free);
++	g_clear_pointer(&conn->addr, g_free);
+ 
+-	g_clear_object(&conn->bearer);
++	G_OBJECT_CLASS(qvd_connection_parent_class)->dispose(obj);
+ }
+ 
+ QVDConnection *qvd_connection_new(MMBearerIpFamily ip_type)
+@@ -83,6 +124,63 @@
+ 	return g_dbus_proxy_get_object_path(G_DBUS_PROXY(conn->bearer));
+ }
+ 
++MMBearer *qvd_connection_get_bearer(QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	return conn->bearer;
++}
++
++MMBearerIpFamily qvd_connection_get_ip_type(const QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	return conn->ip_type;
++}
++
++void qvd_connection_set_ip_type(QVDConnection *conn, MMBearerIpFamily ip_type)
++{
++	g_assert(conn != NULL);
++
++	conn->ip_type = ip_type;
++}
++
++const gchar *qvd_connection_get_apn(const QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	return conn->apn;
++}
++
++void qvd_connection_set_apn(QVDConnection *conn, const gchar *apn)
++{
++	g_assert(conn != NULL);
++
++	g_free(conn->apn);
++	conn->apn = g_strdup(apn);
++}
++
++guint16 qvd_connection_get_profile_id(const QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	return conn->profile_id;
++}
++
++void qvd_connection_set_profile_id(QVDConnection *conn, guint16 profile_id)
++{
++	g_assert(conn != NULL);
++
++	conn->profile_id = profile_id;
++}
++
++gboolean qvd_connection_has_bearer(const QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	return conn->bearer != NULL;
++}
++
+ void qvd_connection_get_handles(const QVDConnection *conn,
+ 				guint32 *sub_id, guint32 *conn_id,
+ 				guint8 *local_id)
+@@ -99,6 +197,66 @@
+ 		*local_id = conn->local_id;
+ }
+ 
++gboolean qvd_connection_is_backed_off(const QVDConnection *conn,
++				      guint *remaining_secs)
++{
++	gint64 now;
++
++	g_assert(conn != NULL);
++
++	if (conn->next_retry_us == 0) {
++		if (remaining_secs != NULL)
++			*remaining_secs = 0;
++		return FALSE;
++	}
++
++	now = g_get_monotonic_time();
++	if (now >= conn->next_retry_us) {
++		if (remaining_secs != NULL)
++			*remaining_secs = 0;
++		return FALSE;
++	}
++
++	if (remaining_secs != NULL) {
++		gint64 diff = conn->next_retry_us - now;
++		*remaining_secs = (guint)((diff + G_USEC_PER_SEC - 1) / G_USEC_PER_SEC);
++	}
++
++	return TRUE;
++}
++
++void qvd_connection_reset_backoff(QVDConnection *conn)
++{
++	g_assert(conn != NULL);
++
++	conn->retry_count = 0;
++	conn->next_retry_us = 0;
++}
++
++static gboolean emit_adopted_addr_idle(gpointer data)
++{
++	QVDConnection *conn = QVD_CONNECTION(data);
++
++	conn->emit_idle_id = 0;
++
++	if (conn->requested && conn->addr != NULL)
++		g_signal_emit(conn, conn_signals[ADDR_CHANGED], 0,
++			      conn->ip_type, conn->addr);
++
++	return G_SOURCE_REMOVE;
++}
++
++static void schedule_emit_adopted_addr(QVDConnection *conn)
++{
++	if (conn->emit_idle_id != 0)
++		return;
++
++	conn->emit_idle_id = g_idle_add_full(G_PRIORITY_DEFAULT,
++					     emit_adopted_addr_idle,
++					     g_object_ref(conn),
++					     g_object_unref);
++}
++
+ static void try_notify_address(QVDConnection *conn,
+ 			       GVariant *changed,
+ 			       MMBearerIpFamily ip_type,
+@@ -139,22 +297,51 @@
+ {
+ 	g_autoptr(QVDConnection) conn = QVD_CONNECTION(data);
+ 	g_autoptr(GError) err = NULL;
++	guint delay;
+ 
+ 	if (conn->requested)
+ 		conn->response_wait = FALSE;
+ 
+ 	mm_bearer_connect_finish(MM_BEARER(obj), res, &err);
+ 	if (err != NULL) {
+-		if (conn->requested) {
+-			g_printerr("Failed to connect: %s\n", err->message);
+-			g_signal_emit(conn, conn_signals[ADDR_CHANGED], 0, conn->ip_type, NULL);
++		if (!conn->requested)
++			return;
++
++		if (conn->ip_type == MM_BEARER_IP_FAMILY_IPV4 &&
++		    qvd_is_ipv6_only_error(err->domain, err->code, err->message) &&
++		    !conn->ipv6_fallback_tried) {
++			conn->ipv6_fallback_tried = TRUE;
++			g_message("IPv6-only bearer required for APN '%s'; retrying with IPv6: %s\n",
++				  conn->apn ? conn->apn : "", err->message);
++			g_signal_emit(conn, conn_signals[IPV6_FALLBACK], 0);
++			return;
+ 		}
+ 
++		conn->retry_count++;
++		delay = qvd_backoff_delay_secs(conn->retry_count);
++		conn->next_retry_us = g_get_monotonic_time() +
++				      (gint64)delay * G_USEC_PER_SEC;
++
++		g_printerr("Failed to connect (attempt %u, backing off %u s): %s\n",
++			   conn->retry_count, delay, err->message);
++
++		if (qvd_is_call_already_present_error(err->message) ||
++		    qvd_is_ipv6_only_error(err->domain, err->code, err->message))
++			g_signal_emit(conn, conn_signals[RESCAN_BEARERS], 0);
++
++		g_signal_emit(conn, conn_signals[ADDR_CHANGED], 0, conn->ip_type, NULL);
+ 		return;
+ 	}
+ 
+-	if (conn->addr != NULL)
++	qvd_connection_reset_backoff(conn);
++
++	if (conn->addr == NULL && conn->bearer != NULL)
++		conn->addr = qvd_extract_bearer_ip(conn->bearer, conn->ip_type);
++
++	if (conn->addr != NULL) {
++		conn->adopted_connected = TRUE;
+ 		g_signal_emit(conn, conn_signals[ADDR_CHANGED], 0, conn->ip_type, conn->addr);
++	}
+ }
+ 
+ void qvd_connection_connect(QVDConnection *conn)
+@@ -162,10 +349,27 @@
+ 	g_assert(conn != NULL);
+ 
+ 	conn->requested = TRUE;
+-	conn->response_wait = TRUE;
+ 
+-	if (conn->bearer != NULL)
+-		mm_bearer_connect(conn->bearer, NULL, on_connect, g_object_ref(conn));
++	if (conn->bearer == NULL) {
++		conn->response_wait = TRUE;
++		return;
++	}
++
++	if (conn->adopted_connected && conn->addr != NULL &&
++	    mm_bearer_get_connected(conn->bearer)) {
++		conn->response_wait = FALSE;
++		qvd_connection_reset_backoff(conn);
++		schedule_emit_adopted_addr(conn);
++		return;
++	}
++
++	if (conn->adopted_connected) {
++		conn->adopted_connected = FALSE;
++		g_clear_pointer(&conn->addr, g_free);
++	}
++
++	conn->response_wait = TRUE;
++	mm_bearer_connect(conn->bearer, NULL, on_connect, g_object_ref(conn));
+ }
+ 
+ static void on_disconnect(GObject *obj, GAsyncResult *res, gpointer data)
+@@ -193,21 +397,40 @@
+ void qvd_connection_disconnect(QVDConnection *conn)
+ {
+ 	g_assert(conn != NULL);
+-	g_assert(conn->bearer != NULL);
+ 
++	cancel_emit_idle(conn);
+ 	conn->requested = FALSE;
++	conn->adopted_connected = FALSE;
++	qvd_connection_reset_backoff(conn);
++
++	if (conn->bearer == NULL)
++		return;
++
+ 	conn->response_wait = TRUE;
++	mm_bearer_disconnect(conn->bearer, NULL, on_disconnect, g_object_ref(conn));
++}
++
++void qvd_connection_clear_bearer(QVDConnection *conn)
++{
++	g_assert(conn != NULL);
+ 
+-	if (conn->bearer != NULL)
+-		mm_bearer_disconnect(conn->bearer, NULL, on_disconnect, g_object_ref(conn));
++	cancel_emit_idle(conn);
++	detach_bearer(conn);
++	g_clear_pointer(&conn->addr, g_free);
+ }
+ 
+-static void on_bearer_properties_changed(GDBusProxy* bearer,
+-					 GVariant* changed,
+-					 char** invalidated,
++static void on_bearer_properties_changed(GDBusProxy *bearer,
++					 GVariant *changed,
++					 char **invalidated,
+ 					 gpointer data)
+ {
+ 	QVDConnection *conn = QVD_CONNECTION(data);
++	g_autoptr(GVariant) connected_var = NULL;
++
++	connected_var = g_variant_lookup_value(changed, "Connected",
++					       G_VARIANT_TYPE_BOOLEAN);
++	if (connected_var != NULL && !g_variant_get_boolean(connected_var))
++		conn->adopted_connected = FALSE;
+ 
+ 	g_assert(conn->ip_type == MM_BEARER_IP_FAMILY_IPV4
+ 	      || conn->ip_type == MM_BEARER_IP_FAMILY_IPV6);
+@@ -220,14 +443,46 @@
+ void qvd_connection_set_bearer(QVDConnection *conn, MMBearer *bearer)
+ {
+ 	g_assert(conn != NULL);
+-	g_assert(conn->bearer == NULL);
++
++	cancel_emit_idle(conn);
++	detach_bearer(conn);
++	g_clear_pointer(&conn->addr, g_free);
+ 
+ 	conn->bearer = g_object_ref(bearer);
++	conn->signal = g_signal_connect(bearer, "g-properties-changed",
++					G_CALLBACK(on_bearer_properties_changed),
++					conn);
+ 
++	if (conn->requested) {
++		conn->response_wait = TRUE;
++		mm_bearer_connect(bearer, NULL, on_connect, g_object_ref(conn));
++	}
++}
++
++void qvd_connection_adopt_connected_bearer(QVDConnection *conn,
++					   MMBearer *bearer,
++					   MMBearerIpFamily effective_ip_type,
++					   const gchar *addr)
++{
++	g_assert(conn != NULL);
++	g_assert(bearer != NULL);
++	g_assert(addr != NULL);
++
++	cancel_emit_idle(conn);
++	detach_bearer(conn);
++
++	conn->ip_type = effective_ip_type;
++	conn->bearer = g_object_ref(bearer);
+ 	conn->signal = g_signal_connect(bearer, "g-properties-changed",
+ 					G_CALLBACK(on_bearer_properties_changed),
+ 					conn);
+ 
++	g_free(conn->addr);
++	conn->addr = g_strdup(addr);
++	conn->adopted_connected = TRUE;
++	conn->response_wait = FALSE;
++	qvd_connection_reset_backoff(conn);
++
+ 	if (conn->requested)
+-		mm_bearer_connect(bearer, NULL, on_connect, conn);
++		schedule_emit_adopted_addr(conn);
+ }
+diff --git a/qvd-connection.h b/qvd-connection.h
+--- a/qvd-connection.h	2026-11-24 05:45:49.000000000 +0530
++++ b/qvd-connection.h	2026-12-27 22:16:00.106802562 +0530
+@@ -18,6 +18,14 @@
+ QVDConnection *qvd_connection_new(MMBearerIpFamily ip_type);
+ 
+ const gchar *qvd_connection_get_path(QVDConnection *conn);
++MMBearer *qvd_connection_get_bearer(QVDConnection *conn);
++MMBearerIpFamily qvd_connection_get_ip_type(const QVDConnection *conn);
++void qvd_connection_set_ip_type(QVDConnection *conn, MMBearerIpFamily ip_type);
++const gchar *qvd_connection_get_apn(const QVDConnection *conn);
++void qvd_connection_set_apn(QVDConnection *conn, const gchar *apn);
++guint16 qvd_connection_get_profile_id(const QVDConnection *conn);
++void qvd_connection_set_profile_id(QVDConnection *conn, guint16 profile_id);
++gboolean qvd_connection_has_bearer(const QVDConnection *conn);
+ 
+ void qvd_connection_get_handles(const QVDConnection *conn,
+ 				guint32 *sub_id, guint32 *conn_id,
+@@ -26,9 +34,18 @@
+ 				guint32 sub_id, guint32 conn_id,
+ 				guint8 local_id);
+ 
++gboolean qvd_connection_is_backed_off(const QVDConnection *conn,
++				      guint *remaining_secs);
++void qvd_connection_reset_backoff(QVDConnection *conn);
++
+ void qvd_connection_connect(QVDConnection *conn);
+ void qvd_connection_disconnect(QVDConnection *conn);
++void qvd_connection_clear_bearer(QVDConnection *conn);
+ void qvd_connection_set_bearer(QVDConnection *conn, MMBearer *bearer);
++void qvd_connection_adopt_connected_bearer(QVDConnection *conn,
++					   MMBearer *bearer,
++					   MMBearerIpFamily effective_ip_type,
++					   const gchar *addr);
+ 
+ G_END_DECLS
+ 
+diff --git a/qvd-modem.c b/qvd-modem.c
+--- a/qvd-modem.c	2026-11-24 05:45:49.000000000 +0530
++++ b/qvd-modem.c	2026-12-27 22:16:00.118802640 +0530
+@@ -8,9 +8,11 @@
+ #include <libmm-glib.h>
+ #include <ModemManager-enums.h>
+ #include <stdio.h>
++#include <string.h>
+ 
+ #include "qvd-connection.h"
+ #include "qvd-modem.h"
++#include "qvd-policy.h"
+ 
+ enum {
+ 	ADDR_CHANGED,
+@@ -24,12 +26,20 @@
+ 	MMManager *manager;
+ 	MMModem *modem;
+ 	GHashTable *bearers;
++	GHashTable *ipv6_preferred_apns;
+ 	GPtrArray *pending_bearers;
+ };
+ 
+-struct qvd_pending_bearer {
+-	MMBearerProperties *props;
++struct qvd_bearer_lookup {
++	QVDModem *ctx;
++	QVDConnection *conn;
+ 	GTask *task;
++	gchar *apn;
++	MMBearerIpFamily ip_family;
++	guint16 profile_idx_3gpp;
++	gboolean connect_after;
++	gboolean adopt_only;
++	gboolean cleanup_stale;
+ };
+ 
+ struct qvd_bearer_config {
+@@ -47,9 +57,24 @@
+ 					GCancellable *cancellable,
+ 					GError **out_err);
+ static void qvd_modem_dispose(GObject *obj);
++static void start_bearer_lookup(struct qvd_bearer_lookup *lookup);
+ 
+ static guint modem_signals[N_SIGNALS];
+ 
++static void qvd_bearer_lookup_free(gpointer data)
++{
++	struct qvd_bearer_lookup *lookup = data;
++
++	if (lookup == NULL)
++		return;
++
++	g_clear_object(&lookup->ctx);
++	g_clear_object(&lookup->conn);
++	g_clear_object(&lookup->task);
++	g_free(lookup->apn);
++	g_free(lookup);
++}
++
+ static void qvd_modem_class_init(QVDModemClass *c)
+ {
+ 	GObjectClass *obj_class = G_OBJECT_CLASS(c);
+@@ -76,28 +101,227 @@
+ {
+ }
+ 
++static void delete_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data)
++{
++	g_autofree gchar *path = data;
++	g_autoptr(GError) err = NULL;
++
++	if (!mm_modem_delete_bearer_finish(MM_MODEM(obj), res, &err))
++		g_warning("Failed to delete stale bearer %s: %s\n",
++			  path ? path : "(null)", err ? err->message : "unknown");
++	else
++		g_info("Deleted stale bearer %s\n", path ? path : "(null)");
++}
++
+ static void create_bearer_ready(GObject *obj, GAsyncResult *res, gpointer data)
+ {
+-	GTask *task = G_TASK(data);
+-	QVDConnection *conn;
+-	GError *err = NULL;
+-	MMBearer *bearer;
++	struct qvd_bearer_lookup *lookup = data;
++	g_autoptr(GError) err = NULL;
++	g_autoptr(MMBearer) bearer = NULL;
+ 
+ 	bearer = mm_modem_create_bearer_finish(MM_MODEM(obj), res, &err);
+ 	if (err != NULL) {
+ 		g_printerr("Failed to create bearer: %s\n", err->message);
+-		g_task_return_error(task, err);
+-		goto err;
++		if (lookup->task != NULL)
++			g_task_return_error(lookup->task, g_steal_pointer(&err));
++		qvd_bearer_lookup_free(lookup);
++		return;
++	}
++
++	qvd_connection_set_bearer(lookup->conn, bearer);
++
++	if (lookup->task != NULL)
++		g_task_return_boolean(lookup->task, TRUE);
++	else if (lookup->connect_after)
++		qvd_connection_connect(lookup->conn);
++
++	qvd_bearer_lookup_free(lookup);
++}
++
++static void create_new_bearer(struct qvd_bearer_lookup *lookup)
++{
++	g_autoptr(MMBearerProperties) props = NULL;
++
++	if (lookup->ctx->modem == NULL) {
++		if (lookup->task != NULL)
++			g_task_return_new_error(lookup->task,
++						G_IO_ERROR,
++						G_IO_ERROR_NOT_CONNECTED,
++						"Modem disappeared before creating bearer");
++		qvd_bearer_lookup_free(lookup);
++		return;
++	}
++
++	props = mm_bearer_properties_new();
++	mm_bearer_properties_set_apn(props, lookup->apn);
++	mm_bearer_properties_set_ip_type(props, lookup->ip_family);
++	if (lookup->profile_idx_3gpp != 0xffff)
++		mm_bearer_properties_set_profile_id(props, lookup->profile_idx_3gpp);
++
++	mm_modem_create_bearer(lookup->ctx->modem, props, NULL,
++			       create_bearer_ready, lookup);
++}
++
++static void list_bearers_ready(GObject *obj, GAsyncResult *res, gpointer data)
++{
++	struct qvd_bearer_lookup *lookup = data;
++	QVDModem *ctx = lookup->ctx;
++	g_autoptr(GError) err = NULL;
++	GList *bearers = NULL;
++	GList *l;
++	MMBearer *best_connected = NULL;
++	MMBearerIpFamily best_ip_family = lookup->ip_family;
++	gchar *best_addr = NULL;
++	MMBearer *best_disconnected = NULL;
++	g_autoptr(GPtrArray) stale_paths = NULL;
++
++	stale_paths = g_ptr_array_new_with_free_func(g_free);
++
++	bearers = mm_modem_list_bearers_finish(MM_MODEM(obj), res, &err);
++	if (err != NULL) {
++		g_warning("Failed to list existing bearers: %s\n", err->message);
++		if (lookup->adopt_only) {
++			qvd_bearer_lookup_free(lookup);
++			return;
++		}
++		create_new_bearer(lookup);
++		return;
++	}
++
++	for (l = bearers; l != NULL; l = l->next) {
++		MMBearer *b = MM_BEARER(l->data);
++		MMBearerProperties *p;
++		const gchar *apn;
++		gboolean connected;
++
++		if (mm_bearer_get_bearer_type(b) == MM_BEARER_TYPE_DEFAULT_ATTACH)
++			continue;
++
++		p = mm_bearer_peek_properties(b);
++		if (p == NULL)
++			continue;
++
++		apn = mm_bearer_properties_get_apn(p);
++		if (g_strcmp0(apn, lookup->apn) != 0)
++			continue;
++
++		connected = mm_bearer_get_connected(b);
++		if (connected) {
++			MMBearerIpFamily b_ip = mm_bearer_properties_get_ip_type(p);
++			g_autofree gchar *addr6 = qvd_extract_bearer_ip(b, MM_BEARER_IP_FAMILY_IPV6);
++			g_autofree gchar *addr4 = qvd_extract_bearer_ip(b, MM_BEARER_IP_FAMILY_IPV4);
++
++			if (lookup->ip_family == MM_BEARER_IP_FAMILY_IPV6 && addr6 != NULL) {
++				if (best_connected == NULL) {
++					best_connected = g_object_ref(b);
++					best_ip_family = MM_BEARER_IP_FAMILY_IPV6;
++					best_addr = g_steal_pointer(&addr6);
++				}
++			} else if (lookup->ip_family == MM_BEARER_IP_FAMILY_IPV4 && addr4 != NULL) {
++				if (best_connected == NULL) {
++					best_connected = g_object_ref(b);
++					best_ip_family = MM_BEARER_IP_FAMILY_IPV4;
++					best_addr = g_steal_pointer(&addr4);
++				}
++			} else if (lookup->ip_family == MM_BEARER_IP_FAMILY_IPV4 &&
++				   addr6 != NULL &&
++				   b_ip == MM_BEARER_IP_FAMILY_IPV6) {
++				if (best_connected == NULL) {
++					best_connected = g_object_ref(b);
++					best_ip_family = MM_BEARER_IP_FAMILY_IPV6;
++					best_addr = g_steal_pointer(&addr6);
++				}
++			}
++		} else {
++			MMBearerIpFamily b_ip = mm_bearer_properties_get_ip_type(p);
++			const gchar *path = mm_bearer_get_path(b);
++
++			if (!lookup->adopt_only &&
++			    best_connected == NULL &&
++			    best_disconnected == NULL &&
++			    b_ip == lookup->ip_family) {
++				best_disconnected = g_object_ref(b);
++			} else if (lookup->cleanup_stale && path != NULL) {
++				g_ptr_array_add(stale_paths, g_strdup(path));
++			}
++		}
+ 	}
+ 
+-	conn = QVD_CONNECTION(g_task_get_task_data(task));
++	g_list_free_full(bearers, g_object_unref);
++
++	if (best_connected != NULL && best_disconnected != NULL) {
++		const gchar *path = mm_bearer_get_path(best_disconnected);
++		if (lookup->cleanup_stale && path != NULL)
++			g_ptr_array_add(stale_paths, g_strdup(path));
++		g_clear_object(&best_disconnected);
++	}
++
++	if (ctx->modem != NULL) {
++		for (guint i = 0; i < stale_paths->len; i++) {
++			gchar *path = g_ptr_array_index(stale_paths, i);
++			mm_modem_delete_bearer(ctx->modem, path, NULL,
++					       delete_bearer_ready, g_strdup(path));
++		}
++	}
++
++	if (best_connected != NULL) {
++		g_info("Adopting connected bearer %s for APN '%s' (ip_type=%d, addr=%s)\n",
++		       mm_bearer_get_path(best_connected), lookup->apn,
++		       best_ip_family, best_addr);
++
++		if (best_ip_family == MM_BEARER_IP_FAMILY_IPV6 &&
++		    lookup->ip_family == MM_BEARER_IP_FAMILY_IPV4) {
++			g_hash_table_add(ctx->ipv6_preferred_apns, g_strdup(lookup->apn));
++		}
++
++		qvd_connection_adopt_connected_bearer(lookup->conn, best_connected,
++						      best_ip_family, best_addr);
++		g_object_unref(best_connected);
++		g_free(best_addr);
++
++		if (lookup->task != NULL)
++			g_task_return_boolean(lookup->task, TRUE);
++		else if (lookup->connect_after)
++			qvd_connection_connect(lookup->conn);
++
++		qvd_bearer_lookup_free(lookup);
++		return;
++	}
++
++	if (lookup->adopt_only) {
++		g_clear_object(&best_disconnected);
++		qvd_bearer_lookup_free(lookup);
++		return;
++	}
++
++	if (best_disconnected != NULL) {
++		g_info("Reusing disconnected bearer %s for APN '%s' (ip_type=%d)\n",
++		       mm_bearer_get_path(best_disconnected), lookup->apn,
++		       lookup->ip_family);
++		qvd_connection_set_bearer(lookup->conn, best_disconnected);
++		g_object_unref(best_disconnected);
++
++		if (lookup->task != NULL)
++			g_task_return_boolean(lookup->task, TRUE);
++		else if (lookup->connect_after)
++			qvd_connection_connect(lookup->conn);
++
++		qvd_bearer_lookup_free(lookup);
++		return;
++	}
+ 
+-	qvd_connection_set_bearer(conn, bearer);
++	create_new_bearer(lookup);
++}
+ 
+-	g_task_return_boolean(task, TRUE);
++static void start_bearer_lookup(struct qvd_bearer_lookup *lookup)
++{
++	if (lookup->ctx->modem == NULL) {
++		g_warning("Deferring connection until ModemManager QRTR modem can be detected\n");
++		g_ptr_array_add(lookup->ctx->pending_bearers, lookup);
++		return;
++	}
+ 
+-err:
+-	g_object_unref(task);
++	mm_modem_list_bearers(lookup->ctx->modem, NULL, list_bearers_ready, lookup);
+ }
+ 
+ static gboolean is_bearer_listed(QVDConnection *conn, GVariant *bearers)
+@@ -126,6 +350,13 @@
+ 	return matched;
+ }
+ 
++static void reset_conn_backoff(gpointer k, gpointer v, gpointer data)
++{
++	(void)k;
++	(void)data;
++	qvd_connection_reset_backoff(QVD_CONNECTION(v));
++}
++
+ static void on_modem_props_changed(GDBusProxy *modem,
+ 				   GVariant *changed,
+ 				   char **invalidated,
+@@ -135,51 +366,51 @@
+ 	QVDModem *ctx = QVD_MODEM(data);
+ 	QVDConnection *conn;
+ 	GHashTableIter tracked_bearers;
+-	GVariantIter *props;
+ 	gpointer k, v;
+-	GVariant *prop;
+-	gchar *name;
++	g_autoptr(GVariant) state_var = NULL;
++	g_autoptr(GVariant) bearers_var = NULL;
+ 
+-	g_variant_get(changed, "a{sv}", &props);
+-	while (g_variant_iter_loop(props, "{sv}", &name, &prop)) {
+-		if (!strcmp(name, "Bearers"))
+-			break;
+-	}
++	(void)modem;
++	(void)invalidated;
+ 
+-	g_variant_iter_free(props);
+-
+-	if (name == NULL || prop == NULL)
++	state_var = g_variant_lookup_value(changed, "State", G_VARIANT_TYPE_INT32);
++	if (state_var != NULL)
++		g_hash_table_foreach(ctx->bearers, reset_conn_backoff, NULL);
++
++	bearers_var = g_variant_lookup_value(changed, "Bearers",
++					     G_VARIANT_TYPE_OBJECT_PATH_ARRAY);
++	if (bearers_var == NULL)
+ 		return;
+ 
+-	g_free(name);
+-
+ 	g_hash_table_iter_init(&tracked_bearers, ctx->bearers);
+ 	while (g_hash_table_iter_next(&tracked_bearers, &k, &v)) {
+ 		config = k;
+ 		conn = QVD_CONNECTION(v);
+ 
+-		if (!is_bearer_listed(conn, prop)) {
++		if (!is_bearer_listed(conn, bearers_var)) {
++			qvd_connection_reset_backoff(conn);
+ 			g_signal_emit(ctx, modem_signals[ADDR_CHANGED], 0,
+-				      QVD_CONNECTION(v), config->ip_type, NULL);
++				      conn, config->ip_type, NULL);
+ 			g_hash_table_iter_remove(&tracked_bearers);
+ 			g_warning("Bearer removed remotely");
+ 		}
+ 	}
+-
+-	g_variant_unref(prop);
+ }
+ 
+-static void on_object_added(QVDConnection *conn,
++static void on_object_added(MMManager *manager,
+ 			    GDBusObject *object,
+ 			    gpointer data)
+ {
+-	MMModem *modem;
++	g_autoptr(MMModem) modem = NULL;
+ 	const MMModemPortInfo *ports;
+-	struct qvd_pending_bearer *pending;
++	struct qvd_bearer_lookup *lookup;
++	GPtrArray *pending;
+ 	guint n_ports = 0, i;
+ 	gboolean is_qrtr = FALSE;
+ 	QVDModem *ctx = QVD_MODEM(data);
+ 
++	(void)manager;
++
+ 	modem = mm_object_get_modem(MM_OBJECT(object));
+ 	if (modem == NULL)
+ 		return;
+@@ -195,21 +426,27 @@
+ 	}
+ 
+ 	if (is_qrtr) {
+-		g_info("New ModemManager QRTR modem detected: path: %s\n", mm_modem_get_path(modem));
++		g_info("New ModemManager QRTR modem detected: path: %s\n",
++		       mm_modem_get_path(modem));
++		g_clear_object(&ctx->modem);
+ 		ctx->modem = g_object_ref(modem);
+ 		g_signal_connect(modem, "g-properties-changed",
+ 				 G_CALLBACK(on_modem_props_changed), ctx);
+ 
+-		for (i = 0; i < ctx->pending_bearers->len; i++) {
+-			pending = ctx->pending_bearers->pdata[i];
+-			mm_modem_create_bearer(ctx->modem, pending->props, NULL, create_bearer_ready, pending->task);
+-			g_object_unref(pending->props);
++		g_hash_table_foreach(ctx->bearers, reset_conn_backoff, NULL);
++
++		pending = g_steal_pointer(&ctx->pending_bearers);
++		ctx->pending_bearers = g_ptr_array_new_full(0, qvd_bearer_lookup_free);
++
++		for (i = 0; i < pending->len; i++) {
++			lookup = g_steal_pointer(&pending->pdata[i]);
++			start_bearer_lookup(lookup);
+ 		}
+ 
+-		g_ptr_array_unref(g_steal_pointer(&ctx->pending_bearers));
+-		ctx->pending_bearers = g_ptr_array_new_full(0, g_free);
++		g_ptr_array_unref(pending);
+ 	} else {
+-		g_info("Ignoring new modem: path %s, not a qrtr modem.\n", mm_modem_get_path(modem));
++		g_info("Ignoring new modem: path %s, not a qrtr modem.\n",
++		       mm_modem_get_path(modem));
+ 	}
+ }
+ 
+@@ -219,17 +456,22 @@
+ 	QVDModem *ctx = QVD_MODEM(data);
+ 	QVDConnection *conn = QVD_CONNECTION(v);
+ 
++	qvd_connection_reset_backoff(conn);
+ 	g_signal_emit(ctx, modem_signals[ADDR_CHANGED], 0, conn, config->ip_type, NULL);
+ }
+ 
+-
+-static void on_object_removed(QVDConnection *conn,
++static void on_object_removed(MMManager *manager,
+ 			      GDBusObject *object,
+ 			      gpointer data)
+ {
+ 	QVDModem *ctx = QVD_MODEM(data);
+ 	const gchar *removed_path, *path;
+ 
++	(void)manager;
++
++	if (ctx->modem == NULL)
++		return;
++
+ 	removed_path = mm_object_get_path(MM_OBJECT(object));
+ 	path = mm_modem_get_path(ctx->modem);
+ 
+@@ -247,11 +489,14 @@
+ static void find_modem(gpointer memb, gpointer data)
+ {
+ 	MMModem **out = data;
+-	MMModem *modem;
++	g_autoptr(MMModem) modem = NULL;
+ 	const MMModemPortInfo *ports;
+ 	guint n_ports = 0, i;
+ 	gboolean is_qrtr = FALSE;
+ 
++	if (*out != NULL)
++		return;
++
+ 	modem = mm_object_get_modem(memb);
+ 	if (modem == NULL)
+ 		return;
+@@ -321,7 +566,9 @@
+ 
+ 	ctx->bearers = g_hash_table_new_full(qvd_bearer_config_hash, qvd_bearer_config_equal,
+ 					     g_free, g_object_unref);
+-	ctx->pending_bearers = g_ptr_array_new_full(0, g_free);
++	ctx->ipv6_preferred_apns = g_hash_table_new_full(g_str_hash, g_str_equal,
++							 g_free, NULL);
++	ctx->pending_bearers = g_ptr_array_new_full(0, qvd_bearer_lookup_free);
+ 
+ 	return TRUE;
+ }
+@@ -333,11 +580,17 @@
+ 	if (ctx->bearers != NULL)
+ 		g_hash_table_destroy(g_steal_pointer(&ctx->bearers));
+ 
++	if (ctx->ipv6_preferred_apns != NULL)
++		g_hash_table_destroy(g_steal_pointer(&ctx->ipv6_preferred_apns));
++
+ 	if (ctx->pending_bearers != NULL)
+ 		g_ptr_array_unref(g_steal_pointer(&ctx->pending_bearers));
+ 
++	g_clear_object(&ctx->modem);
+ 	g_clear_object(&ctx->manager);
+ 	g_clear_object(&ctx->dbus);
++
++	G_OBJECT_CLASS(qvd_modem_parent_class)->dispose(obj);
+ }
+ 
+ QVDModem *qvd_modem_new(GError **err)
+@@ -355,8 +608,79 @@
+ 	g_signal_emit(ctx, modem_signals[ADDR_CHANGED], 0, conn, ip_type, addr);
+ }
+ 
++static void on_ipv6_fallback(QVDConnection *conn, gpointer data)
++{
++	QVDModem *ctx = QVD_MODEM(data);
++	const gchar *apn = qvd_connection_get_apn(conn);
++	MMBearer *old_bearer = qvd_connection_get_bearer(conn);
++	struct qvd_bearer_config old_key, *new_key;
++	struct qvd_bearer_lookup *lookup;
++
++	if (apn == NULL)
++		return;
++
++	g_hash_table_add(ctx->ipv6_preferred_apns, g_strdup(apn));
++
++	if (ctx->modem != NULL && old_bearer != NULL &&
++	    !mm_bearer_get_connected(old_bearer)) {
++		const gchar *path = mm_bearer_get_path(old_bearer);
++		if (path != NULL)
++			mm_modem_delete_bearer(ctx->modem, path, NULL,
++					       delete_bearer_ready, g_strdup(path));
++	}
++
++	g_object_ref(conn);
++	qvd_connection_clear_bearer(conn);
++
++	old_key.ip_type = MM_BEARER_IP_FAMILY_IPV4;
++	g_strlcpy(old_key.apn, apn, sizeof(old_key.apn));
++	g_hash_table_remove(ctx->bearers, &old_key);
++
++	qvd_connection_set_ip_type(conn, MM_BEARER_IP_FAMILY_IPV6);
++
++	new_key = g_malloc(sizeof(*new_key));
++	new_key->ip_type = MM_BEARER_IP_FAMILY_IPV6;
++	g_strlcpy(new_key->apn, apn, sizeof(new_key->apn));
++	g_hash_table_replace(ctx->bearers, new_key, conn);
++
++	lookup = g_new0(struct qvd_bearer_lookup, 1);
++	lookup->ctx = g_object_ref(ctx);
++	lookup->conn = g_object_ref(conn);
++	lookup->apn = g_strdup(apn);
++	lookup->ip_family = MM_BEARER_IP_FAMILY_IPV6;
++	lookup->profile_idx_3gpp = qvd_connection_get_profile_id(conn);
++	lookup->connect_after = TRUE;
++	lookup->adopt_only = FALSE;
++	lookup->cleanup_stale = TRUE;
++
++	start_bearer_lookup(lookup);
++}
++
++static void on_rescan_bearers(QVDConnection *conn, gpointer data)
++{
++	QVDModem *ctx = QVD_MODEM(data);
++	const gchar *apn = qvd_connection_get_apn(conn);
++	struct qvd_bearer_lookup *lookup;
++
++	if (ctx->modem == NULL || apn == NULL)
++		return;
++
++	lookup = g_new0(struct qvd_bearer_lookup, 1);
++	lookup->ctx = g_object_ref(ctx);
++	lookup->conn = g_object_ref(conn);
++	lookup->apn = g_strdup(apn);
++	lookup->ip_family = qvd_connection_get_ip_type(conn);
++	lookup->profile_idx_3gpp = qvd_connection_get_profile_id(conn);
++	lookup->connect_after = FALSE;
++	lookup->adopt_only = TRUE;
++	lookup->cleanup_stale = FALSE;
++
++	start_bearer_lookup(lookup);
++}
++
+ gboolean qvd_modem_get_connection_finish(QVDModem *ctx, GAsyncResult *res, GError **err)
+ {
++	(void)ctx;
+ 	return g_task_propagate_boolean(G_TASK(res), err);
+ }
+ 
+@@ -369,50 +693,76 @@
+ 					gpointer data)
+ {
+ 	struct qvd_bearer_config *conf;
+-	struct qvd_pending_bearer *pending;
++	struct qvd_bearer_lookup *lookup;
+ 	GTask *task;
+ 	QVDConnection *conn;
+-	MMBearerProperties *props;
++	MMBearerIpFamily effective_family;
++	gboolean ipv6_hint;
++	guint remaining = 0;
+ 
+ 	g_assert(ctx != NULL);
+ 
+ 	task = g_task_new(ctx, cancellable, cb, data);
+ 
++	ipv6_hint = g_hash_table_contains(ctx->ipv6_preferred_apns, apn);
++	effective_family = qvd_effective_ip_family(ip_family, ipv6_hint);
++
+ 	conf = g_malloc(sizeof(struct qvd_bearer_config));
+-	conf->ip_type = ip_family;
+-	strncpy(conf->apn, apn, 255);
+-	conf->apn[255] = '\0';
++	conf->ip_type = effective_family;
++	g_strlcpy(conf->apn, apn, sizeof(conf->apn));
+ 
+ 	if (!g_hash_table_contains(ctx->bearers, conf)) {
+-		conn = qvd_connection_new(ip_family);
++		conn = qvd_connection_new(effective_family);
++		qvd_connection_set_apn(conn, apn);
++		qvd_connection_set_profile_id(conn, profile_idx_3gpp);
+ 		g_signal_connect(conn, "qvd-address-changed",
+ 				 G_CALLBACK(on_address_changed), ctx);
++		g_signal_connect(conn, "qvd-ipv6-fallback",
++				 G_CALLBACK(on_ipv6_fallback), ctx);
++		g_signal_connect(conn, "qvd-rescan-bearers",
++				 G_CALLBACK(on_rescan_bearers), ctx);
+ 		g_hash_table_insert(ctx->bearers, conf, conn);
+ 
+-		props = mm_bearer_properties_new();
+-		mm_bearer_properties_set_apn(props, apn);
+-		mm_bearer_properties_set_ip_type(props, ip_family);
+-		if (profile_idx_3gpp != 0xffff)
+-			mm_bearer_properties_set_profile_id(props, profile_idx_3gpp);
+-
+-		g_task_set_task_data(task, conn, NULL);
+-
+-		if (ctx->modem == NULL) {
+-			g_warning("Deferring connection until ModemManager QRTR modem can be detected\n");
+-
+-			pending = g_malloc(sizeof(*pending));
+-			pending->props = props;
+-			pending->task = task;
++		lookup = g_new0(struct qvd_bearer_lookup, 1);
++		lookup->ctx = g_object_ref(ctx);
++		lookup->conn = g_object_ref(conn);
++		lookup->task = task;
++		lookup->apn = g_strdup(apn);
++		lookup->ip_family = effective_family;
++		lookup->profile_idx_3gpp = profile_idx_3gpp;
++		lookup->connect_after = FALSE;
++		lookup->adopt_only = FALSE;
++		lookup->cleanup_stale = TRUE;
+ 
+-			g_ptr_array_add(ctx->pending_bearers, pending);
+-		} else {
+-			mm_modem_create_bearer(ctx->modem, props, NULL, create_bearer_ready, task);
+-			g_object_unref(props);
+-		}
++		start_bearer_lookup(lookup);
+ 	} else {
+ 		conn = g_hash_table_lookup(ctx->bearers, conf);
+-		g_task_return_boolean(task, true);
+ 		g_free(conf);
++
++		if (qvd_connection_is_backed_off(conn, &remaining)) {
++			g_debug("Suppressing retry for APN '%s' (%u s backoff remaining)\n",
++				apn, remaining);
++			g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_BUSY,
++						"connection backoff active (%u s remaining)",
++						remaining);
++			g_object_unref(task);
++		} else if (qvd_connection_has_bearer(conn)) {
++			g_task_return_boolean(task, TRUE);
++			g_object_unref(task);
++		} else {
++			lookup = g_new0(struct qvd_bearer_lookup, 1);
++			lookup->ctx = g_object_ref(ctx);
++			lookup->conn = g_object_ref(conn);
++			lookup->task = task;
++			lookup->apn = g_strdup(apn);
++			lookup->ip_family = effective_family;
++			lookup->profile_idx_3gpp = profile_idx_3gpp;
++			lookup->connect_after = FALSE;
++			lookup->adopt_only = FALSE;
++			lookup->cleanup_stale = TRUE;
++
++			start_bearer_lookup(lookup);
++		}
+ 	}
+ 
+ 	return g_object_ref(conn);
+diff --git a/qvd-policy.h b/qvd-policy.h
+--- a/qvd-policy.h	1970-01-01 05:30:00.000000000 +0530
++++ b/qvd-policy.h	2026-12-27 22:16:21.757943858 +0530
+@@ -0,0 +1,83 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Pure helper policy functions for IPv6-only IMS handling and retry backoff.
++ */
++
++#ifndef QVD_POLICY_H
++#define QVD_POLICY_H
++
++#include <glib.h>
++#include <libmm-glib.h>
++#include <string.h>
++
++static inline guint qvd_backoff_delay_secs(guint failures)
++{
++	static const guint delays[] = { 5, 10, 20, 60, 300 };
++
++	if (failures == 0)
++		return 0;
++
++	if (failures > G_N_ELEMENTS(delays))
++		return delays[G_N_ELEMENTS(delays) - 1];
++
++	return delays[failures - 1];
++}
++
++static inline gboolean qvd_is_ipv6_only_error(GQuark domain,
++					      gint code,
++					      const gchar *message)
++{
++	if (domain == MM_MOBILE_EQUIPMENT_ERROR &&
++	    code == MM_MOBILE_EQUIPMENT_ERROR_IPV6_ONLY_ALLOWED)
++		return TRUE;
++
++	if (message != NULL &&
++	    (strstr(message, "Ipv6OnlyAllowed") != NULL ||
++	     strstr(message, "pdn-ipv4-call-disallowed") != NULL))
++		return TRUE;
++
++	return FALSE;
++}
++
++static inline gboolean qvd_is_call_already_present_error(const gchar *message)
++{
++	if (message != NULL && strstr(message, "call-already-present") != NULL)
++		return TRUE;
++
++	return FALSE;
++}
++
++static inline MMBearerIpFamily qvd_effective_ip_family(MMBearerIpFamily requested,
++						       gboolean ipv6_only_hint)
++{
++	if (ipv6_only_hint || requested == MM_BEARER_IP_FAMILY_IPV6)
++		return MM_BEARER_IP_FAMILY_IPV6;
++
++	return requested;
++}
++
++static inline gchar *qvd_extract_bearer_ip(MMBearer *bearer,
++					   MMBearerIpFamily ip_type)
++{
++	MMBearerIpConfig *cfg = NULL;
++	const gchar *addr;
++
++	if (bearer == NULL)
++		return NULL;
++
++	if (ip_type == MM_BEARER_IP_FAMILY_IPV6)
++		cfg = mm_bearer_peek_ipv6_config(bearer);
++	else if (ip_type == MM_BEARER_IP_FAMILY_IPV4)
++		cfg = mm_bearer_peek_ipv4_config(bearer);
++
++	if (cfg == NULL)
++		return NULL;
++
++	addr = mm_bearer_ip_config_get_address(cfg);
++	if (addr == NULL || addr[0] == '\0')
++		return NULL;
++
++	return g_strdup(addr);
++}
++
++#endif /* QVD_POLICY_H */
+diff --git a/qvd-server.c b/qvd-server.c
+--- a/qvd-server.c	2026-11-24 05:45:49.000000000 +0530
++++ b/qvd-server.c	2026-12-27 22:16:10.287869010 +0530
+@@ -224,6 +224,14 @@
+ 	guint i;
+ 
+ 	for (i = 0; i < server->conns->len; i++) {
++		if (server->conns->pdata[i] == conn) {
++			g_object_unref(conn);
++			qvd_connection_set_handles(conn, connection, subscription, i);
++			return;
++		}
++	}
++
++	for (i = 0; i < server->conns->len; i++) {
+ 		if (server->conns->pdata[i] == NULL) {
+ 			server->conns->pdata[i] = conn;
+ 			break;
+@@ -246,18 +254,24 @@
+ 
+ 	success = qvd_modem_get_connection_finish(QVD_MODEM(obj), res, &err);
+ 	if (!success) {
+-		g_printerr("IMSD Start Connection: failed to create bearer: %s\n", err->message);
++		if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_BUSY))
++			g_debug("IMSD Start Connection deferred: %s\n", err->message);
++		else
++			g_printerr("IMSD Start Connection: failed to create bearer: %s\n",
++				   err->message);
++		g_clear_error(&err);
+ 		encode_error(connect_data->msg, 1);
++		g_clear_object(&connect_data->conn);
+ 		goto err;
+ 	}
+ 
+-	qvd_connection_connect(connect_data->conn);
+-
+ 	register_connection(connect_data->server,
+ 			    connect_data->conn,
+ 			    connect_data->connection_id,
+ 			    connect_data->subscription_id);
+ 
++	qvd_connection_connect(connect_data->conn);
++
+ 	qvd_connection_get_handles(connect_data->conn, NULL, NULL, &local_id);
+ 
+ 	resp.res.err_status = 0;
+@@ -298,6 +312,7 @@
+ 			   err->message);
+ 		g_clear_error(&err);
+ 		encode_error(msg, 1);
++		g_object_unref(msg);
+ 		return;
+ 	}
+ 
+@@ -314,6 +329,7 @@
+ 			   req.conn_params.ip_family);
+ 		g_clear_error(&err);
+ 		encode_error(msg, 1);
++		g_object_unref(msg);
+ 		return;
+ 	}
+ 
+@@ -488,7 +504,7 @@
+ 	server->outpkt.data_len = 65536;
+ 
+ 	g_info("QMI Connection Address Changed: local_id: %d, conn_id: %d, sub: %d, type: %d, addr: %s\n",
+-	       local_id, conn_id, sub_id, ip_type, addr);
++	       local_id, conn_id, sub_id, ip_type, addr ? addr : "(null)");
+ 	ind.res.err_status = 0;
+ 	ind.connection = local_id;
+ 	ind.orig_conn_id = conn_id;
+@@ -506,7 +522,9 @@
+ 		else if (ip_type == MM_BEARER_IP_FAMILY_IPV6)
+ 			ind.ip_addr.family = IMSD_AF_IPV6;
+ 	} else {
+-		g_clear_object(&server->conns->pdata[local_id]);
++		if (local_id < server->conns->len &&
++		    server->conns->pdata[local_id] == conn)
++			g_clear_object(&server->conns->pdata[local_id]);
+ 
+ 		ind.res.err_code = 13;
+ 		ind.ip_addr_valid = false;
