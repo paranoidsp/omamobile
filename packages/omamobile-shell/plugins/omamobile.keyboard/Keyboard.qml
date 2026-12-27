@@ -53,7 +53,7 @@ Item {
 
   // `shell call omamobile.keyboard state ''`
   function state() {
-    return JSON.stringify({ keyboard: oskOpen, watcher: oskWatch.running, shownByHand: shownByHand, home: homeOnScreen,
+    return JSON.stringify({ keyboard: oskOpen, watcher: launcher ? launcher.oskWatchRunning === true : oskWatch.running, shownByHand: shownByHand, home: homeOnScreen,
                             languages: languagesOpen, listing: listing })
   }
 
@@ -172,7 +172,16 @@ Item {
                              "sm.puri.OSK0", "SetVisible", "b", visible ? "true" : "false"])
   }
 
-  property bool oskOpen: false
+  // Reuse the launcher's single omamobile-osk-watch process when loaded
+  // in the full shell; fall back to a local watcher only standalone.
+  Loader {
+    id: drawerLink
+    source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
+  }
+  readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
+  property bool localOskOpen: false
+  property bool oskWatchCooldown: false
+  readonly property bool oskOpen: launcher ? launcher.oskOpen === true : localOskOpen
 
   // Back puts the keyboard away before anything else, as on Android: while
   // it is up, the back gesture hides it and sends nothing to the app; the
@@ -239,15 +248,17 @@ Item {
   Process {
     id: oskWatch
     command: ["omamobile-osk-watch"]
-    running: true
+    running: !root.launcher && !root.oskWatchCooldown
     stdout: SplitParser {
       onRead: function(line) {
         var words = String(line).trim().split(" ")
-        if (words[0] === "visible") root.oskOpen = words[1] === "true"
+        if (words[0] === "visible") root.localOskOpen = words[1] === "true"
       }
     }
     onExited: {
-      root.oskOpen = false
+      if (root.launcher) return
+      root.localOskOpen = false
+      root.oskWatchCooldown = true
       restart.restart()
     }
   }
@@ -255,6 +266,6 @@ Item {
   Timer {
     id: restart
     interval: 3000
-    onTriggered: oskWatch.running = true
+    onTriggered: root.oskWatchCooldown = false
   }
 }

@@ -71,7 +71,7 @@ Item {
       transform: outputTransform,
       target: target.visible,
       osk: oskOpen,
-      oskWatch: oskWatch.running,
+      oskWatch: launcher ? launcher.oskWatchRunning === true : oskWatch.running,
       lastLayerEvent: lastLayerEvent,
       contact: contactDown,
       holdGuard: holdGuard,
@@ -147,7 +147,16 @@ Item {
   // session bus, through bin/omamobile-osk-watch): Hyprland's layer events
   // did not reach the plugin while the session was locked, which is when a
   // password is typed over the sensor. They are kept for the state call only.
-  property bool oskOpen: false
+  // Reuse the launcher's single omamobile-osk-watch process when loaded
+  // in the full shell; fall back to a local watcher only standalone.
+  Loader {
+    id: drawerLink
+    source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
+  }
+  readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
+  property bool localOskOpen: false
+  property bool oskWatchCooldown: false
+  readonly property bool oskOpen: launcher ? launcher.oskOpen === true : localOskOpen
   property string lastLayerEvent: ""
   Connections {
     target: Hyprland
@@ -160,15 +169,17 @@ Item {
   Process {
     id: oskWatch
     command: ["omamobile-osk-watch"]
-    running: true
+    running: !root.launcher && !root.oskWatchCooldown
     stdout: SplitParser {
       onRead: function(line) {
         var words = String(line).trim().split(" ")
-        if (words[0] === "visible") root.oskOpen = words[1] === "true"
+        if (words[0] === "visible") root.localOskOpen = words[1] === "true"
       }
     }
     onExited: {
-      root.oskOpen = false
+      if (root.launcher) return
+      root.localOskOpen = false
+      root.oskWatchCooldown = true
       oskWatchRestart.restart()
     }
   }
@@ -177,7 +188,7 @@ Item {
   Timer {
     id: oskWatchRestart
     interval: 3000
-    onTriggered: oskWatch.running = true
+    onTriggered: root.oskWatchCooldown = false
   }
 
   // ...and the bridge must not take its keys there for a finger: it reads

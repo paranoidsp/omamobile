@@ -569,6 +569,7 @@ Item {
   // hide button that plugin drew above the keyboard covered a terminal's
   // input line, and Send and Next before that.
   property bool oskOpen: false
+  readonly property bool oskWatchRunning: oskWatch.running
 
   Process {
     id: oskWatch

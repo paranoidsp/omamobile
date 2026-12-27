@@ -35,7 +35,7 @@ Item {
   }
 
   property int taps: 0
-  property bool oskOpen: false
+  readonly property bool oskOpen: !!launcher && launcher.oskOpen === true
   readonly property bool appOnScreen: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels.values.length > 0
 
   // The launcher says whether its strip is up (DrawerLink.js, as the home
@@ -49,20 +49,6 @@ Item {
   readonly property bool drawerOpen: !!launcher && launcher.opened === true
   readonly property int stripHeight: launcher && launcher.stripHeight > 0 ? launcher.stripHeight : 56
   readonly property bool shown: stripUp && appOnScreen && !drawerOpen
-
-  Process {
-    id: oskWatch
-    command: ["omamobile-osk-watch"]
-    running: true
-    stdout: SplitParser {
-      onRead: function(line) {
-        var words = String(line).trim().split(" ")
-        if (words[0] === "visible") root.oskOpen = words[1] === "true"
-      }
-    }
-    onExited: { root.oskOpen = false; again.restart() }
-  }
-  Timer { id: again; interval: 3000; onTriggered: oskWatch.running = true }
 
   // As the pill's double tap: omamobile.keyboard keeps what was asked for
   function toggle() {
