@@ -4,7 +4,7 @@
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=68
+pkgrel=69
 pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
@@ -20,7 +20,7 @@ build() {
 check() { "$startdir/test/all"; }
 
 package_omamobile-settings() {
-  pkgdesc="Journaled settings core: omamobile-set, schema fragments, rollback units, the agent skill (no GUI)"
+  pkgdesc="Journaled settings core: omamobile-set, schema fragments, rollback units, skills linker (no GUI)"
   arch=(any)
   depends=(bash coreutils git jq python systemd)
   install=omamobile-settings.install
@@ -30,6 +30,7 @@ package_omamobile-settings() {
               'brightnessctl: display brightness'
               'python-dbus: the hotspot name and password'
               'polkit: root-backed settings and pattern enrolment'
+              'omamobile-skills: default agent skills (including omamobile-settings)'
               'omamobile-settings-app: the Settings app')
   "$startdir/install" "$pkgdir" core
 }

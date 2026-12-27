@@ -14,6 +14,7 @@ for dir in ~/.agents/skills ~/.claude/skills ~/.codex/skills; do
     [[ $t == "$skills"/* && ! -d $t ]] && rm -f "$link"
   done
   for skill in "$skills"/*/; do
+    [[ -d $skill ]] || continue
     skill=${skill%/}; link="$dir/${skill##*/}"
     if [[ -e $link || -L $link ]] && ! [[ -L $link && $(readlink "$link") == "$skills"/* ]]; then continue; fi
     ln -sfn "$skill" "$link"

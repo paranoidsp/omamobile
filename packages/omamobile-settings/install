@@ -85,4 +85,3 @@ ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphi
 ln -sfn ../omamobile-autobrightness.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
 ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
 install -Dm755 "$source_dir/bin/omamobile-skills-link" "$dest/usr/bin/omamobile-skills-link"
-for f in "$source_dir"/skills/omamobile-settings/*; do install -Dm644 "$f" "$dest/usr/share/omamobile/skills/omamobile-settings/${f##*/}"; done
