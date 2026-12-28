@@ -37,6 +37,15 @@ rc=0; osk frobnicate 2>"$t/err" || rc=$?; [[ $rc == 2 ]] && grep -c "omamobile-o
 [[ $(osk) == "squeekboard runs" ]] || fail "run: squeekboard"
 pass "one keyboard: squeekboard, and nothing else can be chosen"
 
+# It marks its own scope as one to close last when memory runs out, whatever the scope is named after
+printf '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-Hyprland-sh-4f2a.scope\n' >"$t/cgroup"
+: >"$t/calls"; EXTRA=(OMAMOBILE_CGROUP="$t/cgroup"); osk >/dev/null
+grep -qxF 'systemctl --user set-property --runtime app-Hyprland-sh-4f2a.scope ManagedOOMPreference=avoid' "$t/calls" || fail "the keyboard's scope is spared: $(calls)"
+printf '0::/user.slice/user-1000.slice/user@1000.service/app.slice/mobi.phosh.OSK.service\n' >"$t/cgroup"; : >"$t/calls"; osk >/dev/null
+[[ -z $(calls) ]] || fail "in a service its drop-in says it: $(calls)"
+EXTRA=(X=1)
+pass "the keyboard is spared when memory runs out"
+
 # Tactus installed beside it
 fake tactus 'echo "tactus runs"'
 [[ $(osk list | tr '\n' ' ') == "squeekboard tactus " && $(osk which) == squeekboard ]] || fail "installing Tactus chooses nothing"

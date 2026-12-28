@@ -70,7 +70,7 @@ done
 install -Dm644 memory/20-omamobile-floor-service.conf "$d/usr/lib/systemd/system/user@.service.d/20-omamobile-memory.conf"
 install -Dm644 memory/20-omamobile-oomd.conf "$d/usr/lib/systemd/user/app.slice.d/20-omamobile-oomd.conf"
 # ... and never calls, messages, alarms (one service each, by prefix) and the keyboard (uwsm-app's scope: omamobile-osk, or squeekboard after a change of theme)
-for x in omatel-agent mobile-os-msgstore mobile-os-alarm- mobile-os-inhibitd omamobile-call-proximity omamobile-sm8150-notify-feedback omamobile-osk-guard; do
+for x in omatel-agent mobile-os-msgstore mobile-os-alarm- mobile-os-inhibitd omamobile-call-proximity omamobile-sm8150-notify-feedback omamobile-osk-guard mobi.phosh.OSK; do
   install -Dm644 memory/20-omamobile-spare-service.conf "$d/usr/lib/systemd/user/$x.service.d/20-omamobile-memory.conf"
 done
 for x in 'omamobile\x2dosk' squeekboard; do

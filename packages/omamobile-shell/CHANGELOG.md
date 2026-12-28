@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.4 (unreleased)
+
+- When memory runs out, the keyboard is closed last, so it is there to type with.
+
 ## 0.2.189-1.3 (unreleased)
 
 - The program for the screen at the ear sleeps between calls (before, it woke five times a second and used battery). In a call the proximity sensor wakes it.

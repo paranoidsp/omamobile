@@ -17,7 +17,7 @@ f=$s/user/app.slice.d/20-omamobile-oomd.conf
 [[ $(body "$f") == $'[Slice]\nManagedOOMSwap=auto' && ${f##*/} > 10-oomd.conf ]] || fail "the most-swap rule is off, after Omarchy's file"
 pass "the watchdog no longer goes by swap"
 n=0
-for x in omatel-agent mobile-os-msgstore mobile-os-alarm- mobile-os-inhibitd omamobile-call-proximity omamobile-sm8150-notify-feedback omamobile-osk-guard; do
+for x in omatel-agent mobile-os-msgstore mobile-os-alarm- mobile-os-inhibitd omamobile-call-proximity omamobile-sm8150-notify-feedback omamobile-osk-guard mobi.phosh.OSK; do
   [[ $(body "$s/user/$x.service.d/20-omamobile-memory.conf") == $'[Service]\nManagedOOMPreference=avoid' ]] || fail "$x is spared"; n=$((n + 1))
 done
 for x in 'omamobile\x2dosk' squeekboard; do
@@ -27,4 +27,5 @@ done
 grep -q '"mobile-os-%s-%s.service" % (kind, ident)' ../omamobile-settings/bin/mobile-os || fail "an alarm's service has another name now"
 grep -q 'cmd="uwsm-app -- omamobile-osk"' ../omamobile-shell/bin/omamobile-osk-guard || fail "the keyboard is started another way now"
 grep -q 'cmd = "uwsm-app -- squeekboard"' ../omamobile-shell/bin/omamobile-keyboard-theme || fail "a change of theme starts the keyboard another way now"
+grep -q 'set-property --runtime "$unit" ManagedOOMPreference=avoid' ../omamobile-shell/bin/omamobile-osk || fail "the autostart's keyboard no longer spares its own scope"
 pass "calls, messages, alarms and the keyboard are spared ($n names)"
