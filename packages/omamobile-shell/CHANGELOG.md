@@ -5,6 +5,8 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.189-1.1 (unreleased)
 
 - Rebased onto upstream `omamobile-shell` 0.2.189: update sheet shows `"Couldn't check for updates"` when `checked: false` (0.2.186); Mobile data tile reports `"Connecting"` or `"No APN"` without an active bearer (0.2.187); weather widget shows reading age from 40 min and hides readings past 3 h or for another place (0.2.188); Mobile network page distinguishes failed status reads from missing modem software and retries every 3 s (0.2.189). Keeps the ModemManager tile path and all local changes through `1bdc8f01`.
+- With the voice button out, a swipe from the side over it goes Back instead of moving the button.
+- Chromium is read into memory in the background when the launcher starts it, only with 1 GiB or more free.
 
 ## 0.2.185-1.87 (unreleased)
 

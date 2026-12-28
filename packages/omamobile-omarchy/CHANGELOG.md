@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.1.68-1.1 (unreleased)
 
 - Rebased onto upstream `omamobile-omarchy` 0.1.68: adds the `20-usb-gadget.network.d/10-omamobile.conf` drop-in (`RequiredForOnline=no`) so an unplugged `usb0` does not block `systemd-timesyncd` over Wi-Fi (0.1.67), and reports a failed update check as `"updates not checked"` / `checked: false` instead of `"0 package(s) to update"` (0.1.68). Keeps the Omarchy 4.6 port and all local patches through `89a9ba87`.
+- The lock screen waits longer between tries, five at most, when the on-screen keyboard closes by itself.
 
 ## 0.1.66-1.54 (unreleased)
 
