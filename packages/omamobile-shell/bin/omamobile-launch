@@ -454,8 +454,8 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
 # A cold start is mostly waiting for the storage to hand over the app's own
 # libraries and data, a few at a time, as each is first touched. So what an app
 # had mapped a little after it started is written down, and the next start asks
-# for all of it at once, beside the launch: Files opened from a dropped cache in
-# 1.5 s instead of 4.2 s on the OnePlus 7 (28 Dec).
+# of it at once, beside the launch. From a dropped cache on the OnePlus 7 (29 Dec): Files opened in 3.0 s
+# instead of 3.8 s, Chromium in 3.2 instead of 3.65.
 READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
 READAHEAD_MAX_BYTES = 512 * 1024 * 1024
 RECORD_AFTER = 10                        # s after the launch: the app has drawn and loaded

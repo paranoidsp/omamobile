@@ -4,7 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.189-1.10 (unreleased)
 
-- Apps open sooner from cold: what an app loaded last time is read ahead as it starts. Files took 1.5 s instead of 4.2 s.
+- Apps open sooner from cold: what an app loaded last time is read ahead as it starts. On a OnePlus 7 from cold, Files opened in 3.0 s instead of 3.8 s and Chromium in 3.2 s instead of 3.65 s.
 
 ## 0.2.189-1.9 (unreleased)
 
