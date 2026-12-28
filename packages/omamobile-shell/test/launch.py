@@ -84,6 +84,9 @@ class Sandbox:
             "XDG_DATA_HOME": os.path.join(self.root, "data"),
             "XDG_DATA_DIRS": os.path.join(self.root, "none"),
             "XDG_RUNTIME_DIR": self.root,
+            "XDG_CACHE_HOME": os.path.join(self.root, "cache"),
+            "XDG_STATE_HOME": os.path.join(self.root, "state"),
+            "OMAMOBILE_LAUNCH_READAHEAD": "0",   # its own test below
         })
         return self
 
@@ -518,6 +521,55 @@ def a_second_tap_while_the_app_starts_does_not_start_it_again():
                 f.write(value)
             n = launches()
             s.run("app", "claude"); assert launches() == n + 1, value
+
+
+@test
+def readahead_remembers_an_apps_program_files():
+    with tempfile.TemporaryDirectory() as d:
+        proc = os.path.join(d, "proc")
+        for pid in ("10", "11"):
+            os.makedirs(os.path.join(proc, pid))
+            libs = sorted(p for p in (os.path.join("/usr/bin", n) for n in os.listdir("/usr/bin")) if os.path.isfile(p))
+            mine = libs[:6] if pid == "10" else libs[6:12]
+            open(os.path.join(proc, pid, "maps"), "w").write("".join("aa-bb r-xp 0 0:1 5 %s\n" % p for p in mine + ["/home/x/private"]))
+        old = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = d
+        try:
+            assert mod.remember("org.gnome.Nautilus", {"11"}, proc) is True   # 11 ran already
+            listed = open(mod.readahead_list("org.gnome.Nautilus")).read().split()
+            assert listed == libs[:6], listed
+            assert mod.advise(listed) == 6
+            assert mod.advise(listed + ["/etc/hostname"]) == 6
+            assert mod.advise(listed, budget=0) == 0
+            assert mod.remember("org.example.None", {"10", "11"}, proc) is False
+        finally:
+            if old is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = old
+
+
+@test
+def readahead_does_nothing_in_battery_saver():
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "omamobile"))
+        mem = os.path.join(d, "meminfo")
+        open(mem, "w").write("MemAvailable:  2097152 kB\n")
+        fake = os.path.join(d, "chromium")
+        open(fake, "wb").write(b"x")
+        old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = d
+        try:
+            assert mod.saving_battery() is False
+            open(os.path.join(d, "omamobile", "saver.json"), "w").write('{"on": true}')
+            assert mod.saving_battery() is True
+            assert mod.readahead_app("org.gnome.Nautilus", meminfo=mem) is False
+            assert mod.readahead_binary("chromium", {"chromium": fake}, meminfo=mem) is False
+        finally:
+            if old is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old
 
 
 @test
