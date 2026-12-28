@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.3 (unreleased)
+
+- The phone shell no longer crashes now and then right after a start: on Omarchy 4.6 it took its icons through a part of KDE that has that fault. It takes them as it did before; apps are not changed.
+
 ## 0.1.68-1.1 (unreleased)
 
 - Rebased onto upstream `omamobile-omarchy` 0.1.68: adds the `20-usb-gadget.network.d/10-omamobile.conf` drop-in (`RequiredForOnline=no`) so an unplugged `usb0` does not block `systemd-timesyncd` over Wi-Fi (0.1.67), and reports a failed update check as `"updates not checked"` / `checked: false` instead of `"0 package(s) to update"` (0.1.68). Keeps the Omarchy 4.6 port and all local patches through `89a9ba87`.
