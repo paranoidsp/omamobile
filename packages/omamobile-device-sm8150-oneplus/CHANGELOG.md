@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.2
+
+- Some Wi-Fi routers turn a phone away from 2.4 GHz at first. On a weak 5 GHz link the phone now asks again after a few seconds, instead of staying there for up to half an hour.
+
 ## 0.13.1
 
 - With the screen off and no screen plugged in, the desktop dock's watcher sleeps instead of waking twice a second.
@@ -117,7 +121,6 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 
 - The phone never goes to sleep without a wake clock of 75 minutes at most. If that can't be set, it stays awake.
 - While it charges through the cable, the phone stays awake.
-- Some Wi-Fi routers turn a phone away from 2.4 GHz at first. On a weak 5 GHz link the phone now asks again after a few seconds, instead of staying there for up to half an hour.
 
 ## 0.4.0 (unreleased)
 
