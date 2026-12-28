@@ -129,7 +129,7 @@ QML
     XDG_DATA_DIRS="$tmp/user/flatpak/exports/share:$tmp/sys/flatpak/exports/share" \
     QT_QPA_PLATFORM=offscreen \
     quickshell -n -p "$tmp/test.qml" 2>&1) || { printf '%s\n' "$qs_out" >&2; fail "quickshell DesktopEntries live test"; }
-  printf '%s\n' "$qs_out" | grep -q 'PASS_ALL' || { printf '%s\n' "$qs_out" >&2; fail "quickshell DesktopEntries live test did not pass"; }
+  printf '%s\n' "$qs_out" | grep -c 'PASS_ALL' >/dev/null || { printf '%s\n' "$qs_out" >&2; fail "quickshell DesktopEntries live test did not pass"; }
   pass "DesktopEntries detects user and system Flatpak symlink add/remove immediately"
 else
   pass "DesktopEntries live test # SKIP no quickshell"
