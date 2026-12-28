@@ -147,8 +147,9 @@ def daemon():
     if w != current():
         apply(w)
     s, buf, deadline = sock(), b"", None
-    s.settimeout(0.5)
     while True:
+        # asleep until Hyprland says something; only while a change settles is there a time to wake at
+        s.settimeout(None if deadline is None else max(0.05, deadline - time.time()))
         try:
             data = s.recv(4096)
             if not data:

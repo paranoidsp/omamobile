@@ -405,6 +405,7 @@ grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "in
 command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }
 pass "systemd debug by default (carry switch to info), journal cap 2G + vacuum on upgrade"
 python3 test/touchpad.py >/dev/null 2>&1 || fail "touchpad gesture model"
+python3 test/dock.py >/dev/null || fail "dock daemon waits for Hyprland, no polling (test/dock.py)"
 grep -c 'omamobile-sm8150-touchpad.service' bin/omamobile-sm8150-dock >/dev/null || fail "dock starts the packaged touchpad unit"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-dock.service ]] || fail "dock is enabled in the graphical session"
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-alert-slider.service ]] || fail "the alert slider handler is enabled in the graphical session"
