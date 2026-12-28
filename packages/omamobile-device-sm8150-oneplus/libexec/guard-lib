@@ -23,6 +23,9 @@ guard_save() {
   for kv in "$@"; do grep -qxF -- "$kv" "$f" 2>/dev/null || return 1; done
 }
 
+# guard_note WHO REASON: into the phone's record of restarts it ordered itself (restart-note). Never stops the restart.
+guard_note() { "${RESTART_NOTE:-$(dirname "${BASH_SOURCE[0]}")/restart-note}" "$1" "$2" || true; }
+
 # guard_unsafe: 0 = do not reboot now, the reason is in $WHY. Runs $BUSY (guard-busy).
 # Call it directly, not in $(...): it remembers since when the call state is unknown.
 # After UNKNOWN_MAX seconds of that, a dead ModemManager no longer blocks the reboot.

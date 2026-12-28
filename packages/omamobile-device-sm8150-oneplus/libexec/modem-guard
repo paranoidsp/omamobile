@@ -234,6 +234,7 @@ reboot_once() { # reboot_once WHY
   times=$( (recent_reboots; date +%s) | paste -sd,)
   guard_save "$TIMES" "times=$times" || { log "cannot write $TIMES: not rebooting"; return; }
   guard_save "$STATE" reboots=1 inflight=0 || { log "cannot write $STATE: not rebooting"; return; }
+  guard_note modem-guard "the modem could not be brought back"
   log "$1: rebooting once"
   exec systemctl reboot
 }

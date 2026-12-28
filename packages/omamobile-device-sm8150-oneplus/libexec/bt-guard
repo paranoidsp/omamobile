@@ -71,5 +71,6 @@ while guard_unsafe; do
 done
 [[ -e $OFF ]] && { log "disabled by $OFF"; exit 0; }
 save $((a + 1)) || { log "Bluetooth wedged, but the retry counter $STATE cannot be written: not rebooting"; exit 0; }
+guard_note bt-guard "Bluetooth wedged at boot"
 log "Bluetooth wedged at boot ('$sig'; $UNIT $st/$result; uptime $(now)s, attempts=$((a + 1))): rebooting once"
 exec systemctl reboot

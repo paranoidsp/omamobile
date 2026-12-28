@@ -7,6 +7,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - bt-guard: %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - bt-guard: %s\n' "$1"; }
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+export RESTART_NOTES=$t/restarts.tsv
 G=$PWD/libexec/bt-guard
 mkdir -p "$t/bin" "$t/etc" "$t/var"
 # systemctl: `show -p X --value UNIT` answers from $t/unit (ActiveState=..., Result=...); anything else is logged
@@ -57,6 +58,7 @@ pass "bt-addr ok: no reboot, counter reset to 0"
 
 reset; failed_unit; wedge_log; run
 rebooted && [[ $(state) == 1 ]] || fail "wedge: one reboot, attempts=1 ($(cat "$t/out"))"
+grep -q $'\tbt-guard\t' "$RESTART_NOTES" || fail "the restart is in the phone's record"
 grep -q 'rebooting once' "$t/out" || fail "wedge reboot is logged"
 pass "bt-addr failed + TLV mismatch: reboots once, attempts=1, logged"
 
