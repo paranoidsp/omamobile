@@ -398,6 +398,59 @@ def just_launched(app_id):
     return False
 
 
+READAHEAD_TARGETS = {
+    "chromium": "/usr/lib/chromium/chromium",
+    "google-chrome": "/opt/google/chrome/chrome",
+}
+READAHEAD_MIN_AVAIL_KB = 1024 * 1024  # skip when MemAvailable < 1 GiB so other apps are never evicted
+
+
+def mem_available_kb(path="/proc/meminfo"):
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+    return 0
+
+
+def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/meminfo"):
+    """Kick off non-blocking kernel read-ahead (POSIX_FADV_WILLNEED) for large cold binaries.
+
+    On the OnePlus 7, sequential read-ahead of the 299 MB Chromium binary cut cold
+    start from 2.36 s to 1.94 s (docs/problems/2026-12-24-app-start.md). Skipped
+    when memory is short or OMAMOBILE_LAUNCH_READAHEAD=0.
+    """
+    if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0":
+        return False
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_WILLNEED"):
+        return False
+    path = (targets or READAHEAD_TARGETS).get(app_id.lower())
+    if not path or not os.path.isfile(path):
+        return False
+    if mem_available_kb(meminfo) < min_avail_kb:
+        return False
+    pid = os.fork()
+    if pid == 0:
+        try:
+            for fd_num in (0, 1, 2):
+                try:
+                    os.close(fd_num)
+                except OSError:
+                    pass
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        os._exit(0)
+    return True
+
+
 def cmd_app(args):
     new = False
     if args and args[0] == "--new":
@@ -416,6 +469,7 @@ def cmd_app(args):
         elif not is_terminal(entry) and just_launched(app_id):
             warn("%s is starting already" % app_id)
             return 0
+    readahead_binary(app_id)
     # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
     # entry, in a scope under app-graphical.slice. The suffix keeps ids such
     # as org.telegram.desktop resolving. -a names the scope after the app:

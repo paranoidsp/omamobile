@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Off by default: omamobile-sm8150-cellular on enables it.
+# Type=simple: multi-user.target and graphical.target must not wait 20+ s for
+# mmcli polling / nmcli c up (every caller already uses --no-block).
 [Unit]
 Description=OnePlus SM8150 mobile data once the modem has registered
 After=omamobile-sm8150-cellular-prep.service ModemManager.service NetworkManager.service
@@ -7,9 +9,9 @@ Wants=ModemManager.service NetworkManager.service
 ConditionPathExists=/etc/omamobile/sm8150-cellular
 
 [Service]
-Type=oneshot
+Type=simple
 ExecStart=/usr/lib/omamobile/sm8150-oneplus/mobile-data
-TimeoutStartSec=200
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target

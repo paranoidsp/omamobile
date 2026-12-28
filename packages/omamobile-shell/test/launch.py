@@ -520,6 +520,36 @@ def a_second_tap_while_the_app_starts_does_not_start_it_again():
             s.run("app", "claude"); assert launches() == n + 1, value
 
 
+@test
+def readahead_guards_memory_and_env_switch():
+    with tempfile.TemporaryDirectory() as d:
+        fake_bin = os.path.join(d, "chromium")
+        fake_mem = os.path.join(d, "meminfo")
+        with open(fake_bin, "wb") as f:
+            f.write(b"x" * 4096)
+        with open(fake_mem, "w") as f:
+            f.write("MemAvailable:  2097152 kB\n")
+        assert mod.mem_available_kb(fake_mem) == 2097152
+        assert mod.readahead_binary("unknown", {"chromium": fake_bin}, meminfo=fake_mem) is False
+        assert mod.readahead_binary("chromium", {"chromium": os.path.join(d, "missing")}, meminfo=fake_mem) is False
+        old = os.environ.get("OMAMOBILE_LAUNCH_READAHEAD")
+        try:
+            os.environ["OMAMOBILE_LAUNCH_READAHEAD"] = "0"
+            assert mod.readahead_binary("chromium", {"chromium": fake_bin}, meminfo=fake_mem) is False
+            os.environ["OMAMOBILE_LAUNCH_READAHEAD"] = "1"
+            with open(fake_mem, "w") as f:
+                f.write("MemAvailable:  524288 kB\n")
+            assert mod.readahead_binary("chromium", {"chromium": fake_bin}, meminfo=fake_mem) is False
+            with open(fake_mem, "w") as f:
+                f.write("MemAvailable:  2097152 kB\n")
+            assert mod.readahead_binary("chromium", {"chromium": fake_bin}, meminfo=fake_mem) is True
+        finally:
+            if old is None:
+                os.environ.pop("OMAMOBILE_LAUNCH_READAHEAD", None)
+            else:
+                os.environ["OMAMOBILE_LAUNCH_READAHEAD"] = old
+
+
 def main():
     global failed
     if not LUA:
