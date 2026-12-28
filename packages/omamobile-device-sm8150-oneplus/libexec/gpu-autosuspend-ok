@@ -12,5 +12,10 @@ if [[ $rel =~ ^7\.0\.0-sm8150-omamobile-r([0-9]+)$ ]]; then
   if (( (n >= 23 && n < 1000) || (n >= 1991 && n <= 1999) )); then
     exit 0
   fi
+elif [[ $rel =~ ^7\.3\.([0-9]+)-sm8150-omamobile-r[0-9]+$ ]]; then
+  # The 7.3 kernels have it from 7.3.11-r1 on (the release numbers start again at 1).
+  if (( 10#${BASH_REMATCH[1]} >= 11 )); then
+    exit 0
+  fi
 fi
 exit 1
