@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.8 (unreleased)
+
+- The notices of a Wi-Fi login page are two short lines that fit the banner; a tap on one opens Network details.
+
 ## 0.2.189-1.7 (unreleased)
 
 - Hold the Wi-Fi or the mobile data tile to see Network details (addresses, DNS, signal). The arrow on the Wi-Fi tile still opens the list of networks. The system monitor's Network part has a Details link to the same page. Needs Settings 0.2.0-74 or newer.

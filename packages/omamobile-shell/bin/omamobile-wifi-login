@@ -47,6 +47,9 @@ PROPS = "org.freedesktop.DBus.Properties"
 WIFI, ACTIVATED, PORTAL, FULL = 2, 100, 2, 4  # NMDeviceType, NMDeviceState, NMConnectivityState
 
 
+DETAILS = ["omamobile-settings", "--page", "network"]  # Network details: who is asked for names
+
+
 def sh(*argv, timeout=25):
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
@@ -56,8 +59,10 @@ def sh(*argv, timeout=25):
         return 1, ""
 
 
-def notify(title, text):
-    sh("notify-send", "-a", "Wi-Fi", "-i", "network-wireless", title, text, timeout=5)
+def notify(title, text, tap=None):
+    # a notice shows two lines of about 38 letters; a tap on one with a command opens that, and nothing else
+    hint = ["-h", "string:omarchy-exec-argv:" + json.dumps(tap)] if tap else []
+    sh("notify-send", "-a", "Wi-Fi", "-i", "network-wireless", *hint, title, text, timeout=5)
 
 
 def active(kind, up=False):
@@ -322,12 +327,11 @@ def login():
                 with file_alone():
                     save(dict(saved(), dns=iface))  # before it is changed
             if own and login_dns(own):
-                notify("Login page", "Until you're logged in, this Wi-Fi's own name server is asked for its login page. "
-                       "Everything else still uses the DNS server you chose.")
+                notify("Login page", "Only the login page asks this Wi-Fi.\nThe rest still uses your DNS server.", DETAILS)
             else:
                 own = None
                 done("dns")
-                notify("Login page", "If no page opens: Settings, Connectivity, DNS server: Automatic. Turn Tailscale off until you're logged in.")
+                notify("Login page", "No page? DNS server: Automatic, and\nTailscale off until you're logged in.", DETAILS)
         open_page()
         clock = lambda: time.clock_gettime(time.CLOCK_BOOTTIME)  # goes on while the phone sleeps
         end = clock() + WAIT
