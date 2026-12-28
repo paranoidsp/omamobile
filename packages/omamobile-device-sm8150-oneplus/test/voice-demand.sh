@@ -22,7 +22,8 @@ X
 cat >"$T/bin/systemctl" <<'X'
 #!/bin/bash
 R=$XDG_RUNTIME_DIR/voxtype; a=" $* "
-up() { [[ -e $FAKE/daemon ]] && kill -0 "$(<$FAKE/daemon)" 2>/dev/null; }
+# A stopped daemon that nothing reaps (a container whose first process doesn't) is a zombie: kill -0 still finds it
+up() { local s; [[ -e $FAKE/daemon ]] && { s=$(<"/proc/$(<$FAKE/daemon)/stat"); } 2>/dev/null && [[ ${s##*) } != Z* ]]; }
 case $a in
   *" is-enabled "*) [[ -e $FAKE/enabled ]] && echo enabled || echo disabled ;;
   *" is-active "*) up ;;
