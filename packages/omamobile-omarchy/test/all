@@ -183,6 +183,7 @@ fi
 pass "install and upgrade write the lock's PAM file when it is missing"
 bash test/update.sh || fail "omamobile-update"
 python3 -I test/migration-mobile-holds.py || fail "mobile migration holds"
+bash test/keeps-tools.sh || fail "an update to 4.6 keeps the installed tools and the icons"
 
 # Patch 0015 end to end (inline reply on a private bus), in the OWL
 # conformance container, when asked: OMAMOBILE_NOTIFY_TEST=1.

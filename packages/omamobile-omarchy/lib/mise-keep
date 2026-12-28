@@ -1,0 +1,43 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Omarchy 4.6 declares no mise tools. What a phone had installed that way (claude, codex, gh, node, ...)
+# then answers "No version is set for shim". Declare those, as 4.5 did, in a file of their own that the
+# user's ~/.config/mise/config.toml overrides. Done once: whoever removes the file or a line keeps it so.
+# Called by the update's omarchy-migrate stand-in; runs as the user; changes nothing on Omarchy 4.5.
+set -u
+system=${OMAMOBILE_MISE_SYSTEM:-/etc/mise/conf.d}
+installs=${MISE_DATA_DIR:-$HOME/.local/share/mise}/installs
+config=${XDG_CONFIG_HOME:-$HOME/.config}/mise
+kept=$config/conf.d/omamobile-kept.toml
+done_mark=$HOME/.local/state/omamobile/update/mise-kept
+
+[[ -e $done_mark || -e $kept || ! -d $installs ]] && exit 0
+# 4.5 still declares them itself: nothing to keep, and ask again after the next update
+grep -qsE '^claude[[:space:]]*=' "$system"/*.toml && exit 0
+
+lazy='version = "latest", lazy = true'
+agent="$lazy, auto_update = \"4h\""
+lines=()
+for t in "$installs"/*/; do
+  t=${t%/}; t=${t##*/}
+  case $t in
+    amp) opts="$agent, lazy_bins = [\"amp\"]" ;;
+    antigravity-cli | claude | codex | copilot | crush | grok | muse | oh-my-pi | opencode | pi | qwen) opts=$agent ;;
+    basecamp | gh | ghui | hey-cli | hunk | node | ori | playwright | uv) opts=$lazy ;;
+    *) continue ;;
+  esac
+  # already the user's own
+  grep -qsE "^[[:space:]]*\"?$t\"?[[:space:]]*=" "$config/config.toml" && continue
+  lines+=("$t = { $opts, minimum_release_age = \"0s\" }")
+done
+mkdir -p "${done_mark%/*}"
+if ((${#lines[@]})); then
+  mkdir -p "${kept%/*}" || exit 1
+  {
+    echo "# Tools this phone already had. Omarchy 4.6 stopped declaring them; delete this file to go its way."
+    echo "[tools]"
+    printf '%s\n' "${lines[@]}"
+  } >"$kept" || exit 1
+  echo "Kept ${#lines[@]} mise tool(s) working: ${kept/#$HOME/\~}"
+fi
+touch "$done_mark"

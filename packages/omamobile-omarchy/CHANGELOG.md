@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.2 (unreleased)
+
+- The update to Omarchy 4.6 keeps the tools that were installed (Claude Code, Codex, gh, Node) working, adds no launchers for agents the phone does not have, and leaves the icons as they were.
+
 ## 0.1.68-1.1 (unreleased)
 
 - Rebased onto upstream `omamobile-omarchy` 0.1.68: adds the `20-usb-gadget.network.d/10-omamobile.conf` drop-in (`RequiredForOnline=no`) so an unplugged `usb0` does not block `systemd-timesyncd` over Wi-Fi (0.1.67), and reports a failed update check as `"updates not checked"` / `checked: false` instead of `"0 package(s) to update"` (0.1.68). Keeps the Omarchy 4.6 port and all local patches through `89a9ba87`.

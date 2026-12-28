@@ -52,6 +52,8 @@ mobile_hold_reason() {
     1795709363.sh) echo 'adds a desk microphone panel to the bar (the phone has its own status bar)' ;;
     1795967957.sh) echo 'hides the close button of apps (a phone has no title bars to replace it)' ;;
     1795602376.sh) echo 'offers Google Chrome in place of Chromium' ;;
+    # it takes a mise shim for an installed tool: a launcher for every agent, installed or not
+    1794931275.sh) echo 'adds launchers for coding agents the phone does not have' ;;
   esac
 }
 # Only an explicit 0 disables generic holds; malformed values stay safe.
@@ -91,6 +93,9 @@ hold_generic=1
 }
 rc=0
 "$real" "$@" || rc=$?
+
+keep=${OMAMOBILE_MISE_KEEP:-$(dirname -- "$(readlink -f -- "$0")")/../mise-keep}
+[[ ! -x $keep ]] || "$keep" || echo "Could not keep the installed mise tools declared (see $keep)." >&2
 
 conf=${OMAMOBILE_PACMAN_CONF:-/etc/pacman.conf}
 first=$(sed -n 's/^[[:space:]]*\[\([^]]*\)\].*/\1/p' "$conf" 2>/dev/null | grep -vx options | head -1)
