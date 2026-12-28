@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.10 (unreleased)
+
+- The sound driver's helper is loaded early by this package. Before, a file copied to the phone by hand did that.
+
 ## 0.2.9 (unreleased)
 
 - The call and SMS log no longer wakes every few seconds. Uses less power.
