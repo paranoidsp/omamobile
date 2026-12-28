@@ -48,7 +48,7 @@ done
 grep -qx "  bluetooth.autoswitch-to-headset-profile = false" "$r/usr/share/wireplumber/wireplumber.conf.d/52-omamobile-sm8150-oneplus-headset.conf" ||
   fail "a recording leaves a Bluetooth headset in music mode"
 [[ -e $r/usr/share/omamobile/auto-sleep-default ]] && fail "sleep is off until the user turns it on"
-for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules; do
+for f in etc/udev/rules.d/65-rmtfs.rules etc/udev/rules.d/rmtfs.rules etc/systemd/user/localsearch-3.service; do
   [[ $(readlink "$r/$f") == /dev/null ]] || fail "$f is masked"
 done
 grep -c '^softdep qcom_q6v5_pas pre: qcom_pd_mapper$' "$r/usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf" >/dev/null || fail "qcom_pd_mapper loads before the remoteprocs"
