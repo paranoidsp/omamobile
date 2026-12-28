@@ -466,7 +466,7 @@ const capacityFunctions = ['pinDeckDisplay', 'showsOn', 'fullscreenOn',
   'nextKey', 'rowIndexFor', 'keyForOriginal', 'keyForDuplicate', 'handleNotification', 'watchNotification', 'showRow', 'release', 'closeToast',
   'closeToasts', 'unmarkLeaving', 'finishDeparted', 'newestLive', 'finishLeaving', 'finishClose', 'clearAll', 'dismissNewest', 'dismissBySummary', 'releaseHeld', 'restoreRows', 'actionsOf', 'senderActions', 'dismissOne',
   'deedsFor', 'runDeed', 'invokeAction', 'invokeSenderAction', 'actOnNewest', 'act', 'clickable', 'activate', 'openWindows', 'windowForPid', 'focusWindow',
-  'replyPlaceholder', 'beginReply', 'sendReply', 'forgetNotification',
+  'replyPlaceholder', 'beginReply', 'clearReply', 'sendReply', 'forgetNotification',
   'storePut', 'storeClose', 'storeDrop', 'storeRecord', 'saveSoon', 'loadLive']
 
 function newCapacityScope() {
@@ -478,7 +478,7 @@ function newCapacityScope() {
     remove(i) { this.rows.splice(i, 1); if (this.rows.length === 0) s.deckDisplayName = '' } }
   const later = []
   const s = {
-    toasts, refs: {}, refsRevision: 0, replyKey: "", stopKeyboard() {}, keySeed: 0, liveKeys: Object.create(null),
+    toasts, refs: {}, refsRevision: 0, replyKey: "", replySending: false, replyFailed: false, replyCopied: false, replyAsked: 0, stopKeyboard() {}, keySeed: 0, liveKeys: Object.create(null),
     maxLiveNotifications: 100, heights: {}, widths: {}, fresh: {}, leaving: {}, departures: {}, layoutRevision: 0,
     arriving: '', jumping: false, travel: 24, arriveDuration: 250, leaveDuration: 200, placements: {},
     notificationWidth: 380,

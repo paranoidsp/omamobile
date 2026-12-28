@@ -43,6 +43,7 @@ TestCase {
  function back(){backs++}
  property bool fullscreenOnScreen:false
  property var sheets:[]
+ property var foreignSheets:[]
  QtObject {id:again;property bool running:false;property bool rightEdge:false;function restart(){running=true}function stop(){running=false}}
 SWIPED
  QtObject {id:win;property bool rightEdge:false}
