@@ -1,0 +1,107 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Voice typing on demand: the daemon (voxtype.service) starts at the first press and stops after 2 min without use.
+#   record start|toggle|stop|cancel ..., meeting start|resume ...   from /usr/local/bin/voxtype: start the daemon first
+#   get | set on|off      the setting voice.on_demand. On = voxtype.service isn't enabled for the login, that is its only memory
+#   idle                  voxtype-idle.service: stops the daemon. Sleeps until the 2 min can be over, no polling
+# Every start of the daemon, by whatever program, starts voxtype-idle.service too (Wants= in 60-on-demand.conf).
+set -u
+real=${VOXTYPE_REAL:-/usr/bin/voxtype}
+unit=voxtype.service
+idle_s=${VOICE_IDLE_S:-120}
+start_ms=${VOICE_START_MS:-3400}    # the voice bar gives up 4 s after the press: no recording may start behind its back
+run=${XDG_RUNTIME_DIR:?}/voxtype
+mine=$XDG_RUNTIME_DIR/omamobile-voice-demand
+reading=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/reading-mode.json
+mkdir -p "$mine"
+
+state() { local s=; { read -r s <"$run/state"; } 2>/dev/null; echo "${s:-none}"; }
+# ready for a press: the daemon writes its state only when the model is loaded, and removes it when it ends
+ready() {
+  local p= c=
+  [[ $(state) != none ]] && { read -r p <"$run/pid" || [[ $p ]]; } 2>/dev/null && { read -r c <"/proc/$p/comm"; } 2>/dev/null && [[ $c == voxtype* ]]
+}
+on_demand() { [[ $(systemctl --user is-enabled "$unit" 2>/dev/null) != enabled ]]; }
+reading_on() { grep -qE '"on": *true' "$reading" 2>/dev/null; }
+note() { notify-send -a "Voice typing" "$1" "$2" >/dev/null 2>&1; }
+now_ms() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }
+start_daemon() { # in reading mode voice typing is off
+  if reading_on; then note "Voice typing is off in reading mode" "Turn Reading off in quick settings, then press the mic again."; return 1; fi
+  systemctl --user start "$unit" || { note "Voice typing didn't start" "Try again. If it stays like this: systemctl --user status voxtype"; return 1; }
+}
+
+case "${1-} ${2-}" in
+  "record start" | "record toggle")
+    began=$(now_ms)
+    exec 8>"$mine/start"
+    if ! flock -n 8; then
+      # a start is under way: the same press again is that start; a toggle is the second press, which stops it
+      [[ $2 == start ]] && exit 0
+      exec "$0" record cancel
+    fi
+    exec 7>"$mine/daemon"; flock -w 3 7
+    if ! ready; then
+      start_daemon || exit 1
+      until ready; do
+        if (($(now_ms) - began > start_ms)); then
+          # too late for this press: say so when it can be pressed again
+          ( exec 7>&- 8>&-; for _ in {1..80}; do sleep 0.25; ready && { note "Voice typing is ready" "Press the mic again."; break; }; done ) </dev/null >/dev/null 2>&1 &
+          sleep 0.8; exit 1
+        fi
+        [[ -e $mine/cancel ]] && exit 0
+        sleep 0.03
+      done
+    fi
+    [[ -e $mine/cancel ]] && exit 0
+    was=$(state)
+    "$real" "$@" 7>&- 8>&- || exit
+    # keep the locks until the daemon has taken it, so that a stop pressed right now finds the recording
+    for _ in {1..30}; do [[ $(state) != "$was" ]] && break; sleep 0.03; done
+    exit 0 ;;
+  "record stop" | "record cancel")
+    exec 8>"$mine/start"
+    if ! flock -n 8; then
+      : >"$mine/cancel"
+      flock -w 6 8
+      rm -f "$mine/cancel"
+      [[ $(state) == idle || $(state) == none ]] && exit 0    # it was stopped before it recorded
+    fi
+    exec 8>&-
+    exec "$real" "$@" ;;
+  "meeting start" | "meeting resume")
+    exec 7>"$mine/daemon"; flock -w 3 7
+    if ! ready; then
+      start_daemon || exit 1
+      for _ in {1..150}; do ready && break; sleep 0.1; done
+    fi
+    "$real" "$@" 7>&-; exit ;;
+  "get "*) on_demand && echo on || echo off ;;
+  "set on")
+    systemctl --user --quiet disable "$unit" 2>/dev/null
+    systemctl --user --quiet is-active "$unit" && systemctl --user --no-block restart voxtype-idle.service
+    on_demand ;;
+  "set off")
+    systemctl --user --quiet enable "$unit" 2>/dev/null || exit 1
+    reading_on || systemctl --user start "$unit" ;;
+  "idle "*)
+    while on_demand && systemctl --user --quiet is-active "$unit"; do
+      left=$idle_s
+      if [[ $(state) == idle ]]; then
+        # the state file is written at every change of state, so its age is the time without use
+        left=$((idle_s - (EPOCHSECONDS - $(stat -c %Y "$run/state" 2>/dev/null || echo $EPOCHSECONDS))))
+        if ((left <= 0)); then
+          left=$idle_s
+          exec 7>"$mine/daemon"; flock 7      # not while a press is starting it
+          if [[ $(state) == idle ]] && ((EPOCHSECONDS - $(stat -c %Y "$run/state") >= idle_s)) &&
+             LC_ALL=C timeout 5 "$real" meeting status 2>/dev/null | grep -q '^No meeting currently in progress'; then
+            systemctl --user stop "$unit"
+            echo "voice typing stopped after $idle_s s without use"; exit 0
+          fi
+          exec 7>&-
+        fi
+        ((left > idle_s)) && left=$idle_s
+      fi
+      sleep "$left"
+    done ;;
+  *) sed -n '3,8p' "$0"; exit 2 ;;
+esac

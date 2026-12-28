@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.0 (unreleased)
+
+- Reading mode and the setting for voice typing that starts only when needed now come with this package. Before, they were copied to a phone by hand, so an update left the old copy behind and the other phone had none.
+
 ## 0.12.9 (unreleased)
 
 - With the screen dark the phone looks less often for a new SIM and for a Wi-Fi without internet (every 3 minutes, not every minute). Uses less power.

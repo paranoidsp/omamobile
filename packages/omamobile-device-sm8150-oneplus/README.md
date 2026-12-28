@@ -48,3 +48,9 @@ The owner's SM8150 kernels: `firmware-name = "slpi-manual.mbn"` on the SLPI (so 
 ## Credits
 
 The SLPI start with the OOS10-era firmware, the mount matrix and the sensors-ready gate follow Sr-0w/hotdog-linux-bringup; the persist read with `debugfs -c` follows `omamobile-device-hotdog` (OnePlus 7T Pro, [#931](https://github.com/omamobile/omamobile/pull/931), johannSo). The qcom-soc ModemManager rule follows the Surface Duo's (Linux-duo, GPL-2.0+).
+
+## Reading mode and voice typing on demand
+
+- `reading-mode on|off|status` (quick settings, Reading): battery saver, lower processor limits, no blur, voice typing stopped; `on --offline` adds airplane mode. A restart puts everything back.
+- `voice.on_demand` (Settings, Sound & Haptics, off by default): the voice daemon starts at the first press and stops after two minutes without use. `/usr/local/bin/voxtype` sits in front of `/usr/bin/voxtype`; it needs `voxtype-bin`.
+
