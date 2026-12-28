@@ -78,7 +78,8 @@ BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+
 
 # Waydroid's seccomp profile (blacklist, version 2) already refuses modules, kexec, reboot, the clock, keyrings and swap. These are added
 # to it, since LXC takes one profile only: none of them is something an Android app needs.
-SECCOMP = ("perf_event_open errno 1", "userfaultfd errno 1", "lookup_dcookie errno 1")
+# Not userfaultfd: with it refused Android does not finish booting (ART's garbage collector).
+SECCOMP = ("perf_event_open errno 1", "lookup_dcookie errno 1")
 
 # Waydroid writes no device allow rule in its generated files, and ours (the
 # binder and render-node paths included) live in our own include, which is not
