@@ -27,6 +27,12 @@ cp "$src/bin/omarchy-launch-shell" "$t/omarchy/bin/"
   || fail "0034 applies to the real omarchy-launch-shell"
 (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0045-launch-shell-software-wayland-frame-callback-timeout.patch \
   || fail "0045 applies to the real omarchy-launch-shell"
+want_args="-n -p /omarchy/shell"
+if [[ $series == patches-4.6 ]]; then
+  (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0072-launch-shell-no-detailed-log.patch \
+    || fail "0072 applies to the real omarchy-launch-shell"
+  want_args="-n --no-detailed-logs -p /omarchy/shell"
+fi
 launch=$t/omarchy/bin/omarchy-launch-shell
 
 # systemd-cat runs what follows its "--"; quickshell records its arguments
@@ -62,7 +68,7 @@ run() {
 }
 
 run "$t/env.d"
-[[ $(<"$t/out.args") == "-n -p /omarchy/shell" ]] || fail "quickshell's arguments kept ($(<"$t/out.args"))"
+[[ $(<"$t/out.args") == "$want_args" ]] || fail "quickshell's arguments ($(<"$t/out.args"))"
 e=$t/out.env
 grep -qx 'FD_MESA_DEBUG=sysmem' "$e" || fail "the device's variable reaches the shell"
 grep -qx 'SPACED=a b  c' "$e" || fail "a value with spaces is kept whole"

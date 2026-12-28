@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Shell launch: without quickshell's detailed log. It writes every debug line
+# (NetworkManager alone sends hundreds a minute) to a file in memory, with a
+# time stamp each: processor wakes with the screen off, and about 300 MB of
+# memory a day on a phone that keeps running. The plain log and the journal
+# stay; for a fault, start the shell by hand with its detailed log.
+#
+# Against Omarchy 4.6.3 (after 0034 and 0045).
+
+--- i/bin/omarchy-launch-shell
++++ w/bin/omarchy-launch-shell
+@@ -47,7 +47,7 @@ run_shell() {
+     OMARCHY_STARTUP_BACKGROUND="$startup_background" \
+     MALLOC_CONF="${MALLOC_CONF:-narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never}" \
+     QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
+-    systemd-cat -t omarchy-shell -- quickshell -n -p "$OMARCHY_PATH/shell" &
++    systemd-cat -t omarchy-shell -- quickshell -n --no-detailed-logs -p "$OMARCHY_PATH/shell" &
+   shell_pid=$!
+ 
+   local status
