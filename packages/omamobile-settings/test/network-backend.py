@@ -26,7 +26,7 @@ for key, out in w.items():
         sys.exit(0)
 sys.exit(1)
 '''
-for name in ("nmcli", "resolvectl", "iw", "mmcli", "ip", "ping", "omarchy-dns"):
+for name in ("nmcli", "resolvectl", "iw", "mmcli", "ip", "ping", "omarchy-dns", "omamobile-battery"):
     with open(os.path.join(T, name), "w") as f:
         f.write(FAKE)
     os.chmod(os.path.join(T, name), 0o755)
@@ -59,6 +59,9 @@ WORLD = {
                       "Link 2 (wlan0): 1.1.1.1 1.0.0.1\nLink 3 (mob0): 203.0.113.53 203.0.113.54\nLink 4 (tailscale0):\n"
                       "Link 5 (usb0):\nDelegate own: 100.100.100.100",
     "resolvectl query": "ping.example: 192.0.2.99", "ping ": "1 packets transmitted, 1 received",
+    "omamobile-battery network": json.dumps({"network": [
+        {"wifi_in_kB": 2000, "wifi_out_kB": 300, "mobile_in_kB": 40, "mobile_out_kB": 1},
+        {"wifi_in_kB": 1000, "wifi_out_kB": 0, "mobile_in_kB": 0, "mobile_out_kB": 0}]}),
 }
 n_ok = 0
 
@@ -103,7 +106,7 @@ ok(w["Network"] == "Example Net" and w["Band"] == "5 GHz, channel 36" and w["Sig
    and w["Security"] == "WPA2 WPA3", "Wi-Fi: name, band, signal, security: %s" % w)
 ok(w["IPv4"] == "192.0.2.20/24" and w["IPv6"] == "2001:db8::20/64" and w["Gateway"] == "192.0.2.1", "addresses, no link-local")
 ok("set by the system" in w["MAC address this network sees"], "a changed MAC address is said")
-ok(w["Data since the phone started"] == "5.3 MB received, 900 B sent", "data: %s" % w["Data since the phone started"])
+ok(w["Data today"] == "3.0 MB received, 300 kB sent" and "Data since the phone started" not in w, "today's data per link: %s" % w)
 ok(w["Address lease"].endswith("min left"), "lease time")
 m = {k: v["value"] for k, v in got["Mobile data"].items()}
 ok(m["Provider"] == "Example Tel" and m["Network"] == "LTE" and m["Signal"] == "61 %" and m["APN"] == "apn.example"
@@ -111,6 +114,8 @@ ok(m["Provider"] == "Example Tel" and m["Network"] == "LTE" and m["Signal"] == "
 ok("IMEI-MADE-UP" not in r.stdout and "NUMBER-MADE-UP" not in r.stdout, "no IMEI, number or SIM number in show")
 ok(r.stderr == "" and not any(c in calls for c in ("ping", "resolvectl query", "mmcli -i")), "show sends nothing and logs nothing")
 
+got, _, _, _ = run("show", changes={"omamobile-battery_network": None})
+ok(got["Wi-Fi"]["Data since the phone started"]["value"] == "5.3 MB received, 900 B sent", "without battery statistics: since the start")
 got, _, _, _ = run("show", changes={"omarchy-dns_": "DHCP", "resolvectl_dns": "Link 2 (wlan0): 192.168.1.1\nLink 3 (mob0): 203.0.113.53",
                                     "resolvectl_dnsovertls": "Link 2 (wlan0): no\nLink 3 (mob0): no"})
 d = {k: v["value"] for k, v in got["DNS"].items()}

@@ -23,7 +23,8 @@ PROBE_ADDRESS = "1.1.1.1"
 KNOWN = {"1.1.1.1": "Cloudflare", "1.0.0.1": "Cloudflare", "2606:4700:4700::1111": "Cloudflare",
          "2606:4700:4700::1001": "Cloudflare", "8.8.8.8": "Google", "8.8.4.4": "Google", "2001:4860:4860::8888": "Google",
          "2001:4860:4860::8844": "Google", "9.9.9.9": "Quad9", "149.112.112.112": "Quad9", "223.5.5.5": "AliDNS",
-         "223.6.6.6": "AliDNS", "100.100.100.100": "Tailscale"}
+         "223.6.6.6": "AliDNS", "100.100.100.100": "Tailscale",
+         "fd7a:115c:a1e0::53": "Tailscale"}
 # a router's or a provider's own: not reachable from outside their network
 PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")]
 
@@ -159,6 +160,23 @@ def used(iface):
     return row("Data since the phone started", "%s received, %s sent" % (amount(got[0]), amount(got[1])))
 
 
+def today():
+    """What each link carried since midnight, from the battery statistics where they are installed (per app, summed)."""
+    t = time.localtime()
+    try:
+        rows = json.loads(run("omamobile-battery", "network", "-H", "%.2f" % (t.tm_hour + t.tm_min / 60 + 0.01), "--json"))["network"]
+        return {link: tuple(1000 * sum(r.get("%s_%s_kB" % (link, way), 0) for r in rows) for way in ("in", "out"))
+                for link in ("wifi", "mobile")}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def carried(got, link, iface):
+    if link in got:
+        return row("Data today", "%s received, %s sent" % tuple(amount(n) for n in got[link]))
+    return used(iface) if iface else None
+
+
 def channel(mhz):
     if 2412 <= mhz <= 2484:
         return "2.4 GHz", 14 if mhz == 2484 else (mhz - 2407) // 5
@@ -169,7 +187,7 @@ def channel(mhz):
     return "", 0
 
 
-def wifi_section(dev, d, link, scan, now):
+def wifi_section(dev, d, link, scan, now, day):
     at = dict(re.findall(r"^\s*(SSID|freq|signal|tx bitrate|rx bitrate): (.*)$", link, re.M))
     ap = re.search(r"Connected to ([0-9a-fA-F:]{17})", link)
     if not ap:
@@ -198,7 +216,7 @@ def wifi_section(dev, d, link, scan, now):
             lease = "%d h %d min left" % (left // 3600, left % 3600 // 60)
     return section("Wi-Fi", [row("Network", at.get("SSID", "")), row("Signal", signal), row("Band", band), row("Speed", speed),
                              row("Security", security or "none"), row("Access point", ap.group(1).lower()),
-                             row("MAC address this network sees", mac)] + addresses(d) + [row("Address lease", lease), used(dev)])
+                             row("MAC address this network sees", mac)] + addresses(d) + [row("Address lease", lease), carried(day, "wifi", dev)])
 
 
 def modem():
@@ -212,7 +230,7 @@ def known(value):
     return value if value and value != "--" else ""
 
 
-def mobile_section(m, d, apn):
+def mobile_section(m, d, apn, day):
     if m is None:
         return None
     g, p = m.get("generic", {}), m.get("3gpp", {})
@@ -223,7 +241,7 @@ def mobile_section(m, d, apn):
                                    row("Signal", quality and quality + " %"),
                                    row("Registration", known(p.get("registration-state"))),
                                    row("State", known(g.get("state"))), row("APN", apn)] + addresses(d)
-                   + [used(iface) if iface else None])
+                   + [carried(day, "mobile", iface)])
 
 
 def show():
@@ -234,6 +252,7 @@ def show():
         route = pool.submit(run, "ip", "-j", "route", "get", PROBE_ADDRESS)
         internet = pool.submit(run, "nmcli", "-t", "networking", "connectivity")
         cellular = pool.submit(modem)
+        stats = pool.submit(today)
         rows = [line.split(":", 3) for line in devices.result().splitlines() if line.count(":") >= 3]
         wifi = next((r for r in rows if r[1] == "wifi"), None)
         gsm = next((r for r in rows if r[1] == "gsm"), None)
@@ -270,8 +289,8 @@ def show():
     sections = [section("Now", now_rows),
                 dns_section("Automatic" if choice.startswith("Automatic") else choice, dns, links(resolved["domain"].result()),
                             links(resolved["default-route"].result()), links(resolved["dnsovertls"].result()), names),
-                wifi_section(wifi[0], wd, link.result(), scan.result(), int(time.time())) if wifi else None,
-                mobile_section(cellular.result(), md, apn.result().strip() if apn else "") if gsm or cellular.result() else None]
+                wifi_section(wifi[0], wd, link.result(), scan.result(), int(time.time()), stats.result()) if wifi else None,
+                mobile_section(cellular.result(), md, apn.result().strip() if apn else "", stats.result()) if gsm or cellular.result() else None]
     return {"sections": [s for s in sections if s]}
 
 

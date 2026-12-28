@@ -31,12 +31,15 @@ BorderSurface {
   // The chevron opens the page even while the tile can't toggle.
   property bool detailsUnavailable: false
   property bool longPress: false
+  // A long-press with a page of its own, apart from the chevron's: holdRequested instead of detailsRequested.
+  property bool hold: false
 
   property color foreground: Commons.Color.popups.text
   property color accent: Commons.Color.accent
 
   signal clicked()
   signal detailsRequested()
+  signal holdRequested()
 
   implicitHeight: Math.max(64, Style.space(68))
   radius: Style.cornerRadius
@@ -123,7 +126,10 @@ BorderSurface {
       longPressThreshold: 0.45
       onTapped: root.clicked()
       // Handling longPressed is what stops the release from also tapping.
-      onLongPressed: if (root.details || root.longPress) root.detailsRequested()
+      onLongPressed: {
+        if (root.hold) root.holdRequested()
+        else if (root.details || root.longPress) root.detailsRequested()
+      }
     }
   }
 

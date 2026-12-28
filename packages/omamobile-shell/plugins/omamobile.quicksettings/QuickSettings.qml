@@ -1050,6 +1050,8 @@ Item {
     readonly property string icon: !enabled ? "󰤭" : WifiModel.wifiIcon(100, network ? wifiInternet.trouble : "")
     readonly property bool details: true
     function openDetails() { root.openWifiPanel() }
+    // Held: addresses, DNS and signal. The chevron is still the list of networks.
+    function held() { root.openNetworkDetails() }
     readonly property string status: {
       if (!backendAvailable) return "NetworkManager not running"
       if (!device) return "No Wi-Fi radio"
@@ -1062,7 +1064,13 @@ Item {
     }
   }
 
-  // The picker behind the tile's chevron or a long-press. It is its own
+  // Settings > Network details, a page of the Settings app.
+  function openNetworkDetails() {
+    root.dismiss()
+    Quickshell.execDetached(["omamobile-settings", "--page", "network"])
+  }
+
+  // The picker behind the tile's chevron. It is its own
   // window, so the sheet goes away and the picker stays up on its own; its
   // back glyph brings the sheet back.
   function openWifiPanel() {
@@ -1546,6 +1554,7 @@ Item {
     readonly property string status: !available ? (root.probed.data_status || "No modem")
       : !enabled ? TilesModel.dataOffStatus(root.probed.data_status) : (root.probed.data_status || "On")
     function toggle() { if (available) root.runTileAction("mobile-data", !enabled) }
+    function held() { root.openNetworkDetails() }
     // The chevron (and a long press): the Mobile network page
     // (omamobile.mobilenetwork), through the CLI, since a plugin only
     // summons its own panels. Shown with a modem, and with one the owner
@@ -2725,6 +2734,8 @@ Item {
     details: !!backend && backend.details === true
     detailsUnavailable: !!backend && backend.detailsUnavailable === true
     longPress: !!backend && backend.longPress === true
+    hold: !!backend && typeof backend.held === "function"
+    onHoldRequested: backend.held()
     onClicked: if (backend) backend.toggle()
     onDetailsRequested: if (backend && typeof backend.openDetails === "function") backend.openDetails()
   }

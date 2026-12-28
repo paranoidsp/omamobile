@@ -557,7 +557,27 @@ Item {
                 width: parent.width
                 spacing: Style.spacing.md
                 visible: root.net.length > 0
-                SectionLabel { text: "Network" }
+                Item {
+                  width: parent.width
+                  height: root.touchSize
+                  SectionLabel { anchors.verticalCenter: parent.verticalCenter; text: "Network" }
+                  // addresses, DNS and signal are Settings' page: one tap, not a second copy here
+                  Text {
+                    objectName: "network-details"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Details \u203a"
+                    color: root.accent
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.body
+                    MouseArea {
+                      anchors.fill: parent
+                      anchors.margins: -Style.spacing.lg
+                      onClicked: { root.dismiss(); Quickshell.execDetached(["omamobile-settings", "--page", "network"]) }
+                    }
+                  }
+                }
                 Repeater {
                   model: root.net
                   delegate: Item {

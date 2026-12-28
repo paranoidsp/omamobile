@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-74 (unreleased)
+
+- Network details shows the data each link carried today, where the battery statistics are installed (else since the phone started).
+
 ## 0.2.0-73 (unreleased)
 
 - With a DNS server chosen, a Wi-Fi login page (hotel, airport) can open: until you are logged in, that Wi-Fi's own name server is asked for the login page only, and the phone says so. Everything else keeps your choice. Needs the phone shell of the same round.
