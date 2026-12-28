@@ -26,14 +26,15 @@
 #   sound         off while ringing, on when vibrate or silent (feedbackd's
 #                 profile); sound_mode ring|vibrate|silent; none without it
 #   record        on while omamobile-screenrecord (wf-recorder) records
-#   data          on while omamobile-sit-data.service is active, or, with
-#                 no omamobile-sitd, while NetworkManager's mobile (gsm)
-#                 connection to ModemManager's modem is up; none without
-#                 either
+#   data          on while omamobile-sit-data.service is active or being
+#                 started again, or, with no omamobile-sitd, while
+#                 NetworkManager's mobile (gsm) connection to ModemManager's
+#                 modem is up; none without either
 #   data_backend  mm when data comes from ModemManager
 #   data_status   the operator's name (never a bare network code) and the
-#                 technology when registered, else "No signal"; with no
-#                 modem, the one line omamobile-modem-start left in
+#                 technology when registered, else "No signal"; with data
+#                 on, "No APN" or "Connecting" while no connection is up;
+#                 with no modem, the one line omamobile-modem-start left in
 #                 /run/omamobile/modem-refused when it refused to start
 #                 the modem this boot (a stale marker from a hang, a phone
 #                 not yet provisioned), so the tile can say why
@@ -231,7 +232,14 @@ fi
 # out and the technology stands alone.
 state=${OMAMOBILE_SIT_STATE:-/run/omamobile-sit/state.json}
 if have omamobile-sit && [ -r "$state" ] && have python3; then
-  if systemctl is-active --quiet omamobile-sit-data.service 2>/dev/null; then echo "data=on"; else echo "data=off"; fi
+  # With no bearer the service ends and systemd starts it again 10 s later
+  # ("activating"): mobile data is still switched on then.
+  unit=$(t systemctl is-active omamobile-sit-data.service)
+  case $unit in
+    active | activating) data=on ;;
+    *) data=off ;;
+  esac
+  echo "data=$data"
   python3 -I -c '
 import json, sys
 try:
@@ -249,12 +257,22 @@ try:
 except (TypeError, ValueError):
     signal = 0
 print("data_signal=%d" % signal)
+# Switched on is not connected: sitd says whether it holds an internet
+# bearer, and a service being started again has no link, whatever sitd says.
+unit = sys.argv[2]
+if unit in ("active", "activating"):
+    if m.get("data_available", True) is False:
+        print("data_status=No APN")
+        sys.exit(0)
+    if unit == "activating" or m.get("data", True) is False:
+        print("data_status=Connecting")
+        sys.exit(0)
 name = str(m.get("operator_name", m.get("operator")) or "").strip()
 if name.replace(" ", "").isdigit():
     name = ""
 words = [w for w in (name, str(m.get("tech") or "").strip()) if w]
 print("data_status=" + " ".join(words))
-' "$state"
+' "$state" "$unit"
 elif have python3 && [ -n "$mm" ]; then
   # ModemManager (phones whose modem has no omamobile-sitd, such as the
   # Qualcomm ones): data is on while NetworkManager's mobile connection is
