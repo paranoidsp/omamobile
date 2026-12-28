@@ -506,6 +506,9 @@ short_press() {
 }
 fi
 
+# A volume press in the journal: in a call that did nothing, this is what tells whether the key arrived at all.
+[[ ${1:-} == volume-up || ${1:-} == volume-down ]] && logger -t omamobile-keys -- "$1" 2>/dev/null
+
 case "${1:-}" in
   power-down)
     rm -f "$state/chord" "$state/long"
