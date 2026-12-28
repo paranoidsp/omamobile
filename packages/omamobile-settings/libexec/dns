@@ -1,7 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Settings > Connectivity > DNS, as root (the settings' root helper starts it): dns automatic|cloudflare|google|IP[+IP...]
-# omarchy-dns makes the choice, as in Omarchy's own menu; it covers mobile data and a Wi-Fi joined later too. But while
+# omarchy-dns makes the choice, as in Omarchy's own menu; it covers a Wi-Fi joined later too. It leaves mobile data the
+# network's own servers, and systemd-resolved would ask those as well as the chosen ones: so the chosen ones take every
+# name (Domains=~.) but those a link claims for itself. omarchy-dns writes resolved.conf anew each time, so automatic
+# drops the line. While
 # Tailscale is on it answers every name, and the choice would change nothing. So with a server chosen Tailscale keeps only
 # the names of your own devices.
 set -uo pipefail
@@ -30,6 +33,8 @@ case $choice in
   cloudflare|google) choose "$choice" ;;
   *) [[ $choice =~ ^[0-9a-fA-F.:+]+$ ]] || fail "$choice is not a server address"; choose Custom <<<"${choice//+/ }" ;;
 esac || { automatic; fail "the DNS server could not be set; it is automatic again"; }
+# (every name, on mobile data too: see above)
+printf 'Domains=~.\n' >>/etc/systemd/resolved.conf
 if [[ $(tailscale debug prefs 2>/dev/null | jq -r .CorpDNS) == true ]]; then
   own=$(tailscale status --json 2>/dev/null | jq -r '.MagicDNSSuffix // empty')
   if [[ $own =~ ^[a-z0-9.-]+$ ]]; then

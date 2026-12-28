@@ -108,7 +108,7 @@ cat >"$t/bin/systemctl" <<'C'
 #!/bin/bash
 case "$*" in
   "reload systemd-resolved.service") kill -HUP "$(cat "$T/resolved.pid")"; sleep .5 ;;
-  "restart systemd-resolved.service") kill "$(cat "$T/resolved.pid")"; sleep .3; /usr/lib/systemd/systemd-resolved >>"$T/resolved.log" 2>&1 & echo $! >"$T/resolved.pid"; sleep 1; [[ $(cat "$T/corp") == false ]] || "$T/bin/tailscale" link ;;
+  "restart systemd-resolved.service"|"try-restart systemd-resolved.service") kill "$(cat "$T/resolved.pid")"; sleep .3; /usr/lib/systemd/systemd-resolved >>"$T/resolved.log" 2>&1 & echo $! >"$T/resolved.pid"; sleep 1; [[ $(cat "$T/corp") == false ]] || "$T/bin/tailscale" link ;;
 esac
 exit 0
 C
@@ -144,7 +144,16 @@ if [[ ${1:-} == plain ]]; then
   exit 0
 fi
 "${dns[@]}" google || fail "google: $(cat "$t/calls" 2>/dev/null)"
-only 10.8.8.8 "$g" "Google on Wi-Fi"; up home cell; only 10.8.8.8 "$g" "Google on mobile data"; up cell home; new cafe; only 10.8.8.8 "$g" "Google on a Wi-Fi joined later"
+# as seen on a phone: mobile data keeps the network's own server on its link, and takes default lookups
+carrier() { resolvectl dns cell0 100.70.0.1; resolvectl default-route cell0 yes; }
+only 10.8.8.8 "$g" "Google on Wi-Fi"; up home cell; carrier; only 10.8.8.8 "$g" "Google on mobile data, the network's server set too"
+up cell home; up home cell; carrier; only 10.8.8.8 "$g" "Google after mobile data went and came back"
+# what a network claims for itself is still asked there (a local network's names)
+resolvectl domain cell0 '~lan'; : >"$t/asked"; resolvectl query --cache=no -4 printer.lan >/dev/null 2>&1 || true
+grep -c '^100.70.0.1:53 printer.lan' "$t/asked" >/dev/null || fail "a network's own names go to it: $(cat "$t/asked")"
+resolvectl domain cell0 ''
+pass "mobile data: the chosen server alone, the network's own names still to the network"
+up cell home; new cafe; only 10.8.8.8 "$g" "Google on a Wi-Fi joined later"
 pass "the chosen server alone answers: Wi-Fi, mobile data, a new Wi-Fi"
 [[ $(dev home.tail1.ts.net) == 100.64.0.2 && $(dev home) == 100.64.0.2 ]] || fail "your own devices over Tailscale"
 : >"$t/portal"; [[ $(nmcli networking connectivity check) == portal ]] || fail "a login page is noticed with a server chosen"; rm "$t/portal"
@@ -158,6 +167,14 @@ if "${dns[@]}" 203.0.113.99 2>/dev/null; then fail "a server that isn't there is
 grep -q "doesn't answer here" "$t/calls" || fail "it says why"
 pass "a server that doesn't answer isn't kept"
 "${dns[@]}" google && "${dns[@]}" automatic || fail automatic; clean || fail "automatic puts everything back: $(who)"
+! grep -q '^Domains=' /etc/systemd/resolved.conf || fail "automatic leaves no routing domain"
+# a choice made before this version gets the line when the package is upgraded, and automatic does not
+"${dns[@]}" google || fail google; sed -i "/^Domains=/d" /etc/systemd/resolved.conf; systemctl restart systemd-resolved.service; nmcli general reload dns-full; up home cell; carrier; [[ $(who) == *10.0.0.2* || $(asked) == *100.70.0.1* ]] || fail "without the line the network is asked too: $(who), $(asked)"
+( . ./omamobile-settings.install; OMAMOBILE_SYSTEMCTL=systemctl OMAMOBILE_NMCLI=nmcli chosen_dns_takes_all ); carrier; only 10.8.8.8 "$g" "after the upgrade"
+[[ $(grep -c '^Domains=~\.$' /etc/systemd/resolved.conf) == 1 ]] || fail "one line"
+"${dns[@]}" automatic || fail automatic; up cell home
+( . ./omamobile-settings.install; chosen_dns_takes_all ); clean || fail "an upgrade on automatic changes nothing"
+pass "a choice made earlier is fixed by the upgrade"
 # these made-up profiles have fixed addresses; DHCP would bring the Wi-Fi's own server again
 nmcli con mod cafe ipv4.dns 192.168.50.1; up cafe cafe; tailscale set --accept-dns=false; [[ $(who) == 10.0.0.1 ]] || fail "the Wi-Fi's own server is back: $(who)"
 pass "automatic puts everything back"
