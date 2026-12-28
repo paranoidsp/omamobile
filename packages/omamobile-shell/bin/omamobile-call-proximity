@@ -17,6 +17,11 @@ The proximity source, the first that exists:
     claimed for the call.
 With neither nothing happens.
 
+Between calls it sleeps until the call watcher prints a line: no timer, no
+sensor. In a call the sensor's own events wake it (the switch's input events,
+or iio-sensor-proxy's signals, which it sends to the program that claimed the
+sensor); a timer runs only while there is something to wait for.
+
 Off unless the device package opts in with /usr/share/omamobile/call-proximity:
 without that file it exits at once, so a phone whose package doesn't ship it
 keeps its calls as they were.
@@ -58,6 +63,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 try:
@@ -67,7 +73,10 @@ except ImportError:      # no python-gobject: only the input switch
 
 CALL_STATES = ("dialing", "ringing-out", "active")
 WARM_STATES = CALL_STATES + ("ringing-in", "waiting")   # the sensor is open
-POLL = 0.2               # s between reads of iio-sensor-proxy's proximity
+POLL = 0.2               # s between reads while the sensor doesn't answer
+SAFETY = 2.0             # s: in a call the proximity is read again, should a signal be lost
+BY_HAND = 0.5            # s between looks at a panel that is off for the ear (the power key)
+SETTLING = 0.1           # s between looks at a panel that is coming on
 DBUS_TIMEOUT = 200       # ms for each call to the sensor proxy
 RETRY = 5                # s before the call watcher or the sensor is tried again
 FRESH = 0.5              # s after the sensor was opened before a reading counts
@@ -324,7 +333,12 @@ class IioSource:
             GLib.Variant("(s)", (self.NAME,)), None, Gio.DBusCallFlags.NONE, DBUS_TIMEOUT, None).unpack()[0]
         if not self._get("HasProximity"):
             raise OSError("no proximity sensor")
-        self._call(self.NAME, "ClaimProximity")
+        self._listen()     # before the claim: no reading falls between them
+        try:
+            self._call(self.NAME, "ClaimProximity")
+        except BaseException:
+            self._hush()
+            raise
 
     def _call(self, iface, method, args=None):
         return self.bus.call_sync(self.owner, self.PATH, iface, method, args, None,
@@ -335,10 +349,63 @@ class IioSource:
                        GLib.Variant("(ss)", (self.NAME, prop)))
         return r.unpack()[0]
 
+    def _listen(self):
+        """A pipe that is readable after the service said something, or
+        changed hands. The signals come on the connection that claims, so a
+        thread of its own dispatches them."""
+        self.pipe, write = os.pipe()
+        os.set_blocking(self.pipe, False)
+        os.set_blocking(write, False)
+        context = GLib.MainContext()
+        self.loop = GLib.MainLoop.new(context, False)
+        ready = threading.Event()
+
+        def told(*_args):
+            try:
+                os.write(write, b".")
+            except OSError:
+                pass
+
+        def listen():
+            context.push_thread_default()
+            ids = [self.bus.signal_subscribe(
+                       self.owner, "org.freedesktop.DBus.Properties", "PropertiesChanged", self.PATH, None,
+                       Gio.DBusSignalFlags.NONE, told),
+                   self.bus.signal_subscribe(
+                       "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
+                       self.NAME, Gio.DBusSignalFlags.NONE, told)]
+            start = GLib.Idle()
+            start.set_callback(lambda *_a: ready.set())
+            start.attach(context)
+            self.loop.run()
+            for i in ids:
+                self.bus.signal_unsubscribe(i)
+            context.pop_thread_default()
+            os.close(write)
+
+        self.thread = threading.Thread(target=listen, daemon=True)
+        self.thread.start()
+        ready.wait(2)
+
+    def _hush(self):
+        if getattr(self, "thread", None) is None:
+            return
+        self.loop.quit()
+        self.thread.join(2)
+        self.thread = None
+        os.close(self.pipe)
+        self.pipe = None
+
     def fileno(self):
-        return None
+        return getattr(self, "pipe", None)
 
     def update(self):
+        if getattr(self, "pipe", None) is not None:
+            try:
+                while os.read(self.pipe, 256):
+                    pass
+            except BlockingIOError:
+                pass
         try:
             self.near = bool(self._get("ProximityNear"))
             self.failing = None
@@ -355,6 +422,7 @@ class IioSource:
             self._call(self.NAME, "ReleaseProximity")
         except Exception:   # noqa: BLE001 - the proxy drops it when we leave the bus anyway
             pass
+        self._hush()
 
 
 def open_source():
@@ -380,6 +448,10 @@ class Gate:
         self.clock = clock
         self.opened = clock()
         self.armed = False
+
+    def early(self):
+        """s until a reading counts; below 0 when one does"""
+        return self.opened + FRESH - self.clock()
 
     def feed(self, near):
         if self.clock() - self.opened < FRESH:
@@ -600,6 +672,28 @@ def enabled(path=None):
     return os.path.exists(ENABLE if path is None else path)
 
 
+def next_wake(now, watcher, watcher_at, open_, source, source_at, gate, blank):
+    """s to sleep at most before there is something to do without anything to
+    read; None: until there is. So it is between calls."""
+    waits = []
+    if watcher is None:
+        waits.append(watcher_at - now)
+    if open_ and source is None:
+        waits.append(source_at - now)
+    if source is not None:
+        if source.fileno() is None or getattr(source, "failing", None) is not None:
+            waits.append(POLL)
+        elif isinstance(source, IioSource):
+            waits.append(SAFETY)
+        if gate.early() >= 0:
+            waits.append(gate.early() + 0.02)
+    if blank.lighting:
+        waits.append(SETTLING)
+    elif blank.on:
+        waits.append(BY_HAND)
+    return max(0.0, min(waits)) if waits else None
+
+
 class Stop(BaseException):
     """SIGTERM or SIGHUP: leave as at a call's end. A BaseException, so
     the D-Bus paths' `except Exception` can't swallow a stop that lands
@@ -630,7 +724,8 @@ def main():
             fds = [f for f in (watcher, blank.touch) if f is not None]
             if source is not None and source.fileno() is not None:
                 fds.append(source)
-            ready = select.select(fds, [], [], POLL)[0]
+            ready = select.select(fds, [], [], next_wake(
+                time.monotonic(), watcher, watcher_at, open_, source, source_at, gate, blank))[0]
 
             if watcher is not None and watcher in ready:
                 try:
@@ -669,7 +764,8 @@ def main():
                     source.close()
                     source = None
                     source_at = time.monotonic() + RETRY
-            blank.follow(near and want, screen_dark())
+            near = near and want
+            blank.follow(near, screen_dark() if near or blank.on or blank.lighting else None)
     except Stop as e:
         print("omamobile-call-proximity: %s, stopping" % e, flush=True)
     finally:

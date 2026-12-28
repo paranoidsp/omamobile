@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.3 (unreleased)
+
+- The program for the screen at the ear sleeps between calls (before, it woke five times a second and used battery). In a call the proximity sensor wakes it.
+
 ## 0.2.189-1.2 (unreleased)
 
 - In a call at the ear the screen and touch go off and come back when the phone leaves it (not yet tried in a call).

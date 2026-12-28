@@ -11,6 +11,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -266,6 +267,13 @@ xml = ("<node><interface name='net.hadess.SensorProxy'><method name='ClaimProxim
 def call(bus, sender, path, iface, method, args, inv):
     open(log, "a").write(method + "\n")
     inv.return_value(None)
+    if method == "ClaimProximity":
+        # as iio-sensor-proxy does: a signal to the program that claimed, only
+        def told():
+            bus.emit_signal(sender, path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                            GLib.Variant("(sa{sv}as)", (iface, {"ProximityNear": GLib.Variant("b", True)}, [])))
+            return False
+        GLib.timeout_add(700, told)
 def get(bus, sender, path, iface, prop):
     return GLib.Variant("b", has)
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -295,7 +303,12 @@ else:
         p = fake("yes")
         src = cp.open_source()
         check("the sensor is claimed and read", src is not None and src.update() is True and open(said).read() == "ClaimProximity\n")
+        check("nothing to read while the sensor says nothing", not select.select([src], [], [], 0.2)[0])
+        check("the sensor's own signal wakes the loop", bool(select.select([src], [], [], 3)[0]))
+        src.update()
+        check("and is used up by the reading", not select.select([src], [], [], 0.2)[0])
         p.kill(); p.wait()
+        check("the service going away wakes the loop", bool(select.select([src], [], [], 3)[0]))
         p = fake("yes")
         src.update()
         time.sleep(cp.SENSOR_GONE + 0.1)
@@ -304,6 +317,7 @@ else:
             check("a restarted service lost the claim: the sensor is gone", False)
         except OSError:
             check("a restarted service lost the claim: the sensor is gone", True)
+        src.close()
         src = cp.open_source()
         src.close()
         check("and it is claimed again and released", open(said).read() == "ClaimProximity\n" * 2 + "ReleaseProximity\n", open(said).read())
@@ -493,5 +507,45 @@ with tempfile.TemporaryDirectory() as d:
     p.terminate()
     p.communicate(timeout=10)
     check("and lights the panel, locking nothing", logged(d) == ["panel on", "lock wake"], logged(d))
+
+# Without a call nothing wakes the tool: before one, and again after it.
+def switches(pid):
+    """How often the main thread has woken from a sleep."""
+    with open("/proc/%d/task/%d/status" % (pid, pid)) as f:
+        return int(f.read().split("\nvoluntary_ctxt_switches:")[1].split()[0])
+
+
+def quiet(p):
+    time.sleep(1.5)                  # whatever was going on has ended
+    before = switches(p.pid)
+    time.sleep(3)
+    return switches(p.pid) - before
+
+
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(os.path.join(d, "run"))
+    os.mkfifo(os.path.join(d, "touch"))
+    with open(os.path.join(d, "panel"), "w") as f:
+        f.write("on\n")
+    env = child_env(d, NO_CALL)
+    with open(os.path.join(d, "bin", "omamobile-call-watch"), "w") as f:
+        f.write("#!/bin/bash\n"
+                "echo '%s'\n" % NO_CALL +
+                "until [ -e '%s/ring' ]; do sleep 0.1; done; echo '%s'\n" % (d, IN_CALL) +
+                "until [ -e '%s/end' ]; do sleep 0.1; done; echo '%s'\n" % (d, NO_CALL) +
+                "exec sleep 600\n")
+    p = subprocess.Popen([sys.executable, "-B", os.path.join(d, "child.py"), TOOL, d], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    n = quiet(p)
+    check("no call: not one wake-up in 3 s", n == 0 and logged(d) == [], (n, logged(d)))
+    open(os.path.join(d, "ring"), "w").close()
+    check("a call starts: the panel goes off at the ear", wait_for(lambda: logged(d) == ["grab 1", "panel off"]), logged(d))
+    open(os.path.join(d, "end"), "w").close()
+    check("the call ends: the panel is on again", wait_for(lambda: "panel on" in logged(d)), logged(d))
+    check("and the marker goes", wait_for(lambda: not os.path.exists(os.path.join(d, "run", "omamobile-call-proximity"))))
+    n = quiet(p)
+    check("after the call: not one wake-up in 3 s", n == 0, n)
+    p.terminate()
+    p.communicate(timeout=10)
 
 sys.exit(1 if failures else 0)
