@@ -75,7 +75,8 @@ var HOME_ARGV = ["omamobile-home"]
 // Back. While one is open a second pair of strips lies over it. Quick settings
 // is one too, but its window stays mapped: it says so itself (BackLink.js).
 var SHEETS = ["omamobile-switcher", "omamobile-share", "omamobile-access", "omamobile-keyboard-languages",
-              "omarchy-menu", "omarchy-clipboard", "omarchy-emojis", "omarchy-image-selector", "omarchy-network-qr", "omarchy-reminders"]
+              "omarchy-menu", "omarchy-clipboard", "omarchy-emojis", "omarchy-image-selector", "omarchy-network-qr", "omarchy-reminders",
+              "omarchy-keyboard-panel"]
 // The open ones after a Hyprland event ("openlayer", "closelayer").
 function sheetsAfter(open, name, data) {
   var ns = String(data || "").trim()
@@ -83,6 +84,34 @@ function sheetsAfter(open, name, data) {
   var next = open.filter(function(o) { return o !== ns })
   if (name === "openlayer") next.push(ns)
   return next
+}
+
+// Foreign menus, pickers and password prompts that take Back (Escape) before
+// any underlying shell surface in BackLink.js. Password prompts also block
+// opening recent apps (omamobile.switcher) while they are on screen.
+var PASSWORD_PROMPT_RE = /^(?:omarchy-polkit|.*polkit.*|.*pinentry.*|.*askpass.*|gcr-prompter)$/i
+var FOREIGN_SHEETS = ["omarchy-polkit", "omarchy-menu", "omarchy-clipboard", "omarchy-emojis",
+                      "omarchy-image-selector", "omarchy-network-qr", "omarchy-reminders",
+                      "omarchy-keyboard-panel", "walker", "rofi", "wofi", "fuzzel", "tofi"]
+function isPasswordPromptLayer(ns) {
+  var s = String(ns || "").trim()
+  return s !== "" && PASSWORD_PROMPT_RE.test(s)
+}
+function isForeignSheet(ns) {
+  var s = String(ns || "").trim()
+  return s !== "" && (FOREIGN_SHEETS.indexOf(s) >= 0 || isPasswordPromptLayer(s))
+}
+function foreignAfter(open, name, data) {
+  var ns = String(data || "").trim()
+  if ((name !== "openlayer" && name !== "closelayer") || !isForeignSheet(ns)) return open
+  var next = open.filter(function(o) { return o !== ns })
+  if (name === "openlayer") next.push(ns)
+  return next
+}
+function hasPasswordPrompt(open) {
+  if (!open) return false
+  for (var i = 0; i < open.length; i++) if (isPasswordPromptLayer(open[i])) return true
+  return false
 }
 
 // A video on the whole screen: the first swipe only says that Back is there,
@@ -117,7 +146,11 @@ function inwardFor(rightEdge, translationX) {
 if (typeof module !== "undefined") {
   module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal, BROWSERS: BROWSERS, isBrowser: isBrowser,
     ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
-    SHEETS: SHEETS, sheetsAfter: sheetsAfter, AGAIN: AGAIN,
+    SHEETS: SHEETS, sheetsAfter: sheetsAfter,
+    PASSWORD_PROMPT_RE: PASSWORD_PROMPT_RE, FOREIGN_SHEETS: FOREIGN_SHEETS,
+    isPasswordPromptLayer: isPasswordPromptLayer, isForeignSheet: isForeignSheet,
+    foreignAfter: foreignAfter, hasPasswordPrompt: hasPasswordPrompt,
+    AGAIN: AGAIN,
     progress: progress, fires: fires, inwardFor: inwardFor
   }
 }

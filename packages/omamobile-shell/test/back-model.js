@@ -113,6 +113,34 @@ test("the open sheets that lie over the strips", () => {
   s = M.sheetsAfter(s, "openlayer", "omamobile-access")
   assert.deepStrictEqual(M.sheetsAfter(s, "closelayer", "omamobile-access"), ["omamobile-switcher"])
   assert.deepStrictEqual(M.sheetsAfter([], "closelayer", "omamobile-access"), [])
+  assert.deepStrictEqual(M.sheetsAfter([], "openlayer", "omarchy-keyboard-panel"), ["omarchy-keyboard-panel"])
+})
+
+test("foreign menus, pickers and password prompts are tracked separately from transient overlays", () => {
+  let f = M.foreignAfter([], "openlayer", "omarchy-menu")
+  assert.deepStrictEqual(f, ["omarchy-menu"])
+  assert.strictEqual(M.hasPasswordPrompt(f), false)
+  // Transient overlays never hijack Back from shell pages.
+  for (const ns of ["omamobile-rotate", "omamobile-in-use", "omamobile-recording", "omarchy-notifications", "omarchy-osd", "omamobile-quicksettings"]) {
+    assert.strictEqual(M.isForeignSheet(ns), false, ns)
+    assert.strictEqual(M.foreignAfter(f, "openlayer", ns), f, ns)
+  }
+  // Password prompts are both foreign sheets and password prompts.
+  for (const ns of ["omarchy-polkit", "polkit-gnome-authentication-agent-1", "pinentry-gtk", "ssh-askpass", "gcr-prompter"]) {
+    assert.strictEqual(M.isPasswordPromptLayer(ns), true, ns)
+    assert.strictEqual(M.isForeignSheet(ns), true, ns)
+  }
+  f = M.foreignAfter(f, "openlayer", "omarchy-polkit")
+  assert.deepStrictEqual(f, ["omarchy-menu", "omarchy-polkit"])
+  assert.strictEqual(M.hasPasswordPrompt(f), true)
+  f = M.foreignAfter(f, "closelayer", "omarchy-polkit")
+  assert.deepStrictEqual(f, ["omarchy-menu"])
+  assert.strictEqual(M.hasPasswordPrompt(f), false)
+  f = M.foreignAfter(f, "openlayer", "walker")
+  assert.deepStrictEqual(f, ["omarchy-menu", "walker"])
+  f = M.foreignAfter(f, "closelayer", "omarchy-menu")
+  f = M.foreignAfter(f, "closelayer", "walker")
+  assert.deepStrictEqual(f, [])
 })
 
 test("home is the shell's one command, with nothing of Hyprland in it", () => {

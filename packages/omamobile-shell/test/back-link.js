@@ -143,6 +143,51 @@ test("no owner or no handler is refused; an unknown tier is a surface", () => {
   assert.deepStrictEqual(Array.from(L.names()), [])
 })
 
+test("a foreign menu or prompt skips underlying surfaces, keeping keyboard first", () => {
+  const L = load(), log = []
+  const list = surface(L, "app list", "surface", log)
+  const qs = surface(L, "quick settings", "surface", log)
+  const keys = surface(L, "keyboard", "keyboard", log)
+  const lang = surface(L, "keyboard languages", "on-keyboard", log)
+  list.show(); qs.show()
+  L.setForeignSheets(["omarchy-menu"])
+  assert.strictEqual(L.back(), "", "menu gets Escape, underlying surfaces stay open")
+  assert.deepStrictEqual(log, [])
+  assert.deepStrictEqual(Array.from(L.names()), ["quick settings", "app list"])
+  // Keyboard and language sheet still come before the menu/prompt.
+  keys.show(); lang.show()
+  assert.strictEqual(L.back(), "keyboard languages")
+  assert.strictEqual(L.back(), "keyboard")
+  assert.strictEqual(L.back(), "", "menu gets Escape next")
+  // Once menu closes, Back closes the topmost underlying surface again.
+  L.setForeignSheets([])
+  assert.strictEqual(L.back(), "quick settings")
+  assert.strictEqual(L.back(), "app list")
+  assert.strictEqual(L.back(), "")
+})
+
+test("password prompt sources OR together and notify multiple watchers", () => {
+  const L = load()
+  const a = [], b = []
+  const wa = v => a.push(v), wb = v => b.push(v)
+  L.watchPrompt(wa)
+  L.watchPrompt(wb)
+  assert.deepStrictEqual([a, b], [[false], [false]], "initial state delivered immediately")
+  L.setPromptSource("foreign", true)
+  L.setPromptSource("shell-password", true)
+  assert.strictEqual(L.isPromptOpen(), true)
+  assert.deepStrictEqual([a, b], [[false, true], [false, true]], "only transitions notify")
+  L.setPromptSource("foreign", false)
+  assert.strictEqual(L.isPromptOpen(), true, "still open from shell-password")
+  L.unwatchPrompt(wb)
+  L.setPromptSource("shell-password", false)
+  assert.strictEqual(L.isPromptOpen(), false)
+  assert.deepStrictEqual([a, b], [[false, true, false], [false, true]])
+  L.clear()
+  assert.strictEqual(L.isPromptOpen(), false)
+  assert.deepStrictEqual(Array.from(L.getForeignSheets()), [])
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - back link: " + name) } catch (e) { failed++; console.log("not ok - back link: " + name + "\n  " + (e.stack || e)) }

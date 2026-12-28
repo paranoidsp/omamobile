@@ -388,6 +388,23 @@ Item {
       compare(calls("omamobile.switcher"), 1, "at rest: recent apps, once"); compare(calls("hl.dsp.focus"), 0)
     }
 
+    function test_password_prompt_blocks_recents_and_home_from_pill_and_dock() {
+      zones({ app: true })
+      harness.passwordPromptOpen = true
+      up(280, 10, 0)
+      compare(calls("omamobile.switcher"), 0, "long swipe blocked over password prompt")
+      compare(calls("hl.dsp.focus"), 0, "nor falls through to home")
+      up(100, 10, 600)
+      compare(calls("omamobile.switcher"), 0, "hold blocked over password prompt")
+      zones({})
+      swipeUp(find(harness, "dock"), 80, 48)
+      compare(calls("omamobile.switcher"), 0, "dock swipe blocked over password prompt")
+      harness.passwordPromptOpen = false
+      zones({ app: true })
+      up(280, 10, 0)
+      compare(calls("omamobile.switcher"), 1, "normal once password prompt closes")
+    }
+
     function test_letting_go_early_stays_and_a_flick_goes_home() {
       zones({ app: true })
       up(36, 12, 160); compare(calls("hl.dsp.focus"), 0, "short and at rest: stays")

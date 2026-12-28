@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import "switcher"
+import "omamobile.back/BackLink.js" as BackLink
 
 Item {
   id: top
@@ -664,6 +665,19 @@ Item {
       }
       overlay.width = 412
       overlay.height = 892
+    }
+
+    function test_password_prompt_blocks_open() {
+      BackLink.clear()
+      BackLink.setPromptSource("foreign", true)
+      verify(sw.passwordPromptOpen, "switcher sees active password prompt")
+      sw.open("{}")
+      verify(!sw.opened, "switcher refuses to open over password prompt")
+      BackLink.setPromptSource("foreign", false)
+      verify(!sw.passwordPromptOpen)
+      sw.open("{}")
+      verify(sw.opened, "switcher opens once prompt closes")
+      sw.close()
     }
   }
 }

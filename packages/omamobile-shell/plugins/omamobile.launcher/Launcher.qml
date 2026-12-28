@@ -247,6 +247,7 @@ Item {
   // and this window is mapped for good, so Hyprland gives it none when a
   // swipe opens it: Back went by and the list stayed.
   Loader {
+    id: backLink
     source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
     onLoaded: {
       item.name = "app list"
@@ -254,6 +255,7 @@ Item {
       item.active = Qt.binding(function() { return root.opened })
     }
   }
+  readonly property bool passwordPromptOpen: backLink.item ? backLink.item.promptOpen === true : false
 
   function expand() {
     if (shell && typeof shell.summon === "function") shell.summon(pluginId, "{}")
@@ -504,10 +506,9 @@ Item {
             if (active) { root.voiceMoved(); swipeY = 0; step = 0; ticked = false }
             // Sideways: the last app, as along the pill over an app.
             else if (step > 0) lastApps.go(step)
-            // Through the CLI, like Omarchy's background does: a plugin may
-            // only summon panels it owns, and the switcher is its own plugin.
+            // Through showRecents() so a password prompt blocks it too.
             else if (swipeY < -24)
-              Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
+              root.showRecents()
           }
         }
 
@@ -727,6 +728,10 @@ Item {
   LastApps { id: lastApps; appOnScreen: root.appOnScreen }
 
   function showRecents() {
+    if (root.passwordPromptOpen) {
+      console.log("omamobile-home-indicator: recents blocked (password prompt open)")
+      return
+    }
     // Through the CLI, like the dock's swipe: a plugin may only summon
     // panels it owns, and the switcher is its own plugin.
     Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
@@ -1414,6 +1419,8 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        // Over a password prompt a swipe must not open recent apps or move the window under it.
+        if (root.passwordPromptOpen) return
         appFollow.move(0, -swipeY)
         // Far up is recent apps at once.
         if (swipeY < -120) {
@@ -1451,6 +1458,10 @@ Item {
         }
         var home = step === 0 && LauncherModel.goesHome(swipeY, LauncherModel.speedOf(samples, Date.now()))
         swipeArea.pillX = 0
+        if (root.passwordPromptOpen) {
+          appFollow.end(0, false, null)
+          return
+        }
         if (step !== 0) {
           console.log("omamobile-home-indicator: slide", step > 0 ? "back" : "forward", "(" + swipeArea.strip + ")")
           var way = step
@@ -1480,7 +1491,7 @@ Item {
       property real from: 0
       interval: 200
       onTriggered: {
-        if (!swipe.active || swipe.recents || root.opened) return
+        if (!swipe.active || swipe.recents || root.opened || root.passwordPromptOpen) return
         swipe.recents = true
         root.tick()
         appFollow.leave()

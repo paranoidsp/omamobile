@@ -71,7 +71,9 @@ Item {
 
   // `shell call omamobile.back state ''`
   function state() {
-    return JSON.stringify({ fullscreen: fullscreenOnScreen, strips: !saverOnScreen, sheets: sheets, edge: edge, threshold: BackModel.THRESHOLD,
+    return JSON.stringify({ fullscreen: fullscreenOnScreen, strips: !saverOnScreen, sheets: sheets,
+                            foreign: foreignSheets, promptOpen: BackLink.isPromptOpen(),
+                            edge: edge, threshold: BackModel.THRESHOLD,
                             asks: BackLink.names() })
   }
 
@@ -109,13 +111,21 @@ Item {
   // of (BackModel.SHEETS), and those that say so themselves (BackLink.js).
   property var mappedSheets: []
   property var saidSheets: []
+  // Foreign menus, pickers and password prompts currently open over shell
+  // surfaces: Back goes to them (or the keyboard above them) first, and
+  // password prompts also block opening recent apps.
+  property var foreignSheets: []
   readonly property var sheets: mappedSheets.concat(saidSheets)
   Component.onCompleted: BackLink.watchSheets(function(list) { root.saidSheets = list })
-  Component.onDestruction: BackLink.watchSheets(null)
+  Component.onDestruction: {
+    BackLink.watchSheets(null)
+    BackLink.setForeignSheets([])
+    BackLink.setPromptSource("foreign", false)
+  }
 
   // A swipe that was far enough. Returns what it did.
   function swiped(rightEdge) {
-    if (fullscreenOnScreen && sheets.length === 0 && !again.running) {
+    if (fullscreenOnScreen && sheets.length === 0 && foreignSheets.length === 0 && !again.running) {
       again.rightEdge = rightEdge
       again.restart()
       return "again"
@@ -134,6 +144,12 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       root.mappedSheets = BackModel.sheetsAfter(root.mappedSheets, event.name, event.data)
+      var nextForeign = BackModel.foreignAfter(root.foreignSheets, event.name, event.data)
+      if (nextForeign !== root.foreignSheets) {
+        root.foreignSheets = nextForeign
+        BackLink.setForeignSheets(nextForeign)
+        BackLink.setPromptSource("foreign", BackModel.hasPasswordPrompt(nextForeign))
+      }
       switch (event.name) {
       case "fullscreen": case "openwindow": case "closewindow": case "movewindowv2":
       case "activewindowv2": case "workspacev2": case "focusedmonv2": case "changefloatingmode":

@@ -81,10 +81,16 @@ function names() {
 }
 
 // One Back: the name of the entry that used it, or "" when none did and
-// Escape is to be sent.
-function back() {
+// Escape is to be sent. When a foreign menu or password prompt is open,
+// surface-tier entries are skipped so Back goes to the keyboard above it or
+// else Escape goes to the prompt/menu instead of closing what lies under it.
+function back(minRank) {
+  var floor = (minRank === undefined || minRank === null)
+    ? (foreignSheets.length > 0 ? TIERS.keyboard : 0)
+    : Number(minRank) || 0
   var list = ordered()
   for (var i = 0; i < list.length; i++) {
+    if (list[i].rank < floor) continue
     // Still registered: an earlier handler may have closed this one too.
     if (indexOf(list[i].owner) < 0) continue
     var used = false
@@ -92,6 +98,54 @@ function back() {
     if (used) return list[i].name || "surface"
   }
   return ""
+}
+
+// Foreign menus/prompts currently mapped over shell surfaces (Back.qml updates
+// this from Hyprland openlayer/closelayer events).
+var foreignSheets = []
+function setForeignSheets(list) {
+  foreignSheets = Array.isArray(list) ? list.slice() : []
+}
+function getForeignSheets() {
+  return foreignSheets.slice()
+}
+
+// Active password prompts (foreign like omarchy-polkit, or in-shell like the
+// Wi-Fi password or Bluetooth PIN/passkey sheet). While any is open, recent
+// apps (omamobile.switcher) must not open over it.
+var promptSources = {}
+var promptWatchers = []
+
+function isPromptOpen() {
+  for (var k in promptSources) if (promptSources[k]) return true
+  return false
+}
+
+function notifyPrompt() {
+  var open = isPromptOpen()
+  var list = promptWatchers.slice()
+  for (var i = 0; i < list.length; i++) {
+    try { list[i](open) } catch (e) {}
+  }
+}
+
+function setPromptSource(key, open) {
+  var k = String(key || "")
+  if (k === "") return
+  var before = isPromptOpen()
+  if (open) promptSources[k] = true
+  else delete promptSources[k]
+  if (isPromptOpen() !== before) notifyPrompt()
+}
+
+function watchPrompt(fn) {
+  if (typeof fn !== "function") return
+  if (promptWatchers.indexOf(fn) < 0) promptWatchers.push(fn)
+  try { fn(isPromptOpen()) } catch (e) {}
+}
+
+function unwatchPrompt(fn) {
+  promptWatchers = promptWatchers.filter(function(w) { return w !== fn })
 }
 
 // Sheets that say themselves when they open and close (BackLinkClient's
@@ -112,4 +166,8 @@ function watchSheets(fn) {
 }
 
 // For the tests: start empty.
-function clear() { entries = []; counter = 0; sheets = []; sheetWatcher = null }
+function clear() {
+  entries = []; counter = 0; sheets = []; sheetWatcher = null
+  foreignSheets = []; promptSources = {}
+  notifyPrompt()
+}

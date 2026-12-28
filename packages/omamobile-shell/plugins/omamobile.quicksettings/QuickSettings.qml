@@ -167,6 +167,11 @@ Item {
       item.sheet = "omamobile-quicksettings"
       item.sheetOpen = Qt.binding(function() { return root.settled })
       item.active = Qt.binding(function() { return root.opened })
+      item.promptName = "shell-password"
+      item.promptActive = Qt.binding(function() {
+        return (wifiPicker.opened && wifiPicker.sheet === "password")
+            || (bluetoothPanelItem.opened && !!bluetoothPanelItem.agentSheet && bluetoothPanelItem.agentSheet.input !== "")
+      })
     }
   }
 

@@ -38,7 +38,13 @@ Item {
     when: windowShown
     function windows(list) { hypr.focusedWorkspace = { toplevels: { values: list.map(function(o) { return { lastIpcObject: o } }) } }; back.hyprRevision++ }
     function hyprSays(what, ns) { hypr.rawEvent({ name: what, data: ns }) }
-    function init() { while (back.mappedSheets.length) hyprSays("closelayer", back.mappedSheets[0]); BackLink.setSheet("omamobile-quicksettings", false); covered(false); windows([]); Quickshell.executed = [] }
+    function init() {
+      while (back.mappedSheets.length) hyprSays("closelayer", back.mappedSheets[0])
+      while (back.foreignSheets.length) hyprSays("closelayer", back.foreignSheets[0])
+      BackLink.clear()
+      BackLink.watchSheets(function(list) { back.saidSheets = list })
+      covered(false); windows([]); Quickshell.executed = []
+    }
     function strip(name) { var s = null; for (var i = 0; i < stage.children.length; i++) if (stage.children[i].objectName === name) s = stage.children[i]; verify(s, name); return s }
     // A sheet over the usual strips: the compositor gives them no touch.
     function covered(on) { strip("omamobile-back-left").enabled = strip("omamobile-back-right").enabled = !on }
@@ -78,6 +84,25 @@ Item {
       swipe(true); compare(backs(), 1, "after 3 s it starts over")
     }
     function test_screensaver() { windows([{ fullscreen: 2, class: "org.omarchy.screensaver" }]); verify(!strip("omamobile-back-left").visible); windows([{ fullscreen: 1, class: "foot" }]); verify(strip("omamobile-back-left").visible) }
+    function test_foreignMenuAndPolkitOverRegisteredPage() {
+      var hits = 0
+      var owner = {}
+      BackLink.register(owner, function() { hits++; return true }, "surface", "app list")
+      hyprSays("openlayer", "omarchy-menu")
+      verify(!BackLink.isPromptOpen())
+      swipe(false); compare(backs(), 1); compare(hits, 0, "menu takes Back before app list")
+      hyprSays("closelayer", "omarchy-menu")
+      hyprSays("openlayer", "omarchy-polkit")
+      verify(BackLink.isPromptOpen())
+      swipe(false); compare(backs(), 2); compare(hits, 0, "polkit takes Back before app list")
+      // Over fullscreen video, polkit still gets Back on the first swipe (no "again" pause).
+      windows([{ fullscreen: 2, class: "chromium" }])
+      swipe(true); compare(backs(), 3); compare(hits, 0)
+      hyprSays("closelayer", "omarchy-polkit")
+      verify(!BackLink.isPromptOpen())
+      windows([])
+      swipe(false); compare(backs(), 3); compare(hits, 1, "app list closes once prompt is gone")
+    }
   }
 }
 QML

@@ -163,6 +163,11 @@ Item {
 
   // Host lifecycle (`shell summon` / `shell hide`).
   function open(payloadJson) {
+    if (passwordPromptOpen) {
+      console.log("omamobile-switcher: blocked (password prompt open)")
+      Qt.callLater(dismiss)
+      return
+    }
     opened = true
     if (windowsResized) retakeIn(1)
     confirmClear = false
@@ -193,6 +198,7 @@ Item {
 
   // Back closes it directly (BackLink.js): Escape needs the keyboard focus.
   Loader {
+    id: backLink
     source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
     onLoaded: {
       item.name = "recent apps"
@@ -200,6 +206,7 @@ Item {
       item.active = Qt.binding(function() { return root.opened })
     }
   }
+  readonly property bool passwordPromptOpen: backLink.item ? backLink.item.promptOpen === true : false
 
   function switchTo(toplevel) {
     if (toplevel) toplevel.activate()

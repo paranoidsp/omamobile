@@ -101,6 +101,7 @@ Item {
   property bool oskOpen: false
   property bool fullscreenOnScreen: false
   property bool sessionLocked: false
+  property bool passwordPromptOpen: false
   readonly property bool stripShown: %s
   readonly property bool keyboardStripShown: %s
   // A settled drawer has the bottom edge (Launcher.qml's dockAway).

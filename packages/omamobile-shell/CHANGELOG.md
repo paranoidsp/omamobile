@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.185-1.87 (unreleased)
+
+- Back goes to an open Omarchy menu, picker or password prompt (`omarchy-polkit`, `pinentry`, `askpass`, `gcr-prompter`, `walker`, etc.) before closing an underlying shell page or the app list; the on-screen keyboard still dismisses first.
+- Over a fullscreen video, a first Back swipe while a foreign menu or password prompt is open sends Back to the prompt immediately instead of pausing for a second swipe.
+- Opening recent apps (`omamobile.switcher`) is blocked from the home pill, dock swipe and IPC `open()` while a foreign password prompt or in-shell Wi-Fi password / Bluetooth PIN/passkey sheet is active.
+- Also map Back's over-sheet edge strips above `omarchy-keyboard-panel`.
+
 ## 0.2.185-1.85 (unreleased)
 
 - Raise the `oskWatchGrace` startup delay from 5 s to 15 s in the fingerprint and keyboard plugins so cold boots that load the launcher around 8 s after `quickshell` starts do not spawn duplicate `omamobile-osk-watch` processes.

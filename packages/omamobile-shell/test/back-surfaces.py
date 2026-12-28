@@ -87,6 +87,18 @@ FAKES = '''
   property alias cell: owlCell
   property alias panel: replyPanel
   property alias history: historyPage
+  property alias wifi: wifiPicker
+  property alias bt: bluetoothPanelItem
+  QtObject {
+    id: wifiPicker
+    property bool opened: false
+    property string sheet: ""
+  }
+  QtObject {
+    id: bluetoothPanelItem
+    property bool opened: false
+    property var agentSheet: null
+  }
   QtObject {
     id: root
     property bool oskOpen: false
@@ -336,6 +348,61 @@ TestCase {
     keys.fake.oskOpen = true
     compare(back(), "keyboard languages")
     compare(back(), "keyboard")
+  }
+
+  function test_foreignMenuOrPolkitGetsBackBeforeUnderlyingPage() {
+    var l = make(list), q = make(quick), keys = make(kb)
+    l.fake.opened = true
+    q.fake.opened = true
+    BackLink.setForeignSheets(["omarchy-menu"])
+    compare(back(), "ok", "Escape goes to omarchy-menu, not quick settings or app list")
+    compare(sent(), 1)
+    compare(l.fake.calls.length + q.fake.calls.length, 0)
+    verify(l.fake.opened && q.fake.opened)
+    // Keyboard up over polkit prompt: hides keyboard first, then Escape to polkit.
+    BackLink.setForeignSheets(["omarchy-polkit"])
+    BackLink.setPromptSource("foreign", true)
+    keys.fake.oskOpen = true
+    compare(back(), "keyboard")
+    compare(sent(), 1)
+    compare(back(), "ok")
+    compare(sent(), 2)
+    verify(l.fake.opened && q.fake.opened)
+    BackLink.setForeignSheets([])
+    BackLink.setPromptSource("foreign", false)
+    compare(back(), "quick settings")
+    compare(back(), "app list")
+    compare(sent(), 2)
+  }
+
+  function test_passwordPromptPropagatesToLauncherAndSwitcherClients() {
+    var l = make(list), q = make(quick), r = make(recents)
+    var lClient = l.children[0].item, rClient = r.children[0].item
+    verify(lClient && rClient)
+    compare(lClient.promptOpen, false)
+    compare(rClient.promptOpen, false)
+    // Foreign polkit prompt.
+    BackLink.setPromptSource("foreign", true)
+    compare(lClient.promptOpen, true)
+    compare(rClient.promptOpen, true)
+    BackLink.setPromptSource("foreign", false)
+    compare(lClient.promptOpen, false)
+    // Wi-Fi password sheet.
+    q.wifi.opened = true
+    q.wifi.sheet = "password"
+    compare(lClient.promptOpen, true)
+    compare(rClient.promptOpen, true)
+    q.wifi.sheet = ""
+    compare(lClient.promptOpen, false)
+    // Bluetooth PIN/passkey sheet.
+    q.bt.opened = true
+    q.bt.agentSheet = { input: "digits" }
+    compare(lClient.promptOpen, true)
+    q.bt.agentSheet = { input: "" }
+    compare(lClient.promptOpen, false)
+    q.bt.agentSheet = { input: "digits" }
+    q.bt.opened = false
+    compare(rClient.promptOpen, false)
   }
 
   // The client itself.
