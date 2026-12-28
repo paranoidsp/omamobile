@@ -489,19 +489,20 @@ def advise(paths, budget=READAHEAD_MAX_BYTES):
     return asked
 
 
-def mapped_files(app_id, proc="/proc"):
-    """What the processes of the app's own unit have mapped. uwsm-app -a names the unit after the id."""
-    unit = "-%s-" % app_id.replace("-", "\\x2d")
-    found = {}
+def running(proc="/proc"):
     try:
-        pids = [p for p in os.listdir(proc) if p.isdigit()]
+        return {p for p in os.listdir(proc) if p.isdigit()}
     except OSError:
-        return []
-    for pid in pids:
+        return set()
+
+
+def mapped_files(before, proc="/proc"):
+    """What the processes that weren't there before the launch have mapped. Not by the app's unit: an app started
+    over D-Bus (Files) runs in the bus's, and Chromium's helpers move about. A little else that starts meanwhile
+    goes along, which costs a few small reads."""
+    found = {}
+    for pid in sorted(running(proc) - before - {str(os.getpid())}, key=int):
         try:
-            with open(os.path.join(proc, pid, "cgroup")) as handle:
-                if unit not in handle.read():
-                    continue
             with open(os.path.join(proc, pid, "maps")) as handle:
                 for line in handle:
                     part = line.split(None, 5)
@@ -512,8 +513,8 @@ def mapped_files(app_id, proc="/proc"):
     return program_files(found)
 
 
-def remember(app_id, proc="/proc"):
-    files = mapped_files(app_id, proc)
+def remember(app_id, before, proc="/proc"):
+    files = mapped_files(before, proc)
     if len(files) < 5:      # it never came up, or runs somewhere else: keep what is known
         return False
     path = readahead_list(app_id)
@@ -533,6 +534,7 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
         return False
     if "/" in app_id or app_id.startswith(".") or mem_available_kb(meminfo) < min_avail_kb:
         return False
+    before = running()      # ahead of the launch, which follows the return
     if os.fork() != 0:
         return True
     try:
@@ -546,7 +548,7 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
         except OSError:
             pass
         time.sleep(wait)
-        remember(app_id)
+        remember(app_id, before)
     except Exception:
         pass
     os._exit(0)

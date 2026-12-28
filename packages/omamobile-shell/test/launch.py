@@ -526,22 +526,21 @@ def a_second_tap_while_the_app_starts_does_not_start_it_again():
 def readahead_remembers_an_apps_program_files():
     with tempfile.TemporaryDirectory() as d:
         proc = os.path.join(d, "proc")
-        for pid, unit in (("10", "app-Hyprland-org.gnome.Nautilus-1.scope"), ("11", "app-Hyprland-foot-2.scope")):
+        for pid in ("10", "11"):
             os.makedirs(os.path.join(proc, pid))
-            open(os.path.join(proc, pid, "cgroup"), "w").write("0::/user.slice/app-graphical.slice/" + unit + "\n")
             libs = sorted(p for p in (os.path.join("/usr/bin", n) for n in os.listdir("/usr/bin")) if os.path.isfile(p))
             mine = libs[:6] if pid == "10" else libs[6:12]
             open(os.path.join(proc, pid, "maps"), "w").write("".join("aa-bb r-xp 0 0:1 5 %s\n" % p for p in mine + ["/home/x/private"]))
         old = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = d
         try:
-            assert mod.remember("org.gnome.Nautilus", proc) is True
+            assert mod.remember("org.gnome.Nautilus", {"11"}, proc) is True   # 11 ran already
             listed = open(mod.readahead_list("org.gnome.Nautilus")).read().split()
             assert listed == libs[:6], listed
             assert mod.advise(listed) == 6
             assert mod.advise(listed + ["/etc/hostname"]) == 6
             assert mod.advise(listed, budget=0) == 0
-            assert mod.remember("org.example.None", proc) is False
+            assert mod.remember("org.example.None", {"10", "11"}, proc) is False
         finally:
             if old is None:
                 os.environ.pop("XDG_CACHE_HOME", None)
