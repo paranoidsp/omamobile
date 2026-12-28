@@ -1,0 +1,5 @@
+[Unit]
+Description=Stop voice typing after 2 minutes without use (setting voice.on_demand)
+PartOf=graphical-session.target
+[Service]
+ExecStart=/usr/local/lib/omamobile-voice-demand/voice-demand idle

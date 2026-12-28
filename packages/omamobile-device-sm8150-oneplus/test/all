@@ -138,6 +138,18 @@ OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" off >/dev/null; [[ $(O
 [[ -f $r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml ]] || fail "install stages the settings fragment"
 python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert set(d) >= {"power.heartbeat","battery.charge_once"}' "$r/usr/share/omamobile/settings.d/50-sm8150-oneplus.toml" || fail "settings fragment parses"
 pass "heartbeat get, settings fragment"
+
+# Tools that used to be copied to the phones by hand (#75): reading mode and voice typing on demand
+for f in reading/reading-mode reading/reading-mode-recover.service voice/voxtype voice/voice-demand; do sed -n '1,3p' "$f" | grep -c 'SPDX' >/dev/null || [[ $f == voice/voxtype ]] || fail "$f has no SPDX header"; done
+bash -n voice/voice-demand && sh -n voice/voxtype || fail "voice typing on demand parses"
+[[ -x $r/usr/bin/reading-mode && -x $r/usr/local/bin/voxtype && -x $r/usr/local/lib/omamobile-voice-demand/voice-demand ]] || fail "install stages the two tools"
+[[ $(readlink "$r/usr/lib/systemd/user/graphical-session.target.wants/reading-mode-recover.service") == ../reading-mode-recover.service ]] || fail "reading mode is put back after a restart"
+grep -qx 'ExecStart=/usr/bin/reading-mode recover' "$r/usr/lib/systemd/user/reading-mode-recover.service" && ! grep -q '^\[Install\]' "$r/usr/lib/systemd/user/reading-mode-recover.service" || fail "the recover unit runs the packaged program and counts as enabled"
+grep -qx 'Wants=voxtype-idle.service' "$r/usr/lib/systemd/user/voxtype.service.d/60-on-demand.conf" || fail "whatever starts voice typing also starts what stops it"
+python3 -c 'import tomllib,sys; d=tomllib.load(open(sys.argv[1],"rb")); assert d["voice.on_demand"]["default"] is False' "$r/usr/share/omamobile/settings.d/70-voice-on-demand.toml" || fail "voice typing on demand is off unless chosen"
+timeout 300 python3 -B test/reading-mode.py >/dev/null 2>"$tmp/rm" || { cat "$tmp/rm" >&2; fail "reading mode (test/reading-mode.py)"; }
+timeout 200 bash test/voice-demand.sh >"$tmp/vd" 2>&1 || { cat "$tmp/vd" >&2; fail "voice typing on demand (test/voice-demand.sh)"; }
+pass "reading mode and voice typing on demand, packaged instead of copied by hand"
 command -v systemd-analyze >/dev/null && { systemd-analyze calendar '*-*-* 0/1:00:00' '*:0/15' >/dev/null || fail "heartbeat calendars parse"; }
 grep -c 'OMAMOBILE_HEARTBEAT_HOLD:-30' "$r/usr/lib/omamobile/sm8150-oneplus/heartbeat-hold" >/dev/null || fail "heartbeat hold defaults to 30 s"
 # heartbeat-hold retries while logind refuses inhibitors right after a resume (OperationInProgress)
