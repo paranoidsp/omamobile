@@ -91,8 +91,18 @@ run_tactus() {
   exit "$rc"
 }
 
+# The keyboard is the last thing to close when memory runs out: without it a lock that takes a password can't be opened. Started by the
+# autostart line it runs in a scope named after "sh", which no drop-in can tell from any other, so it says so for its own scope.
+spare_self() {
+  local unit
+  unit=$(sed -n 's|.*/\(app-[^/]*\.scope\)$|\1|p' "${OMAMOBILE_CGROUP:-/proc/self/cgroup}" 2>/dev/null | head -n1)
+  [[ -z $unit ]] || systemctl --user set-property --runtime "$unit" ManagedOOMPreference=avoid >/dev/null 2>&1
+  return 0
+}
+
 case ${1:-} in
   "")
+    spare_self
     if [[ $(chosen) == tactus ]]; then
       run_tactus
     fi
