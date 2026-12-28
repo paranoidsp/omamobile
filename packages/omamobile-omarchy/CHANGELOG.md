@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.3 (unreleased)
+
+- The phone shell no longer crashes now and then right after a start: on Omarchy 4.6 it took its icons through a part of KDE that has that fault. It takes them as it did before; apps are not changed.
+
 ## 0.1.68-1.2 (unreleased)
 
 - The update to Omarchy 4.6 keeps the tools that were installed (Claude Code, Codex, gh, Node) working, adds no launchers for agents the phone does not have, and leaves the icons as they were.

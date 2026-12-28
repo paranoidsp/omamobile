@@ -47,6 +47,7 @@ for f in omarchy-snapshot omarchy-update-aur-pkgs omarchy-update-orphan-pkgs oma
 done
 [[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches" | wc -l) == $(ls patches/*.patch | wc -l) ]] || fail "every patch staged"
 [[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches-4.6" | wc -l) == $(ls patches-4.6/*.patch | wc -l) ]] || fail "every 4.6 patch staged"
+grep -qx QT_QPA_PLATFORMTHEME=gtk3 "$t/stage/usr/lib/omamobile/shell-env.d/30-omamobile-icons.conf" || fail "the shell is kept off KDE's icon engine (it crashes: KDE bug 530534)"
 pass "install stages the tools, stand-ins, series and hook"
 
 hook=libalpm/95-omamobile-omarchy-patches.hook
