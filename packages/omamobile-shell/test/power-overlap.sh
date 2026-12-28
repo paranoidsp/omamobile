@@ -4,8 +4,11 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/bin" "$t/run"
-export XDG_RUNTIME_DIR="$t/run" T="$t"
+mkdir -p "$t/bin" "$t/run" "$t/home" "$t/sys"
+# Never touch the caller's live desktop session, home directory, or sysfs.
+unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS OMAMOBILE_POWER_KEY_ANDROID
+export HOME="$t/home" XDG_CONFIG_HOME="$t/home/.config" XDG_CACHE_HOME="$t/home/.cache" XDG_DATA_HOME="$t/home/.local/share" XDG_STATE_HOME="$t/home/.local/state"
+export XDG_RUNTIME_DIR="$t/run" OMAMOBILE_KEYS_SYSFS="$t/sys" QT_QPA_PLATFORM=offscreen T="$t"
 # Under qemu-user (arm64 builds on x86, where this shell's cmdline starts with
 # qemu-aarch64) the first press's 30 lock-status polls take about 5 s instead of
 # 3 s (measured), so it held the press lock 7.8 s and the second press's 5 s wait
