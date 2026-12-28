@@ -451,6 +451,107 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
     return True
 
 
+# A cold start is mostly waiting for the storage to hand over the app's own
+# libraries and data, a few at a time, as each is first touched. So what an app
+# had mapped a little after it started is written down, and the next start asks
+# for all of it at once, beside the launch: Files opened from a dropped cache in
+# 1.5 s instead of 4.2 s on the OnePlus 7 (28 Dec).
+READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
+READAHEAD_MAX_BYTES = 512 * 1024 * 1024
+RECORD_AFTER = 10                        # s after the launch: the app has drawn and loaded
+
+
+def readahead_list(app_id):
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(cache, "omamobile", "readahead", app_id.lower())
+
+
+def program_files(paths):
+    return [p for p in paths if p.startswith(READAHEAD_ROOTS) and "/../" not in p and os.path.isfile(p)]
+
+
+def advise(paths, budget=READAHEAD_MAX_BYTES):
+    """Asks the kernel for each file, in order, until the budget; returns how many were asked for."""
+    asked = 0
+    for path in program_files(paths):
+        try:
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                budget -= os.fstat(fd).st_size
+                if budget < 0:
+                    break
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
+                asked += 1
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    return asked
+
+
+def mapped_files(app_id, proc="/proc"):
+    """What the processes of the app's own unit have mapped. uwsm-app -a names the unit after the id."""
+    unit = "-%s-" % app_id.replace("-", "\\x2d")
+    found = {}
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return []
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cgroup")) as handle:
+                if unit not in handle.read():
+                    continue
+            with open(os.path.join(proc, pid, "maps")) as handle:
+                for line in handle:
+                    part = line.split(None, 5)
+                    if len(part) == 6:
+                        found[part[5].rstrip("\n")] = None
+        except OSError:
+            continue
+    return program_files(found)
+
+
+def remember(app_id, proc="/proc"):
+    files = mapped_files(app_id, proc)
+    if len(files) < 5:      # it never came up, or runs somewhere else: keep what is known
+        return False
+    path = readahead_list(app_id)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w") as handle:
+            handle.write("\n".join(files) + "\n")
+        os.replace(path + ".new", path)
+    except OSError:
+        return False
+    return True
+
+
+def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/meminfo", wait=RECORD_AFTER):
+    """Beside a launch, in a process of its own: read ahead what the app used last time, then write down what it uses now."""
+    if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0" or not hasattr(os, "posix_fadvise"):
+        return False
+    if "/" in app_id or app_id.startswith(".") or mem_available_kb(meminfo) < min_avail_kb:
+        return False
+    if os.fork() != 0:
+        return True
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd_num in (0, 1, 2):
+            os.dup2(null, fd_num)
+        try:
+            with open(readahead_list(app_id)) as handle:
+                advise(handle.read().split("\n"))
+        except OSError:
+            pass
+        time.sleep(wait)
+        remember(app_id)
+    except Exception:
+        pass
+    os._exit(0)
+
+
 def cmd_app(args):
     new = False
     if args and args[0] == "--new":
@@ -470,6 +571,7 @@ def cmd_app(args):
             warn("%s is starting already" % app_id)
             return 0
     readahead_binary(app_id)
+    readahead_app(app_id)
     # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
     # entry, in a scope under app-graphical.slice. The suffix keeps ids such
     # as org.telegram.desktop resolving. -a names the scope after the app:
