@@ -82,6 +82,7 @@ while IFS= read -r -d '' l; do
   [[ $t == /* ]] && continue
   [[ -f $(dirname "$l")/$t ]] || fail "dangling link $l"
 done < <(find "$r" -type l -print0)
+[[ $(grep -v "^#" "$r/usr/lib/modules-load.d/omamobile-hotdogb.conf") == qcom_pd_mapper ]] || fail "the PD mapper is loaded early"
 pass "install stages the layout"
 
 # shellcheck source=/dev/null
