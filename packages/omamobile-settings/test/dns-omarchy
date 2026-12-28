@@ -38,10 +38,10 @@ C
 ip link set lo up; ip netns add net; ip -n net link set lo up
 for l in wifi0:192.168.50 cell0:100.70.0; do d=${l%:*} n=${l#*:}
   ip link add "$d" type veth peer name "r$d" netns net; ip -n net addr add "$n.1/24" dev "r$d"; ip -n net link set "r$d" up; done
-for a in 203.0.113.1 1.1.1.1 1.0.0.1 9.9.9.9 149.112.112.112 8.8.8.8 8.8.4.4 7.7.7.7; do ip -n net addr add $a/32 dev lo; done
+for a in 100.71.0.1 203.0.113.1 1.1.1.1 1.0.0.1 9.9.9.9 149.112.112.112 8.8.8.8 8.8.4.4 7.7.7.7; do ip -n net addr add $a/32 dev lo; done
 cat >"$t/net.py" <<'P'
 import http.server, os, socket, struct, threading, time
-T = os.environ['T']; WHO = {'192.168.50.1': '10.0.0.1', '100.70.0.1': '10.0.0.2', '1.1.1.1': '10.1.1.1', '1.0.0.1': '10.1.1.1', '9.9.9.9': '10.9.9.9', '149.112.112.112': '10.9.9.9', '8.8.8.8': '10.8.8.8', '8.8.4.4': '10.8.8.8'}
+T = os.environ['T']; WHO = {'192.168.50.1': '10.0.0.1', '100.70.0.1': '10.0.0.2', '100.71.0.1': '10.0.0.3', '1.1.1.1': '10.1.1.1', '1.0.0.1': '10.1.1.1', '9.9.9.9': '10.9.9.9', '149.112.112.112': '10.9.9.9', '8.8.8.8': '10.8.8.8', '8.8.4.4': '10.8.8.8'}
 def dns(addr, port=53):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((addr, port)); me = WHO.get(addr, '10.0.0.9') if port == 53 else '10.44.4.4'
     while True:
@@ -107,7 +107,7 @@ for _ in {1..50}; do nmcli -t general >/dev/null 2>&1 && break; sleep .2; done
 cat >"$t/bin/systemctl" <<'C'
 #!/bin/bash
 case "$*" in
-  "reload systemd-resolved.service") kill -HUP "$(cat "$T/resolved.pid")"; sleep .5 ;;
+  "reload systemd-resolved.service"|"reload-or-restart systemd-resolved.service") kill -HUP "$(cat "$T/resolved.pid")"; sleep .7; [[ $(cat "$T/corp") == false ]] || "$T/bin/tailscale" link ;;
   "restart systemd-resolved.service"|"try-restart systemd-resolved.service") kill "$(cat "$T/resolved.pid")"; sleep .3; /usr/lib/systemd/systemd-resolved >>"$T/resolved.log" 2>&1 & echo $! >"$T/resolved.pid"; sleep 1; [[ $(cat "$T/corp") == false ]] || "$T/bin/tailscale" link ;;
 esac
 exit 0
@@ -121,7 +121,7 @@ case $* in
   'set --accept-dns=true'|link) echo true >"$T/corp"; resolvectl dns tailscale0 100.100.100.100; resolvectl domain tailscale0 tail1.ts.net '~.' ;;
 esac
 C
-cp /usr/bin/nmcli "$t/bin/nmcli.real"; printf '#!/bin/bash\nout=$("$T/bin/nmcli.real" "$@"); rc=$?; case "$*" in "-t -f UUID,TYPE"*) out=$(sed "/$(cat "$T/cell")/s/:.*/:gsm/" <<<"$out") ;; "-t -f DEVICE,TYPE"*) out=$(sed "s/^cell0:ethernet/cell0:gsm/" <<<"$out") ;; esac; [[ -z $out ]] || printf "%%s\\n" "$out"; exit $rc\n' >"$t/bin/nmcli"
+cp /usr/bin/nmcli "$t/bin/nmcli.real"; printf '#!/bin/bash\nout=$("$T/bin/nmcli.real" "$@"); rc=$?; case "$*" in "-t -f UUID,TYPE"*) out=$(sed "/$(cat "$T/cell")/s/:.*/:gsm/" <<<"$out") ;; "-t -f DEVICE,TYPE"*) out=$(sed "s/^cell0:ethernet/cell0:gsm/" <<<"$out") ;; "-g GENERAL.TYPE device show wifi0") out=wifi ;; esac; [[ -z $out ]] || printf "%%s\\n" "$out"; exit $rc\n' >"$t/bin/nmcli"
 printf '#!/bin/sh\necho "log $*" >>"$T/calls"\n' >"$t/bin/logger"
 chmod +x "$t"/bin/*; for c in systemctl tailscale nmcli logger; do mount --bind "$t/bin/$c" "$(realpath "/usr/bin/$c")"; done
 add() { nmcli con add type ethernet con-name "$1" ifname "$2" connection.autoconnect no ipv6.method auto ipv6.may-fail yes ipv4.method manual \
@@ -170,17 +170,47 @@ pass "a server that doesn't answer isn't kept"
 ! grep -q '^Domains=' /etc/systemd/resolved.conf || fail "automatic leaves no routing domain"
 # a choice made before this version gets the line when the package is upgraded, and automatic does not
 "${dns[@]}" google || fail google; sed -i "/^Domains=/d" /etc/systemd/resolved.conf; systemctl restart systemd-resolved.service; nmcli general reload dns-full; up home cell; carrier; [[ $(who) == *10.0.0.2* || $(asked) == *100.70.0.1* ]] || fail "without the line the network is asked too: $(who), $(asked)"
-( . ./omamobile-settings.install; OMAMOBILE_SYSTEMCTL=systemctl OMAMOBILE_NMCLI=nmcli chosen_dns_takes_all ); carrier; only 10.8.8.8 "$g" "after the upgrade"
+OMAMOBILE_DNS_SETTLE=0 "${dns[@]}" every-link; carrier; only 10.8.8.8 "$g" "a choice made without the line, then every-link"
 [[ $(grep -c '^Domains=~\.$' /etc/systemd/resolved.conf) == 1 ]] || fail "one line"
 "${dns[@]}" automatic || fail automatic; up cell home
-( . ./omamobile-settings.install; chosen_dns_takes_all ); clean || fail "an upgrade on automatic changes nothing"
-pass "a choice made earlier is fixed by the upgrade"
+OMAMOBILE_DNS_SETTLE=0 "${dns[@]}" every-link; clean || fail "on automatic it changes nothing"
+pass "a choice made without the line (an earlier version, Omarchy's menu) gets it"
+# lookups tied to mobile data (NetworkManager's internet check) keep their server through all of it, also where nobody
+# gives the link its server a second time
+# rmnet1: a link NetworkManager leaves alone, its server set from outside: nobody sets it again
+
+bound() { : >"$t/asked"; timeout 8 resolvectl query --cache=no --legend=no -4 -i "$1" example.com >/dev/null 2>&1 || return 1; sed -n 's/:53 example.com$//p' "$t/asked" | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+ip link add rmnet1 type veth peer name rrmnet1 netns net; ip -n net addr add 100.71.0.1/24 dev rrmnet1; ip netns exec net sysctl -qw net.ipv4.conf.all.rp_filter=0; ip -n net link set rrmnet1 up
+nmcli dev set rmnet1 managed no; ip addr add 100.71.0.2/24 dev rmnet1; ip link set rmnet1 up; sleep .5
+resolvectl dns rmnet1 100.71.0.1; resolvectl default-route rmnet1 yes; sleep .5
+up home cell; carrier; for step in google every-link automatic cloudflare; do
+  if [[ $step == every-link ]]; then sed -i '/^Domains=/d' /etc/systemd/resolved.conf; OMAMOBILE_DNS_SETTLE=0 "${dns[@]}" every-link; else "${dns[@]}" $step || fail "$step"; fi
+  [[ $(bound cell0) == 100.70.0.1 ]] || fail "after $step a lookup over mobile data: '$(bound cell0)'"
+  [[ $(bound rmnet1) == 100.71.0.1 ]] || fail "after $step a lookup over the other link: $(resolvectl dns rmnet1)"
+  [[ $(resolvectl dns cell0) == *100.70.0.1* ]] || fail "after $step mobile data's link lost its server"
+done
+"${dns[@]}" automatic || fail automatic; up cell home
+ip link del rmnet1
+pass "lookups over mobile data keep their server through every change, right away"
 # these made-up profiles have fixed addresses; DHCP would bring the Wi-Fi's own server again
 nmcli con mod cafe ipv4.dns 192.168.50.1; up cafe cafe; tailscale set --accept-dns=false; [[ $(who) == 10.0.0.1 ]] || fail "the Wi-Fi's own server is back: $(who)"
 pass "automatic puts everything back"
 # a hotel that answers names only itself until the login: what the row's text says to do works
 "${dns[@]}" google || fail google; touch "$t/hotel" "$t/portal"
 nmcli con add type ethernet con-name hotel ifname wifi0 connection.autoconnect no ipv6.method disabled >/dev/null; up cafe hotel
+# the login helper's way with the server chosen: the login page's names from the hotel's own server, every other name not
+asks() { : >"$t/asked"; timeout 8 resolvectl query --cache=no -4 "$1" >/dev/null 2>&1 || true; sed -n "s/:53 $1\$//p" "$t/asked" | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+tailscale set --accept-dns=false
+[[ $(asks login.hotel.test) != *192.168.50.1* ]] || fail "before: the hotel's server is not asked"
+bash libexec/dns-login on:wifi0:login.hotel.test || fail "dns-login on"
+[[ $(asks login.hotel.test) == 192.168.50.1 ]] || fail "the login page's name goes to the hotel's server: $(asks login.hotel.test)"
+timeout 5 resolvectl query --cache=no -4 login.hotel.test 2>&1 | grep -c 192.168.50.1 >/dev/null || fail "and has its address"
+[[ $(asks example.com) != *192.168.50.1* && $(asks who.test) != *192.168.50.1* ]] || fail "every other name keeps the chosen server"
+if bash libexec/dns-login on:cell0:login.hotel.test 2>/dev/null; then fail "a Wi-Fi only"; fi
+if bash libexec/dns-login 'on:wifi0:~.' 2>/dev/null; then fail "never every name"; fi
+bash libexec/dns-login off:wifi0 || fail "dns-login off"
+[[ $(asks login.hotel.test) != *192.168.50.1* ]] || fail "taken back"
+pass "a chosen server: only the login page's names go to the Wi-Fi's own server, and it is taken back"
 "${dns[@]}" automatic || fail "automatic in the hotel"; tailscale set --accept-dns=false; : "Tailscale off"
 for _ in {1..40}; do [[ $(nmcli networking connectivity check) == portal ]] && break; sleep .5; done
 [[ $(nmcli networking connectivity) == portal ]] || fail "the login page isn't found: $(nmcli networking connectivity)"

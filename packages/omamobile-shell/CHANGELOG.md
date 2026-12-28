@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.6 (unreleased)
+
+- With a DNS server chosen, a Wi-Fi login page can open: until you are logged in, that Wi-Fi's own name server is asked for the login page only, and a notice says so. Needs Settings 0.2.0-73.
+
 ## 0.2.189-1.5 (unreleased)
 
 - When memory runs out, the keyboard is closed last, so it is there to type with.

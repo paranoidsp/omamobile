@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=A chosen DNS server takes every name, on mobile data too
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-settings/dns every-link

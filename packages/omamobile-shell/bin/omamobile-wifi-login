@@ -11,7 +11,10 @@ NetworkManager sees that a Wi-Fi wants a login, but with mobile data on it says
 "full" overall and sends everything over mobile data, so the login page never
 appears. Tailscale can hide it too: with its name service on, names are asked
 of a public server, which such a Wi-Fi may block. So during the login, and only
-after the tap, mobile data and Tailscale's name service are off. Both come back
+after the tap, mobile data and Tailscale's name service are off. With a DNS server chosen in Settings, such a Wi-Fi
+may answer only through its own until the login is through: then that server is asked for the login page's names, and
+those alone (the settings' root helper: dns_login), and the phone says so. Every other name keeps the chosen server.
+All of it comes back
 when the Wi-Fi has internet, when it is left or after 10 minutes. What to put
 back is in a file until it is really back: if something refuses, or the login
 was killed or the phone went down, the service tries again, every minute at
@@ -20,16 +23,23 @@ first and then every 10. What the owner turned off stays off.
 
 import contextlib
 import fcntl
+import http.client
 import json
 import os
+import re
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 
 URL = os.environ.get("OMAMOBILE_WIFI_LOGIN_URL") or "http://ping.omacom.io/nm-check.txt"  # Omarchy's test address: plain HTTP, so the Wi-Fi can answer with its page
 WAIT = int(os.environ.get("OMAMOBILE_WIFI_LOGIN_WAIT", "600"))
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "omamobile", "wifi-login.json")
+ROOT = os.environ.get("OMAMOBILE_ROOT_SH") or "/usr/lib/omamobile-settings/backends/root.sh"
+DNS_PORT = int(os.environ.get("OMAMOBILE_WIFI_LOGIN_DNS_PORT", "53"))  # tests
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "omamobile-wifi-login.lock")
 NM = "org.freedesktop.NetworkManager"
 DEVICE = NM + ".Device"
@@ -87,6 +97,89 @@ def set_names(on):
     return sh("tailscale", "set", arg, timeout=10)[0] == 0 or sh("sudo", "-n", "tailscale", "set", arg, timeout=10)[0] == 0
 
 
+def wifi_server():
+    """(interface, DNS server) of the connected Wi-Fi: the server it gave by DHCP, also where ours is used instead"""
+    for line in sh("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device")[1].splitlines():
+        device, kind, state = (line.split(":") + ["", ""])[:3]
+        if kind != "wifi" or state != "connected":
+            continue
+        for option in sh("nmcli", "-t", "-f", "DHCP4.OPTION", "device", "show", device)[1].splitlines():
+            found = re.search(r":domain_name_servers = ([0-9.]+)", option)
+            if found:
+                return device, found.group(1)
+    return None, None
+
+
+def ask(server, name):
+    """One IPv4 address of a name, from this server alone; None without an answer"""
+    try:
+        query = os.urandom(2) + struct.pack(">5H", 0x0100, 1, 0, 0, 0)
+        query += b"".join(bytes([len(p)]) + p for p in name.encode("idna").split(b".") if p) + b"\0" + struct.pack(">2H", 1, 1)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(3)
+            s.connect((server, DNS_PORT))
+            s.send(query)
+            reply = s.recv(2048)
+        if reply[:2] != query[:2]:
+            return None
+        at = len(query)
+        for _ in range(struct.unpack(">H", reply[6:8])[0]):
+            while reply[at] and reply[at] < 0xC0:
+                at += 1 + reply[at]
+            at += 2 if reply[at] >= 0xC0 else 1
+            kind, _cls, _ttl, size = struct.unpack(">HHIH", reply[at:at + 10])
+            at += 10
+            if kind == 1 and size == 4:
+                return socket.inet_ntoa(reply[at:at + 4])
+            at += size
+    except (OSError, ValueError, IndexError, struct.error):
+        pass
+    return None
+
+
+def login_names(server):
+    """The names the login page is under: the test address, where the Wi-Fi sends it on to, and what that page names.
+    Asked of the Wi-Fi's own server, and nothing but plain page requests to what it answers"""
+    names, url, seen = [], URL, ""
+
+    def add(name):
+        name = (name or "").lower().rstrip(".")
+        if re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", name) \
+                and not re.fullmatch(r"[0-9.]+", name) and name not in names and len(names) < 8:
+            names.append(name)
+
+    for _ in range(5):
+        parts = urllib.parse.urlsplit(url)
+        add(parts.hostname)
+        if parts.scheme != "http" or not parts.hostname:
+            break
+        address = parts.hostname if re.fullmatch(r"[0-9.]+", parts.hostname) else ask(server, parts.hostname)
+        if not address:
+            break
+        try:
+            page = http.client.HTTPConnection(address, parts.port or 80, timeout=4)
+            page.request("GET", (parts.path or "/") + ("?" + parts.query if parts.query else ""), headers={"Host": parts.netloc})
+            reply = page.getresponse()
+            seen = reply.read(65536).decode("latin-1")
+            location = reply.getheader("Location")
+        except (OSError, http.client.HTTPException, ValueError):
+            break
+        if not location:
+            found = re.search(r"url=['\"]?(https?://[^'\"<>\s]+)", seen, re.I)  # a page that sends on by itself
+            location = found.group(1) if found else None
+        if not location:
+            break
+        url = urllib.parse.urljoin(url, location)
+        seen = ""
+    for found in re.findall(r"https?://([A-Za-z0-9.-]+)", seen):
+        add(found)
+    return names
+
+
+def login_dns(value):
+    return sh(ROOT, "dns_login", value, timeout=30)[0] == 0
+
+
 @contextlib.contextmanager
 def file_alone():
     """Around every change of the file: the tile's data-off comes in the middle of a login or a restore"""
@@ -96,7 +189,7 @@ def file_alone():
 
 
 def saved():
-    """What is still to be put back: {"data": UUID, "tailscale": True}, each only while it is off"""
+    """What is still to be put back: {"data": UUID, "tailscale": True, "dns": IFACE}, each only while it is changed"""
     try:
         with open(STATE) as f:
             state = json.load(f)
@@ -140,6 +233,11 @@ def data_up(uuid):
 def restore():
     """Puts back what it can and returns the parts that came back; the rest stays in the file"""
     state, back = saved(), set()
+    if state.get("dns"):
+        if login_dns("off:" + state["dns"]):
+            done("dns")
+        elif sh("nmcli", "-g", "GENERAL.TYPE", "device", "show", state["dns"])[1].strip() != "wifi":
+            done("dns")  # that device is gone, and its settings with it
     if state.get("tailscale") and set_names(True):
         back.add("tailscale")
         done("tailscale")
@@ -207,13 +305,29 @@ def login():
         # before anything is turned off, and with what the last login couldn't put back
         with file_alone():
             left = saved()
-            save({"data": data or left.get("data"), "tailscale": names or left.get("tailscale")})
+            kept = {"data": data or left.get("data"), "tailscale": names or left.get("tailscale")}
+            save(dict(kept, **({"dns": left["dns"]} if left.get("dns") else {})))
         if data:
             sh("nmcli", "-w", "10", "connection", "down", "uuid", data)
         if names and not set_names(False):
             notify("Login page", "If no page opens, turn Tailscale off and try again.")
+        own = None
         if sh("omarchy-dns", timeout=5)[1].strip() not in ("", "DHCP"):  # that server is asked, and the Wi-Fi may not let it answer
-            notify("Login page", "If no page opens: Settings, Connectivity, DNS server: Automatic. Turn Tailscale off until you're logged in.")
+            iface, server = wifi_server()
+            hosts = login_names(server) if server else []
+            if hosts:
+                while len("+".join(hosts)) > 170:  # the root helper's value is bounded
+                    hosts.pop()
+                own = "on:%s:%s" % (iface, "+".join(hosts))
+                with file_alone():
+                    save(dict(saved(), dns=iface))  # before it is changed
+            if own and login_dns(own):
+                notify("Login page", "Until you're logged in, this Wi-Fi's own name server is asked for its login page. "
+                       "Everything else still uses the DNS server you chose.")
+            else:
+                own = None
+                done("dns")
+                notify("Login page", "If no page opens: Settings, Connectivity, DNS server: Automatic. Turn Tailscale off until you're logged in.")
         open_page()
         clock = lambda: time.clock_gettime(time.CLOCK_BOOTTIME)  # goes on while the phone sleeps
         end = clock() + WAIT
@@ -228,6 +342,8 @@ def login():
             if full:
                 how = "online"
                 break
+            if own and "~" not in sh("resolvectl", "domain", iface, timeout=5)[1]:
+                login_dns(own)  # NetworkManager took it off the link
             time.sleep(2)
     finally:
         back = restore()

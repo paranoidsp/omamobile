@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-73 (unreleased)
+
+- With a DNS server chosen, a Wi-Fi login page (hotel, airport) can open: until you are logged in, that Wi-Fi's own name server is asked for the login page only, and the phone says so. Everything else keeps your choice. Needs the phone shell of the same round.
+- A server chosen in Omarchy's own DNS menu is asked alone on mobile data too.
+- Applying this to an earlier choice leaves every connection as it is (0.2.0-72 restarted the name service).
+
 ## 0.2.0-72 (unreleased)
 
 - With a DNS server chosen, names on mobile data now go only there. Before, the mobile network's own servers were asked too, often unencrypted. A choice made earlier is fixed by the update itself.

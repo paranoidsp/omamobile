@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# omarchy-dns writes resolved.conf anew for every choice, also from Omarchy's own menu. Looked at only then (inotify).
+[Unit]
+Description=A chosen DNS server takes every name
+
+[Path]
+PathChanged=/etc/systemd/resolved.conf
+
+[Install]
+WantedBy=multi-user.target
