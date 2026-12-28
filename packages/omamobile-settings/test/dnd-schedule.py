@@ -58,4 +58,5 @@ with tempfile.TemporaryDirectory() as d:
     at('24T22:30', 'off')                       # again 22:30: stays off!
     at('25T07:00', 'off')                       # morning clears DONE
     at('25T22:30', 'on')                        # next evening turns on
+    at('25T12:00', 'off')                       # on because the clock ran ahead: with the earlier, right time it goes off
 print('ok - Do not disturb by schedule')

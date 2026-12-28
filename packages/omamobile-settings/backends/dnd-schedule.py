@@ -136,8 +136,9 @@ def tick(retime=False):
     elif done['start']:
         done_start = parse_iso(done.get('start'))
         done_end = window_end(c, done)
-        # Keep the current night's state when the clock went backwards (wrong boot clock or timezone shift back).
-        if not retime and c['on'] and done_start is not None and done_end is not None and t < done_start:
+        # Keep "off by hand" when the clock went backwards (wrong boot clock or timezone shift back). Only while it is off:
+        # left on, a clock that once ran ahead would keep calls silent until that date.
+        if not retime and c['on'] and done_start is not None and done_end is not None and t < done_start and not is_on():
             return
         if done['ours'] and is_on() and not taken_over():
             switch(False)
