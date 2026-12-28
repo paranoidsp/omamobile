@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-72 (unreleased)
+
+- With a DNS server chosen, names on mobile data now go only there. Before, the mobile network's own servers were asked too, often unencrypted. A choice made earlier is fixed by the update itself.
+
 ## 0.2.0-71 (unreleased)
 
 - Settings > Network details: what is in use now, which DNS servers are really asked and whether that is encrypted, and for Wi-Fi and mobile data the addresses, signal and more. Tap a value to copy it. A test of the connection and the phone's IMEI and numbers are behind their own buttons. Read only while the page is open.
