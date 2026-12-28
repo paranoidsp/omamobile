@@ -5,11 +5,10 @@
 # a loop. If it crashes again soon after that reboot, one more reboot an hour later, at most
 # MG_DAILY in 24 hours: a phone without a modem cannot be called or reached.
 #
-# THE RESTART IS OFF BY DEFAULT (MG_RESTART=0): a crash goes straight to the guarded reboot.
-# The first restart tried on a phone reset it hard (7T, kernel r18-rc1, 2026-12-22), which is
-# worse than a clean reboot. Turn it on only once restarts pass 3 out of 3
-# (mobile-os docs/runbooks/modem-restart-test.md); MG_RESTART=1 in the settings file is for
-# those tests.
+# The restart is on (MG_RESTART=1): it passed 3 of 3 deliberate crashes on a OnePlus 7,
+# kernel r23, 2026-12-29 (mobile-os docs/runbooks/modem-restart-test.md). The first one
+# tried on a phone, on an older kernel (7T, r18-rc1, 2026-12-22), reset it hard;
+# MG_RESTART=0 in the settings file goes straight to the guarded reboot instead.
 #
 #   modem-guard crash    handle a crash (omamobile-sm8150-modem-guard.service, started by
 #                        udev on the kernel's REMOTEPROC_EVENT=crash uevent)
@@ -58,7 +57,7 @@ BUSY=${MG_BUSY:-$HERE/guard-busy}
 UNKNOWN_MAX=${MG_UNKNOWN_MAX:-180}  # longest wait for ModemManager to say whether there is a call
 LAST_INPUT=${MG_LAST_INPUT:-/run/omamobile-modem-guard-input}
 KMSG=${MG_KMSG:-/dev/kmsg}
-RESTART=${MG_RESTART:-0}            # 1: try one modem restart before the reboot
+RESTART=${MG_RESTART:-1}            # 1: try one modem restart before the reboot; 0: reboot at once
 UNBIND_WIFI=${MG_UNBIND_WIFI:-0}    # 1: take the Wi-Fi driver off before the modem restart
 WINDOW=${MG_WINDOW:-600}            # a crash this soon after a restart means the restart failed
 MAX_RESTARTS=${MG_MAX_RESTARTS:-3}  # per boot
