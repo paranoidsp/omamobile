@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.9 (unreleased)
+
+- Each volume key press is noted in the system log.
+
 ## 0.2.189-1.8 (unreleased)
 
 - The notices of a Wi-Fi login page are two short lines that fit the banner; a tap on one opens Network details.
