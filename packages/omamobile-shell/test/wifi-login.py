@@ -136,12 +136,13 @@ check("no right to change Tailscale: the page still opens, and it says so", (r["
       (0, "data False names True saved True", True))
 check("DNS automatic: nothing said about a server", any("DNS server" in x for x in r["said"]), False)
 r = case(["wifi", "data", "server", "works"])
-check("a DNS server chosen: the page opens, it says what to do if not, names stay as they were", (r["rc"], r["page"], any("DNS server" in x for x in r["said"]), r["names"], r["data"]),
+check("a DNS server chosen: the page opens, it says what to do if not, names stay as they were", (r["rc"], r["page"], "DNS server" in r["calls"], r["names"], r["data"]),
       (0, "data False names False saved True", True, False, True))
 check("... and the login page's names, alone, were asked of the Wi-Fi's own server, then taken back",
       ([x.split(None, 2)[2] for x in r["calls"].splitlines() if x.startswith("root.sh")], r["loginnames"], r["left"]),
       (["on:wlan0:check.test+login.hotel.test+pay.hotel-wifi.example", "off:wlan0"], False, False))
-check("it says so in plain words", any("Everything else still uses the DNS server you chose" in x for x in r["said"]), True)
+check("it says so in two short lines, and a tap on it opens Network details",
+      ("Only the login page asks this Wi-Fi.\nThe rest still uses your DNS server." in r["calls"], '"--page", "network"' in r["calls"]), (True, True))
 r = case(["wifi", "data", "server", "noroot", "works"])
 check("if that can't be set: it says what to do, and nothing is left", (any("Automatic" in x for x in r["said"]), r["left"], r["page"] is not None), (True, False, True))
 r = case([], "restore", {"dns": "wlan0"})
