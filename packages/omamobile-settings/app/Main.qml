@@ -65,7 +65,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", alarms: "AlarmsPage.qml", whatsnew: "WhatsNewPage.qml", changes: "ChangesPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", network: "NetworkPage.qml", alarms: "AlarmsPage.qml", whatsnew: "WhatsNewPage.qml", changes: "ChangesPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {
@@ -94,6 +94,7 @@ ApplicationWindow {
         function onAboutRequested() { window.journalAbout = true; deviceInfo.refresh() }
         function onAppsRequested() { backend.navigate("apps") }
         function onAlarmsRequested() { backend.navigate("alarms") }
+        function onNetworkRequested() { backend.navigate("network") }
         function onWhatsNewRequested() { window.whatsNewAt = 0; backend.navigate("whatsnew") }
     }
     // "Try it" on What's new opens another page; Back comes back to the same place in its list
