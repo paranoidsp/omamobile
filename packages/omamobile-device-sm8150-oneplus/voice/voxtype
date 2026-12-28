@@ -1,0 +1,8 @@
+#!/bin/sh
+# In front of /usr/bin/voxtype (the shell, the keys and scripts find /usr/local/bin first): what needs the daemon goes
+# through voice-demand, which starts it when it isn't running. Everything else is passed on unchanged.
+case "${1-} ${2-}" in
+  "record start" | "record toggle" | "record stop" | "record cancel" | "meeting start" | "meeting resume")
+    exec "${VOICE_DEMAND:-/usr/local/lib/omamobile-voice-demand/voice-demand}" "$@" ;;
+esac
+exec "${VOXTYPE_REAL:-/usr/bin/voxtype}" "$@"

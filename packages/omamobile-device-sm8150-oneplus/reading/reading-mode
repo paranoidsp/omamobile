@@ -1,0 +1,451 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""reading-mode: as little power as possible with the screen lit, to read something that is already on the phone.
+
+  reading-mode on [--brightness PERCENT]
+        battery saver, power-saver processor limits, no blur, voice typing stopped, the idle auto-brightness service stopped
+  reading-mode on --offline [--brightness PERCENT]
+        the same AND AIRPLANE MODE: no internet, calls, SMS, Wi-Fi, Bluetooth, and nobody can reach the phone from outside
+        (Tailscale, SSH, a running agent session) until it is off again
+  reading-mode off          puts back what was there before; what was changed by hand meanwhile stays as it is
+  reading-mode status       JSON; changes nothing
+  reading-mode recover      for reading-mode-recover.service: "off" after a restart
+  reading-mode measure [--offline] [--brightness PERCENT] [--turns 3] [--secs 90] [--settle 30]
+        off, on, off, ... on a still page, on battery; the difference in mA. Nobody touches the phone meanwhile
+
+No root. Every "before" is on disk before its change. Alarms, lock, power key, sshd and Tailscale's configuration are not touched.
+"""
+import argparse
+import fcntl
+import glob
+import json
+import os
+import re
+import signal
+import statistics
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+ROOT = os.environ.get("READING_MODE_ROOT", "")             # tests: made-up /sys and /proc
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "omamobile")
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "omamobile")
+STATE, SAVER = STATE_DIR + "/reading-mode.json", STATE_DIR + "/saver.json"
+AIRPLANE = STATE_DIR + "/airplane-restore"                 # there while the airplane tile is on
+TILE = os.environ.get("READING_MODE_TILE", "/usr/share/omamobile/shell/plugins/omamobile.quicksettings/tile-action.sh")
+RECOVER = "reading-mode-recover.service"
+VOICE, LIGHT = "voxtype.service", "omamobile-autobrightness.service"
+ORDER = ("airplane", "saver", "profile", "brightness", "blur", "light", "voice")     # the way back: the radios first
+
+
+def run(*argv, timeout=20):
+    """(ok, output); never hangs, never raises."""
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        return p.returncode == 0, p.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def load(path):
+    try:
+        value = json.loads(read(path))
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
+def save(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump(value, f)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def locked(name):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    f = open(STATE_DIR + "/" + name, "w")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def say(text):
+    print("reading-mode: " + text, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- looking
+
+def boot():
+    return read(ROOT + "/proc/sys/kernel/random/boot_id")
+
+
+def saver_on():
+    """None: no answer."""
+    ok, out = run("omamobile-saver", "status")
+    try:
+        return bool(json.loads(out)["on"]) if ok else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def profile():
+    return run("powerprofilesctl", "get")[1]
+
+
+def brightness():
+    """(raw, percent), or None."""
+    f = run("brightnessctl", "-c", "backlight", "-m")[1].split(",")
+    try:
+        return int(f[2]), int(f[3].rstrip("%"))
+    except (IndexError, ValueError):
+        return None
+
+
+def blur():
+    ok, out = run("hyprctl", "-j", "getoption", "decoration:blur:enabled")
+    try:
+        d = json.loads(out)
+        return bool(d["bool"] if "bool" in d else d["int"]) if ok else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def set_blur(on):
+    ok, out = run("hyprctl", "eval", "hl.config({ decoration = { blur = { enabled = %s } } })" % ("true" if on else "false"))
+    return ok and out == "ok"
+
+
+def active(unit):
+    return run("systemctl", "--user", "is-active", unit)[1] == "active"
+
+
+def unit(verb, name):
+    return run("systemctl", "--user", "--no-ask-password", verb, name, timeout=60)[0]
+
+
+def auto_brightness_wanted():
+    """The daemon's own rule: on= in the user's file, else the device's default."""
+    for path in (CONFIG_DIR + "/autobrightness.conf", ROOT + "/usr/share/omamobile/autobrightness.default"):
+        m = re.search(r"^on=(.*)$", read(path), re.M)
+        if m:
+            return m.group(1).strip() == "1"
+    return False
+
+
+def radios():
+    """What airplane mode changes, as it is now; None without a full answer."""
+    ok, out = run("rfkill", "-rn", "-o", "TYPE,SOFT")
+    ok2, wwan = run("nmcli", "radio", "wwan")
+    if not ok or not ok2 or wwan not in ("enabled", "disabled"):
+        return None
+    soft = {}
+    for line in out.split("\n"):
+        f = line.split()
+        if len(f) == 2 and f[0] in ("wlan", "bluetooth", "wwan"):
+            soft[f[0]] = f[1]
+    return {"rfkill": soft, "wwan": wwan}
+
+
+# ---------------------------------------------------------------- on
+
+def turn_on(offline, percent):
+    state = load(STATE)
+    if state.get("before"):
+        # offline is over when airplane mode was ended with its own tile
+        if state.get("on") and (state.get("offline") and os.path.exists(AIRPLANE) or not offline):
+            say("is on already")
+            return True
+        if not state.get("on"):
+            say("the last off is not finished, run it again first")
+            return False
+    if not run("systemctl", "--user", "is-enabled", RECOVER)[0]:
+        say("%s is not enabled, so a restart would not undo this: run ./install first" % RECOVER)
+        return False
+    was_saver = saver_on()
+    if was_saver is None:
+        say("the battery saver does not answer, nothing changed")
+        return False
+    state = {"on": True, "offline": bool(state.get("offline")) and os.path.exists(AIRPLANE), "boot": boot(), "since": int(time.time()), "before": state.get("before", {})}
+    before = state["before"]
+
+    def note(key, value):
+        before.setdefault(key, value)       # a second "on" (now with --offline) keeps the first one's memory
+        save(STATE, state)
+
+    # what the saver changes too is looked at before it does
+    was_profile, was_light, was_blur = profile(), brightness(), blur()
+    if not was_saver:
+        note("saver", {k: load(SAVER).get(k) for k in ("declined", "weak_declined")})
+        run("omamobile-saver", "on", timeout=90)
+    # The saver can say "on" while the profile is another one: Omarchy sets its own when the cable comes or goes (seen on a OnePlus 7T)
+    if was_saver and was_profile and was_profile != "power-saver":
+        note("profile", was_profile)
+        run("powerprofilesctl", "set", "power-saver")
+    if percent is not None and was_light:
+        note("brightness", [was_light[0], None])
+        run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % percent)
+        now = brightness()
+        before["brightness"][1] = now[0] if now else None
+        save(STATE, state)
+    if was_blur:
+        note("blur", True)                  # only in the running Hyprland: a reload or a restart ends it as well
+        set_blur(False)
+    if not auto_brightness_wanted() and active(LIGHT):
+        note("light", True)
+        unit("stop", LIGHT)
+    if active(VOICE):
+        note("voice", True)
+        unit("stop", VOICE)
+    save(STATE, state)
+    if offline and not state["offline"]:
+        if os.path.exists(AIRPLANE):
+            say("airplane mode was on already, it stays on afterwards")
+        else:
+            was = radios()
+            if was is None:
+                say("can't read the radios, airplane mode not switched")
+                return False
+            note("airplane", was)
+            # it can wait 30 s for a silent modem, and refuses during a call
+            if not run(TILE, "airplane", "on", timeout=90)[0]:
+                say("airplane mode was refused (a call, or the modem doesn't answer); the rest is on")
+                state["ending"] = True
+                done = back("airplane", was, state)
+                state.pop("ending")
+                if done:
+                    del before["airplane"]
+                save(STATE, state)
+                return False
+        state["offline"] = True
+        save(STATE, state)
+    return True
+
+
+# ---------------------------------------------------------------- off
+
+def back_airplane(was, state):
+    if not os.path.exists(AIRPLANE) and not state.get("ending"):
+        return True             # ended by hand meanwhile: the radios are as the owner wants them
+    state["ending"] = True      # from here on it is ours to finish, also in a second try
+    save(STATE, state)
+    if os.path.exists(AIRPLANE) and not run(TILE, "airplane", "off", timeout=90)[0]:
+        return False
+    # The tile switches mobile on always, and Wi-Fi and Bluetooth when both were off before: put back what really was
+    for kind, soft in was["rfkill"].items():
+        run("rfkill", "block" if soft == "blocked" else "unblock", kind)
+    run("nmcli", "radio", "wwan", "on" if was["wwan"] == "enabled" else "off")
+    return not os.path.exists(AIRPLANE) and radios() == was
+
+
+def back_saver(was):
+    if saver_on() is None:
+        return False
+    if saver_on():
+        run("omamobile-saver", "off", timeout=90)
+        if saver_on() is not False:
+            return False
+        # "off" also notes that the owner said no to the saver; they didn't, so it may still come by itself at its level
+        with locked("saver.lock"):
+            now = load(SAVER)
+            for key, value in was.items():
+                if value is None:
+                    now.pop(key, None)
+                else:
+                    now[key] = value
+            save(SAVER, now)
+    return True
+
+
+def back(key, was, state):
+    """One part, if it is still as reading mode left it. False: not possible now, try again."""
+    if key == "airplane":
+        return back_airplane(was, state)
+    if key == "saver":
+        return back_saver(was)
+    if key == "profile":
+        now = profile()
+        return bool(now) and (now != "power-saver" or run("powerprofilesctl", "set", was)[0])
+    if key == "brightness":
+        now = brightness()
+        if now is None:
+            return False
+        return (was[1] is not None and now[0] != was[1]) or run("brightnessctl", "-q", "-c", "backlight", "set", str(was[0]))[0]
+    if key == "blur":
+        return set_blur(True)
+    if key == "light":
+        return unit("start", LIGHT)
+    # Voice typing on demand: the unit isn't enabled for the login then, the mic key starts it. Nothing to start here.
+    return run("systemctl", "--user", "is-enabled", VOICE)[1] != "enabled" or unit("start", VOICE)
+
+
+def turn_off():
+    state = load(STATE)
+    before = state.get("before", {})
+    if not state:
+        return True
+    state["on"] = False
+    save(STATE, state)
+    for key in sorted(before, key=ORDER.index):
+        if back(key, before[key], state):
+            del before[key]
+            save(STATE, state)
+        else:
+            say(key + " could not be put back yet, run off again")
+    if before:
+        return False
+    os.unlink(STATE)
+    return True
+
+
+def recover():
+    state = load(STATE)
+    if not state or (state.get("boot") == boot() and state.get("on")):
+        return True             # only the desktop started again, not the phone
+    return turn_off()
+
+
+def status():
+    state = load(STATE)
+    light = brightness()
+    print(json.dumps({"on": bool(state.get("on")), "offline": bool(state.get("offline")) and os.path.exists(AIRPLANE), "to_put_back": sorted(state.get("before", {})),
+                      "recover_installed": run("systemctl", "--user", "is-enabled", RECOVER)[0],
+                      "now": {"saver": saver_on(), "profile": profile(), "brightness": light and light[1], "blur": blur(),
+                              "airplane": os.path.exists(AIRPLANE), "voice_typing": active(VOICE), "auto_brightness": active(LIGHT)}}))
+    return True
+
+
+# ---------------------------------------------------------------- measuring
+
+def battery():
+    """The phone's own battery: the 7T's and the 7's gauges have different names."""
+    for d in sorted(glob.glob(ROOT + "/sys/class/power_supply/*")):
+        if read(d + "/type") == "Battery" and read(d + "/scope") != "Device":
+            return d
+    return ROOT + "/sys/class/power_supply/qcom-battery"
+
+
+class Broken(Exception):
+    pass
+
+
+def current(secs):
+    """Mean mA drawn, the top and bottom tenth left out."""
+    values, end, bat = [], time.monotonic() + secs, battery()
+    while time.monotonic() < end:
+        lit = [read(f) for f in glob.glob(ROOT + "/sys/class/backlight/*/bl_power")]
+        if lit != ["0"]:
+            raise Broken("the screen went dark (switch Stay awake on first)")
+        if read(bat + "/status") != "Discharging":
+            raise Broken("the cable is in")
+        try:
+            values.append(-int(read(bat + "/current_now")) / 1000)
+        except ValueError:
+            pass
+        time.sleep(1)
+    if len(values) < secs / 3:
+        raise Broken("the gauge gives too few values")
+    values.sort()
+    cut = len(values) // 10
+    return statistics.mean(values[cut:len(values) - cut])
+
+
+def measure(o):
+    """On, compared with the mean of the off before and the off after it, so that a slow drift cancels out."""
+    if load(STATE):
+        say("switch it off first")
+        return False
+    if int(read(battery() + "/capacity") or 0) < 30:
+        say("not below 30 %")
+        return False
+    out = os.path.join(STATE_DIR, "battery", time.strftime("%Y%m%d-%H%M-reading.txt"))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+
+    def write(text):
+        print(text, flush=True)
+        with open(out, "a") as f:
+            f.write(text + "\n")
+
+    def ended(*_):
+        raise Broken("stopped")
+    signal.signal(signal.SIGTERM, ended)
+    signal.signal(signal.SIGINT, ended)
+    light = brightness()
+    write("reading-mode measure%s, %s %%, brightness %s, kernel %s" % (" --offline" if o.offline else "", read(battery() + "/capacity"), light, os.uname().release))
+    gains, good = [], False
+    try:
+        time.sleep(o.settle)
+        last = current(o.secs)
+        write("off %.1f mA" % last)
+        for _ in range(o.turns):
+            with locked("reading-mode.lock"):
+                if not turn_on(o.offline, o.brightness):
+                    raise Broken("it did not go on completely")
+            time.sleep(o.settle)
+            on = current(o.secs)
+            with locked("reading-mode.lock"):
+                if not turn_off():
+                    raise Broken("it did not go off completely")
+            time.sleep(o.settle)
+            off = current(o.secs)
+            gains.append((last + off) / 2 - on)
+            write("on  %.1f mA\noff %.1f mA" % (on, off))
+            last = off
+        spread = statistics.stdev(gains) if len(gains) > 1 else float("nan")
+        write("RESULT saves %.1f mA, turns %s, spread %.1f. Below 5 mA, or with turns of both signs: no clear difference" %
+              (statistics.mean(gains), ["%.1f" % g for g in gains], spread))
+        good = True
+    except Broken as e:
+        write("NOT VALID: %s" % e)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        with locked("reading-mode.lock"):
+            for _ in range(3):
+                if turn_off():
+                    break
+                time.sleep(5)
+    return good
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="what", required=True)
+
+    def number(low, high):
+        def check(text):
+            if not text.isdigit() or not low <= int(text) <= high:
+                raise argparse.ArgumentTypeError("%d to %d" % (low, high))
+            return int(text)
+        return check
+    for name in ("on", "measure"):
+        s = sub.add_parser(name)
+        s.add_argument("--offline", action="store_true", help="AIRPLANE MODE too: no internet, calls, SMS or remote access")
+        s.add_argument("--brightness", type=number(5, 40), metavar="PERCENT")
+        if name == "measure":
+            s.add_argument("--turns", type=number(1, 10), default=3)
+            s.add_argument("--secs", type=number(1, 900), default=90)
+            s.add_argument("--settle", type=number(0, 300), default=30)
+    for name in ("off", "status", "recover"):
+        sub.add_parser(name)
+    o = p.parse_args()
+    if o.what == "status":
+        return status()
+    if o.what == "measure":
+        return measure(o)
+    with locked("reading-mode.lock"):
+        return {"on": lambda: turn_on(o.offline, o.brightness), "off": turn_off, "recover": recover}[o.what]()
+
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+["voice.on_demand"]
+title = "Voice typing starts when needed"
+short = "voice on demand"
+summary = "The first press of the mic starts it, which can take a second longer, and it stops after 2 minutes without use. Saves some memory and battery. Off: it always runs, so every press is quick. Reading mode keeps it off either way."
+page = "Sound & Haptics"
+section = "Voice typing"
+order = 2000
+type = "bool"
+default = false
+get = ["/usr/local/lib/omamobile-voice-demand/voice-demand", "get"]
+set = ["/usr/local/lib/omamobile-voice-demand/voice-demand", "set", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/voxtype"]
+risk = "safe"
+apply = "live"

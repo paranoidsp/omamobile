@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Reading mode: put everything back after a restart
+After=graphical-session.target
+ConditionPathExists=%h/.local/state/omamobile/reading-mode.json
+StartLimitIntervalSec=600
+StartLimitBurst=8
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/reading-mode recover
+Restart=on-failure
+RestartSec=20
