@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.6 (unreleased)
+
+- On a phone still on Omarchy 4.5, the update no longer says that some phone patches were not applied. The one in question, keeping a reply typed into a popup, is for Omarchy 4.6 only.
+
 ## 0.1.68-1.5 (unreleased)
 
 - When memory runs out, the phone closes the app that uses it up, not the browser you left open, and the screen keeps answering. Calls, messages, alarms and the keyboard are left alone.
