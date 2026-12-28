@@ -11,7 +11,11 @@ It listens to UPower's readings (one every few seconds while the phone is awake)
 current, and only when the voltage is low. omamobile-saver says it and switches the battery saver on; at most once an hour.
 At 10 % and less the level itself says enough.
 
-Tests: BATTERY_WEAK_SYSFS, BATTERY_WEAK_BUS=session, BATTERY_WEAK_GAP (instead of 3 s).
+With --shutdown (a system service of its own, as root): the phone shuts down cleanly when the voltage stays under EMPTY for
+HELD seconds while the battery loses charge. UPower powers off at 2 % only, and not at all while the state says "charging",
+which it does on a cable too weak for the phone. One dip is never enough: a single reading at or over EMPTY starts anew.
+
+Tests: BATTERY_WEAK_SYSFS, BATTERY_WEAK_BUS=session, BATTERY_WEAK_GAP (instead of 3 s), BATTERY_EMPTY_HELD (instead of 60 s).
 """
 import os
 import subprocess
@@ -25,6 +29,9 @@ ENOUGH = 10                     # %
 LOSING = -50000                 # uA; plus is into the battery
 SYSFS = os.environ.get("BATTERY_WEAK_SYSFS", "/sys/class/power_supply")
 CHARGING, DISCHARGING = 1, 2    # UPower's State
+EMPTY, HELD = 3.20, float(os.environ.get("BATTERY_EMPTY_HELD", "60"))   # V, s: the 7T was still running for an hour after one dip to 3.17 V
+APART = 45                      # s between two readings at most; further apart (asleep) nothing is known of the time between
+READINGS = 4
 UPOWER, DEVICE = "org.freedesktop.UPower", "org.freedesktop.UPower.Device"
 
 
@@ -53,6 +60,34 @@ class Watch:
         return True
 
 
+class Empty:
+    """The voltage has stayed low: shut down while there is still power for it."""
+
+    def __init__(self):
+        self.low, self.done = [], False
+
+    def look(self, now, volts, percent, loses):
+        if not 2.5 < volts < EMPTY or not loses():
+            self.low = []               # one good reading, or one while it fills: from the start again
+            return False
+        if self.low and now - self.low[-1] > APART:
+            self.low = []
+        self.low.append(now)
+        if self.done or len(self.low) < READINGS or now - self.low[0] < HELD:
+            return False
+        self.done = True
+        return True
+
+
+def shut_down(percent):
+    print("battery-empty: under %.2f V for %d s at a shown %d %%, shutting down" % (EMPTY, HELD, percent), flush=True)
+    for argv in (["wall", "-n", "Battery empty: shutting down"], ["systemctl", "poweroff"]):
+        try:
+            subprocess.run(argv, stdin=subprocess.DEVNULL, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print("battery-empty:", e, file=sys.stderr, flush=True)
+
+
 def say(percent):
     # no app name of its own: with Do not disturb on, or an app in full screen, the shell shows a critical notice only from "notify-send"
     print("battery-weak: under %.2f V twice at a shown %d %%" % (LIMIT, percent), flush=True)
@@ -70,6 +105,7 @@ def main():
     bus = Gio.bus_get_sync(Gio.BusType.SESSION if os.environ.get("BATTERY_WEAK_BUS") == "session" else Gio.BusType.SYSTEM, None)
     paths = bus.call_sync(UPOWER, "/org/freedesktop/UPower", UPOWER, "EnumerateDevices", None, None, 0, 20000, None).unpack()[0]
     kept = []
+    rule, act = (Empty, shut_down) if "--shutdown" in sys.argv[1:] else (Watch, say)
 
     def changed(proxy, news, _gone, watch):
         # both come with each reading; a mere change of the state must not count the last voltage again
@@ -81,13 +117,13 @@ def main():
         value = {k: v.unpack() for k, v in value.items()}
         percent = round(value["Percentage"])
         if watch.look(time.clock_gettime(time.CLOCK_BOOTTIME), value["Voltage"], percent, lambda: losing(value["State"], value["NativePath"])):
-            say(percent)
+            act(percent)
 
     for path in paths:
         proxy = Gio.DBusProxy.new_sync(bus, 0, None, UPOWER, path, DEVICE, None)
         kind, own = (proxy.get_cached_property(k) for k in ("Type", "PowerSupply"))
         if kind and own and kind.unpack() == 2 and own.unpack():       # a battery, and the phone's own, not an earphone's
-            proxy.connect("g-properties-changed", changed, Watch())
+            proxy.connect("g-properties-changed", changed, rule())
             kept.append(proxy)
     if not kept:
         sys.exit("battery-weak: UPower has no battery")

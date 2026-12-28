@@ -1,0 +1,14 @@
+# A clean shutdown before the power is lost: see /usr/lib/omamobile/sm8150-oneplus/battery-weak (--shutdown).
+# Off: systemctl mask this unit.
+[Unit]
+Description=Clean shutdown when the battery is empty, whatever its level says
+Wants=upower.service
+After=upower.service
+
+[Service]
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/battery-weak --shutdown
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

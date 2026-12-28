@@ -36,6 +36,22 @@ check(said([(t, 3.2) for t in range(0, 600, 5)], percent=10) == [], "at 10 % the
 check(said([(t, 3.2) for t in range(0, 600, 5)], loses=False) == [], "not while the battery fills")
 
 
+def emptied(looks, loses=True):
+    w = bw.Empty()
+    return [t for t, v in looks if w.look(t, v, 15, lambda: loses)]
+
+
+low = [(t, 3.15) for t in range(0, 300, 5)]
+check(emptied(low) == [60], "low for a minute: shut down, once")
+check(emptied([(t, 3.15 if t % 55 else 3.21) for t in range(5, 600, 5)]) == [], "one good reading each minute: never")
+check(emptied(low, loses=False) == [], "not while it fills")
+check(emptied([(t, 3.20) for t in range(0, 600, 5)]) == [] and emptied([(t, 0.0) for t in range(0, 600, 5)]) == [], "3.20 V is not under, 0 V is no reading")
+check(emptied([(t, 3.1) for t in range(0, 600, 50)]) == [], "readings far apart (asleep) say nothing about the time between")
+check(emptied([(0, 3.1), (30, 3.1), (70, 3.1)]) == [], "three readings are too few")
+check(emptied([(t, 3.1) for t in range(0, 600, 30)]) == [90], "upower's slow pace still gets there")
+print("ok - battery-empty: only after a full minute under 3.20 V while it loses charge")
+
+
 def current(ua):
     with open(tmp + "/ps/bat/current_now", "w") as f:
         f.write("%s\n" % ua)
@@ -100,9 +116,9 @@ try:
         except OSError:
             return []
 
-    def run():
+    def run(*args):
         global child
-        child = subprocess.Popen([path], stdout=subprocess.PIPE, env={
+        child = subprocess.Popen([path, *args], stdout=subprocess.PIPE, env={
             **os.environ, "DBUS_SESSION_BUS_ADDRESS": address, "BATTERY_WEAK_BUS": "session", "BATTERY_WEAK_GAP": "0.1", "PATH": tmp + "/bin:/usr/bin"})
         os.set_blocking(child.stdout.fileno(), False)
         end, text = time.monotonic() + 15, b""
@@ -125,6 +141,19 @@ try:
     open(tmp + "/old", "w").close(); os.unlink(tmp + "/calls"); run()
     news("bat", Voltage=V("d", 3.1)); news("bat", Voltage=V("d", 3.2))
     check(len(calls()) == 2 and calls()[1].startswith("note -u critical Battery is weaker than shown"), "a shell that doesn't know it: the plain notice: %s" % calls())
+    child.terminate(); child.wait(); os.unlink(tmp + "/calls")
+    for n in ("wall", "systemctl"):
+        with open(tmp + "/bin/" + n, "w") as f:
+            f.write('#!/bin/sh\necho "%s $*" >>"%s/calls"\n' % (n, tmp))
+        os.chmod(tmp + "/bin/" + n, 0o755)
+    os.environ["BATTERY_EMPTY_HELD"] = "1"
+    run("--shutdown")
+    news("bat", Voltage=V("d", 3.1), State=V("u", 1)); news("bat", Voltage=V("d", 3.11))
+    news("bat", Voltage=V("d", 3.6)); news("bat", Voltage=V("d", 3.12))
+    check(calls() == [], "a good reading in between: nothing: %s" % calls())
+    for _ in range(5):
+        news("bat", Voltage=V("d", 3.1))
+    check(calls() == ["wall -n Battery empty: shutting down", "systemctl poweroff"], "held low on a weak cable: powers off once: %s" % calls())
 finally:
     if child:
         child.terminate()
