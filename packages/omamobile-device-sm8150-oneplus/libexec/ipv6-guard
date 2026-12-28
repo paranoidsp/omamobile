@@ -1,0 +1,49 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# ipv6-guard: while a Wi-Fi carries IPv4, keep IPv6 off mobile data. A Wi-Fi without IPv6 leaves mobile data's IPv6 default
+# route as the only one, and programs that try IPv6 first then go out over the paid link beside the Wi-Fi.
+# While the lowest-metric usable IPv4 default goes out over Wi-Fi, an "unreachable" IPv6 default stands at metric 650: ahead
+# of mobile data's (700), behind a Wi-Fi's own IPv6 (600). Programs then take IPv4 at once. It is removed as soon as mobile
+# data carries IPv4 (no Wi-Fi, or a Wi-Fi without internet). It sleeps in `ip monitor` between changes.
+# NOT ENABLED: whether calls over mobile data (IMS) use the IPv6 default has to be read on the 7T first (mobile-os #79).
+#
+#   ipv6-guard          watch (the service)
+#   ipv6-guard once     look once and set or remove the route
+#   ipv6-guard off      remove the route
+set -u
+METRIC=${IPV6_GUARD_METRIC:-650}
+IP=${IPV6_GUARD_IP:-ip}
+
+# the device of the usable IPv4 default with the lowest metric ("" when there is none)
+carrier() {
+	$IP -4 route show default | awk '!/linkdown|dead/ { m = 0; d = ""
+		for (i = 1; i < NF; i++) { if ($i == "metric") m = $(i + 1); if ($i == "dev") d = $(i + 1) }
+		if (d != "" && (best == "" || m + 0 < low)) { best = d; low = m + 0 } }
+		END { print best }'
+}
+
+guarded() { $IP -6 route show default | grep -q "^unreachable default.* metric $METRIC "; }
+
+look() {
+	case $(carrier) in
+		wl*) guarded || $IP -6 route add unreachable default metric "$METRIC" && return 0 ;;
+		*) ! guarded || $IP -6 route del unreachable default metric "$METRIC" ;;
+	esac
+}
+
+case ${1:-watch} in
+	once) look ;;
+	off) ! guarded || $IP -6 route del unreachable default metric "$METRIC" ;;
+	watch)
+		trap 'kill $mon 2>/dev/null; "$0" off; exit 0' TERM INT
+		exec {events}< <(exec $IP -4 monitor route link)
+		mon=$!
+		look
+		while read -r -u "$events" _; do
+			while read -r -t 1 -u "$events" _; do :; done    # a change comes as a burst: look once, at its end
+			look
+		done
+		"$0" off
+		exit 1 ;;
+	*) echo "usage: ipv6-guard [watch|once|off]" >&2; exit 2 ;;
+esac
