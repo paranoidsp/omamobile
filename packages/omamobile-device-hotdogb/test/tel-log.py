@@ -224,6 +224,21 @@ class Timers(Base):
         self.assertEqual([r['result'] for r in self.recs if r['stage'] == 'boot'], ['fail'])
 
 
+class Due(Base):
+    def test_idle_waits_for_the_ims_check_not_five_seconds(self):
+        self.uptime = 1000
+        self.lg.tick()
+        self.assertEqual(self.lg.next_due(), T.IMS_EVERY)
+
+    def test_something_pending_is_looked_at_in_time(self):
+        self.uptime = 1000
+        self.lg.tick()
+        self.lg.sms['/s'] = {'t0': self.t, 'state': 0}
+        self.assertLessEqual(self.lg.next_due(), T.SMS_SEND_TIMEOUT + 1)
+        self.lg.calls['/c'] = {'audio_due': self.t + 8}
+        self.assertEqual(self.lg.next_due(), 8)
+
+
 class File(unittest.TestCase):
     def test_write_summary_failures(self):
         with tempfile.TemporaryDirectory() as d:

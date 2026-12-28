@@ -24,7 +24,7 @@ What Wi-Fi alone has goes to /run/omamobile/wifi-internet for the status bar: ok
 nothing (no Wi-Fi, or not known). NetworkManager's overall answer can't tell: with mobile data on it is "full".
 Neither that file nor the log names a network.
 """
-import ipaddress, json, os, re, select, subprocess, sys, time
+import glob, ipaddress, json, os, re, select, subprocess, sys, time
 from urllib.parse import urlsplit
 
 HAD, NEVER_HAD = 45, 180                # seconds without internet before it looks elsewhere
@@ -32,6 +32,7 @@ SETTLE = 40                             # for a new network to show internet
 AT_MOST = 3                             # networks tried in one round
 HOLD, HOLD_MAX = 600, 3600
 EVERY, AGREED = 60, 300                 # asks over Wi-Fi; after NetworkManager came to another verdict
+DARK_EVERY = 180                        # asks over Wi-Fi with the screen dark (one minute cost a few ms/s of processor)
 MIN_SIGNAL = 40                         # percent; about -80 dBm
 PORTAL, FULL = 2, 4                     # NMConnectivityState
 NM = 'org.freedesktop.NetworkManager'
@@ -62,6 +63,16 @@ class System:
              "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='%s'" % NM_DEV,
              '--match', "type='signal',interface='%s',member='StateChanged'" % NM_DEV],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def dark(self):
+        seen = []
+        for name in glob.glob('/sys/class/backlight/*/bl_power'):
+            try:
+                with open(name) as f:
+                    seen.append(f.read().strip())
+            except OSError:
+                pass
+        return bool(seen) and '0' not in seen
 
     def now(self):
         return time.clock_gettime(time.CLOCK_BOOTTIME)
@@ -197,6 +208,7 @@ class Watch:
         self.told = '?'                 # an old word in the file goes too
         self.replaced = False           # a live connection was replaced by hand; the next network is someone's pick
         self.picked, self.stay = None, False
+        self.last, self.fresh = (None, None), False     # step's look, for check right after it
 
     def by_hand(self, ours=0):
         """True if someone picked a network, disconnected or turned Wi-Fi off since the last call; `ours`: replacements we made"""
@@ -218,6 +230,7 @@ class Watch:
         if net != self.told:
             self.told = net
             self.s.tell(net or '')
+        self.last = on, net
         return on, net
 
     def look_up(self):
@@ -368,22 +381,24 @@ class Watch:
 
     def check(self):
         """ask over Wi-Fi when it is time; returns how long until the next (None: no Wi-Fi, or no test address)"""
-        on, net = self.wifi()
+        on, net = self.last if self.fresh else self.wifi()
+        self.fresh = False
+        every = DARK_EVERY if self.s.dark() else EVERY
         now = self.s.now()
         if on is None:
             self.asked = None
             return None
         if on != self.asked:            # NetworkManager checks a new connection itself
-            self.asked, self.next = on, now + EVERY
+            self.asked, self.next = on, now + every
         if now < self.next:
             return self.next - now
         works = self.s.answers(self.dev)
         if works == '':
             return None
         if works is None:
-            self.next = self.s.now() + EVERY
-            return EVERY
-        span, wait = EVERY, EVERY
+            self.next = self.s.now() + every
+            return every
+        span, wait = every, every
         if works != (net == 'ok'):
             self.s.ask()
             on, net = self.wifi()
@@ -402,6 +417,7 @@ def soonest(*seconds):
 def once(w):
     """one look at everything; returns how long to wait"""
     left = w.step()                     # first: it empties the signals, and one that came after check's look would be lost
+    w.fresh = left != 0                 # one look (nmcli) for both, unless step changed something
     return soonest(left, w.check())
 
 

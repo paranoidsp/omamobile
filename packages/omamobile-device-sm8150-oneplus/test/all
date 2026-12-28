@@ -153,9 +153,15 @@ printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 4 ] || kill $P
 printf '#!/bin/sh\nshift; exec "$@"\n' >"$sw/timeout"; printf '#!/bin/sh\n' >"$sw/logger"; chmod +x "$sw"/*
 echo 0 >"$sw/n"; echo "Card state: absent" >"$sw/card0"
 printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:01:01:01:FF\nPrimary GW: slot 1\n' | tee "$sw/card1" >"$sw/card2"
-PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
+SIM_WATCH_BL=$sw/none PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
 [[ $(tr '\n' ' ' <"$sw/sleeps") == "15 60 60 15 " ]] || fail "sim-watch: no SIM 15 s, provisioned 60 s, no answer 15 s (got $(tr '\n' ' ' <"$sw/sleeps"))"
 grep -c '^ClientAliveInterval 60$' "$r/etc/ssh/sshd_config.d/20-omamobile-sm8150-keepalive.conf" >/dev/null || fail "dead SSH sessions are dropped"
+# provisioned and the screen dark: five minutes' worth of minutes between two questions
+rm -f "$sw/sleeps" "$sw"/card*; echo 0 >"$sw/n"; echo 4 >"$sw/bl"
+printf 'Application ID:\n  A0:00:00:00:87:10:02:FF:FF:FF:FF:89:03:02:00:00\nPrimary GW: slot 1\n' >"$sw/card0"; cp "$sw/card0" "$sw/card1"
+printf '#!/bin/sh\necho $1 >>%s/sleeps; [ $(wc -l <%s/sleeps) -lt 7 ] || kill $PPID\n' "$sw" "$sw" >"$sw/sleep"
+SIM_WATCH_BL=$sw/bl PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-oneplus/sim-watch" >/dev/null 2>&1 || true
+[[ $(cat "$sw/n") == 2 && $(wc -l <"$sw/sleeps") == 7 ]] || fail "sim-watch with the screen dark asks once in five sleeps (asked $(cat "$sw/n") in $(wc -l <"$sw/sleeps"))"
 pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
 [[ -f $r/usr/lib/udev/rules.d/61-omamobile-sm8150-storage.rules && -x $r/usr/bin/omamobile-sm8150-storage-guard ]] || fail "install stages the storage guard"
 test/storage-guard || fail "storage guard (test/storage-guard)"

@@ -14,6 +14,13 @@ slow=${SIM_WATCH_SLOW:-60}
 log() { logger -t omamobile-sm8150-sim-watch "$*" 2>/dev/null || true; echo "omamobile-sm8150-sim-watch: $*"; }
 qmi() { timeout 20 qmicli -d qrtr://0 "$@"; }
 # airplane mode, over restarts: NetworkManager keeps its mobile switch in this file (only root can read it)
+# a dark screen: the SIM tray is not being opened, so look five times less often (and notice a lit screen within a minute)
+dark() {
+	for f in ${SIM_WATCH_BL:-/sys/class/backlight/*/bl_power}; do
+		p=""; [ -r "$f" ] && read -r p <"$f"
+		[ -n "$p" ] && [ "$p" != 0 ] || return 1
+	done
+}
 radio_off() { grep -qs '^WWANEnabled=false' "${NM_STATE:-/var/lib/NetworkManager/NetworkManager.state}"; }
 
 last=""
@@ -48,5 +55,8 @@ while :; do
 		[ "$last" = ok ] || log "USIM provisioned (no action)"
 		last=ok
 	fi
-	if [ "$last" = ok ]; then sleep "$slow"; else sleep "$fast"; fi
+	if [ "$last" = ok ]; then
+		sleep "$slow"; n=1
+		while [ "$n" -lt 5 ] && dark; do sleep "$slow"; n=$((n + 1)); done
+	else sleep "$fast"; fi
 done

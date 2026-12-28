@@ -22,6 +22,11 @@ class Air:
     def now(self):
         return self.t
 
+    lit = True
+
+    def dark(self):
+        return not self.lit
+
     def state(self):
         return self.on, self.n[self.on]['net'](self.t) if self.on else None
 
@@ -149,6 +154,13 @@ def names(air):
 
 
 class Leave(unittest.TestCase):
+    def test_a_dark_screen_asks_less_often(self):
+        a = Air(a={})
+        a.lit = False
+        a.go(86400)
+        self.assertLessEqual(a.asked, 86400 / W.DARK_EVERY + 1)
+        self.assertGreater(a.asked, 86400 / W.DARK_EVERY / 2)
+
     def test_works_nothing_happens(self):
         a = Air(a={}, b={}).go(86400)
         self.assertEqual((a.moves, a.scans, a.checked), ([], 0, 0))     # nothing asked over mobile data all day

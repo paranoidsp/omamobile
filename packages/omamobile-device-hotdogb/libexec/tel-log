@@ -44,6 +44,10 @@ DIRS = {0: '-', 1: 'in', 2: 'out'}
 # MMSmsState, MMSmsPduType
 SMS_SENT, PDU_STATUS_REPORT = 5, 3
 SMS_SEND_TIMEOUT = 120
+MATCHES = ["interface='%s',member='StateChanged'" % CALL_IF,
+           "interface='%s',member='CallAdded'" % VOICE_IF, "interface='%s',member='CallDeleted'" % VOICE_IF,
+           "interface='%s',member='Added'" % MSG_IF, "interface='%s',member='Deleted'" % MSG_IF,
+           "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='%s'" % SMS_IF]
 AUDIO_CHECK_AFTER = 8
 IMS_FIRST, IMS_EVERY = 240, 900
 
@@ -348,6 +352,16 @@ class Logger:
         return rec
 
     # ---- timers ----
+    def next_due(self):
+        """seconds until tick has something to do; signals wake the loop by themselves"""
+        now = self.clock()
+        due = [c['audio_due'] for c in self.calls.values() if c.get('audio_due')]
+        due += [s['t0'] + SMS_SEND_TIMEOUT + 1 for s in self.sms.values()]
+        if not self.boot_data_done:
+            due.append(now + 201 - self.up())
+        due.append(now if self.next_ims is None else self.next_ims)
+        return min(IMS_EVERY, max(1.0, min(due) - now))
+
     def tick(self):
         now = self.clock()
         out = []
@@ -397,37 +411,43 @@ def run_daemon(stdin=False):
     mon = rmon = None
     if stdin:
         sel.register(sys.stdin, selectors.EVENT_READ, 'mm')
+    rest = {}            # what a source sent after its last newline
     lg.route_change()
     print('tel-log: up, log %s' % LOG, flush=True)
     while True:
         if not stdin and (mon is None or mon.poll() is not None):
             if mon:
                 sel.unregister(mon.stdout)
-            mon = subprocess.Popen(['busctl', 'monitor', '--json=short',
-                                    "--match=type='signal',sender='%s',path_namespace='/org/freedesktop/ModemManager1'" % MM],
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            # only the signals Logger.signal reads: ModemManager says the signal strength every few seconds too
+            mon = subprocess.Popen(['busctl', 'monitor', '--json=short'] +
+                                   ["--match=type='signal',sender='%s',%s" % (MM, m) for m in MATCHES],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             sel.register(mon.stdout, selectors.EVENT_READ, 'mm')
         if not stdin and (rmon is None or rmon.poll() is not None):
             if rmon:
                 sel.unregister(rmon.stdout)
             rmon = subprocess.Popen(['ip', '-o', 'monitor', 'route'], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True)
+                                    stderr=subprocess.DEVNULL)
             sel.register(rmon.stdout, selectors.EVENT_READ, 'route')
-        for key, _ in sel.select(timeout=5):
-            line = key.fileobj.readline()
-            if not line:
+        for key, _ in sel.select(timeout=lg.next_due()):
+            # read what is there, not one line: the next select would not say that more waits in a buffer
+            data = os.read(key.fd, 65536)
+            if not data:
                 if stdin:
                     return 0
                 time.sleep(2)
                 break
-            try:
-                if key.data == 'route':
-                    if 'default' in line:
-                        lg.route_change()
-                elif line.startswith('{'):
-                    lg.signal(json.loads(line))
-            except Exception as e:   # noqa: BLE001 - one bad message must not stop the log
-                print('tel-log: error %r on %s' % (e, line[:200]), file=sys.stderr, flush=True)
+            *lines, rest[key.fd] = (rest.get(key.fd, b'') + data).split(b'\n')
+            for raw in lines:
+                line = raw.decode('utf-8', 'replace')
+                try:
+                    if key.data == 'route':
+                        if 'default' in line:
+                            lg.route_change()
+                    elif line.startswith('{'):
+                        lg.signal(json.loads(line))
+                except Exception as e:   # noqa: BLE001 - one bad message must not stop the log
+                    print('tel-log: error %r on %s' % (e, line[:200]), file=sys.stderr, flush=True)
         try:
             lg.tick()
         except Exception as e:   # noqa: BLE001
