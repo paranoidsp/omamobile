@@ -860,3 +860,13 @@ EXPORT int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags
 		return 0;
 	return real_fchownat(dirfd, path, uid, gid, flags);
 }
+
+/*
+ * OnePlus's libgf_ud_hal does not set every member of the objects it allocates (goodix::Device's sleep timer at +0x18) and
+ * expects zeroes. In the bridge's process the heap has been used before: hand out zeroed memory only. The OnePlus 7T crashed
+ * on the first touch without this (#139).
+ */
+void *malloc(size_t size)
+{
+	return calloc(1, size);
+}
