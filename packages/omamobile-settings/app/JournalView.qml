@@ -189,7 +189,7 @@ Item {
                     Chip { visible: row.s.pending === true; text: qsTr("pending: keep?"); tone: SettingsStyle.warning; solid: true }
                     Chip { visible: row.changed; text: root.layerLabel(row.s.layer); tone: root.accent; solid: true }
                     Chip { visible: row.s.locked; text: qsTr("pinned by profile") }
-                    Chip { visible: row.s.risk === "lockout" && row.s.pending !== true; text: qsTr("asks to keep"); tone: SettingsStyle.warning }
+                    Chip { visible: row.s.risk === "lockout" && row.s.confirm !== "remote" && row.s.pending !== true; text: qsTr("asks to keep"); tone: SettingsStyle.warning }
                 }
                 SettingsLabel {
                     visible: row.raw
@@ -797,9 +797,11 @@ Item {
                     text: qsTr("The %1 profile pins this. Switch profile to change it.").arg(store.profile)
                 }
                 SettingsLabel {
-                    visible: dp.s.risk === "lockout"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: SettingsStyle.warning
+                    visible: dp.s.risk === "lockout"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: dp.s.confirm === "remote" ? root.muted : SettingsStyle.warning
                     font.pixelSize: SettingsStyle.fontPx(12)
-                    text: qsTr("A change here asks to be kept and goes back by itself after %1 s if you can't answer.").arg(dp.s.confirm_seconds || 15)
+                    text: dp.s.confirm === "remote"
+                          ? qsTr("A tap here stays. Over ssh or from an agent it asks to be kept and goes back after %1 s if unanswered.").arg(dp.s.confirm_seconds || 15)
+                          : qsTr("A change here asks to be kept and goes back by itself after %1 s if you can't answer.").arg(dp.s.confirm_seconds || 15)
                 }
             }
 

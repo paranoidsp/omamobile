@@ -50,4 +50,12 @@ with tempfile.TemporaryDirectory() as d:
         run('set', *bad, rc=2)
     put('state/omamobile/dnd-schedule.json', 'broken')
     assert run('get', 'on') == 'off'
+    # TZ shift back or wrong boot clock after off-by-hand does not forget the night
+    put('boot', '10'); put('dnd', 'off'); put('now', '2026-12-24T12:00')
+    run('set', 'nights', 'every'); run('set', 'from', '22:30'); run('set', 'to', '07:00'); run('set', 'on', 'on')
+    at('24T22:30', 'on', by_hand='off')
+    at('24T21:30', 'off')                       # zone shifted back 1 h: keep DONE
+    at('24T22:30', 'off')                       # again 22:30: stays off!
+    at('25T07:00', 'off')                       # morning clears DONE
+    at('25T22:30', 'on')                        # next evening turns on
 print('ok - Do not disturb by schedule')

@@ -19,9 +19,17 @@ import uuid
 
 import dbus
 
+try:
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+    DBusGMainLoop(set_as_default=True)
+except ImportError:
+    GLib = None
+
 NM, ROOT = 'org.freedesktop.NetworkManager', '/org/freedesktop/NetworkManager'
 WIFI, SEC = '802-11-wireless', '802-11-wireless-security'
 NAME = 'Hotspot'
+REASON_USER_DISCONNECTED = 2    # NM_ACTIVE_CONNECTION_STATE_REASON_USER_DISCONNECTED
 
 
 class Told(Exception):
@@ -77,20 +85,99 @@ def get():
     return {'name': bytes(s[WIFI]['ssid']).decode(errors='replace'), 'on': a is not None, 'people': people(device) if a else 0}
 
 
-def start(path, device):
-    """on with what is saved now; False if it doesn't come up"""
+def stopped_by_hand(device, active_path=None, reason=None):
+    """True if the user disconnected the hotspot, turned Wi-Fi off, or switched the device to another connection."""
+    if reason == REASON_USER_DISCONNECTED:
+        return True
     try:
-        a = iface(ROOT, NM).ActivateConnection(dbus.ObjectPath(path), dbus.ObjectPath(device), dbus.ObjectPath('/'))
-        for _ in range(100):
-            state = prop(a, NM + '.Connection.Active', 'State')
-            if state == 2:
-                return True
-            if state > 2:
-                return False
-            time.sleep(0.2)
-    except dbus.DBusException:
+        enabled = prop(ROOT, NM, 'WirelessEnabled')
+        if isinstance(enabled, (bool, dbus.Boolean)) and not bool(enabled):
+            return True
+    except (dbus.DBusException, TypeError, KeyError):
+        pass
+    try:
+        cur = str(prop(device, NM + '.Device', 'ActiveConnection'))
+        if cur.startswith('/') and cur != '/' and cur != str(active_path or ''):
+            return True
+    except (dbus.DBusException, TypeError, KeyError):
         pass
     return False
+
+
+def wait_loop(loop, ms):
+    """Run loop until a handler quits it or ms passes, without removing an expired source."""
+    expired = []
+    def on_timeout():
+        expired.append(True)
+        loop.quit()
+        return False
+    done = GLib.timeout_add(ms, on_timeout)
+    loop.run()
+    if not expired:
+        GLib.source_remove(done)
+
+
+def start(path, device):
+    """on with what is saved now: 'on', 'off_by_hand', or 'failed'."""
+    match = None
+    try:
+        a = iface(ROOT, NM).ActivateConnection(dbus.ObjectPath(path), dbus.ObjectPath(device), dbus.ObjectPath('/'))
+        result = {}
+        loop = GLib.MainLoop() if GLib is not None else None
+
+        def on_state(state, reason):
+            st, rsn = int(state), int(reason)
+            if st == 2:
+                result['state'] = 'on'
+                if loop is not None:
+                    loop.quit()
+            elif st > 2:
+                result['state'] = 'off_by_hand' if stopped_by_hand(device, a, rsn) else 'failed'
+                if loop is not None:
+                    loop.quit()
+
+        if loop is not None:
+            match = dbus.SystemBus().add_signal_receiver(
+                on_state, signal_name='StateChanged',
+                dbus_interface=NM + '.Connection.Active', path=str(a))
+        for _ in range(100):
+            if 'state' in result:
+                return result['state']
+            try:
+                state = int(prop(a, NM + '.Connection.Active', 'State'))
+            except dbus.DBusException:
+                # Active connection disappeared before we could read State: wait briefly for StateChanged
+                if loop is not None:
+                    ctx = loop.get_context()
+                    while ctx.pending():
+                        ctx.iteration(False)
+                    if 'state' not in result:
+                        wait_loop(loop, 100)
+                if 'state' in result:
+                    return result['state']
+                return 'off_by_hand' if stopped_by_hand(device, a, None) else 'failed'
+            if state == 2:
+                return 'on'
+            if state > 2:
+                if loop is not None:
+                    ctx = loop.get_context()
+                    while ctx.pending():
+                        ctx.iteration(False)
+                    if 'state' not in result:
+                        wait_loop(loop, 100)
+                if 'state' in result:
+                    return result['state']
+                return 'off_by_hand' if stopped_by_hand(device, a, None) else 'failed'
+            if loop is not None:
+                wait_loop(loop, 200)
+            else:
+                time.sleep(0.2)
+    except dbus.DBusException:
+        pass
+    finally:
+        if match is not None:
+            match.remove()
+    return 'off_by_hand' if stopped_by_hand(device, None, None) else 'failed'
 
 
 def check(name, password):
@@ -127,10 +214,15 @@ def change(ask):
         s[SEC]['psk'] = password
     _, device = active(path)
     c.Update(s)
-    if device and not start(path, device):
-        c.Update(before)
-        raise Told('The hotspot did not start with that. The old name and password are back%s.'
-                   % ('' if start(path, device) else ', but it is off now'))
+    if device and active(path)[0]:
+        res = start(path, device)
+        if res != 'on':
+            c.Update(before)
+            restarted = False
+            if res != 'off_by_hand' and not stopped_by_hand(device, None, None):
+                restarted = start(path, device) == 'on'
+            raise Told('The hotspot did not start with that. The old name and password are back%s.'
+                       % ('' if restarted else ', but it is off now'))
 
 
 def main(a):

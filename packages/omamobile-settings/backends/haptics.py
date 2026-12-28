@@ -6,7 +6,7 @@
   haptics.py set KEY VALUE      exit 0, or {"error": ...} and exit 2
   haptics.py refresh            rewrite our theme if it differs from what this version writes (run at session start)
 
-  keys          on | off   the on-screen keyboard's keys (key-pressed; the keyboard sends that from 1.43.1-36 on)
+  keys          on | off   the on-screen keyboard's keys (key-pressed; the keyboard sends that from 1.43.1-38 on)
   keypress      0-100  how strong they are; kept while they are off. Setting 0 switches them off, as before there was `keys`
   touch         on | off   Back, a held icon, the lock pattern (button-pressed). Until it has a value of its own it is as
                 `keys` is, which was for both before; the first change of either writes both down

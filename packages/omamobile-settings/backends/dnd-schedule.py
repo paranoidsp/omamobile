@@ -98,11 +98,31 @@ def window(c, t):
     return None
 
 
-def tick():
-    c, done = load(CONF, DEFAULT), load(DONE, {'start': None, 'ours': False, 'boot': None})
-    w = window(c, now()) if c['on'] else None
+def parse_iso(v):
+    try:
+        return dt.datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
+def window_end(c, done):
+    """End timestamp of a saved quiet time, falling back to config for older DONE files."""
+    end = parse_iso(done.get('end'))
+    if end is not None:
+        return end
+    start = parse_iso(done.get('start'))
+    if start is None:
+        return None
+    begin, stop = (dt.time.fromisoformat(c[k]) for k in ('from', 'to'))
+    return dt.datetime.combine(start.date() + dt.timedelta(days=stop <= begin), stop)
+
+
+def tick(retime=False):
+    c, done = load(CONF, DEFAULT), load(DONE, {'start': None, 'end': None, 'ours': False, 'boot': None})
+    t = now()
+    w = window(c, t) if c['on'] else None
     if w:
-        start = w[0].isoformat()
+        start, end = w[0].isoformat(), w[1].isoformat()
         if done['start'] != start:
             # Quiet time straight after quiet time: what was ours stays ours.
             ours = not is_on() or (done['ours'] and is_on())
@@ -112,8 +132,13 @@ def tick():
             return
         if ours and not is_on():
             switch(True)
-        save(DONE, {'start': start, 'ours': ours, 'boot': boot()})
+        save(DONE, {'start': start, 'end': end, 'ours': ours, 'boot': boot()})
     elif done['start']:
+        done_start = parse_iso(done.get('start'))
+        done_end = window_end(c, done)
+        # Keep the current night's state when the clock went backwards (wrong boot clock or timezone shift back).
+        if not retime and c['on'] and done_start is not None and done_end is not None and t < done_start:
+            return
         if done['ours'] and is_on() and not taken_over():
             switch(False)
         os.unlink(DONE)
@@ -154,7 +179,7 @@ def main(a):
     c[key] = v
     save(CONF, c)
     arm(c)
-    tick()
+    tick(retime=True)
 
 
 main(sys.argv[1:])

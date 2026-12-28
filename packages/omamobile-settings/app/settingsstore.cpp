@@ -77,8 +77,8 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     const auto home = QDir::homePath();
     const auto profileFile = env.value("OMAMOBILE_PROFILE_FILE", "/var/lib/omamobile/profile/current.json");
     const auto repo = env.value("OMAMOBILE_SETTINGS_REPO", env.value("XDG_DATA_HOME", home + "/.local/share") + "/omamobile-user/repo");
-    m_watchFiles = {profileFile, repo + "/.git/HEAD"};
-    m_watchDirs = {QFileInfo(profileFile).absolutePath(), repo + "/.git/refs/heads"};
+    m_watchFiles = {profileFile, repo + "/.git/HEAD", repo + "/.git/packed-refs"};
+    m_watchDirs = {QFileInfo(profileFile).absolutePath(), repo + "/.git/refs/heads", repo + "/.git/refs/heads/phone"};
     m_outside.setSingleShot(true);
     m_outside.setInterval(500);
     connect(&m_outside, &QTimer::timeout, this, [this] {
@@ -138,13 +138,15 @@ void SettingsStore::rewatch() {
     QStringList add;
     for (const auto &p : m_watchFiles + m_watchDirs)
         if (!have.contains(p) && QFileInfo::exists(p)) add << p;
-    // no journal yet (nothing was ever set on this phone): the first set, from anywhere, makes the repo
-    if (const auto heads = m_watchDirs.last(); !QFileInfo::exists(heads))
-        for (auto up = QFileInfo(heads).path(); up.size() > QDir::homePath().size() || !up.startsWith(QDir::homePath()); up = QFileInfo(up).path()) {
+    // inotify is not recursive: watch each missing directory's closest existing ancestor so creation is seen
+    for (const auto &d : std::as_const(m_watchDirs)) {
+        if (QFileInfo::exists(d)) continue;
+        for (auto up = QFileInfo(d).path(); up.size() > QDir::homePath().size() || !up.startsWith(QDir::homePath()); up = QFileInfo(up).path()) {
             if (!QFileInfo::exists(up)) { if (up == "/") break; continue; }
             if (!have.contains(up) && !add.contains(up)) add << up;
             break;
         }
+    }
     if (!add.isEmpty()) m_watch.addPaths(add);
 }
 
