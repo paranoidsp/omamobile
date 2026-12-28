@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.10 (unreleased)
+
+- Find my phone: a volume key no longer ends the ringing. It rings until Stop is pressed.
+
 ## 0.2.189-1.9 (unreleased)
 
 - Each volume key press is noted in the system log.

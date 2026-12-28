@@ -27,7 +27,7 @@ new file mode 100644
 index 000000000..ea26c2314
 --- /dev/null
 +++ w/shell/plugins/lock/LockAlarm.qml
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,141 @@
 +import QtQuick
 +import Quickshell
 +import qs.Commons
@@ -104,7 +104,7 @@ index 000000000..ea26c2314
 +      width: parent.width
 +      horizontalAlignment: Text.AlignHCenter
 +      textFormat: Text.PlainText
-+      text: root.alarm ? "Alarm " + root.alarm.at : ""
++      text: !root.alarm ? "" : root.alarm.find ? "Find my phone" : "Alarm " + root.alarm.at
 +      color: Commons.Color.lock.text
 +      font.family: Style.font.family
 +      font.pixelSize: Style.font.display
@@ -118,7 +118,7 @@ index 000000000..ea26c2314
 +      visible: text.length > 0 && root.labelFits
 +      horizontalAlignment: Text.AlignHCenter
 +      textFormat: Text.PlainText
-+      text: root.alarm && !root.hideText ? root.alarm.label : ""
++      text: root.alarm && !root.alarm.find && !root.hideText ? root.alarm.label : ""
 +      color: Commons.Color.lock.text
 +      font.family: Style.font.family
 +      font.pixelSize: Style.font.heading
@@ -128,7 +128,9 @@ index 000000000..ea26c2314
 +    }
 +
 +    Repeater {
-+      model: [{ what: "dismiss", text: "Dismiss" }, { what: "snooze", text: "Snooze 5 min" }]
++      // Find my phone rings until it is found: one Stop, nothing that puts it off.
++      model: root.alarm && root.alarm.find ? [{ what: "dismiss", text: "Stop" }]
++        : [{ what: "dismiss", text: "Dismiss" }, { what: "snooze", text: "Snooze 5 min" }]
 +
 +      delegate: BorderSurface {
 +        id: button
@@ -171,7 +173,7 @@ diff --git i/shell/plugins/lock/LockGlance.js w/shell/plugins/lock/LockGlance.js
 index 911acb196..99562711b 100644
 --- i/shell/plugins/lock/LockGlance.js
 +++ w/shell/plugins/lock/LockGlance.js
-@@ -162,3 +162,14 @@ function weatherLine(raw, now) {
+@@ -162,3 +162,15 @@ function weatherLine(raw, now) {
    var text = String(w.text || "").trim()
    return Math.round(w.temperature) + "°" + (text ? ", " + text.charAt(0).toLowerCase() + text.slice(1) : "")
  }
@@ -184,7 +186,8 @@ index 911acb196..99562711b 100644
 +  try { a = JSON.parse(String(raw || "")) } catch (e) { return null }
 +  if (!a || typeof a.until !== "number" || !(a.until * 1000 > Number(now))) return null
 +  var at = String(a.at || "")
-+  return { key: String(a.pid) + " " + String(a.id), at: /^[0-9]{2}:[0-9]{2}$/.test(at) ? at : "", label: String(a.label || "").slice(0, 120) }
++  return { key: String(a.pid) + " " + String(a.id), find: String(a.id) === "find-my-phone",
++           at: /^[0-9]{2}:[0-9]{2}$/.test(at) ? at : "", label: String(a.label || "").slice(0, 120) }
 +}
 diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
 index cc8cc723c..53f8f0b76 100644
