@@ -4,7 +4,43 @@
 # nobody can answer a password prompt: sudo answers from the timestamp
 # omamobile-update set when the update started (and keeps fresh), or fails at
 # once instead of waiting on a prompt nobody sees.
-if [[ ${OMAMOBILE_UPDATE_NONINTERACTIVE:-} == 1 ]]; then
-  exec "${OMAMOBILE_SUDO:-/usr/bin/sudo}" -n "$@"
+# When OMAMOBILE_PIN_OMARCHY=1, pacman -Syu skips omarchy, omarchy-dev and
+# omamobile-omarchy so an untried version pushed after the patch trial cannot
+# slip in; any exact tried package files (OMAMOBILE_TRIED_FILES) are installed
+# afterwards with pacman -U.
+sudo_bin=${OMAMOBILE_SUDO:-/usr/bin/sudo}
+sudo_args=()
+[[ ${OMAMOBILE_UPDATE_NONINTERACTIVE:-} == 1 ]] && sudo_args+=(-n)
+
+if [[ ${OMAMOBILE_PIN_OMARCHY:-} == 1 ]]; then
+  pac_i=-1
+  is_syu=0
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    if ((pac_i < 0)) && [[ ${args[i]} == pacman || ${args[i]} == */pacman ]]; then
+      pac_i=$i
+    elif ((pac_i >= 0)) && [[ ${args[i]} =~ ^-S[a-zA-Z]*$ && ${args[i]} == *y* && ${args[i]} == *u* ]]; then
+      is_syu=1
+      break
+    fi
+  done
+  if ((pac_i >= 0 && is_syu == 1)); then
+    prefix=("${args[@]:0:pac_i}")
+    pac=${args[pac_i]}
+    "$sudo_bin" "${sudo_args[@]}" "${args[@]}" --ignore omarchy --ignore omarchy-dev --ignore omamobile-omarchy || exit $?
+    if [[ -n ${OMAMOBILE_TRIED_FILES:-} ]]; then
+      tried=()
+      while IFS= read -r f; do
+        [[ -n $f ]] || continue
+        [[ -f $f ]] || { echo "omamobile-update: tried package file is missing: $f" >&2; exit 1; }
+        tried+=("$f")
+      done <<<"$OMAMOBILE_TRIED_FILES"
+      if ((${#tried[@]} > 0)); then
+        exec "$sudo_bin" "${sudo_args[@]}" "${prefix[@]}" "$pac" -U --noconfirm --overwrite '/usr/share/omarchy/*' "${tried[@]}"
+      fi
+    fi
+    exit 0
+  fi
 fi
-exec "${OMAMOBILE_SUDO:-/usr/bin/sudo}" "$@"
+
+exec "$sudo_bin" "${sudo_args[@]}" "$@"

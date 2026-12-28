@@ -62,6 +62,9 @@ case "\$1" in
   -Sl) echo "omamobile omarchy 4.5.0-3"; [[ ! -e "$t/guard-ours" ]] || while read -r n _ _ v; do echo "omamobile-sm8150 \$n \$v"; done <"$t/guard-ours" ;;
   -Spdd) [[ "\$*" != *omamobile-sm8150/omarchy* ]] || { v=\$(sed -n 's/^omarchy .* //p' "$t/guard-ours"); echo "omarchy \$v omarchy-\$v-aarch64.pkg.tar.zst"; exit; }
      while read -r n v; do echo "\$n \$v \$n-\$v-aarch64.pkg.tar.zst"; done <"$t/\$([[ -e $t/newer ]] && echo newer || echo plan)" ;;
+  -Swdd) echo "pacman \$*" >>"$calls"
+     if [[ "\$*" == *omamobile-sm8150/omarchy* ]]; then v=\$(sed -n 's/^omarchy .* //p' "$t/guard-ours"); : >"$t/pkgcache/omarchy-\$v-aarch64.pkg.tar.zst"; fi
+     while read -r n v; do : >"$t/pkgcache/\$n-\$v-aarch64.pkg.tar.zst"; done <"$t/\$([[ -e $t/newer ]] && echo newer || echo plan)" ;;
   -Qmq) echo some-aur-thing ;;
   -Qtdq) echo orphan-lib ;;
   *) echo "pacman \$*" >>"$calls" ;;
@@ -76,6 +79,8 @@ if [[ -e "$t/trial" ]]; then cat "$t/trial"; exit "\$(cat "$t/trial-rc")"; fi
 echo '{"result": "ok"}'
 EOF
 export OMAMOBILE_PATCHES=$fake/patches
+export OMAMOBILE_PKG_CACHE=$t/pkgcache
+mkdir -p "$t/pkgcache"
 # Omarchy's update, reduced to the calls it makes by name
 cat >"$fake/omarchy-update" <<EOF
 #!/bin/bash
@@ -639,8 +644,17 @@ printf 'linux-firmware 1 -> 2\n' >"$t/updates"; printf 'linux-firmware 2\n' >"$t
 tryrun '{"result": "failed", "message": "x"}' 1
 ok "trial: an update without Omarchy is not tried" 'grep -q "^pacman -Syu" "$calls" && ! grep -q "^patches\|-Swdd" "$calls"'
 printf 'omarchy 4.5.0-3 -> 4.9.0-1\n' >"$t/updates"; printf 'omarchy 4.9.0-1\n' >"$t/plan"
+tryrun '{"result": "ok"}' 0
+ok "trial: pacman -Syu ignores omarchy/omarchy-dev/omamobile-omarchy and installs the exact tried file via -U" 'grep -q "^pacman -Syu --noconfirm --ignore omarchy --ignore omarchy-dev --ignore omamobile-omarchy$" "$calls" && grep -q "^pacman -U --noconfirm --overwrite /usr/share/omarchy/\* $t/pkgcache/omarchy-4.9.0-1-aarch64.pkg.tar.zst$" "$calls"'
+: >"$calls"; printf 'linux-firmware 1 -> 2\n' >"$t/updates"; printf 'linux-firmware 2\n' >"$t/plan"
+printf '1234\n' | python3 -I "$U" start >/dev/null; wait_done
+ok "trial: without Omarchy in the plan, pacman -Syu still ignores omarchy so a surprise push cannot slip in" 'grep -q "^pacman -Syu --noconfirm --ignore omarchy --ignore omarchy-dev --ignore omamobile-omarchy$" "$calls" && ! grep -q "^pacman -U " "$calls"'
+printf 'omarchy 4.5.0-3 -> 4.9.0-1\n' >"$t/updates"; printf 'omarchy 4.9.0-1\n' >"$t/plan"
 : >"$calls"; printf '1234\n' | python3 -I "$U" start --skip-patch-trial >/dev/null; wait_done
-ok "trial: --skip-patch-trial overrides" 'grep -q "^pacman -Syu" "$calls" && ! grep -q "^patches" "$calls"'
+ok "trial: --skip-patch-trial overrides" 'grep -q "^pacman -Syu --noconfirm$" "$calls" && ! grep -q "^patches\|--ignore omarchy" "$calls"'
+# Direct sudo wrapper test: missing tried file fails instead of silently continuing
+rc=0; OMAMOBILE_PIN_OMARCHY=1 OMAMOBILE_TRIED_FILES="$t/pkgcache/missing-omarchy.pkg.tar.zst" OMAMOBILE_SUDO=$fake/sudo bash lib/update-bin/sudo env OMARCHY_UPDATE_PACMAN=1 pacman -Syu --noconfirm >/dev/null 2>"$t/pin-err" || rc=$?
+ok "trial: missing cached tried package aborts instead of skipping" '[[ $rc == 1 ]] && grep -q "tried package file is missing" "$t/pin-err"'
 mv "$t/updates.ok" "$t/updates"; mv "$t/plan.ok" "$t/plan"; rm -f "$t/trial" "$t/trial-rc"
 
 # The device's update guard (omamobile-sm8150-update): the snapshot stand-in begins it before pacman, the update
@@ -673,6 +687,18 @@ ok "guard: ... with no second round of migrations for it" '! sed "1,/^guard ours
 : >"$calls"; : >"$t/guard-state"; echo "omarchy 4.5.0-3 -> 4.6.2-1" >"$t/guard-ours"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
 ok "guard: Omarchy itself from the phone's repository: tried from there, its migrations run after it, before the commit" 'grep -q "^sudo -n $fake/pacman -Swdd .* omamobile-sm8150/omarchy$" "$calls" && o=$(grep -n "^guard ours$" "$calls" | cut -d: -f1); m=$(grep -n "^real-migrate" "$calls" | tail -1 | cut -d: -f1); c=$(grep -n "^guard commit --rc 0$" "$calls" | cut -d: -f1); [[ -n $o && -n $m && -n $c ]] && (( o < m && m < c ))'
+# Simulate the device repository bumping omarchy between patch_trial and guard ours
+cat >"$fake/omarchy-update-bump" <<EOF
+#!/bin/bash
+echo "omarchy 4.5.0-3 -> 4.6.3-1" >"$t/guard-ours"
+echo "omarchy-update \$* OMARCHY_UPDATE_LOGGED=\$OMARCHY_UPDATE_LOGGED OMAMOBILE_UPDATE=\$OMAMOBILE_UPDATE" >>"$calls"
+sudo env OMARCHY_UPDATE_PACMAN=1 pacman -Syu --noconfirm || exit 1
+EOF
+chmod +x "$fake/omarchy-update-bump"
+: >"$calls"; : >"$t/guard-state"; echo "omarchy 4.5.0-3 -> 4.6.2-1" >"$t/guard-ours"
+printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard OMAMOBILE_OMARCHY_UPDATE=$fake/omarchy-update-bump python3 -I "$U" start >/dev/null; wait_done
+ok "guard: device repository changing omarchy after the trial refuses guard ours" '! grep -q "^guard ours$" "$calls" && grep -q "changed omarchy to 4.6.3-1 after the patch trial" "$last"'
+rm -f "$t/guard-ours" "$fake/omarchy-update-bump"
 : >"$calls"; : >"$t/guard-state"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
 ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'

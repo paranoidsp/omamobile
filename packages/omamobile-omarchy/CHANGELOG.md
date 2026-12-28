@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.53 (unreleased)
+
+- `omamobile-update` pins `omarchy`, `omarchy-dev`, and `omamobile-omarchy` to the exact versions tested by the patch trial (`--ignore` during `pacman -Syu`, then `-U` of the cached tried package files; refuses `guard ours` if the device repository changed version after the trial).
+
 ## 0.1.66-1.51 (unreleased)
 
 - The lock screen reuses the launcher's single `omamobile-osk-watch` process through `DrawerLinkClient.qml` (falling back after a 15 s grace timer or immediately if the launcher link is unavailable), avoiding a second watcher process while locked or on cold boot.

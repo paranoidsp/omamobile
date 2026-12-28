@@ -497,7 +497,7 @@ def trial_known(targets):
     return last.get("refusal", "") if key and last.get("key") == key else ""
 
 
-def patch_trial(targets):
+def patch_trial(targets, pinned=None):
     """Try the phone's patches on the Omarchy this update brings. Returns why the update must wait, or ""."""
     key = trial_key(targets)
     if not key:
@@ -543,6 +543,11 @@ def patch_trial(targets):
         print("The lock screen's parts fit. These patches don't and will be left out: %s" % " ".join(result.get("left_out") or []), flush=True)
     else:
         print("They fit.", flush=True)
+    if not refusal and pinned is not None:
+        ours_names = {l.split()[0] for l in guard_ours(["--dbpath", checkup_db()])}
+        pinned["versions"] = {n: new[n] for n in names}
+        pinned["files"] = [path[n] for n in names if n not in ours_names]
+        pinned["ours"] = sorted(n for n in names if n in ours_names)
     write_json(TRIAL, {"key": key, "refusal": refusal, "time": now()})
     return refusal
 
@@ -989,8 +994,9 @@ def inner(args):
                 kernel["version"], "its pacman hook writes it to slot B; restart afterwards to boot it"
                 if kernel["boot_update"] == "write" else
                 "slot B is left alone (AUTO_WRITE is off; bin/omamobile push stays the writer)"), flush=True)
+        pinned = {}
         if not refusal and not skip_trial:
-            refusal = patch_trial(targets)
+            refusal = patch_trial(targets, pinned=pinned)
         if refusal:
             print(refusal, flush=True)
             with open(os.path.join(RUNTIME, "refused"), "w") as f:
@@ -1005,6 +1011,12 @@ def inner(args):
         env.setdefault("OMARCHY_PATH", OMARCHY_PATH)
         env.update(PATH=SHIMS + ":" + env.get("PATH", "/usr/bin"), OMARCHY_UPDATE_LOGGED="1", OMAMOBILE_UPDATE="1",
                    OMAMOBILE_UPDATE_DIR=RUNTIME, OMAMOBILE_SUDO=SUDO, OMAMOBILE_UPDATE_STARTED=str(int(time.time())))
+        if not skip_trial:
+            env["OMAMOBILE_PIN_OMARCHY"] = "1"
+            env["OMAMOBILE_TRIED_FILES"] = "\n".join(pinned.get("files") or [])
+        else:
+            env.pop("OMAMOBILE_PIN_OMARCHY", None)
+            env.pop("OMAMOBILE_TRIED_FILES", None)
         refusal = guard_begin(env)
         if refusal:
             print(refusal, flush=True)
@@ -1014,6 +1026,18 @@ def inner(args):
         began = int(time.time())
         code = subprocess.run([OMARCHY_UPDATE, "-y"], env=env).returncode
         ours = guard_ours() if code == 0 else []
+        if ours and not skip_trial:
+            tried_versions = pinned.get("versions") or {}
+            for l in ours:
+                name, new_ver = l.split()[0], l.split()[-1]
+                if name in ("omarchy", "omarchy-dev", "omamobile-omarchy") and tried_versions.get(name) != new_ver:
+                    refusal = ("The device repository changed %s to %s after the patch trial (tried %s). "
+                               "Run omarchy update again to try it." % (name, new_ver, tried_versions.get(name) or "none"))
+                    print(refusal, flush=True)
+                    with open(os.path.join(RUNTIME, "refused"), "w") as f:
+                        f.write(refusal + "\n")
+                    guard_commit(5)
+                    return 5
         if ours:
             print("\x1b[32m\nInstalling the phone's own builds\x1b[0m", flush=True)
             print("\n".join(ours), flush=True)
