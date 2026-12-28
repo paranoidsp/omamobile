@@ -4,7 +4,8 @@
 # omarchy-dns makes the choice, as in Omarchy's own menu; it covers a Wi-Fi joined later too. It leaves mobile data the
 # network's own servers, and systemd-resolved would ask those as well as the chosen ones: so the chosen ones take every
 # name (Domains=~.) but those a link claims for itself. omarchy-dns writes resolved.conf anew each time, so automatic
-# drops the line. While
+# drops the line. systemd-resolved is told to reload, never restarted: a restart drops what the links were given, and a
+# link nobody gives it to again (seen with mobile data) then has no server for lookups made over it. While
 # Tailscale is on it answers every name, and the choice would change nothing. So with a server chosen Tailscale keeps only
 # the names of your own devices.
 set -uo pipefail
@@ -23,11 +24,20 @@ automatic() {
   local rc=0
   omarchy-dns DHCP || rc=1
   if [[ -e $ts ]]; then tailscale set --accept-dns=true && rm -f "$ts"; fi
-  systemctl restart systemd-resolved.service; nmcli general reload dns-full
+  systemctl reload-or-restart systemd-resolved.service; nmcli general reload dns-full
   return $rc
 }
 
+# also for a choice made elsewhere: Omarchy's own menu (omamobile-dns-every-link.path), an earlier version (the upgrade)
+every_link() {
+  [[ -f /etc/NetworkManager/conf.d/20-omarchy-dns.conf ]] && grep -q '^DNS=' /etc/systemd/resolved.conf 2>/dev/null &&
+    ! grep -q '^Domains=' /etc/systemd/resolved.conf || return 0
+  printf 'Domains=~.\n' >>/etc/systemd/resolved.conf
+  systemctl reload systemd-resolved.service     # that, and nothing else: no link is touched (no NetworkManager reload)
+}
+
 choice=${1:-}
+[[ $choice != every-link ]] || { sleep "${OMAMOBILE_DNS_SETTLE:-2}"; every_link; exit 0; }     # (omarchy-dns is still at work)
 case $choice in
   automatic) automatic || fail "the DNS server could not be set back"; exit 0 ;;
   cloudflare|google) choose "$choice" ;;
@@ -45,7 +55,7 @@ if [[ $(tailscale debug prefs 2>/dev/null | jq -r .CorpDNS) == true ]]; then
       tailscale set --accept-dns=false || rm -f "$ts"
   fi
 fi
-systemctl restart systemd-resolved.service; nmcli general reload dns-full
+systemctl reload-or-restart systemd-resolved.service; nmcli general reload dns-full
 for _ in 1 2; do timeout 3 resolvectl query --cache=no --legend=no ping.omacom.io >/dev/null 2>&1 && exit 0; sleep 0.5; done
 automatic
 fail "that server doesn't answer here, so it is automatic again"

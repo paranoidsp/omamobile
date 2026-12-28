@@ -20,25 +20,23 @@ own_mobile_os() {
   install -m755 "$new" "$old.new" && mv -f "$old.new" "$old" || true
 }
 
-# A DNS server chosen with an earlier version: mobile data still asked the network's own servers too (libexec/dns).
-chosen_dns_takes_all() {
-  local root=${OMAMOBILE_ROOT:-} conf
-  conf=$root/etc/systemd/resolved.conf
-  [ -f "$root/etc/NetworkManager/conf.d/20-omarchy-dns.conf" ] && grep -q '^DNS=' "$conf" 2>/dev/null &&
-    ! grep -q '^Domains=' "$conf" || return 0
-  printf 'Domains=~.\n' >>"$conf"
-  ${OMAMOBILE_SYSTEMCTL:-systemctl} try-restart systemd-resolved.service >/dev/null 2>&1 || true
-  ${OMAMOBILE_NMCLI:-nmcli} general reload dns-full >/dev/null 2>&1 || true
+# A DNS server chosen with an earlier version, or in Omarchy's menu: see libexec/dns, every_link. The path unit looks
+# from now on; the first look is this one.
+watch_chosen_dns() {
+  [ -d /run/systemd/system ] || return 0
+  ${OMAMOBILE_SYSTEMCTL:-systemctl} daemon-reload >/dev/null 2>&1 || true
+  ${OMAMOBILE_SYSTEMCTL:-systemctl} start omamobile-dns-every-link.path >/dev/null 2>&1 || true
+  ${OMAMOBILE_SYSTEMCTL:-systemctl} start --no-block omamobile-dns-every-link.service >/dev/null 2>&1 || true
 }
 
 post_install() {
   preset_user_units
   own_mobile_os
-  chosen_dns_takes_all
+  watch_chosen_dns
 }
 
 post_upgrade() {
   preset_user_units
   own_mobile_os
-  chosen_dns_takes_all
+  watch_chosen_dns
 }

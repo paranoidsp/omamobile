@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# As root, for a Wi-Fi login page with a chosen DNS server (omamobile-wifi-login, through the root helper): until the
+# login is through, the names of the login page alone are asked of the server that Wi-Fi itself gave. Every other name
+# keeps the chosen one (Domains=~. in resolved.conf; a link's own domain is more specific).
+#   dns-login on:IFACE:NAME[+NAME...]                again is fine (NetworkManager may take it off the link)
+#   dns-login off:IFACE
+set -uo pipefail
+export PATH=/usr/bin:/usr/sbin
+fail() { logger -t omamobile-settings-root -- "$1"; echo "dns-login: $1" >&2; exit 1; }
+IFS=: read -r what iface names <<<"${1:-}"
+[[ $iface =~ ^[a-zA-Z0-9]{2,15}$ && $(nmcli -g GENERAL.TYPE device show "$iface" 2>/dev/null) == wifi ]] || fail "$iface is not a Wi-Fi"
+case $what in
+off) resolvectl revert "$iface" || fail "$iface could not be set back"; nmcli general reload dns-full; exit 0 ;;
+on) ;;
+*) fail "on or off" ;;
+esac
+# the server this Wi-Fi gave by DHCP, asked here: nobody can put another one there
+server=$(nmcli -t -f DHCP4.OPTION device show "$iface" | sed -n 's/^DHCP4.OPTION\[[0-9]*\]:domain_name_servers = \([0-9.]*\).*/\1/p' | head -n1)
+[[ -n $server ]] || fail "$iface gave no name server"
+domains=()
+IFS=+ read -ra list <<<"$names"
+for n in "${list[@]}"; do
+  [[ $n =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ${#n} -le 100 ]] || fail "$n is not a name"
+  domains+=("~$n")
+done
+((${#domains[@]} >= 1 && ${#domains[@]} <= 8)) || fail "one to eight names"
+resolvectl dns "$iface" "$server" && resolvectl domain "$iface" "${domains[@]}" && resolvectl dnsovertls "$iface" no ||
+  fail "could not set the login names"

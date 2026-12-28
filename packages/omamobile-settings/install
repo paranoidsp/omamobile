@@ -53,6 +53,12 @@ install -Dm644 "$source_dir/vendor/systemd/system/omamobile-settings-root@.servi
 install -Dm644 "$source_dir/vendor/polkit/50-omamobile-settings-root.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-settings-root.rules"
 install -Dm755 "$source_dir/backends/dns.sh" "$dest/usr/lib/omamobile-settings/backends/dns.sh"
 install -Dm755 "$source_dir/libexec/dns" "$dest/usr/lib/omamobile-settings/dns"
+install -Dm755 "$source_dir/libexec/dns-login" "$dest/usr/lib/omamobile-settings/dns-login"
+for u in omamobile-dns-every-link.path omamobile-dns-every-link.service; do
+  install -Dm644 "$source_dir/vendor/systemd/system/$u" "$dest/usr/lib/systemd/system/$u"
+done
+mkdir -p "$dest/usr/lib/systemd/system/multi-user.target.wants"
+ln -sfn ../omamobile-dns-every-link.path "$dest/usr/lib/systemd/system/multi-user.target.wants/omamobile-dns-every-link.path"
 install -Dm644 "$source_dir/settings-root.d/50-dns.conf" "$dest/usr/share/omamobile/settings-root.d/50-dns.conf"
 install -Dm755 "$source_dir/libexec/charge-limit" "$dest/usr/lib/omamobile-settings/charge-limit"
 install -Dm644 "$source_dir/vendor/systemd/system/omamobile-charge-limit@.service" "$dest/usr/lib/systemd/system/omamobile-charge-limit@.service"

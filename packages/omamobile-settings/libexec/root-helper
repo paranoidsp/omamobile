@@ -23,7 +23,9 @@ die() { log "refused: $*"; exit 2; }
 arg=${1:-}
 action=${arg%%:*}; value=${arg#*:}
 [[ $arg == *:* && $action =~ ^[a-z][a-z0-9_]{0,31}$ ]] || die "usage: root-helper ACTION:VALUE"
-[[ $value =~ ^[A-Za-z0-9_][A-Za-z0-9._/+:-]{0,63}$ && $value != *..* ]] || die "$action: not a plain value"
+# (the names of a login page are longer than any other value)
+max=63; [[ $action != dns_login ]] || max=200
+[[ $value =~ ^[A-Za-z0-9_][A-Za-z0-9._/+:-]{0,$max}$ && $value != *..* ]] || die "$action: not a plain value"
 
 safe_owner() {  # root-owned, not writable by group or others
   local f=$1 st

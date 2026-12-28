@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.7 (unreleased)
+
+- With a DNS server chosen, a Wi-Fi login page can open: until you are logged in, that Wi-Fi's own name server is asked for the login page only, and a notice says so. Needs Settings 0.2.0-73 or newer.
+
 ## 0.2.189-1.6 (unreleased)
 
 - Spinners and the recording dot move a few times a second instead of at every picture, so they use less battery while they show.
