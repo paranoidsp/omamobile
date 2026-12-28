@@ -6,6 +6,8 @@
 # held off by a drop-in (lib/modules-cleanup says why). zram/96-omamobile.conf
 # caps Omarchy's swap on zram at half the RAM. omamobile-power-profile makes
 # the power card's profiles set the CPU ceilings (lib/power-profile says how).
+# The 20-usb-gadget.network drop-in keeps an unplugged usb0 from marking the
+# phone offline.
 #   ./install DESTDIR
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -48,6 +50,8 @@ ln -sfn ../omamobile-lock-pattern.socket "$u/sockets.target.wants/omamobile-lock
 install -Dm644 systemd/omamobile-password.socket "$u/omamobile-password.socket"
 install -Dm644 systemd/omamobile-password@.service "$u/omamobile-password@.service"
 ln -sfn ../omamobile-password.socket "$u/sockets.target.wants/omamobile-password.socket"
+install -Dm644 systemd/network/20-usb-gadget.network.d/10-omamobile.conf \
+  "$d/usr/lib/systemd/network/20-usb-gadget.network.d/10-omamobile.conf"
 for f in patches/*.patch; do
   install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches/${f##*/}"
 done
