@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Omarchy 4.6 gives every theme the Adwaita icons, so the update changed the
+# icons of a phone that had its theme's. Keep the ones set, when installed; a
+# new phone starts with Adwaita anyway. 4.6 only: 4.5 takes each theme's own.
+#
+# Against Omarchy 4.6.3.
+
+--- i/bin/omarchy-theme-set-gnome
++++ w/bin/omarchy-theme-set-gnome
+@@ -34,4 +34,6 @@ else
+ fi
+ 
+ # Every theme uses the Adwaita icons, which GTK brings along.
+-set_if_changed icon-theme "Adwaita"
++# A phone keeps the icons it has: 4.6 would switch every one to Adwaita at its update.
++icons=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
++[[ -n $icons && -d ${OMARCHY_ICON_DIR:-/usr/share/icons}/$icons ]] || set_if_changed icon-theme "Adwaita"
