@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.4 (unreleased)
+## 0.2.189-1.5 (unreleased)
 
 - When memory runs out, the keyboard is closed last, so it is there to type with.
 
