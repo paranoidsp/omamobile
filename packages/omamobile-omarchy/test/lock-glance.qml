@@ -260,6 +260,21 @@ Item {
       compare(answers().length, 1, "nothing to tap once it is over")
     }
 
+    // Find my phone rings through the same file (omamobile-lost): one Stop, no Snooze, no alarm's time (29 Dec 2026).
+    function test_find_my_phone_has_one_stop() {
+      show()
+      writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "find-my-phone", label: "Find my phone", at: "01:55",
+                                                             until: Date.now() / 1000 + 12 }))
+      settle()
+      wait(750)
+      compare(one("lockAlarmTitle").text, "Find my phone")
+      compare(one("lockAlarmLabel").visible, false)
+      compare(Quickshell.executed.filter(function(a) { return a[0] === "mobile-os" }).length, 0)
+      compare(byName("lockAlarm-snooze").length, 0, "nothing puts it off")
+      tapOn(one("lockAlarm-dismiss"))
+      compare(answers(), ["mobile-os alarm answer dismiss"])
+    }
+
     function test_alarm_dismiss() {
       show()
       ringing("")

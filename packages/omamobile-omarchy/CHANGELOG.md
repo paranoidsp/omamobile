@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.7 (unreleased)
+
+- While Find my phone rings, the lock screen shows one button, Stop. Before, it looked like an alarm, with Dismiss and "Snooze 5 min".
+
 ## 0.1.68-1.6 (unreleased)
 
 - On a phone still on Omarchy 4.5, the update no longer says that some phone patches were not applied. The one in question, keeping a reply typed into a popup, is for Omarchy 4.6 only.

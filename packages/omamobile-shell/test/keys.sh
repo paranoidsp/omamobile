@@ -86,6 +86,18 @@ reset; : >"$t/run/omamobile-alarm.json"; keys volume-up
 rm -f "$t/run/omamobile-alarm.json"; echo true >"$t/locked"
 echo "ok - volume keys: a ringing alarm is snoozed, and nothing else"
 
+# Find my phone rings until Stop: a volume key neither ends it nor changes the volume; a file left by a killed ring takes no key
+echo false >"$t/locked"
+for k in volume-up volume-down; do
+  reset; echo "{\"id\":\"find-my-phone\",\"until\":$(($(date +%s) + 12))}" >"$t/run/omamobile-alarm.json"
+  keys $k
+  ! grep -qE "^(mobile-os|volume )" "$log" || fail "$k leaves a ringing Find my phone alone"
+done
+reset; echo "{\"id\":\"find-my-phone\",\"until\":$(($(date +%s) - 60))}" >"$t/run/omamobile-alarm.json"; keys volume-up
+grep -q "^mobile-os alarm answer snooze" "$log" || fail "an old Find my phone file is treated as any other"
+rm -f "$t/run/omamobile-alarm.json"; echo true >"$t/locked"
+echo "ok - volume keys don't end Find my phone"
+
 # The power key's short press, by lock state and screen state. hyprctl answers
 # both the window class and the monitors' dpmsStatus; the backlight tools are
 # stubs, and with no backlight device name (omarchy-hw-display answers nothing)

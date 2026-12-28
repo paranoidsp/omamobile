@@ -192,6 +192,12 @@ snoozes_alarm() {
     return 0
   fi
   [[ -e ${XDG_RUNTIME_DIR:-/tmp}/omamobile-alarm.json ]] || return 1
+  # Find my phone writes the same file and rings until it is found: a key pressed in a bag must not end it, only Stop
+  if jq -e --argjson now "$(($(now) / 1000))" '.id == "find-my-phone" and .until > $now' "${XDG_RUNTIME_DIR:-/tmp}/omamobile-alarm.json" >/dev/null 2>&1; then
+    now >"$state/alarm-key"
+    omarchy-osd -i alarm -m "Find my phone: press Stop" >/dev/null 2>&1 &
+    return 0
+  fi
   mobile-os alarm answer snooze >/dev/null 2>&1 || return 1
   now >"$state/alarm-key"
   omarchy-osd -i alarm -m "Alarm snoozed" >/dev/null 2>&1 &
