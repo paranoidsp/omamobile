@@ -9,12 +9,16 @@ and every /dev/fb* into the container, and chmods /dev/video* and /dev/fb* to
     SoC when read (AGENTS.md: never read PMU registers from userspace);
   - the camera's raw CSIS and sensor nodes (CAMERA-PLAN.md), world-writable;
   - the boot framebuffer.
+It also opens every memory pool (/dev/dma_heap/*) to every program on the
+phone, for good: the camera software then picks a reserved pool that is too
+small. Android can't use them (no device rule allows it), so they stay closed.
 The container is privileged (no user namespace) and keeps CAP_MKNOD and
 CAP_SYS_ADMIN, so it could also make a block device node for the UFS and
 undo the storage guard's read-only flag. lxc-omamobile.conf denies every
 block device through the cgroup2 device controller.
 
-  omamobile-waydroid-harden patch  [ROOT]  patch Waydroid's Python (pacman hook)
+  omamobile-waydroid-harden patch  [ROOT]  patch Waydroid's Python (pacman hook),
+                                           then config, once Android is set up
   omamobile-waydroid-harden config [ROOT]  fix the generated LXC config (before
                                            each container start)
   omamobile-waydroid-harden verify [ROOT]  exit 1 unless both are in place, and
@@ -39,14 +43,37 @@ CUTS = [
     (LXC_PY, '    for n in glob.glob("/dev/fb*"):\n        make_entry(n)\n', "fb nodes"),
     (LXC_PY, '    for n in glob.glob("/dev/video*"):\n        make_entry(n)\n', "video nodes"),
     (LXC_PY, '    make_entry("/sys/kernel/debug", options="rbind,create=dir,optional 0 0")\n', "debugfs"),
+    (LXC_PY, '    for n in glob.glob("/dev/dma_heap/*"):\n        make_entry(n)\n', "memory pools"),
+    (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/dma_heap/*"))\n', "memory pools chmod 777"),
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/fb*"))\n', "fb chmod 777"),
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/video*"))\n', "video chmod 777"),
     (MANAGER_PY, '            "/sys/kernel/debug/sync/sw_sync",\n', "debugfs sw_sync chmod"),
 ]
 
+# (file, exact text, what goes there instead, what it does, what is wrong without it). Waydroid kills Android; this lets Android's init end its
+# apps and services and write to disk first (SIGTERM, lxc.signal.halt in lxc-omamobile.conf), and kills it only after 12 s.
+# A frozen Android wouldn't hear it.
+SWAPS = [
+    (LXC_PY, '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-k"]\n',
+     '    if status(args) == "FROZEN":  # omamobile-waydroid\n        unfreeze(args)\n'
+     '    command = ["lxc-stop", "-P",\n               tools.config.defaults["lxc"], "-n", "waydroid", "-t", "12"]\n',
+     "the kill, a clean stop instead", "Android would be killed, not stopped cleanly"),
+    # A sound server of its own that only plays: on the phone's an app could record, and open network connections
+    # (omamobile-android-sound.socket). Without that socket the container doesn't start.
+    (LXC_PY, '    pulse_host_socket = os.path.join(session["pulse_runtime_path"], "native")\n',
+     '    pulse_host_socket = os.path.join(session["xdg_runtime_dir"], "omamobile-android", "native")  # omamobile-waydroid\n',
+     "the phone's own sound server, one that only plays instead", "Android would get the phone's own sound server"),
+]
+
+# What an older version of this package put there: (file, pattern, what goes there instead). An upgrade of this package alone
+# leaves Waydroid's files as that version changed them.
+OLDER = [
+    (LXC_PY, re.compile(r'"-n", "waydroid", "-t", "(?!12")\d+"\]'), '"-n", "waydroid", "-t", "12"]'),
+]
+
 # Lines the generated config_nodes must not carry (an older or unpatched
-# generation): debugfs, video and framebuffer binds.
-BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/graphics/fb\d+)\s")
+# generation): debugfs, video, framebuffer and memory pool binds.
+BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/dma_heap/\S+|dev/graphics/fb\d+)\s")
 
 
 # Waydroid writes no device allow rule in its generated files, and ours (the
@@ -95,13 +122,40 @@ def patch(root):
             else:
                 print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
                 ok = False
+        for f, old, clean in OLDER:
+            if f == rel and old.search(new):
+                new = old.sub(clean, new)
+                print(f"{rel}: brought an older version's change up to date")
+        for f, text, clean, what, _ in SWAPS:
+            if f == rel and clean not in new:
+                if text in new:
+                    new = new.replace(text, clean, 1)
+                    print(f"{rel}: removed {what}")
+                else:
+                    print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
+                    ok = False
         if new != s:
             tmp = path + ".omamobile-tmp"
             with open(tmp, "w") as fh:
                 fh.write(new)
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
             os.replace(tmp, path)
+    hide_icon(root)
+    # once Android is set up: its settings files too, not only at its next start
+    if os.path.exists(os.path.join(root, LXC_DIR, "config")):
+        ok = config(root) and ok
     return ok
+
+
+def hide_icon(root):
+    """Waydroid's own app icon: ours says what it is and has a second one to stop it. Not worth refusing a Waydroid over."""
+    path = os.path.join(root, "usr/share/applications/Waydroid.desktop")
+    try:
+        s = open(path).read()
+        if "\nNoDisplay=" not in s:
+            open(path, "w").write(s.replace("[Desktop Entry]\n", "[Desktop Entry]\nNoDisplay=true\n", 1))
+    except OSError:
+        pass
 
 
 def config(root):
@@ -131,6 +185,10 @@ def verify(root):
     for rel, text, what in CUTS:
         if text in open(os.path.join(root, rel)).read():
             print(f"FAIL {rel}: {what} still active")
+            ok = False
+    for rel, text, clean, _, wrong in SWAPS:
+        if clean not in open(os.path.join(root, rel)).read():
+            print(f"FAIL {rel}: {wrong}")
             ok = False
     d = os.path.join(root, LXC_DIR)
     nodes = os.path.join(d, "config_nodes")

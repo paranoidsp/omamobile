@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""What Android may reach: the internet, and nothing else.
+
+Android's traffic leaves as the phone's own, and the owner's other machines trust this phone (Tailscale SSH, the USB
+cable, the network at home). So this lists what is open, in a firewall table of its own, and drops the rest:
+- out: only through the phone's internet links (ANDROID_LINKS in /etc/omamobile/waydroid.conf), IPv4, and not to private
+  or link-local addresses. Not through Tailscale, USB, or an interface that turns up later;
+- in: only answers. Nobody but the phone itself can open a connection to Android;
+- to the phone itself: DHCP and DNS on waydroid0, and answers.
+It also lowers TCP's segment size to what the link can carry.
+
+  omamobile-waydroid-fence hold    omamobile-waydroid-fence.service: sets the table and keeps it. The table belongs to this
+                                   process, so "nft flush ruleset" or a firewall reload leaves it alone; it stays when the
+                                   process ends, however it ends.
+  omamobile-waydroid-fence check   exit 1 unless the table is in place as it was set; asked before every start of the
+                                   container (lxc.hook.pre-start), which then doesn't start
+  omamobile-waydroid-fence rules   print the table
+"""
+import ctypes, os, re, signal, socket, subprocess, sys
+
+TABLE = 'inet omamobile_waydroid'
+CONF = os.environ.get('OMAMOBILE_WAYDROID_CONF', '/etc/omamobile/waydroid.conf')
+SAVED = '/run/omamobile-waydroid-fence/table'
+LINKS = 'wlan0 qmapmux*'                # Wi-Fi, and mobile data on the OnePlus 7 and 7T
+PRIVATE = ('0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3')
+
+
+def links():
+    value = LINKS
+    try:
+        for line in open(CONF):
+            m = re.match(r'\s*ANDROID_LINKS=(.*)', line)
+            if m:
+                value = m[1].split('#')[0].strip().strip('\'"')
+    except FileNotFoundError:
+        pass
+    names = value.split()
+    for n in names:
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{2,15}\*?', n):
+            sys.exit('omamobile-waydroid-fence: ANDROID_LINKS: not an interface name: %r (%s)' % (n, CONF))
+    return names
+
+
+def rules():
+    out = '\n'.join('        oifname "%s" accept' % n for n in links())
+    return '''destroy table %s
+table %s {
+    flags owner, persist
+    chain out {
+%s
+        drop
+    }
+    chain forward {
+        type filter hook forward priority -300; policy accept;
+        iifname "waydroid0" tcp flags syn tcp option maxseg size set rt mtu
+        oifname "waydroid0" tcp flags syn tcp option maxseg size set rt mtu
+        oifname "waydroid0" ct state established,related accept
+        oifname "waydroid0" drop
+        iifname != "waydroid0" accept
+        meta nfproto ipv6 drop
+        ip saddr != 192.168.240.0/24 drop
+        ip daddr { %s } drop
+        jump out
+    }
+    chain input {
+        type filter hook input priority -300; policy accept;
+        iifname != "waydroid0" accept
+        ct state established,related accept
+        ip daddr { 192.168.240.1, 255.255.255.255 } udp dport 67 accept
+        ip daddr 192.168.240.1 meta l4proto { tcp, udp } th dport 53 accept
+        drop
+    }
+}
+''' % (TABLE, TABLE, out, PRIVATE)
+
+
+def listed():
+    p = subprocess.run(['nft', 'list', 'table'] + TABLE.split(), capture_output=True, text=True)
+    # "# progname python3": who owns it, only while that process lives
+    return ''.join(l + '\n' for l in p.stdout.splitlines() if 'flags ' not in l or 'tcp' in l).replace(' # progname python3', '') if p.returncode == 0 else ''
+
+
+def hold():
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+    lib = ctypes.CDLL('libnftables.so.1')
+    lib.nft_ctx_new.restype = ctypes.c_void_p
+    ctx = ctypes.c_void_p(lib.nft_ctx_new(0))       # one socket until we exit: the owner
+    if not ctx or lib.nft_run_cmd_from_buffer(ctx, rules().encode()) != 0:
+        sys.exit('omamobile-waydroid-fence: the firewall table could not be set')
+    text = listed()
+    if text.count('drop') < 6:
+        sys.exit('omamobile-waydroid-fence: the firewall table is not there after setting it')
+    os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+    with open(SAVED, 'w') as f:
+        f.write(text)
+    where = os.environ.get('NOTIFY_SOCKET')
+    if where:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b'READY=1', '\0' + where[1:] if where[0] == '@' else where)
+    signal.sigwait({signal.SIGTERM, signal.SIGINT})
+
+
+def check():
+    try:
+        want = open(SAVED).read()
+    except OSError:
+        want = ''
+    if not want or listed() != want:
+        sys.exit('omamobile-waydroid-fence: the table that keeps Android away from your other machines is missing or changed; '
+                 'Android does not start. systemctl restart omamobile-waydroid-fence sets it again.')
+
+
+if __name__ == '__main__':
+    what = sys.argv[1] if len(sys.argv) > 1 else ''
+    if what not in ('hold', 'check', 'rules'):
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    {'hold': hold, 'check': check, 'rules': lambda: print(rules(), end='')}[what]()

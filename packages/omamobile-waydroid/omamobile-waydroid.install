@@ -9,4 +9,8 @@ post_upgrade() {
 }
 pre_remove() {
   systemctl disable --now waydroid-container.service 2>/dev/null || true
+  systemctl stop omamobile-waydroid-fence.service 2>/dev/null || true
+}
+post_remove() {
+  nft delete table inet omamobile_waydroid 2>/dev/null || true
 }

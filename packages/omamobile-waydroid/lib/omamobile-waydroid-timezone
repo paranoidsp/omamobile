@@ -1,0 +1,17 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Android's clock shows GMT until someone sets its time zone: take the phone's.
+#   omamobile-waydroid-timezone later   from LXC's start (it adds words of its own); never holds up or fails the start
+#   omamobile-waydroid-timezone now     wait until Android is up, then set it (omamobile-waydroid-timezone.service)
+set -uo pipefail
+if [[ ${1:-} == later ]]; then systemctl restart --no-block omamobile-waydroid-timezone.service || true; exit 0; fi
+[[ ${1:-} == now ]] || { sed -n '3,5p' "$0"; exit 2; }
+zone=$(readlink "${LOCALTIME:-/etc/localtime}") zone=${zone#*zoneinfo/}
+[[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || { echo "the phone has no time zone set" >&2; exit 1; }
+for ((i = 0; i < ${TIMEZONE_WAIT:-90}; i++)); do
+  if [[ $(waydroid shell -- getprop sys.boot_completed 2>/dev/null) == 1* ]]; then
+    waydroid shell -- cmd alarm set-timezone "$zone" && echo "Android's time zone: $zone"; exit
+  fi
+  sleep "${TIMEZONE_STEP:-2}"
+done
+echo "Android didn't come up; its time zone stays as it was" >&2; exit 1

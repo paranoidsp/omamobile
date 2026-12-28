@@ -11,21 +11,60 @@
 #   omamobile-waydroid firewall on|off  ufw rules for waydroid0 (DHCP, DNS, routing)
 #   omamobile-waydroid on|off           start at boot (the container service)
 #   omamobile-waydroid status
+#   omamobile-waydroid open|close       as the user: show Android, starting it if
+#                                       needed; stop Android (the two app icons)
+#   omamobile-waydroid downloads        as the user: copy Android's Download
+#                                       folder to ~/Downloads/Android
+#   omamobile-waydroid remove PACKAGE   as the user, with Android open: uninstall
+#                                       an app (the names: waydroid app list)
+#   omamobile-waydroid density          the ro.sf.lcd_density props would write
 #
 # Nothing starts by itself: the package installs with Waydroid off.
 set -euo pipefail
 
 LIB=/usr/lib/omamobile-waydroid
-CONF=/etc/omamobile/waydroid.conf
+CONF=${OMAMOBILE_WAYDROID_CONF:-/etc/omamobile/waydroid.conf}
 WORK=/var/lib/waydroid
 SYSTEM_TYPE=VANILLA
-LCD_DENSITY=480
-MULTI_WINDOWS=true
+LCD_DENSITY=auto
+MULTI_WINDOWS=false
 # shellcheck source=/dev/null
 [[ -r $CONF ]] && . "$CONF"
+# Device files that may name the shell's scale (DISPLAY_SCALE): the OnePlus
+# 7/7T device packages install /usr/share/omamobile/sm8150-oneplus/device.env,
+# and /etc/omamobile/<that dir's name>.conf overrides it. Tests set both.
+DEVICE_ENV_DIR=${DEVICE_ENV_DIR:-/usr/share/omamobile}
+DEVICE_CONF_DIR=${DEVICE_CONF_DIR:-/etc/omamobile}
 
 die() { echo "omamobile-waydroid: $*" >&2; exit 1; }
 need_root() { [[ $EUID -eq 0 ]] || die "run as root (sudo)"; }
+
+# Android's density for LCD_DENSITY=auto: 160 dpi times the shell's scale
+# (DISPLAY_SCALE from the device files; 2.25 on the OnePlus 7 and 7T gives
+# 360), else 480 (the 3x scale of the Pixels, the earlier fixed value).
+lcd_density() {
+  local d=$LCD_DENSITY f name scale='' v
+  if [[ $d != auto ]]; then
+    [[ $d =~ ^[1-9][0-9]{1,3}$ ]] || die "LCD_DENSITY must be auto or a number of dpi ($CONF)"
+    echo "$d"; return
+  fi
+  for f in "$DEVICE_ENV_DIR"/*/device.env; do
+    [[ -r $f ]] || continue
+    name=$(basename "$(dirname "$f")")
+    v=$(sed -n 's/^DISPLAY_SCALE=//p' "$f" | tail -n1)
+    [[ -n $v ]] && scale=$v
+    if [[ -r $DEVICE_CONF_DIR/$name.conf ]]; then
+      v=$(sed -n 's/^DISPLAY_SCALE=//p' "$DEVICE_CONF_DIR/$name.conf" | tail -n1)
+      [[ -n $v ]] && scale=$v
+    fi
+  done
+  scale=${scale//[\"\']/}
+  if [[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    awk -v s="$scale" 'BEGIN { printf "%d\n", s * 160 + 0.5 }'
+  else
+    echo 480
+  fi
+}
 
 harden_config() {
   "$LIB/omamobile-waydroid-harden" config /
@@ -47,7 +86,7 @@ cmd_check() {
 cmd_props() {
   need_root
   [[ -e $WORK/waydroid.cfg ]] || die "not initialized (omamobile-waydroid init)"
-  python3 -I - "$WORK/waydroid.cfg" "$LCD_DENSITY" "$MULTI_WINDOWS" <<'EOF'
+  python3 -I - "$WORK/waydroid.cfg" "$(lcd_density)" "$MULTI_WINDOWS" <<'EOF'
 import configparser, sys
 path, density, multi = sys.argv[1:4]
 cfg = configparser.ConfigParser()
@@ -56,7 +95,7 @@ cfg.read(path)
 if "properties" not in cfg:
     cfg["properties"] = {}
 p = cfg["properties"]
-p["ro.sf.lcd_density"] = density            # the shell's 3x scale (160 * 3)
+p["ro.sf.lcd_density"] = density            # 160 * the shell's scale
 p["persist.waydroid.multi_windows"] = multi  # one Hyprland window per app
 p["persist.waydroid.width_padding"] = "0"
 p["persist.waydroid.height_padding"] = "0"
@@ -143,12 +182,71 @@ cmd_onoff() {
   esac
 }
 
+tell() { notify-send -a Android -i waydroid "$@" 2>/dev/null || echo "$*"; }
+# `waydroid status` asks the container service over D-Bus, which starts it: after a stop it came straight back. Ask systemd first.
+service_on() { systemctl is-active --quiet waydroid-container.service; }
+running() { service_on && waydroid status 2>/dev/null | grep -q '^Session:[[:space:]]*RUNNING'; }
+
+cmd_open() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  if [[ ! -e $WORK/waydroid.cfg ]]; then tell "Android is not set up" "Run: sudo omamobile-waydroid init"; exit 1; fi
+  # starting the session also starts the container service (D-Bus), which asks
+  # for no password and refuses without the fence
+  running || tell "Starting Android" "This takes up to a minute. Tap Stop Android when you are done; unused, it stops by itself."
+  # there since login, except right after this package was installed
+  systemctl --user start omamobile-android-sound.socket 2>/dev/null || true
+  # Android may use Wi-Fi and mobile data only (ANDROID_LINKS): with a Tailscale exit node on, everything goes elsewhere
+  local dev l ok=''
+  dev=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p') || dev=''   # no network: Android opens all the same
+  # shellcheck disable=SC2053
+  for l in ${ANDROID_LINKS:-wlan0 qmapmux*}; do [[ $dev != $l ]] || ok=1; done
+  [[ -z $dev || -n $ok ]] || case $dev in
+    tailscale*) tell "Android has no internet right now" "Tailscale's exit node is on. Turn it off to use the internet in Android." ;;
+    *) tell "Android has no internet right now" "It uses Wi-Fi and mobile data only, and the phone is on $dev." ;;
+  esac
+  # Waydroid itself waits 25 s for its container service and then ends without a word. Without a network the service takes
+  # longer (network-online.target, then up to 15 s for a name server), so it is started here first, with time enough.
+  if ! busctl --system --timeout=100 call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su id.waydro.Container 0 >/dev/null 2>&1; then
+    tell -u critical "Android did not start" "Try again in a minute. If it stays like this: omamobile-waydroid status"; exit 1
+  fi
+  exec waydroid show-full-ui
+}
+
+cmd_close() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  timeout 60 waydroid session stop >/dev/null 2>&1 || true
+  if running; then tell -u critical "Android did not stop" "Restart the phone to stop it."; exit 1; fi
+  if [[ ${1:-} == unused ]]; then tell -u low "Android is off" "It wasn't used for $2 minutes."; else tell "Android is off"; fi
+}
+
+# Android's files belong to Android's own users, so reading them takes root; tar
+# unpacks them as the user.
+cmd_downloads() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  local from=${XDG_DATA_HOME:-$HOME/.local/share}/waydroid/data/media/0/Download to=$HOME/Downloads/Android
+  mkdir -p "$to"
+  sudo tar -C "${from%/*}" -c Download | tar -C "$to" -x --strip-components=1 --no-same-owner --no-same-permissions || die "nothing copied; has Android been started yet?"
+  echo "Android's downloads are in $to"
+}
+
 cmd_status() {
   systemctl --no-pager --lines=0 status waydroid-container.service 2>/dev/null | sed -n 1,3p || true
-  waydroid status 2>/dev/null || true
+  if service_on; then waydroid status 2>/dev/null || true; else echo "Android is off"; fi
+}
+
+# `waydroid app remove` fails on this Android ("Failed to uninstall package", and still exits 0), so ask Android's own package manager.
+cmd_remove() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  local pkg=${1:-} out
+  [[ $pkg =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$ ]] || die "remove PACKAGE (the names are in: waydroid app list)"
+  running || die "Android is off; open it first"
+  out=$(sudo waydroid shell -- pm uninstall "$pkg" 2>&1) || true
+  [[ $out == *Success* ]] || die "Android did not remove $pkg: $out"
+  echo "$pkg is removed"
 }
 
 case ${1:-} in
+  density) lcd_density ;;
   check) cmd_check ;;
   init) cmd_init ;;
   mesa) cmd_mesa ;;
@@ -156,5 +254,9 @@ case ${1:-} in
   firewall) shift; cmd_firewall "${1:-}" ;;
   on|off) cmd_onoff "$1" ;;
   status) cmd_status ;;
-  *) sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  open) cmd_open ;;
+  close) shift; cmd_close "$@" ;;
+  downloads) cmd_downloads ;;
+  remove) shift; cmd_remove "${1:-}" ;;
+  *) sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

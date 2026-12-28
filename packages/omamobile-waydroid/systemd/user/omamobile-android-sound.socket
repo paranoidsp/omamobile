@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Sound for Android, playing only
+ConditionUser=!root
+
+[Socket]
+ListenStream=%t/omamobile-android/native
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target
