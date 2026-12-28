@@ -14,6 +14,7 @@ Item {
     signal aboutRequested()
     signal appsRequested()
     signal alarmsRequested()
+    signal networkRequested()
     signal whatsNewRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
@@ -399,13 +400,14 @@ Item {
                 }
 
                 Repeater {      // pages of their own, not settings with a history
-                    model: [{ id: "alarms", icon: "alarm", title: qsTr("Alarms"), detail: qsTr("Set, change and turn off alarms") },
+                    model: [{ id: "network", icon: "network", title: qsTr("Network details"), detail: qsTr("Addresses, DNS and signal for Wi-Fi and mobile data") },
+                            { id: "alarms", icon: "alarm", title: qsTr("Alarms"), detail: qsTr("Set, change and turn off alarms") },
                             { id: "apps", icon: "apps", title: qsTr("Apps"), detail: qsTr("App store, who made an app, what it may use, remove") }]
                     delegate: SettingsItemDelegate {
                         id: ownPage
                         required property var modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(72, ownRow.implicitHeight + 24)
-                        onClicked: if (modelData.id === "alarms") root.alarmsRequested(); else root.appsRequested()
+                        onClicked: if (modelData.id === "alarms") root.alarmsRequested(); else if (modelData.id === "network") root.networkRequested(); else root.appsRequested()
                         contentItem: RowLayout {
                             id: ownRow
                             spacing: 14
@@ -544,6 +546,18 @@ Item {
                     Repeater {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
+                    }
+                    SettingsItemDelegate {
+                        objectName: "networkDetails"
+                        visible: cp.category === "Connectivity" && section.last
+                        Layout.fillWidth: true
+                        implicitHeight: 64
+                        onClicked: root.networkRequested()
+                        contentItem: RowLayout {
+                            spacing: 12
+                            SettingsLabel { text: qsTr("Network details"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); Layout.fillWidth: true }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
                     }
                     SettingsItemDelegate {
                         objectName: "hotspotNames"
@@ -1297,6 +1311,7 @@ Item {
             else if (r === "recent") root.openRecent()
             else if (r === "apps") root.appsRequested()
             else if (r === "alarms") root.alarmsRequested()
+            else if (r === "network") root.networkRequested()
             else if (r === "hotspot") { root.openCategory("Connectivity"); root.openHotspot() }
             else if (r === "keyboardwords") { root.openCategory("Keyboard"); root.openKeyboardWords() }
             else if (r === "keyboardversion") { root.openCategory("Keyboard"); root.openKeyboardVersion() }

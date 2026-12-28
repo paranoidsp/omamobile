@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-71 (unreleased)
+
+- Settings > Network details: what is in use now, which DNS servers are really asked and whether that is encrypted, and for Wi-Fi and mobile data the addresses, signal and more. Tap a value to copy it. A test of the connection and the phone's IMEI and numbers are behind their own buttons. Read only while the page is open.
+
 ## 0.2.0-69 (unreleased)
 
 - The `omamobile-settings` agent skill moved into the low-risk `omamobile-skills` package so all default skills update from one package. `omamobile-settings` keeps `omamobile-skills-link` to link packaged skills into agent directories without overwriting a user's own skills.
