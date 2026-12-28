@@ -457,6 +457,50 @@ Item {
       compare(timer.running, false)
       compare(harness.view.keyboardFoldAttempts, 0)
     }
+    // The cap of the folds is for the pattern and the pad only: after it has
+    // given up on a stuck keyboard the password still gets one, on a tap in the
+    // field and after the screen went off and on.
+    function test_after_giving_up_the_password_still_gets_its_keyboard() {
+      writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
+      settle()
+      keyboardAsks()
+      keyboardSays(true)                                   // and it never closes
+      tryCompare(harness.view, "keyboardFoldAttempts", 4, 6000)
+      wait(3600)
+      keyboardAsks()
+      wait(1200)
+      compare(keyboardAsks(), [], "given up")
+      harness.view.patternUsePassword = true
+      wait(700)
+      var asked = keyboardAsks()
+      verify(asked.length > 0 && asked.every(function(x) { return x === "true" }), "the field asks for it: " + asked)
+      // a fold of before obeyed very late closes it: a tap in the field
+      wait(2100)
+      keyboardSays(false)
+      wait(100)
+      keyboardAsks()
+      mouseClick(one("lockPinField"))
+      wait(100)
+      verify(keyboardAsks().indexOf("true") >= 0, "a tap in the field asks for it")
+      // screen off and on
+      keyboardSays(true)
+      harness.view.wakeSerial += 1
+      settle()
+      var glance = one("lockGlanceView").parent
+      if (glance.showing) {                                // the screen came on: the glance, then a swipe up
+        swipeUp(harness.view, harness.view.width / 2, harness.view.height - 100)
+        tryCompare(glance, "showing", false, 2000)
+      }
+      wait(700)
+      asked = keyboardAsks()
+      verify(asked.indexOf("true") >= 0, "the field comes back with its keyboard: " + asked)
+      mouseClick(one("lockPinField"))
+      wait(100)
+      asked = keyboardAsks()
+      verify(asked.indexOf("true") >= 0, "and a tap asks again: " + asked)
+      writeFile(".local/state/omarchy/toggles/credential-password", "")
+    }
+
     function test_the_password_always_has_its_keyboard() {
       writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
       var ways = [function() { harness.view.patternUsePassword = true },
