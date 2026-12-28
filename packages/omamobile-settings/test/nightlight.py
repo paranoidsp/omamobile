@@ -126,4 +126,6 @@ echo $t > %s/temperature
     # F: over midnight, times changed while it is on
     at('29T23:00', lit_warm); env['NIGHTLIGHT_NOW'] = '2026-12-29T23:00'; run('set', 'from', '23:30'); assert screen() == off
     at('30T00:10', lit_warm)
+    # G: on because the clock ran ahead: with the earlier, right time it goes off
+    at('29T12:00', off)
 print('ok - night light: warmth, dimming and evenings')

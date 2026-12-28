@@ -154,8 +154,9 @@ def tick(retime=False):
     elif done:
         done_start = parse_iso(done.get('start'))
         done_end = window_end(c, done)
-        # Keep "off by hand" when the clock went backwards (wrong clock at start or a timezone shift back).
-        if not retime and c['schedule'] and done_start is not None and done_end is not None and t < done_start:
+        # Keep "off by hand" when the clock went backwards (wrong clock at start or a timezone shift back). Only that:
+        # a light that is on goes off, or a clock that once ran ahead would leave it on until that date.
+        if done.get('by_hand') and not retime and c['schedule'] and done_start is not None and done_end is not None and t < done_start:
             return
         switch(False)
         os.unlink(DONE)
