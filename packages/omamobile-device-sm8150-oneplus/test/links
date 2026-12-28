@@ -373,9 +373,20 @@ switch gone; rm /run/omamobile-links.gone; kill $w $c 2>/dev/null || true; carry
 check "the service alone, started late, takes them in too" "$(ip rule | grep -c '^5300:') $(ls /run/omamobile-links | xargs) $(alive)" "2 cell0 wifi0 yes open"
 switch off; switch installed; check "an update leaves it off when it was off" "$(is_off)" "$OFF"
 switch gone; check "gone while it was off: no file of ours in the older version's way" "$(ls /etc/sysctl.d | wc -l)" 0
-rm /run/omamobile-links.gone      # a restart in between
+rm /run/omamobile-links.gone      # a restart in between (or pacman failed mid-downgrade and the phone rebooted)
+check "off, gone, restart without reinstall: handover stays off" "$(switch get)" false
+OMAMOBILE_ETC=$t/etc /usr/lib/NetworkManager/dispatcher.d/60-omamobile-sm8150-links wifi0 up
+check "the dispatcher script adds nothing while handover-was-off exists" "$(is_off)" "$OFF"
+switch off; check "off after failed downgrade writes the off file and clears handover-was-off" "$(test -e /etc/sysctl.d/60-omamobile-sm8150-net.conf && test ! -e "$t/etc/omamobile/handover-was-off" && echo ok)" ok
+switch gone; rm /run/omamobile-links.gone
 switch installed; check "the next version is off again" "$(is_off) $(ls "$t/etc/omamobile/handover-was-off" 2>/dev/null)" "$OFF "
 switch gone; switch on; check "gone, but the package stays after all (pacman gave up): on again by the switch" "$(switch get) $(running)" "true runs"
+( exec 8>/run/omamobile-handover.lock; flock 8; sleep 3 ) & lp=$!; sleep 0.2
+orc=0; OMAMOBILE_HANDOVER_LOCK_WAIT=1 switch off >/dev/null 2>&1 || orc=$?
+grc=0; OMAMOBILE_HANDOVER_LOCK_WAIT=1 switch gone 2>"$t/gone-lock.err" || grc=$?
+wait "$lp" 2>/dev/null || true
+check "lock held: off refuses (rc 1), gone still takes handover out (rc 0)" "$orc $grc $(is_off) $(grep -c 'taking the handover out anyway' "$t/gone-lock.err")" "1 0 $OFF 1"
+switch on; sleep 1
 say "3e. The OnePlus 7T: off until it is switched on"
 printf 'oneplus,hotdogb\0qcom,sm8150\0' >"$t/compatible"; export OMAMOBILE_COMPATIBLE=$t/compatible
 rm -f "$t"/etc/omamobile/handover-*; switch installed; check "installed for the first time: off" "$(is_off)" "$OFF"

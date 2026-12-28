@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.12.6 (unreleased)
+
+- `handover gone` (before removing or downgrading the device package) still takes out the handover rules, settings, and service even if another switch holds the lock past the wait timeout.
+- When handover was switched off and a downgrade fails partway before a restart, `handover-was-off` now keeps `handover get`, the dispatcher script, and `wifi-rejoin.service` off until `handover on` or `handover off` runs.
+
 ## 0.12.4 (unreleased)
 
 - Lower `mobileos-cell` `gsm.mtu` and `ipv6.mtu` from `1496` to `1492` to match the 8-byte QMAP + MAP_CKSUMV4 header overhead on `qmapmux0.0@rmnet_ipa0` (kernel rejects `1493+` with `EINVAL`), eliminating the NetworkManager MTU warning every 30 seconds.
