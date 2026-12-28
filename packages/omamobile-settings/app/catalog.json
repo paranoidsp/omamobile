@@ -38,6 +38,7 @@
         "icon": "alarm",
         "page": "alarms"
       },
+      {"id": "network", "title": "Network details", "detail": "Addresses, DNS and signal for Wi-Fi and mobile data", "icon": "network", "page": "network"},
       {
         "id": "apps",
         "title": "Apps",
@@ -116,6 +117,7 @@
     "title": "Alarms",
     "rows": []
   },
+  "network": {"title": "Network details", "rows": []},
   "apps": {
     "title": "Apps",
     "rows": []
