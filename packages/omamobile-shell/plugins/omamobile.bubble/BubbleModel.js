@@ -102,9 +102,58 @@ function agentOpen(toplevels) {
   return false
 }
 
+// Matches omamobile.back/Back.qml's touchable edge strip width and threshold.
+var BACK_EDGE = 14
+var BACK_THRESHOLD = 56
+var BACK_ARGV = ["omarchy-shell", "-q", "shell", "call", "omamobile.back", "back", ""]
+
+// Did a gesture starting at window-local x begin on a back-gesture edge strip?
+function backEdgeAt(startX, width, edge) {
+  var e = edge > 0 ? edge : BACK_EDGE
+  var w = Number(width) || 0
+  var x = Number(startX) || 0
+  if (w <= 0) return ""
+  if (x < e) return "left"
+  if (x >= w - e) return "right"
+  return ""
+}
+
+// Same firing rule as omamobile.back/BackModel.js: inward travel >= threshold
+// and more horizontal than vertical.
+function isBackSwipe(edge, translationX, translationY, threshold) {
+  if (edge !== "left" && edge !== "right") return false
+  var t = threshold > 0 ? threshold : BACK_THRESHOLD
+  var inward = edge === "right" ? -(Number(translationX) || 0) : (Number(translationX) || 0)
+  return inward >= t && Math.abs(Number(translationY) || 0) < inward
+}
+
+// Clearly vertical drag along an edge strip repositions a tucked bubble.
+function isVerticalEdgeDrag(translationX, translationY, minVertical) {
+  var m = minVertical > 0 ? minVertical : 16
+  var ay = Math.abs(Number(translationY) || 0)
+  var ax = Math.abs(Number(translationX) || 0)
+  return ay >= m && ay > ax * 1.5
+}
+
+// The bubble's Wayland input hit rect: full width while tucked (so the whole
+// thin pill stays tappable) or dragging, and clipped clear of the back-gesture
+// edge strips while out in full so edge swipes pass straight to omamobile-back.
+function hitBounds(bubbleX, bubbleWidth, windowWidth, tucked, dragging, backEdge) {
+  var x = Number(bubbleX) || 0
+  var w = Math.max(0, Number(bubbleWidth) || 0)
+  var winW = Number(windowWidth) || 0
+  var e = backEdge > 0 ? backEdge : BACK_EDGE
+  if (tucked || dragging || winW <= 0) return { x: x, width: w }
+  var left = Math.max(x, e)
+  var right = Math.min(x + w, Math.max(left, winW - e))
+  return { x: left, width: Math.max(0, right - left) }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     TOGGLE_ARGV: TOGGLE_ARGV, AGENT_APP_ID: AGENT_APP_ID, edgeOf: edgeOf, dismissZone: dismissZone, overDismiss: overDismiss, clamp: clamp, yFrac: yFrac,
-    yFor: yFor, xFor: xFor, tuckedWidth: tuckedWidth, restX: restX, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen
+    yFor: yFor, xFor: xFor, tuckedWidth: tuckedWidth, restX: restX, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen,
+    BACK_EDGE: BACK_EDGE, BACK_THRESHOLD: BACK_THRESHOLD, BACK_ARGV: BACK_ARGV,
+    backEdgeAt: backEdgeAt, isBackSwipe: isBackSwipe, isVerticalEdgeDrag: isVerticalEdgeDrag, hitBounds: hitBounds
   }
 }

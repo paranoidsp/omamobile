@@ -420,6 +420,39 @@ Item {
       wait(600)
       compare(keyboardAsks(), [], "unlocked: the keyboard is none of its business")
     }
+    function test_stuck_keyboard_backs_off_and_gives_up() {
+      settle()
+      var timer = one("lockKeyboardAway")
+      compare(timer.repeat, false, "backoff timer is single-shot, not infinite 400 ms polling")
+      compare(harness.view.keyboardFoldDelays, [400, 800, 1600, 3200])
+      keyboardAsks()
+      keyboardSays(true)
+      wait(50)
+      compare(keyboardAsks(), ["false"], "attempt 1 folds immediately")
+      compare(harness.view.keyboardFoldAttempts, 1)
+      compare(timer.interval, 400)
+      compare(timer.running, true)
+      // Wait for remaining 4 backoff retries (400+800+1600+3200 = 6000 ms).
+      tryCompare(harness.view, "keyboardFoldAttempts", 4, 5000)
+      tryCompare(timer, "running", false, 4500)
+      compare(timer.interval, 3200)
+      compare(keyboardAsks().length, 4, "total 5 folds (1 immediate + 4 retries)")
+      // Confirm zero further polling after giving up.
+      wait(1200)
+      compare(keyboardAsks(), [], "no more SetVisible calls once capped")
+      compare(timer.running, false)
+      // Waking the screen resets the backoff budget for one fresh cycle.
+      harness.view.wakeSerial += 1
+      wait(50)
+      compare(keyboardAsks(), ["false"], "wake retries once immediately")
+      compare(harness.view.keyboardFoldAttempts, 1)
+      compare(timer.interval, 400)
+      // Closing the keyboard stops the timer and resets cleanly.
+      keyboardSays(false)
+      wait(50)
+      compare(timer.running, false)
+      compare(harness.view.keyboardFoldAttempts, 0)
+    }
     function test_the_password_always_has_its_keyboard() {
       writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
       var ways = [function() { harness.view.patternUsePassword = true },

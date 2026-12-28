@@ -76,6 +76,36 @@ test("left alone it tucks into the margin apps keep at the edge", () => {
   assert.strictEqual(M.readConfig('{"tuck":"no"}').tuck, true)
 })
 
+test("back swipes starting on the bubble inside the edge strip go back", () => {
+  assert.strictEqual(M.BACK_EDGE, 14)
+  assert.strictEqual(M.BACK_THRESHOLD, 56)
+  assert.deepStrictEqual(M.BACK_ARGV, ["omarchy-shell", "-q", "shell", "call", "omamobile.back", "back", ""])
+  assert.strictEqual(M.backEdgeAt(0, 480, 14), "left")
+  assert.strictEqual(M.backEdgeAt(13, 480, 14), "left")
+  assert.strictEqual(M.backEdgeAt(14, 480, 14), "")
+  assert.strictEqual(M.backEdgeAt(466, 480, 14), "right")
+  assert.strictEqual(M.backEdgeAt(465, 480, 14), "")
+  assert.strictEqual(M.backEdgeAt(4, 0, 14), "")
+  assert.strictEqual(M.isBackSwipe("left", 56, 0, 56), true)
+  assert.strictEqual(M.isBackSwipe("left", 55, 0, 56), false)
+  assert.strictEqual(M.isBackSwipe("left", 70, 70, 56), false)
+  assert.strictEqual(M.isBackSwipe("right", -80, 10, 56), true)
+  assert.strictEqual(M.isBackSwipe("right", 80, 0, 56), false)
+  assert.strictEqual(M.isBackSwipe("", 90, 0, 56), false)
+  assert.strictEqual(M.isVerticalEdgeDrag(4, 30, 16), true)
+  assert.strictEqual(M.isVerticalEdgeDrag(30, 30, 16), false)
+  assert.strictEqual(M.isVerticalEdgeDrag(2, 10, 16), false)
+})
+
+test("hit bounds clear the back strips when out and stay full when tucked or dragging", () => {
+  assert.deepStrictEqual(M.hitBounds(6, 56, 480, false, false, 14), { x: 14, width: 48 })
+  assert.deepStrictEqual(M.hitBounds(418, 56, 480, false, false, 14), { x: 418, width: 48 })
+  assert.deepStrictEqual(M.hitBounds(0, 18, 480, true, false, 14), { x: 0, width: 18 })
+  assert.deepStrictEqual(M.hitBounds(462, 18, 480, true, false, 14), { x: 462, width: 18 })
+  assert.deepStrictEqual(M.hitBounds(6, 56, 480, false, true, 14), { x: 6, width: 56 })
+  assert.deepStrictEqual(M.hitBounds(6, 56, 0, false, false, 14), { x: 6, width: 56 })
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - " + name) } catch (e) { failed++; console.log("not ok - " + name + "\n  " + e.message) }

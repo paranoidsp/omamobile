@@ -95,6 +95,12 @@ Item {
   onShownChanged: if (shown) comeOut()
   property bool sessionHidden: false
   property bool shooting: false
+  // Back-gesture edge strips (omamobile.back/Back.qml).
+  readonly property int backEdge: Model.BACK_EDGE
+  readonly property int backThreshold: Model.BACK_THRESHOLD
+  property bool backSwipeActive: false
+  function triggerBack() { Quickshell.execDetached(Model.BACK_ARGV) }
+
   // The dragged bubble is over the dismiss zone.
   property bool dragOverDismiss: false
   function updateOver(b, w) {
@@ -231,19 +237,30 @@ Item {
       WlrLayershell.namespace: "omamobile-bubble"
       WlrLayershell.layer: WlrLayer.Overlay
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-      // Only the bubble takes touches; everything else passes through.
-      mask: Region { item: bubble }
+      // Only the bubble takes touches; everything else passes through, and
+      // when out in full its hit rect stays clear of the back-gesture strips.
+      mask: Region { item: hitArea }
 
       onWidthChanged: root.areaWidth = width
       onHeightChanged: root.areaHeight = height
       Component.onCompleted: { root.areaWidth = width; root.areaHeight = height }
+
+      Item {
+        id: hitArea
+        objectName: "bubbleHitArea"
+        readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked, bubble.dragging, root.backEdge)
+        x: bounds.x
+        y: bubble.y
+        width: bounds.width
+        height: bubble.height
+      }
 
       // The dismiss zone: an X near the bottom edge, only while dragging.
       Rectangle {
         id: dismissZone
         objectName: "dismissZone"
         readonly property var geo: Model.dismissZone(bubbleWindow.width, bubbleWindow.height, root.size, root.margin)
-        visible: drag.active
+        visible: bubble.dragging
         width: geo.r * 2
         height: width
         radius: width / 2
@@ -267,18 +284,18 @@ Item {
       Rectangle {
         id: bubble
         objectName: "bubble"
-        readonly property bool dragging: drag.active
+        readonly property bool dragging: drag.active && !drag.backMode
         onXChanged: root.updateOver(bubble, bubbleWindow)
         onYChanged: root.updateOver(bubble, bubbleWindow)
-        width: root.tucked && !drag.active ? root.tuckWidth : root.size
+        width: root.tucked && !bubble.dragging ? root.tuckWidth : root.size
         height: root.size
         radius: width / 2
-        Behavior on width { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        Behavior on width { enabled: !bubble.dragging; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
         x: root.bubbleX
         y: root.bubbleY
-        Behavior on x { enabled: !drag.active; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        Behavior on x { enabled: !bubble.dragging; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
         color: tapper.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
-        opacity: drag.active ? 0.95 : 0.85
+        opacity: bubble.dragging ? 0.95 : 0.85
         border.width: Math.max(1, Style.space(2))
         border.color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
 
@@ -299,7 +316,7 @@ Item {
           height: width
           radius: width / 2
           // Tucked, the dot stays inside the pill's width.
-          x: root.tucked && !drag.active ? (parent.width - width) / 2 : parent.width - width * 0.9
+          x: root.tucked && !bubble.dragging ? (parent.width - width) / 2 : parent.width - width * 0.9
           y: -width * 0.1
           color: Commons.Color.urgent
           border.width: Math.max(1, Style.space(2))
@@ -308,13 +325,67 @@ Item {
 
         DragHandler {
           id: drag
-          target: bubble
-          xAxis.minimum: 0
-          xAxis.maximum: bubbleWindow.width - bubble.width
-          yAxis.minimum: root.margin
-          yAxis.maximum: bubbleWindow.height - bubble.height - root.margin
+          target: null
+          property bool backMode: false
+          property string backEdgeSide: ""
+          property bool backArmed: false
+          property bool backHapticSent: false
+          property real startBubbleX: 0
+          property real startBubbleY: 0
+          onActiveTranslationChanged: {
+            if (!active) return
+            if (backMode) {
+              var armed = Model.isBackSwipe(backEdgeSide, activeTranslation.x, activeTranslation.y, root.backThreshold)
+              if (armed && !backHapticSent) {
+                backHapticSent = true
+                root.haptic()
+              }
+              backArmed = armed
+              if (!backArmed && !backHapticSent && Model.isVerticalEdgeDrag(activeTranslation.x, activeTranslation.y, 16)) {
+                backMode = false
+                root.backSwipeActive = false
+                tuckTimer.stop()
+                root.out = true
+                root.haptic()
+              } else {
+                return
+              }
+            }
+            var maxX = Math.max(0, bubbleWindow.width - bubble.width)
+            var maxY = Math.max(root.margin, bubbleWindow.height - bubble.height - root.margin)
+            bubble.x = Model.clamp(startBubbleX + activeTranslation.x, 0, maxX)
+            bubble.y = Model.clamp(startBubbleY + activeTranslation.y, root.margin, maxY)
+          }
           onActiveChanged: {
-            if (active) { tuckTimer.stop(); root.out = true; root.haptic(); return }
+            if (active) {
+              startBubbleX = bubble.x
+              startBubbleY = bubble.y
+              var startWinX = bubble.x + centroid.pressPosition.x
+              backEdgeSide = Model.backEdgeAt(startWinX, bubbleWindow.width, root.backEdge)
+              backArmed = false
+              backHapticSent = false
+              if (backEdgeSide !== "") {
+                backMode = true
+                root.backSwipeActive = true
+                return
+              }
+              backMode = false
+              root.backSwipeActive = false
+              tuckTimer.stop()
+              root.out = true
+              root.haptic()
+              return
+            }
+            if (backMode) {
+              var fire = backArmed
+              backMode = false
+              backArmed = false
+              backEdgeSide = ""
+              backHapticSent = false
+              root.backSwipeActive = false
+              if (fire) root.triggerBack()
+              return
+            }
             root.comeOut()
             if (root.dragOverDismiss) {
               root.dragOverDismiss = false

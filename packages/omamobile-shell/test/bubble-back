@@ -1,0 +1,213 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The real Bubble.qml under touch, offscreen in qmltestrunner: left/right edge
+# back swipes over the floating voice button (tucked and untucked), hitArea
+# clearing the back strips when out, full-pill tap when tucked, normal drag,
+# and vertical edge drag. Exits 77 without qmltestrunner.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "bubble-back: no qmltestrunner" >&2; exit 77; }
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+cp "$here/../plugins/omamobile.bubble/BubbleModel.js" "$work/"
+mkdir -p "$work/qs/Commons"
+cat >"$work/qs/Commons/qmldir" <<'Q'
+module qs.Commons
+singleton Style 1.0 Style.qml
+singleton Color 1.0 Color.qml
+Q
+cat >"$work/qs/Commons/Style.qml" <<'Q'
+pragma Singleton
+import QtQuick
+QtObject {
+  property var font: ({ family: "sans-serif" })
+  function space(n) { return n }
+  function duration(n) { return 0 }
+}
+Q
+cat >"$work/qs/Commons/Color.qml" <<'Q'
+pragma Singleton
+import QtQuick
+QtObject {
+  property color accent: "#33aaee"
+  property color background: "#111111"
+  property color urgent: "#ee3333"
+}
+Q
+cat >"$work/VoicePopup.qml" <<'Q'
+import QtQuick
+Item {
+  property bool agentOpen
+  property string phase: "idle"
+  signal haptic()
+  signal openAgent()
+  property int taps: 0
+  function toggle() { taps++; return "ok" }
+  function review(t) { return "ok" }
+  function act() { return "ok" }
+  function askClaude() { return "ok" }
+  function choose(d) { return "ok" }
+  function primary() { return "ok" }
+  function stopAsk() { return "ok" }
+  function geometry() { return "{}" }
+  function typeIntoApp() { return "ok" }
+  function done() { return "ok" }
+  function close() { return "ok" }
+  function snapshot() { return "{}" }
+}
+Q
+python3 -B - "$here/../plugins/omamobile.bubble/Bubble.qml" "$work/Bubble.qml" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s = re.sub(r"(?m)^import Quickshell\.(Hyprland|Wayland)\n", "", s)
+s = s.replace("Model.agentOpen(ToplevelManager.toplevels.values)", "false")
+a, b = s.index("  Connections {\n    target: Hyprland"), s.index("  Timer { id: hyprRefresh")
+s = s[:a] + s[b:]
+s = re.sub(r"(?m)^  Timer \{ id: hypr(Refresh|Settle).*\n", "", s)
+s = re.sub(r"readonly property bool fullscreenOnScreen: \{.*?\n  \}\n", "readonly property bool fullscreenOnScreen: false\n", s, flags=re.S)
+s = s.replace("  Variants {\n    model: Quickshell.screens\n\n    PanelWindow {", "  Item {\n    anchors.fill: parent\n\n    Item {", 1)
+s = re.sub(r"(?m)^\s*(required property var modelData|screen: modelData|exclusionMode:.*|color: \"transparent\"|WlrLayershell\..*|mask: .*|atomicWrites: .*)\n", "", s, count=9)
+s = s.replace("anchors { top: true; bottom: true; left: true; right: true }", "anchors.fill: parent")
+open(sys.argv[2], "w").write(s)
+PY
+cat >"$work/tst_bubble_back.qml" <<'QML'
+import QtQuick
+import QtTest
+import Quickshell
+import "BubbleModel.js" as Model
+Item {
+  id: top
+  width: 480; height: 960
+  Bubble { id: b; anchors.fill: parent }
+  TestCase {
+    name: "BubbleBack"
+    when: windowShown
+    function find(item, name) {
+      if (item.objectName === name) return item
+      for (var i = 0; i < item.children.length; i++) {
+        var r = find(item.children[i], name)
+        if (r) return r
+      }
+      return null
+    }
+    function findPopup() {
+      for (var i = 0; i < b.children.length; i++)
+        if (b.children[i].taps !== undefined) return b.children[i]
+      return null
+    }
+    function backs() {
+      return Quickshell.executed.filter(function(a) {
+        return JSON.stringify(a) === JSON.stringify(Model.BACK_ARGV)
+      }).length
+    }
+    function dragTouch(x0, y0, x1, y1, steps) {
+      var n = steps || 8
+      var t = touchEvent(top)
+      t.press(0, top, x0, y0).commit()
+      for (var i = 1; i <= n; i++) {
+        wait(5)
+        t.move(0, top, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n).commit()
+      }
+      t.release(0, top, x1, y1).commit()
+      wait(20)
+    }
+    function tapTouch(x, y) {
+      var t = touchEvent(top)
+      t.press(0, top, x, y).commit()
+      wait(20)
+      t.release(0, top, x, y).commit()
+      wait(20)
+    }
+    function init() {
+      b.enabled = true
+      b.sessionHidden = false
+      b.shooting = false
+      b.tuck = true
+      b.place = { edge: "left", y: 0.5 }
+      b.out = false
+      Quickshell.executed = []
+      var vp = findPopup()
+      if (vp) vp.taps = 0
+      wait(30)
+    }
+    function test_leftEdgeSwipeOverTuckedBubbleGoesBack() {
+      var bubble = find(b, "bubble")
+      var hit = find(b, "bubbleHitArea")
+      verify(b.tucked)
+      compare(bubble.x, 0)
+      compare(hit.x, 0)
+      compare(hit.width, bubble.width)
+      var y = bubble.y + bubble.height / 2
+      dragTouch(4, y, 100, y)
+      compare(backs(), 1, "left edge swipe over tucked bubble fires Back")
+      compare(bubble.x, 0, "bubble did not move")
+      compare(b.place.edge, "left", "saved edge unchanged")
+      verify(b.tucked, "bubble stays tucked")
+      compare(findPopup().taps, 0, "did not trigger tap")
+    }
+    function test_rightEdgeSwipeOverTuckedBubbleGoesBack() {
+      b.place = { edge: "right", y: 0.5 }
+      wait(30)
+      var bubble = find(b, "bubble")
+      var y = bubble.y + bubble.height / 2
+      dragTouch(476, y, 380, y)
+      compare(backs(), 1, "right edge swipe over tucked bubble fires Back")
+      compare(b.place.edge, "right")
+      verify(b.tucked)
+    }
+    function test_untuckedHitAreaClearsBackStripsAndDirectSwipeGoesBack() {
+      b.comeOut()
+      wait(30)
+      var bubble = find(b, "bubble")
+      var hit = find(b, "bubbleHitArea")
+      verify(!b.tucked)
+      compare(bubble.x, 6)
+      compare(hit.x, 14, "left back strip is excluded from bubble input mask")
+      compare(hit.width, bubble.width - 8)
+      var y = bubble.y + bubble.height / 2
+      dragTouch(10, y, 100, y)
+      compare(backs(), 1, "direct edge swipe on untucked bubble still fires Back")
+      compare(bubble.x, 6, "bubble did not move")
+      b.place = { edge: "right", y: 0.5 }
+      wait(30)
+      compare(hit.x, bubble.x)
+      compare(hit.x + hit.width, 466, "right back strip is excluded from bubble input mask")
+    }
+    function test_tapTuckedBubbleInsideEdgeStripOpensVoice() {
+      var bubble = find(b, "bubble")
+      var y = bubble.y + bubble.height / 2
+      tapTouch(8, y)
+      compare(findPopup().taps, 1, "full tucked pill remains tappable")
+      compare(backs(), 0)
+    }
+    function test_shortEdgeTwitchDoesNeitherBackNorDrag() {
+      var bubble = find(b, "bubble")
+      var y = bubble.y + bubble.height / 2
+      dragTouch(4, y, 28, y)
+      compare(backs(), 0)
+      compare(bubble.x, 0)
+      verify(b.tucked)
+    }
+    function test_normalDragMovesBubbleAndDoesNotGoBack() {
+      b.comeOut()
+      wait(30)
+      var bubble = find(b, "bubble")
+      var y = bubble.y + bubble.height / 2
+      dragTouch(34, y, 420, y)
+      compare(backs(), 0)
+      compare(b.place.edge, "right")
+    }
+    function test_verticalEdgeDragMovesBubbleAlongEdge() {
+      var bubble = find(b, "bubble")
+      var y0 = bubble.y + bubble.height / 2
+      var before = b.place.y
+      dragTouch(8, y0, 12, y0 - 160, 10)
+      compare(backs(), 0, "vertical drag on tucked edge does not fire Back")
+      verify(b.place.y < before - 0.1, "bubble moved up along the edge")
+      compare(b.place.edge, "left")
+    }
+  }
+}
+QML
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+exec "$runner" -import "$here/qml-stubs" -import "$work" -input "$work/tst_bubble_back.qml"
