@@ -65,6 +65,28 @@ private slots:
         for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on = v.toMap().value("value").toBool();
         QVERIFY(on);
         QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);   // let the chained probe finish before the store goes
+        // a SECOND commit updates refs/heads/phone/<device> in place (inotify on refs/heads alone misses this!)
+        const auto secondBefore = store.head();
+        QProcess p2;
+        p2.start(QString::fromUtf8(qgetenv("OMAMOBILE_SETTINGS_CLI")), {"set", "test.knob", "off", "--actor", "test"});
+        QVERIFY(p2.waitForFinished(20000));
+        QCOMPARE(p2.exitCode(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(store.head() != secondBefore, 15000);
+        bool on2 = true;
+        for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on2 = v.toMap().value("value").toBool();
+        QVERIFY(!on2);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        // restore "on" so later tests (e.g. pendingBannerClearsAfterDeadline) keep the prior journal state
+        const auto thirdBefore = store.head();
+        QProcess p3;
+        p3.start(QString::fromUtf8(qgetenv("OMAMOBILE_SETTINGS_CLI")), {"set", "test.knob", "on", "--actor", "test"});
+        QVERIFY(p3.waitForFinished(20000));
+        QCOMPARE(p3.exitCode(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(store.head() != thirdBefore, 15000);
+        bool on3 = false;
+        for (const auto &v : store.settings()) if (v.toMap().value("id") == "test.knob") on3 = v.toMap().value("value").toBool();
+        QVERIFY(on3);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
     }
     // The sheet lists exactly what `omamobile-profile list` prints (2026-12-20: the
     // sheet offered a hard-coded lab/carry on a phone whose tool had none).

@@ -110,26 +110,53 @@ def switch(on):
         sunset('gamma', 100)    # Omarchy's "off" leaves the dimming; without hyprsunset there is none
 
 
+def parse_iso(v):
+    try:
+        return dt.datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
 def window(c, t):
-    """The start of the night t is in, or None."""
+    """(start, end) ISO timestamps of the night t is in, or None."""
     begin, end = (dt.time.fromisoformat(c[k]) for k in ('from', 'to'))
     if begin == end:
         return None
     for day in (t.date(), t.date() - dt.timedelta(days=1)):
         a = dt.datetime.combine(day, begin)
-        if a <= t < dt.datetime.combine(day + dt.timedelta(days=end <= begin), end):
-            return a.isoformat()
+        b = dt.datetime.combine(day + dt.timedelta(days=end <= begin), end)
+        if a <= t < b:
+            return a.isoformat(), b.isoformat()
     return None
 
 
-def tick():
+def window_end(c, done):
+    """End timestamp of a saved night, falling back to config for older DONE files."""
+    end = parse_iso(done.get('end'))
+    if end is not None:
+        return end
+    start = parse_iso(done.get('start'))
+    if start is None:
+        return None
+    begin, stop = (dt.time.fromisoformat(c[k]) for k in ('from', 'to'))
+    return dt.datetime.combine(start.date() + dt.timedelta(days=stop <= begin), stop)
+
+
+def tick(retime=False):
     c, done = settings(), load(DONE)
-    start = window(c, now()) if c['schedule'] else None
-    if start:
+    t = now()
+    w = window(c, t) if c['schedule'] else None
+    if w:
+        start, end = w
         if done.get('start') != start or (done.get('boot') != boot() and not done.get('by_hand')):
             switch(True)
-            save(DONE, {'start': start, 'boot': boot(), 'by_hand': False})
+            save(DONE, {'start': start, 'end': end, 'boot': boot(), 'by_hand': False})
     elif done:
+        done_start = parse_iso(done.get('start'))
+        done_end = window_end(c, done)
+        # Keep "off by hand" when the clock went backwards (wrong clock at start or a timezone shift back).
+        if not retime and c['schedule'] and done_start is not None and done_end is not None and t < done_start:
+            return
         switch(False)
         os.unlink(DONE)
 
@@ -177,7 +204,7 @@ def main(a):
                 colour(c)       # seen at once
         else:
             arm(c)
-            tick()
+            tick(retime=True)
     else:
         sys.exit(__doc__)
 

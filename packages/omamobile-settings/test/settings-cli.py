@@ -337,6 +337,37 @@ ok("goes back to 2.25" in r.stderr and "display.zoom 2.25 -> 2.5" in cli("pendin
 gone(lambda: stored("zoom") == "2.25")
 ok(stored("zoom") == "2.25", "an unconfirmed never-set change restores the live value", stored("zoom"))
 
+# an overdue pending change whose _expire process died must still revert on `pending` and on `tick`
+os.makedirs(os.path.join(state, "pending"), exist_ok=True)
+open(os.path.join(fake, "scale"), "w").write("3.5\n")
+with open(os.path.join(state, "pending", "display.scale.json"), "w") as _f:
+    json.dump({"id": "display.scale", "old": 2.5, "restore": 2.5, "new": 3.5, "scope": "phone",
+               "actor": "ui", "reason": None, "token": "dead", "deadline": time.time() - 5,
+               "base": tip(), "profile": None}, _f)
+r = cli("pending")
+ok(r.stdout.strip() == "" and stored("scale") == "2.5" and not os.path.exists(os.path.join(state, "pending", "display.scale.json")),
+   "overdue pending change reverts on `pending` instead of sticking at 0 s", r.stdout + stored("scale"))
+open(os.path.join(fake, "scale"), "w").write("3.5\n")
+with open(os.path.join(state, "pending", "display.scale.json"), "w") as _f:
+    json.dump({"id": "display.scale", "old": 2.5, "restore": 2.5, "new": 3.5, "scope": "phone",
+               "actor": "ui", "reason": None, "token": "dead2", "deadline": time.time() - 5,
+               "base": tip(), "profile": None}, _f)
+cli("tick", env={"OMAMOBILE_SETTINGS_HEALTHY_S": "9999"})
+ok(stored("scale") == "2.5" and not os.path.exists(os.path.join(state, "pending", "display.scale.json")),
+   "overdue pending change reverts on `tick` too", stored("scale"))
+# and a future pending change is untouched by `pending` and `tick`
+open(os.path.join(fake, "scale"), "w").write("3.5\n")
+with open(os.path.join(state, "pending", "display.scale.json"), "w") as _f:
+    json.dump({"id": "display.scale", "old": 2.5, "restore": 2.5, "new": 3.5, "scope": "phone",
+               "actor": "ui", "reason": None, "token": "live", "deadline": time.time() + 60,
+               "base": tip(), "profile": None}, _f)
+r = cli("pending")
+cli("tick", env={"OMAMOBILE_SETTINGS_HEALTHY_S": "9999"})
+ok("display.scale" in r.stdout and stored("scale") == "3.5" and os.path.exists(os.path.join(state, "pending", "display.scale.json")),
+   "non-overdue pending change is left alone by `pending` and `tick`", r.stdout)
+os.unlink(os.path.join(state, "pending", "display.scale.json"))
+open(os.path.join(fake, "scale"), "w").write("2.5\n")
+
 # --- last known good and the boot guard
 H = {"OMAMOBILE_SETTINGS_HEALTHY_S": "0"}
 cli("restore", env=H, check=0)

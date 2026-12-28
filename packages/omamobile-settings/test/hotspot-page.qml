@@ -57,5 +57,13 @@ Rectangle {
         function test_4_none_yet() {
             fresh({ name: "", on: false, people: 0 }); verify(says("There is none yet")); ssid.text = "Test 4"; verify(!save.enabled, "a password too"); secret.text = "made-up-4"; verify(save.enabled); press("Show"); compare(secret.echoMode, TextInput.Normal); compare(secret.text, "made-up-4")
         }
+        function test_5_refresh_keeps_typed() {
+            fresh({ name: "Test 1", on: false, people: 0 })
+            ssid.text = "Draft"
+            page.wasInactive = true
+            page.refresh(); answer({ name: "Other", on: true, people: 3 })
+            compare(page.now.on, true); compare(page.now.people, 3)
+            compare(ssid.text, "Draft", "refreshing live state must not clobber unsaved edits")
+        }
     }
 }

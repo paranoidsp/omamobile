@@ -95,4 +95,35 @@ echo $t > %s/temperature
     assert [run('get', k) for k in ('warmth', 'dim', 'schedule', 'from')] == ['50', '0', 'off', '22:00']
     put('state/omamobile/nightlight.json', '[')
     assert run('get', 'dim') == '0'
+    # Glorfindel's cases: A-F (off by hand survives wrong boot clock and timezone shift back)
+    run('set', 'dim', '60'); run('set', 'warmth', '100'); run('set', 'schedule', 'on')
+    run('set', 'from', '22:00'); run('set', 'to', '06:30')
+    lit_warm = (2500, 40)
+    # A: Omarchy's own switch turns it off in the evening
+    put('temperature', '6500'); put('gamma', '100'); env['NIGHTLIGHT_BOOT'] = '10'
+    at('24T22:00', lit_warm)
+    subprocess.run([d + '/bin/omarchy', 'toggle', 'nightlight'], env=env, check=True)
+    assert screen() == (6500, 40)
+    at('24T23:00', (6500, 40))
+    run('switch', 'off'); assert screen() == off
+    at('25T07:00', off)
+    # B: wrong clock at start after "off by hand"
+    at('25T22:00', lit_warm); run('switch', 'off'); assert screen() == off
+    env['NIGHTLIGHT_BOOT'] = '11'
+    at('25T12:00', off)                         # wrong clock before start: keep DONE (by_hand=true)
+    at('25T23:30', off)                         # right clock: must STAY off!
+    at('26T06:30', off)                         # morning clears DONE
+    # C: time zone 1 hour back after "off by hand"
+    at('26T22:30', lit_warm); run('switch', 'off'); assert screen() == off
+    at('26T21:30', off)                         # zone back: keep DONE
+    at('26T22:00', off)                         # again 22:00: must STAY off!
+    at('27T01:00', off)                         # zone on: still off
+    at('27T06:30', off)                         # morning clears DONE
+    # D: on by hand at 21:00, end 06:30
+    run('switch', 'on'); at('27T21:30', lit_warm); at('27T22:00', lit_warm); at('28T06:30', off)
+    # E: phone off through the end
+    at('28T22:00', lit_warm); put('temperature', '6500'); put('gamma', '100'); env['NIGHTLIGHT_BOOT'] = '12'; at('29T12:00', off)
+    # F: over midnight, times changed while it is on
+    at('29T23:00', lit_warm); env['NIGHTLIGHT_NOW'] = '2026-12-29T23:00'; run('set', 'from', '23:30'); assert screen() == off
+    at('30T00:10', lit_warm)
 print('ok - night light: warmth, dimming and evenings')

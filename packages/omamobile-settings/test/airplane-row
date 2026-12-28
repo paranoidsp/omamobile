@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A lockout setting with confirm="remote" (airplane mode) does not claim "asks to keep" on its row, offscreen.
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - airplane row # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"; cp "$here/airplane-row.qml" "$t/test/"
+sed -i 's/^    readonly property var tokens: .*/    property var tokens: ({})/' "$t/app/SettingsStyle.qml"
+grep -q '^    property var tokens: ({})$' "$t/app/SettingsStyle.qml" || { echo "not ok - SettingsStyle.qml has no tokens line" >&2; exit 1; }
+"$runner" -input "$t/test/airplane-row.qml"

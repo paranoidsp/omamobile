@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-75 (unreleased)
+
+- Airplane mode no longer says "asks to keep" on its row in Settings; its detail page notes that a tap stays while remote callers ask.
+- An open page notices every subsequent journal change in `refs/heads/phone/` (inotify is non-recursive), and the Hotspot page refreshes live status when returning to the app without overwriting unsaved edits.
+- A pending change whose background timer died reverts when `omamobile-set pending` or `tick` runs instead of staying at "reverts in 0 s".
+- Hotspot rename checks whether the hotspot was turned off by hand (before start, user disconnect, Wi-Fi off, or another connection on the device) before restarting with the old name and password.
+- Night light and Do not disturb schedules keep "off by hand" when the clock jumps backwards (wrong boot clock or timezone shift back) and clear it when the window ends or schedule times are edited.
+
 ## 0.2.0-74 (unreleased)
 
 - Network details shows the data each link carried today, where the battery statistics are installed (else since the phone started).

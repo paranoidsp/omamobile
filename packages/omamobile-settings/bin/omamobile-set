@@ -1074,7 +1074,50 @@ def cmd_confirm(ctx, a):
     return rc
 
 
+def _revert_pending_unlocked(ctx, sid, token=None, overdue=False):
+    path = pending_path(sid)
+    try:
+        p = json.load(open(path))
+    except (OSError, ValueError):
+        return False
+    if token is not None and p.get("token") != token:
+        return False
+    if overdue:
+        dl = p.get("deadline")
+        if not isinstance(dl, (int, float)) or time.time() < dl:
+            return False
+    s = ctx.schema.get(sid)
+    if s:
+        try:
+            back = p.get("restore", p["old"])
+            if back is not None:
+                apply_one(s, coerce(s, back))
+        except Fail as e:
+            log(f"revert of {sid} failed: {e}")
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return False
+    kind = "overdue unconfirmed" if overdue else "unconfirmed"
+    log(f"reverted {kind} {sid} {fmt(p['new'])} -> {fmt(p.get('restore', p['old']))}")
+    return True
+
+
+def expire_overdue(ctx):
+    """Revert any pending change whose deadline passed (e.g. its _expire process was killed or the phone rebooted)."""
+    d = os.path.join(STATE, "pending")
+    if not os.path.isdir(d):
+        return
+    names = [f for f in sorted(os.listdir(d)) if f.endswith(".json")]
+    if not names:
+        return
+    with ctx.lock():
+        for f in names:
+            _revert_pending_unlocked(ctx, f[:-5], overdue=True)
+
+
 def cmd_pending(ctx, a):
+    expire_overdue(ctx)
     d = os.path.join(STATE, "pending")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if f.endswith(".json"):
@@ -1087,22 +1130,7 @@ def cmd_expire(ctx, a):
     sid, token, timeout = a["pos"][0], a["pos"][1], float(a["pos"][2])
     time.sleep(timeout)
     with ctx.lock():
-        try:
-            p = json.load(open(pending_path(sid)))
-        except (OSError, ValueError):
-            return 0
-        if p.get("token") != token:
-            return 0
-        s = ctx.schema.get(sid)
-        if s:
-            try:
-                back = p.get("restore", p["old"])
-                if back is not None:
-                    apply_one(s, coerce(s, back))
-            except Fail as e:
-                log(f"revert of {sid} failed: {e}")
-        os.unlink(pending_path(sid))
-        log(f"reverted unconfirmed {sid} {fmt(p['new'])} -> {fmt(p.get('restore', p['old']))}")
+        _revert_pending_unlocked(ctx, sid, token=token)
     return 0
 
 
@@ -1451,6 +1479,7 @@ def cmd_session_end(ctx, a):
 
 def cmd_tick(ctx, a):
     """Run by a timer. Healthy = this session has run HEALTHY_S and the last change is HEALTHY_S old."""
+    expire_overdue(ctx)
     tip = ctx.repo.tip() if os.path.isdir(os.path.join(ctx.repo.path, ".git")) else None
     try:
         started = float(open(os.path.join(STATE, "session-started")).read())

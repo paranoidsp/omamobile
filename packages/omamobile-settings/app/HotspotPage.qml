@@ -50,10 +50,14 @@ Item {
             : n === 1 ? qsTr("One device uses the hotspot now. It will be cut off, and has to connect again with the new name and password.")
             : qsTr("%1 devices use the hotspot now. They will be cut off, and have to connect again with the new name and password.").arg(n)
     }
+    property bool wasInactive: false
     Component.onCompleted: refresh()
     Connections {
         target: Qt.application
-        function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) page.hide() }
+        function onStateChanged() {
+            if (Qt.application.state !== Qt.ApplicationActive) { page.wasInactive = true; page.hide(); return }
+            if (page.wasInactive) { page.wasInactive = false; page.refresh() }
+        }
     }
     Connections {
         target: actions
