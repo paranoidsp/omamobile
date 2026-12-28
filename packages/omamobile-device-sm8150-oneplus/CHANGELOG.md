@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.2
+
+- The file indexer is off: it used battery and storage for a search that Files does without it, and a damaged index left a failed service behind.
+
 ## 0.13.1
 
 - With the screen off and no screen plugged in, the desktop dock's watcher sleeps instead of waking twice a second.

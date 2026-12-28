@@ -51,6 +51,10 @@ install -Dm644 voice/70-voice-on-demand.toml "$destination/usr/share/omamobile/s
 install -d "$destination/etc/udev/rules.d"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/65-rmtfs.rules"
 ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
+# The file indexer (localsearch, pulled in by Files) is off on a phone: it reads and writes the whole home folder for a search
+# Files does itself anyway, and a damaged index leaves a failed unit (OnePlus 7, 29 Dec 2026).
+install -d "$destination/etc/systemd/user"
+ln -sfn /dev/null "$destination/etc/systemd/user/localsearch-3.service"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 # No auto-sleep-default here: each phone's own package decides (the OnePlus 7's has it).
