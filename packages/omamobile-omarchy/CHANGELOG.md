@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.4 (unreleased)
+
+- The phone shell no longer writes a detailed log of everything it hears, hundreds of lines a minute. Less processor with the screen off, and less memory on a phone that runs for days.
+
 ## 0.1.68-1.3 (unreleased)
 
 - The phone shell no longer crashes now and then right after a start: on Omarchy 4.6 it took its icons through a part of KDE that has that fault. It takes them as it did before; apps are not changed.
