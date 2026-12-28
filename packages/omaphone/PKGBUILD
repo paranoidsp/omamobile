@@ -14,7 +14,7 @@
 # pinned tag, in prepare(), and builds offline.
 pkgname=omaphone
 pkgver=0.2.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Phone: dialpad with smart dial, call log, favorites, contacts and the in-call screen"
 arch=(aarch64)
 url="https://github.com/omamobile/omaphone"
