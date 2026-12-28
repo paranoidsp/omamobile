@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.6 (unreleased)
+
+- Spinners and the recording dot move a few times a second instead of at every picture, so they use less battery while they show.
+
 ## 0.2.189-1.5 (unreleased)
 
 - When memory runs out, the keyboard is closed last, so it is there to type with.

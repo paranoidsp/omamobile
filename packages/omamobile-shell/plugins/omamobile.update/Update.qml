@@ -622,12 +622,12 @@ Item {
               color: Commons.Color.accent
               font.family: Style.font.family
               font.pixelSize: Style.font.iconLarge
-              RotationAnimator on rotation {
+              // in steps: an update takes minutes, and a turn at 60 pictures a second kept the graphics chip awake
+              Timer {
+                interval: 200
+                repeat: true
                 running: root.page === "progress" && root.opened
-                from: 0
-                to: 360
-                duration: 1200
-                loops: Animation.Infinite
+                onTriggered: spinner.rotation = (spinner.rotation + 45) % 360
               }
             }
 

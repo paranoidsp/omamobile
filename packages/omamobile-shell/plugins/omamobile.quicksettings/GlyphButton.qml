@@ -34,14 +34,16 @@ Item {
     font.family: Style.font.family
     font.pixelSize: Style.font.iconLarge
 
-    RotationAnimator on rotation {
-      running: glyphButton.spinning
-      from: 0
-      to: 360
-      duration: 900
-      loops: Animation.Infinite
-      onRunningChanged: if (!running) glyphText.rotation = 0
-    }
+  }
+
+  // Turns in steps, not at every picture the screen can show: a spinner that redrew 60 times a second kept the graphics
+  // chip awake for as long as it spun.
+  Timer {
+    interval: 150
+    repeat: true
+    running: glyphButton.spinning && glyphButton.visible
+    onTriggered: glyphText.rotation = (glyphText.rotation + 45) % 360
+    onRunningChanged: if (!running) glyphText.rotation = 0
   }
 
   MouseArea {
