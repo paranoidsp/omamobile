@@ -129,6 +129,14 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
        and '-le 30 ] && echo granted' in lock_wiring
        and lock_wiring.find('root.finishUnlock()', gate) > gate,
        f'{label}: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
+    completed = lock_wiring.split('Component.onCompleted:', 1)[1].split('\n  }', 1)[0]
+    ok('function syncLockedHint()' in lock_wiring
+       and '"SetLockedHint"' in lock_wiring
+       and '"/org/freedesktop/login1/session/auto"' in lock_wiring
+       and 'if (!root.strandedLock) root.syncLockedHint()' in lock_wiring
+       and 'id: lockedHintProc' in lock_wiring
+       and 'syncLockedHint' not in completed,
+       f'{label}: the lock tells logind LockedHint and defers the first word past the stranded-lock check (0070)')
     menu = read(root, 'usr/share/omarchy/shell/plugins/menu/Menu.qml')
     ok('if (!root.touchOnly) Qt.callLater(function() { filterInput.forceActiveFocus() })' in menu
        and 'if (!root.touchOnly || mode === "input") Qt.callLater' in menu

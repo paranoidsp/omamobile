@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+# Lock: tell logind when the session is locked (its LockedHint), as GNOME's
+# and other lock screens do. Omarchy's lock never set it, so system services
+# and apps such as Messages (omatel-agent) could not tell whether the session
+# was locked. The hint follows the lock's own state (currentlyLocked(), read
+# afresh, so a missed binding update cannot leave it stale): set when a lock is
+# requested, cleared at unlock, and after a shell start sent once the
+# stranded-lock check has answered. Not at the start itself: after a shell crash
+# on a locked phone the compositor still holds the screen locked while the new
+# shell has no lock yet, so sending then would say "unlocked" until the check
+# gave the lock back. Until the check answers, logind keeps its last value,
+# which is the right one then. The session is "auto", the user's display
+# session, which logind lets the session's own user change without asking
+# polkit. A failed call (no logind) is not retried in a loop; a change made
+# while a call is in flight is sent when it ends.
+#
+# Effect on Messages (omatel-agent): omatel-agent already reads LockedHint and,
+# unless lockscreen_details is enabled, replaces message notifications while
+# locked with "New message" (empty body, no sender name, no inline Reply).
+# Adapted from upstream PR omamobile/omamobile#1145 (d75e2d9a, MIT, johannSo).
+#
+# Against Omarchy 4.6.3 (4.6.3-1), after 0059.
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -100,6 +100,24 @@
+   function currentlyLocked() {
+     return lockRequested || sessionLock.locked || sessionLock.secure
+   }
++
++  // logind's LockedHint follows the lock, as other lock screens set it, so
++  // system services and apps (e.g. Messages hiding text while locked) can tell
++  // a locked session from an unlocked one. It is sent from the lock's own
++  // state, read afresh; a change while a call is in flight goes out when it ends.
++  property bool lockedHintKnown: false
++  property bool lockedHintSent: false
++  function syncLockedHint() {
++    if (lockedHintProc.running) return
++    var want = currentlyLocked()
++    if (lockedHintKnown && lockedHintSent === want) return
++    lockedHintProc.value = want
++    lockedHintProc.command = ["busctl", "--system", "call", "org.freedesktop.login1",
++      "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
++      "SetLockedHint", "b", want ? "true" : "false"]
++    lockedHintProc.running = true
++  }
++  onLockedChanged: syncLockedHint()
+   readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating || authenticatingPattern
+   // A prompt clears the unavailable notice before the attempt finishes.
+   readonly property bool fingerprintUnavailable: FingerprintModel.isUnavailable(fingerprintProbeStreak) || (fingerprintConfigured && (!fingerprintAttemptReachedDevice || fingerprintAttemptFastError) && FingerprintModel.isUnavailable(fingerprintUnreachedStreak))
+@@ -261,6 +279,7 @@
+     filmingFile.reload()
+     armBlankTimer()
+     logEvent("lock-requested")
++    syncLockedHint()
+     queueSessionLock()
+ 
+     Qt.callLater(function() {
+@@ -343,6 +362,7 @@
+     sessionLock.locked = false
+     syncSessionLocked()
+     logEvent("unlocked")
++    syncLockedHint()
+     runWake()
+   }
+ 
+@@ -1071,6 +1091,21 @@
+       // A lock taken while this was in flight is this shell's own.
+       root.strandedLock = exitCode === 0 && !root.currentlyLocked()
+       root.recoverStrandedLock()
++      // The hint's first word, not sent at start: after a shell crash on a
++      // locked phone this shell holds no lock yet, and "unlocked" would be wrong.
++      if (!root.strandedLock) root.syncLockedHint()
++    }
++  }
++
++  Process {
++    id: lockedHintProc
++    property bool value: false
++    onExited: function(exitCode) {
++      root.lockedHintKnown = exitCode === 0
++      if (exitCode === 0) root.lockedHintSent = lockedHintProc.value
++      // Only a change made meanwhile is sent again: a failure isn't retried
++      // in a loop (no logind, no busctl).
++      if (root.currentlyLocked() !== lockedHintProc.value) root.syncLockedHint()
+     }
+   }
+ 

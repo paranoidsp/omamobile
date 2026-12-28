@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.66-1.54 (unreleased)
+
+- The lock screen reports its locked state to `logind` (`SetLockedHint`) on lock, unlock, and after the startup stranded-lock check finishes (deferring the initial sync so a shell crash on a locked phone never reports unlocked). Messages (`omatel-agent`) already reads `LockedHint` and hides sender names, message text, and inline replies while locked unless lock-screen details are enabled.
+
 ## 0.1.66-1.53 (unreleased)
 
 - `omamobile-update` pins `omarchy`, `omarchy-dev`, and `omamobile-omarchy` to the exact versions tested by the patch trial (`--ignore` during `pacman -Syu`, then `-U` of the cached tried package files; refuses `guard ours` if the device repository changed version after the trial).

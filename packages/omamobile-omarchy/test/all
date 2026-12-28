@@ -17,7 +17,7 @@ for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/loc
          test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
-for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py; do
+for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py test/lock-hint.py; do
   python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" || fail "$f parses"
 done
 pass "scripts parse"
@@ -187,5 +187,6 @@ if [[ -n ${OMAMOBILE_NOTIFY_TEST:-} ]]; then
   pass "inline reply end to end"
 fi
 
+python3 -B test/lock-hint.py || fail "the lock tells logind LockedHint (0070)"
 python3 -B test/lock-text.py || fail "the setting that hides notification text on the lock"
 python3 -I test/source-family.py || fail "source-family selection"
