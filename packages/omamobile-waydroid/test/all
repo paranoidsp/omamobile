@@ -468,6 +468,18 @@ grep -qx "lxc.hook.start-host = /usr/lib/omamobile-waydroid/omamobile-waydroid-i
 printf '#!/bin/bash\necho "1.1.1.1 dev $(cat "$FAKE/dev") table 52 src 100.64.0.1"\n' > "$t/fake/ip"; chmod +x "$t/fake/ip"
 echo tailscale0 > "$t/fake/dev"; want open "exit node is on" "rc 0 1"; echo wlan0 > "$t/fake/dev"; want open "no internet" "rc 0 0"; echo qmapmux0.0 > "$t/fake/dev"; want open "no internet" "rc 0 0"
 echo RUNNING > "$t/fake/state"; touch "$t/fake/stuck"; want close 'did not stop' "rc 1 1"
+# A status after a stop must not wake the container service: `waydroid status` starts it over D-Bus
+printf '#!/bin/bash\nexit 3\n' > "$t/fake/systemctl"; rm -f "$t/fake/stuck"; echo STOPPED > "$t/fake/state"
+want status '^status' "rc 0 0"; want close 'Android is off' "rc 0 1"; grep -q '^status' "$t/fake/calls" && fail "close asks waydroid with the service off"
+# removing an app goes through Android's package manager, and only its Success counts
+printf '#!/bin/bash\nexit 0\n' > "$t/fake/systemctl"; echo RUNNING > "$t/fake/state"
+printf '#!/bin/bash\necho "sudo $*" >> "$FAKE/calls"; cat "$FAKE/pm"\n' > "$t/fake/sudo"; chmod +x "$t/fake/sudo"
+rm_() { : > "$t/fake/calls"; FAKE=$t/fake PATH=$t/fake:$PATH bash "$t/ow" remove "$1" >/dev/null 2>&1; }
+if [[ $EUID -ne 0 ]]; then
+  echo Success > "$t/fake/pm"; rm_ com.example.app && grep -qx 'sudo waydroid shell -- pm uninstall com.example.app' "$t/fake/calls" || fail "remove"
+  echo 'Failure [DELETE_FAILED]' > "$t/fake/pm"; ! rm_ com.example.app || fail "remove says it worked when Android refused"
+  ! rm_ 'com.x;reboot' && ! grep -q '^sudo' "$t/fake/calls" || fail "remove passes a bad name on"
+fi
 # Android's downloads come out as the user's own files, into a new folder
 mkdir -p "$t/home/.local/share/waydroid/data/media/0/Download/sub" "$t/sudo"; echo hi > "$t/home/.local/share/waydroid/data/media/0/Download/sub/a b.txt"
 printf '#!/bin/bash\nexec "$@"\n' > "$t/sudo/sudo"; chmod +x "$t/sudo/sudo"

@@ -15,6 +15,8 @@
 #                                       needed; stop Android (the two app icons)
 #   omamobile-waydroid downloads        as the user: copy Android's Download
 #                                       folder to ~/Downloads/Android
+#   omamobile-waydroid remove PACKAGE   as the user, with Android open: uninstall
+#                                       an app (the names: waydroid app list)
 #   omamobile-waydroid density          the ro.sf.lcd_density props would write
 #
 # Nothing starts by itself: the package installs with Waydroid off.
@@ -181,7 +183,9 @@ cmd_onoff() {
 }
 
 tell() { notify-send -a Android -i waydroid "$@" 2>/dev/null || echo "$*"; }
-running() { waydroid status 2>/dev/null | grep -q '^Session:[[:space:]]*RUNNING'; }
+# `waydroid status` asks the container service over D-Bus, which starts it: after a stop it came straight back. Ask systemd first.
+service_on() { systemctl is-active --quiet waydroid-container.service; }
+running() { service_on && waydroid status 2>/dev/null | grep -q '^Session:[[:space:]]*RUNNING'; }
 
 cmd_open() {
   [[ $EUID -ne 0 ]] || die "run as the user, not root"
@@ -227,7 +231,18 @@ cmd_downloads() {
 
 cmd_status() {
   systemctl --no-pager --lines=0 status waydroid-container.service 2>/dev/null | sed -n 1,3p || true
-  waydroid status 2>/dev/null || true
+  if service_on; then waydroid status 2>/dev/null || true; else echo "Android is off"; fi
+}
+
+# `waydroid app remove` fails on this Android ("Failed to uninstall package", and still exits 0), so ask Android's own package manager.
+cmd_remove() {
+  [[ $EUID -ne 0 ]] || die "run as the user, not root"
+  local pkg=${1:-} out
+  [[ $pkg =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$ ]] || die "remove PACKAGE (the names are in: waydroid app list)"
+  running || die "Android is off; open it first"
+  out=$(sudo waydroid shell -- pm uninstall "$pkg" 2>&1) || true
+  [[ $out == *Success* ]] || die "Android did not remove $pkg: $out"
+  echo "$pkg is removed"
 }
 
 case ${1:-} in
@@ -242,5 +257,6 @@ case ${1:-} in
   open) cmd_open ;;
   close) shift; cmd_close "$@" ;;
   downloads) cmd_downloads ;;
-  *) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  remove) shift; cmd_remove "${1:-}" ;;
+  *) sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
