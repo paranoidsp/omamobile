@@ -76,6 +76,10 @@ OLDER = [
 BAD_NODE = re.compile(r"^lxc\.mount\.entry\s*=\s*/(sys/kernel/debug|dev/video\d+|dev/fb\d+|dev/dma_heap/\S+|dev/graphics/fb\d+)\s")
 
 
+# Waydroid's seccomp profile (blacklist, version 2) already refuses modules, kexec, reboot, the clock, keyrings and swap. These are added
+# to it, since LXC takes one profile only: none of them is something an Android app needs.
+SECCOMP = ("perf_event_open errno 1", "userfaultfd errno 1", "lookup_dcookie errno 1")
+
 # Waydroid writes no device allow rule in its generated files, and ours (the
 # binder and render-node paths included) live in our own include, which is not
 # scanned. So any uncommented allow rule in the generated files is a hand edit
@@ -177,6 +181,16 @@ def config(root):
         with open(conf, "a") as fh:
             fh.write(("" if s.endswith("\n") else "\n") + INCLUDE + "\n")
         print(f"{conf}: added the omamobile device rules")
+    profile = os.path.join(d, "waydroid.seccomp")
+    if not os.path.exists(profile):
+        print(f"{profile}: missing; run 'waydroid init' first", file=sys.stderr)
+        return False
+    have = open(profile).read()
+    add = [l for l in SECCOMP if l not in have.splitlines()]
+    if add:
+        with open(profile, "a") as fh:
+            fh.write(("" if have.endswith("\n") else "\n") + "".join(l + "\n" for l in add))
+        print(f"{profile}: refused {', '.join(l.split()[0] for l in add)} too")
     return True
 
 
@@ -204,6 +218,12 @@ def verify(root):
     for name in GENERATED:
         for n, l in open_allows(os.path.join(d, name)):
             print(f"FAIL {os.path.join(d, name)}:{n}: a device allow rule, which Waydroid never writes: {l}")
+            ok = False
+    profile = os.path.join(d, "waydroid.seccomp")
+    have = open(profile).read().splitlines() if os.path.exists(profile) else []
+    for l in SECCOMP:
+        if l not in have:
+            print(f"FAIL {profile}: {l.split()[0]} is not refused")
             ok = False
     if ok:
         print("ok    Waydroid hardened")
