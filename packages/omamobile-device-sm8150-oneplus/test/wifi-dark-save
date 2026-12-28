@@ -67,7 +67,7 @@ is "switched off in Settings" 4 closed off
 printf '[connection]\nwifi.powersave=3\n' >"$nm"
 is "switched on in Settings" 0 closed on
 rm "$nm"
-export OMB_HOLD=6
+export OMB_HOLD=6 OMB_DARK_POLL=3
 libexec/wifi-dark-save & pid=$!
 for _ in {1..50}; do [[ $(<"$t/wlan0") == on ]] && break; sleep 0.1; done
 [[ $(<"$t/wlan0") == on ]] || fail "the service switches it on in the dark"
@@ -116,4 +116,32 @@ libexec/wifi-dark-save & pid=$!; gets on 80 || fail "once more: on"
 pkill -f "tail -n 0 -s 0.1 -F $t/bus"; rc=0; wait "$pid" || rc=$?
 ((rc == 1)) && [[ $(<"$t/wlan0") == off ]] || fail "nobody listens for calls any more: off, and it ends with an error ($rc)"
 pid=''
+# Dark idle regression test: pure-bash settings_say + long dark poll/recheck avoid iw/mmcli forks when screen is dark
+phone guacamoleb; echo 4 >"$bl"; echo closed >"$mic"
+cat >"$t/bin/iw" <<'I'
+#!/bin/bash
+d=$(dirname "$0")/..
+echo "iw $*" >>"$d/calls.log"
+[[ $* == dev ]] && exit 0
+case "$3 ${4:-}" in
+  "info ") echo "	type managed" ;;
+  "get power_save") echo "Power save: $(<"$d/$2")" ;;
+  "link ") echo "	freq: 5785.0" ;;
+  "set power_save") echo "$5" >"$d/$2" ;;
+esac
+I
+cat >"$t/bin/mmcli" <<'I'
+#!/bin/bash
+d=$(dirname "$0")/..
+echo "mmcli $*" >>"$d/calls.log"
+case $* in -L) echo "/org/freedesktop/ModemManager1/Modem/0 [x]" ;; *) true ;; esac
+I
+chmod +x "$t/bin/iw" "$t/bin/mmcli"
+: >"$t/calls.log"; echo off >"$t/wlan0"
+(unset OMB_DARK_POLL OMB_DARK_RECHECK; exec libexec/wifi-dark-save) & pid=$!
+gets on 50 || fail "dark idle: turns power save on"
+sleep 0.5; : >"$t/calls.log"
+sleep 4.5
+[[ ! -s $t/calls.log ]] || fail "dark idle: unexpected iw/mmcli calls while dark ($(cat "$t/calls.log"))"
+kill "$pid"; wait "$pid" 2>/dev/null || true; pid=''
 echo "ok - Wi-Fi power save in the dark, and lit on 5 GHz while nobody uses the network"

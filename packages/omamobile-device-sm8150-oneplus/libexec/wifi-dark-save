@@ -24,11 +24,21 @@ me=$(readlink -f "$0")
 choice=$r/etc/omamobile/wifi-powersave-lit unit=omamobile-sm8150-wifi-dark-save.service
 
 SENT=4 RECEIVED=40 QUIET=3 lit='' rx=0 tx=0 quiet=0 links='' call='' hold=0 asked=0 hotspot='' last='' n=0
+DARK_POLL=${OMB_DARK_POLL:-15}
+DARK_RECHECK=${OMB_DARK_RECHECK:-300}
+LIT_RECHECK=60
+CALL_RECHECK=300
+CALL_ACTIVE_RECHECK=10
+is_op7=''
+settings_val=''
 
 oneplus7() {
-  local v
-  while IFS= read -r -d '' v; do [[ $v != oneplus,guacamoleb ]] || return 0; done <"$r/proc/device-tree/compatible"
-  return 1
+  if [[ -z $is_op7 ]]; then
+    local v
+    is_op7=0
+    while IFS= read -r -d '' v; do [[ $v != oneplus,guacamoleb ]] || { is_op7=1; break; }; done <"$r/proc/device-tree/compatible"
+  fi
+  ((is_op7 == 1))
 } 2>/dev/null
 
 lit_on() { # the switch; without a choice the phone's default
@@ -37,14 +47,31 @@ lit_on() { # the switch; without a choice the phone's default
   [[ $v == on ]] || { [[ $v != off ]] && oneplus7; }
 }
 
-settings_say() { # the switch "Wi-Fi power saving" in Settings, once someone used it: on, off or nothing
+read_settings_say() { # pure-bash version: sets settings_val to on, off or empty (no subshell fork)
   local f=$r/etc/NetworkManager/conf.d/zzz-omamobile-settings-wifi-powersave.conf v
-  [[ -r $f ]] || return
+  settings_val=''
+  [[ -r $f ]] || return 0
   v=$(<"$f")
-  if [[ $v == *wifi.powersave=3* ]]; then echo on; else echo off; fi
+  if [[ $v == *wifi.powersave=3* ]]; then settings_val=on; else settings_val=off; fi
 }
 
-look() { # -> quiet: seconds in a row in which nobody used the network. One call a second
+settings_say() { # the switch "Wi-Fi power saving" in Settings, once someone used it: on, off or nothing
+  read_settings_say
+  [[ -z $settings_val ]] || echo "$settings_val"
+}
+
+check_links() { # detect wireless link add/remove/carrier change without reading packet counters
+  local w v l0=$links
+  links=''
+  for w in "$r"/sys/class/net/*/wireless; do
+    w=${w%/wireless}
+    v=''; [[ ! -r $w/carrier_changes ]] || read -r v <"$w/carrier_changes"
+    links+="$w $v "
+  done
+  [[ $links == "$l0" ]] || { quiet=0 last=''; ask_hotspot; }
+}
+
+look() { # -> quiet: seconds in a row in which nobody used the network. Only read packet counters when lit
   local w v r0=$rx t0=$tx l0=$links
   rx=0 tx=0 links=''
   for w in "$r"/sys/class/net/*/wireless; do
@@ -88,13 +115,13 @@ want() { # -> on or off
     read -r v <"$f" || continue
     if [[ $v != 0 ]]; then dark=1; else lit=1; fi
   done
-  v=$(settings_say)
-  [[ -z $v ]] || { want=$v; return; }
+  read_settings_say
+  [[ -z $settings_val ]] || { want=$settings_val; return; }
   [[ -z $call && -z $hotspot ]] || return
   if [[ -n $lit ]]; then
     ((quiet >= QUIET)) && lit_on || return
     # asked when it would go on, and then once a minute
-    [[ $last == on ]] && ((n < 60)) || on_5ghz || { quiet=0; return; }
+    [[ $last == on ]] && ((n < LIT_RECHECK)) || on_5ghz || { quiet=0; return; }
     want=on
   elif [[ -n $dark ]] && oneplus7; then want=on
   fi
@@ -133,7 +160,7 @@ all_off() {
   return $rc
 }
 
-the_end() { [[ $(settings_say) == on ]] || all_off; }
+the_end() { read_settings_say; [[ $settings_val == on ]] || all_off; }
 
 case ${1:-} in
   '') ;;
@@ -184,20 +211,21 @@ pause() { # so many seconds, or until something happens with a call
 
 ask_call
 ask_hotspot
+recheck=$DARK_RECHECK
 while :; do
   # another version of this file is installed: the unit starts that one
-  ((n < 60)) || [[ $me -ef /proc/$$/fd/255 ]] || exit 75
-  look
-  ((n < 60)) || ask_hotspot
-  ((SECONDS - asked < (${#call} ? 10 : 60))) || ask_call
+  ((n < recheck)) || [[ $me -ef /proc/$$/fd/255 ]] || exit 75
+  if [[ -n $lit ]]; then look; else check_links; fi
+  ((n < recheck)) || ask_hotspot
+  ((SECONDS - asked < (${#call} ? CALL_ACTIVE_RECHECK : CALL_RECHECK))) || ask_call
   want
-  if [[ $want != "$last" ]] || ((n >= 60)); then
+  if [[ -n $lit ]]; then recheck=$LIT_RECHECK; else recheck=$DARK_RECHECK; fi
+  if [[ $want != "$last" ]] || ((n >= recheck)); then
     n=0
-    set_all "$want" || n=50 # again in 10 s
+    set_all "$want" || n=$((recheck - 10)) # again in 10 s
     last=$want
   fi
-  t=3
-  [[ -z $lit ]] || t=1
+  if [[ -n $lit ]]; then t=1; elif [[ -n $call ]]; then t=3; else t=$DARK_POLL; fi
   pause "$t"
   n=$((n + t))
 done

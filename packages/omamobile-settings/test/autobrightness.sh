@@ -80,4 +80,79 @@ sed -i "/^on=/d" "$XDG_CONFIG_HOME/omamobile/autobrightness.conf" 2>/dev/null ||
 "$b" set on off; [[ $("$b" get on) == off ]] || no off; "$b" set on on; [[ $("$b" get on) == on ]] || no on
 "$b" set bias -15; [[ $("$b" get bias) == -15 && $("$b" get on) == on ]] || no bias; "$b" set bias 40 >/dev/null && no "bias 40"
 ok "the setting backend: on/off with a device default, bias -30..30, one file"
+# Regression tests: dark/disabled idle backoff, bl_power short-circuit, config mtime cache, report skip while dark
+python3 - "$a" "$t" <<'PY' || no "dark/disabled idle behavior"
+import importlib.machinery, importlib.util, os, sys, tempfile, time
+path, tmp = sys.argv[1], sys.argv[2]
+loader = importlib.machinery.SourceFileLoader("autobrightness_mod", path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+# 1. next_interval_ms
+class Dummy:
+    def __init__(self, enabled, lit):
+        self.enabled, self.lit = enabled, lit
+assert mod.next_interval_ms(Dummy(True, True)) == mod.ACTIVE_MS == 1000
+assert mod.next_interval_ms(Dummy(True, False)) == mod.IDLE_MS == 10000
+assert mod.next_interval_ms(Dummy(False, True)) == mod.IDLE_MS == 10000
+assert mod.next_interval_ms(Dummy(False, False)) == mod.IDLE_MS == 10000
+
+# 2. Hardware.lit() reads bl_power before brightness()
+calls = []
+hw = object.__new__(mod.Hardware)
+hw._sys = lambda name: (calls.append(name), "4")[1] if name == "bl_power" else (calls.append(name), "100")[1]
+hw.brightness = lambda: (calls.append("brightness"), 50)[1]
+assert hw.lit() is False
+assert calls == ["bl_power"], f"expected only bl_power read when dark, got {calls}"
+calls.clear()
+hw._sys = lambda name: (calls.append(name), "0")[1]
+assert hw.lit() is True
+assert calls == ["bl_power", "brightness"], f"expected bl_power then brightness when lit, got {calls}"
+
+# 3. Config cache invalidates when replaced
+conf = os.path.join(tmp, "cache-test.conf")
+mod.CONF = conf
+mod.DEFAULT = os.path.join(tmp, "no-default")
+with open(conf, "w") as f:
+    f.write("on=1\nbias=5\n")
+assert mod.read_on() is True and mod.read_bias() == 5
+with open(conf + ".new", "w") as f:
+    f.write("on=0\nbias=9\n")
+os.replace(conf + ".new", conf)
+assert mod.read_on() is False and mod.read_bias() == 9
+
+# 4. Controller skips brightness() and repeated report() while staying steadily dark
+class SpyHw:
+    def __init__(self):
+        self.lit_val = False
+        self.bri_calls = 0
+        self.reports = []
+        self.claims = []
+    def lit(self):
+        return self.lit_val
+    def brightness(self):
+        self.bri_calls += 1
+        return 42
+    def claim(self, on):
+        self.claims.append(on)
+    def report(self, d):
+        self.reports.append(d)
+
+with open(conf, "w") as f:
+    f.write("on=1\nbias=0\n")
+spy = SpyHw()
+ctl = mod.Controller(spy)
+ctl.tick()
+assert len(spy.reports) == 1 and spy.bri_calls == 0
+for _ in range(5):
+    ctl.tick()
+assert len(spy.reports) == 1, f"expected no extra reports while steadily dark, got {len(spy.reports)}"
+assert spy.bri_calls == 0, f"expected 0 brightness() reads while dark, got {spy.bri_calls}"
+# Turning lit wakes report and brightness immediately
+spy.lit_val = True
+ctl.tick()
+assert len(spy.reports) == 2 and spy.bri_calls >= 1 and spy.claims == [True]
+PY
+ok "dark/disabled: 10 s backoff, bl_power short-circuit, config cache, skip report/brightness while dark"
 echo "1..$n"

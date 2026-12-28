@@ -50,6 +50,9 @@ DEFAULT = os.environ.get("AUTOBRIGHTNESS_DEFAULT", "/usr/share/omamobile/autobri
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile", "autobrightness.json")
 
 
+IDLE_MS = int(os.environ.get("AUTOBRIGHTNESS_IDLE_MS", "10000"))
+ACTIVE_MS = 1000
+_conf_cache = {}
 device_curve = True     # until adopt() has looked
 
 
@@ -82,16 +85,31 @@ def curve(lux, bias=0):
     return int(round(min(100, max(FLOOR, p))))
 
 
-def read_conf(key, path=None):
+def _read_conf_file(path):
     try:
-        with open(path or CONF) as f:
-            for line in f:
-                k, _, v = line.strip().partition("=")
-                if k == key:
-                    return v
+        st = os.stat(path)
     except OSError:
-        pass
-    return None
+        _conf_cache.pop(path, None)
+        return {}
+    key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    cached = _conf_cache.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    data = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep:
+                    data[k] = v
+    except OSError:
+        return {}
+    _conf_cache[path] = (key, data)
+    return data
+
+
+def read_conf(key, path=None):
+    return _read_conf_file(path or CONF).get(key)
 
 
 def read_bias():
@@ -162,6 +180,9 @@ class Controller:
         self.was_on = False
         self.hold = None       # (level, value, bias then) set by hand where bias can't say it: at an end of the curve, or over 30 away
         self.pending = None    # (value, ticks) of an unexplained backlight change, until it has held still
+        self.enabled = None
+        self.lit = True
+        self.last_off_key = None
 
     def sample(self, lux):
         if lux is not None and lux >= 0:
@@ -172,7 +193,7 @@ class Controller:
 
     def tick(self):
         enabled = read_on()
-        lit = self.hw.lit()
+        lit = self.hw.lit() if enabled else False
         self.enabled, self.lit = enabled, lit
         on = enabled and lit
         if not on:
@@ -182,8 +203,12 @@ class Controller:
             self.ours = None
             self.moving = False
             self.pending = None
-            self.report()
+            off_key = (enabled, lit, read_bias())
+            if off_key != self.last_off_key:
+                self.last_off_key = off_key
+                self.report()
             return
+        self.last_off_key = None
         if not self.was_on:
             self.hw.claim(True)
             self.was_on = True
@@ -238,11 +263,13 @@ class Controller:
         self.report()
 
     def report(self):
+        # Avoid reading brightness sysfs while dark or disabled; still report state transitions.
+        bri = self.hw.brightness() if (self.was_on and getattr(self, "lit", True)) else None
         self.hw.report({"time": int(time.time()), "on": self.was_on,
                         "enabled": getattr(self, "enabled", None), "screen_off": not getattr(self, "lit", True),
                         "sample": self.raw is not None,
                         "lux": None if self.raw is None else round(self.raw, 1),
-                        "brightness": self.hw.brightness(), "bias": read_bias()})
+                        "brightness": bri, "bias": read_bias()})
 
 
 class Hardware:
@@ -312,7 +339,7 @@ class Hardware:
         subprocess.run(cmd + ["--quiet", "set", "%d%%" % p], capture_output=True, timeout=5)
 
     def lit(self):
-        return bool(self.brightness()) and self._sys("bl_power") in (None, "0")
+        return self._sys("bl_power") in (None, "0") and bool(self.brightness())
 
     def report(self, d):
         key = json.dumps({k: v for k, v in d.items() if k != "time"}, sort_keys=True)
@@ -379,28 +406,45 @@ def run_fake(d):
     hw.claim(False)
 
 
+def next_interval_ms(ctl):
+    return ACTIVE_MS if (ctl.enabled and ctl.lit) else IDLE_MS
+
+
 def run_real(hw):
     from gi.repository import GLib
     import signal
     hw.ctl = Controller(hw)
     loop = GLib.MainLoop()
+    timer_id = [None]
+
+    def schedule(delay_ms):
+        if timer_id[0] is not None:
+            GLib.source_remove(timer_id[0])
+        timer_id[0] = GLib.timeout_add(delay_ms, tick)
 
     def tick():
+        timer_id[0] = None
         try:
             hw.ctl.tick()
         except Exception as e:      # a bad tick must not end the daemon
             print("autobrightness: %s" % e, file=sys.stderr, flush=True)
         if hw.ctl.was_on and not hw.claimed and not hw.claim_pending:
             hw.claim(True)          # a failed claim is retried here, once per second at most
-        return True
+        schedule(next_interval_ms(hw.ctl))
+        return False
 
     hw.proxy.connect("g-properties-changed", hw._on_props)
-    GLib.timeout_add(1000, tick)
+    schedule(0)
     try:
         from gi.repository import GLibUnix
         add = GLibUnix.signal_add
     except ImportError:
         add = GLib.unix_signal_add
+    if hasattr(signal, "SIGUSR1"):
+        def wake():
+            schedule(0)
+            return True
+        add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, wake)
     for s in (signal.SIGTERM, signal.SIGINT):
         def bye(s=s):
             print("autobrightness: signal %d, stopping" % s, file=sys.stderr, flush=True)
@@ -410,6 +454,8 @@ def run_real(hw):
     try:
         loop.run()
     finally:
+        if timer_id[0] is not None:
+            GLib.source_remove(timer_id[0])
         if hw.claimed:
             try:
                 hw.proxy.call_sync("ReleaseLight", None, hw.Gio.DBusCallFlags.NONE, 2000, None)
