@@ -1,0 +1,256 @@
+# A call right after a restart rings: feedbackd is started by D-Bus on first use, and the agent only looked whether
+# it ran, so the first call could be silent (7T, 2026-12-28). It now asks the bus to start it (2 s limit), retries
+# while the call rings, rings again if feedbackd goes away, and starts it when the agent starts.
+diff --git c/apps/omatel-agent/src/audio.rs w/apps/omatel-agent/src/audio.rs
+index 158c406..f2447f1 100644
+--- c/apps/omatel-agent/src/audio.rs
++++ w/apps/omatel-agent/src/audio.rs
+@@ -11,6 +11,7 @@
+ //!   and reported, but change nothing (`AudioRouting` is false).
+ 
+ use std::collections::HashMap;
++use std::time::Duration;
+ 
+ use zbus::zvariant::Value;
+ use zbus::Connection;
+@@ -52,27 +53,63 @@ pub(crate) async fn has_owner(conn: &Connection, name: &str) -> bool {
+     dbus.name_has_owner(name).await.unwrap_or(false)
+ }
+ 
+-/// Start ringing; returns feedbackd's id to stop it with.
++pub(crate) const FEEDBACK: &str = "org.sigxcpu.Feedback";
++/// How long one attempt may wait for feedbackd to start or to answer.
++const RING_WAIT: Duration = Duration::from_secs(2);
++
++/// Have feedbackd running before the first call needs it (it is started by
++/// D-Bus on first use, which after a restart could be the call itself).
++pub(crate) async fn start_feedbackd(session: &Connection) {
++    let started = async {
++        let dbus = zbus::fdo::DBusProxy::new(session).await?;
++        dbus.start_service_by_name(FEEDBACK.try_into()?, 0).await?;
++        zbus::Result::Ok(())
++    };
++    if let Ok(Err(e)) = tokio::time::timeout(RING_WAIT * 5, started).await {
++        tracing::info!(error = %e, "feedbackd isn't started yet");
++    }
++}
++
++/// Start ringing; returns feedbackd's id to stop it with. feedbackd is started
++/// by D-Bus on first use, so right after a restart it may not run yet: ask the
++/// bus to start it (a no-op when it runs). Starting it is a call of its own, so
++/// that giving up on a slow start never leaves a ring behind that has no id.
+ pub async fn ring(session: &Connection) -> Option<u32> {
+-    if !has_owner(session, "org.sigxcpu.Feedback").await {
+-        tracing::info!("no feedbackd: the incoming call doesn't ring");
+-        return None;
++    let started = async {
++        let dbus = zbus::fdo::DBusProxy::new(session).await?;
++        if !has_owner(session, FEEDBACK).await {
++            dbus.start_service_by_name(FEEDBACK.try_into()?, 0).await?;
++        }
++        zbus::Result::Ok(())
++    };
++    match tokio::time::timeout(RING_WAIT, started).await {
++        Ok(Ok(())) => {}
++        Ok(Err(e)) => {
++            tracing::debug!(error = %e, "feedbackd can't be started");
++            return None;
++        }
++        Err(_) => {
++            tracing::debug!("feedbackd is slow to start");
++            return None;
++        }
+     }
+     let p = FeedbackProxy::new(session).await.ok()?;
+-    match p
+-        .trigger_feedback(
+-            "org.omamobile.Phone",
+-            "phone-incoming-call",
+-            HashMap::new(),
+-            -1,
+-        )
+-        .await
+-    {
+-        Ok(id) => Some(id),
+-        Err(e) => {
++    let triggered = p.trigger_feedback(
++        "org.omamobile.Phone",
++        "phone-incoming-call",
++        HashMap::new(),
++        -1,
++    );
++    match tokio::time::timeout(RING_WAIT, triggered).await {
++        Ok(Ok(id)) => Some(id),
++        Ok(Err(e)) => {
+             tracing::warn!(error = %e, "feedbackd refused the ring");
+             None
+         }
++        Err(_) => {
++            tracing::warn!("feedbackd didn't answer the ring");
++            None
++        }
+     }
+ }
+ 
+diff --git c/apps/omatel-agent/src/calls.rs w/apps/omatel-agent/src/calls.rs
+index 3ed9d14..5ba8f3d 100644
+--- c/apps/omatel-agent/src/calls.rs
++++ w/apps/omatel-agent/src/calls.rs
+@@ -4,6 +4,7 @@
+ //! calls (never emergency ones, yet), and write the call log.
+ 
+ use std::sync::Arc;
++use std::time::Duration;
+ 
+ use futures_util::StreamExt;
+ use omatel_api::CallInfo;
+@@ -19,6 +20,7 @@ use crate::{audio, iface, Agent, Target, Tracked};
+ /// The name Omarchy Mobile's shell call card owns while it runs
+ /// (omamobile-shell's omamobile-call-watch).
+ const CALL_CARD: &str = "org.omamobile.CallCard";
++const RETRY_EVERY: Duration = Duration::from_secs(1);
+ 
+ async fn proxy(agent: &Agent, path: &str) -> zbus::Result<mm::CallProxy<'static>> {
+     mm::CallProxy::builder(&agent.system)
+@@ -239,11 +241,52 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+         stop_alerting(agent, feedback, note).await;
+         return;
+     }
++    if !silenced {
++        tokio::spawn(keep_ringing(agent.clone(), key.to_string()));
++    }
+     if settings.show_incoming_call_page && !silenced && !card {
+         agent.cfg.launcher.launch(&["omaphone", "--incoming", key]);
+     }
+ }
+ 
++/// While the call rings: ring if nothing does yet (feedbackd wasn't there or
++/// was slow), and again if feedbackd went away in the middle of the ring.
++async fn keep_ringing(agent: Arc<Agent>, key: String) {
++    let mut reported = false;
++    let ringing = |t: Option<&mut Tracked>| {
++        t.filter(|t| t.info.is_ringing_in())
++            .map(|t| t.feedback)
++    };
++    loop {
++        tokio::time::sleep(RETRY_EVERY).await;
++        let Some(current) = ringing(agent.calls.lock().unwrap().get_mut(&key)) else {
++            return;
++        };
++        if current.is_some() && audio::has_owner(&agent.session, audio::FEEDBACK).await {
++            continue;
++        }
++        let new = audio::ring(&agent.session).await;
++        let kept = match agent.calls.lock().unwrap().get_mut(&key) {
++            Some(t) if t.info.is_ringing_in() => {
++                t.feedback = new;
++                true
++            }
++            _ => false,
++        };
++        if !kept {
++            // Answered or ended meanwhile: what was just started must stop.
++            if let Some(f) = new {
++                audio::stop_ring(&agent.session, f).await;
++            }
++            return;
++        }
++        if new.is_none() && !reported {
++            reported = true;
++            tracing::error!("feedbackd doesn't ring: the incoming call makes no sound");
++        }
++    }
++}
++
+ async fn stop_alerting(agent: &Agent, feedback: Option<u32>, note: Option<u32>) {
+     if let Some(f) = feedback {
+         audio::stop_ring(&agent.session, f).await;
+diff --git c/apps/omatel-agent/src/lib.rs w/apps/omatel-agent/src/lib.rs
+index b4febfa..09c8d3a 100644
+--- c/apps/omatel-agent/src/lib.rs
++++ w/apps/omatel-agent/src/lib.rs
+@@ -297,6 +297,8 @@ pub async fn start(
+         rt: tokio::runtime::Handle::current(),
+     });
+     iface::serve(&agent).await?;
++    let session = agent.session.clone();
++    tokio::spawn(async move { audio::start_feedbackd(&session).await });
+     tokio::spawn(iface::notification_events(agent.clone()));
+     tracing::info!("serving org.omamobile.Phone1 and org.omamobile.Messages1");
+     Ok(agent)
+diff --git c/apps/omatel-agent/tests/agent.rs w/apps/omatel-agent/tests/agent.rs
+index 0988712..63454f4 100644
+--- c/apps/omatel-agent/tests/agent.rs
++++ w/apps/omatel-agent/tests/agent.rs
+@@ -691,3 +691,71 @@ async fn do_not_disturb_silences_all_but_starred() {
+     std::fs::write(&dnd, "{\"version\": 3, \"dnd\": false}\n").unwrap();
+     assert!(r.phone.silenced_calls().await.unwrap().is_empty());
+ }
++
++/// Stands in for feedbackd: owns its name and notes what it is asked.
++struct Feedbackd {
++    rung: Arc<Mutex<Vec<String>>>,
++}
++
++#[zbus::interface(name = "org.sigxcpu.Feedback")]
++impl Feedbackd {
++    fn trigger_feedback(
++        &self,
++        _app_id: &str,
++        event: &str,
++        _hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>>,
++        _timeout: i32,
++    ) -> u32 {
++        let mut rung = self.rung.lock().unwrap();
++        rung.push(event.to_string());
++        rung.len() as u32
++    }
++    fn end_feedback(&self, id: u32) {
++        self.rung.lock().unwrap().push(format!("end {id}"));
++    }
++}
++
++async fn feedbackd(r: &Rig, rung: &Arc<Mutex<Vec<String>>>) -> zbus::Connection {
++    let conn = r._session.connect().await.unwrap();
++    conn.object_server()
++        .at("/org/sigxcpu/Feedback", Feedbackd { rung: rung.clone() })
++        .await
++        .unwrap();
++    conn.request_name("org.sigxcpu.Feedback").await.unwrap();
++    conn
++}
++
++#[tokio::test]
++async fn a_call_rings_once_feedbackd_appears_and_again_if_it_dies() {
++    let r = rig().await;
++    let rung = Arc::new(Mutex::new(Vec::<String>::new()));
++    // Nothing to ring with when the call comes in, as right after a restart.
++    let path = r.modem.ring(STRANGER).await.unwrap();
++    eventually(|| async { !r.phone.list_calls().await.unwrap().is_empty() }).await;
++    tokio::time::sleep(Duration::from_millis(1500)).await;
++    assert!(rung.lock().unwrap().is_empty());
++    // It comes up while the phone still rings.
++    let first = feedbackd(&r, &rung).await;
++    eventually(|| async { *rung.lock().unwrap() == ["phone-incoming-call"] }).await;
++    tokio::time::sleep(Duration::from_millis(2500)).await;
++    assert_eq!(rung.lock().unwrap().len(), 1, "rung once while it stays");
++    // It dies in the middle of the ring; the next one is rung again.
++    drop(first);
++    tokio::time::sleep(Duration::from_millis(1500)).await;
++    let _second = feedbackd(&r, &rung).await;
++    eventually(|| async {
++        rung.lock()
++            .unwrap()
++            .iter()
++            .filter(|e| *e == "phone-incoming-call")
++            .count()
++            == 2
++    })
++    .await;
++    // Declined: that ring is ended and nothing rings after it.
++    r.phone.decline(&path.to_string()).await.unwrap();
++    eventually(|| async { rung.lock().unwrap().last().unwrap().starts_with("end ") }).await;
++    let n = rung.lock().unwrap().len();
++    tokio::time::sleep(Duration::from_millis(2500)).await;
++    assert_eq!(rung.lock().unwrap().len(), n);
++}
