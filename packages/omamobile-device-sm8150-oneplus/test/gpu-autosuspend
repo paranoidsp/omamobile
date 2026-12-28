@@ -1,0 +1,47 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline tests for the Adreno 640 autosuspend guard and udev rule.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+helper=libexec/gpu-autosuspend-ok
+rule=vendor/udev/rules.d/99-omamobile-gpu-autosuspend.rules
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+
+# Must reject kernels without e700a42ec4d3 (would leak 585 MHz boost floor)
+for bad in \
+  "7.0.0-sm8150-omamobile-r15" \
+  "7.0.0-sm8150-omamobile-r21" \
+  "7.0.0-sm8150-omamobile-r22" \
+  "7.0.0-sm8150-omamobile-r1969" \
+  "7.0.0-sm8150-omamobile-r1990" \
+  "7.0.0-sm8150-omamobile-r2000" \
+  "7.0.0-sm8150" \
+  "7.3.0-sm8150-omamobile-r1" \
+  "6.12.0-arch1-1"; do
+  if "$helper" "$bad"; then
+    fail "expected reject for $bad"
+  fi
+done
+
+# Must accept kernels known to carry e700a42ec4d3
+for good in \
+  "7.0.0-sm8150-omamobile-r23" \
+  "7.0.0-sm8150-omamobile-r24" \
+  "7.0.0-sm8150-omamobile-r100" \
+  "7.0.0-sm8150-omamobile-r1991" \
+  "7.0.0-sm8150-omamobile-r1992" \
+  "7.0.0-sm8150-omamobile-r1995"; do
+  "$helper" "$good" || fail "expected accept for $good"
+done
+
+# Rule checks: targets 2c00000.gpu, sets autosuspend_delay_ms=20, never touches polling_interval
+grep -q 'KERNEL=="2c00000\.gpu"' "$rule" || fail "rule missing 2c00000.gpu match"
+grep -q 'ATTR{power/autosuspend_delay_ms}="20"' "$rule" || fail "rule missing autosuspend_delay_ms=20"
+grep -q 'PROGRAM=="/usr/lib/omamobile/sm8150-oneplus/gpu-autosuspend-ok"' "$rule" || fail "rule missing version guard"
+if grep -q 'ATTR{.*polling_interval' "$rule"; then
+  fail "rule must not override polling_interval (must stay 50 ms)"
+fi
+if command -v udevadm >/dev/null; then
+  udevadm verify --resolve-names=never "$rule" >/dev/null || fail "udevadm verify failed on $rule"
+fi
+echo "ok - gpu autosuspend rule and version guard"

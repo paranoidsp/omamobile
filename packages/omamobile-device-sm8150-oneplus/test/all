@@ -34,6 +34,7 @@ for f in usr/lib/omamobile/sm8150-oneplus/modem-start usr/lib/omamobile/sm8150-o
          usr/lib/systemd/system/omamobile-sm8150-modem.service usr/lib/systemd/system/omamobile-sm8150-rmtfs.service \
          usr/lib/systemd/system/rmtfs.service.d/50-omamobile-sm8150-never.conf \
          usr/lib/udev/rules.d/90-omamobile-sm8150-ipa.rules usr/lib/udev/rules.d/60-omamobile-sm8150-bt-no-wake.rules \
+         usr/lib/udev/rules.d/99-omamobile-gpu-autosuspend.rules usr/lib/omamobile/sm8150-oneplus/gpu-autosuspend-ok \
          usr/lib/systemd/system.conf.d/10-omamobile-sm8150-watchdog.conf usr/lib/environment.d/50-omamobile-sm8150-gpu.conf \
          usr/lib/modprobe.d/omamobile-sm8150-oneplus.conf \
          usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf \
@@ -528,6 +529,7 @@ rm -rf "$t"
 pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
 
 test/airplane || fail "airplane mode and mobile data off over a restart"
+test/gpu-autosuspend || fail "Adreno 640 autosuspend rule and version guard"
 
 # Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
 t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t

@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Exit 0 only on SM8150 kernels known to carry e700a42ec4d3
+# ("drm/msm: reset boost PM QoS request when cancelling boost work on suspend").
+# Without that fix, autosuspend_delay_ms < polling_interval (50 ms) leaks the
+# 585 MHz wake-boost PM QoS floor across suspend and saves 0 mA.
+set -euo pipefail
+
+rel=${1:-$(uname -r)}
+if [[ $rel =~ ^7\.0\.0-sm8150-omamobile-r([0-9]+)$ ]]; then
+  n=$((10#${BASH_REMATCH[1]}))
+  if (( (n >= 23 && n < 1000) || (n >= 1991 && n <= 1999) )); then
+    exit 0
+  fi
+fi
+exit 1
