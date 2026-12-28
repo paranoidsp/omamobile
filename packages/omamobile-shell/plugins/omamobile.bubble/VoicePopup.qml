@@ -466,11 +466,12 @@ Item {
             width: Style.space(10); height: width; radius: width / 2
             anchors.verticalCenter: parent.verticalCenter
             color: popup.phase === "listening" ? Commons.Color.urgent : Commons.Color.accent
-            SequentialAnimation on opacity {
+            Timer {
+              interval: 600
+              repeat: true
               running: popup.phase === "listening"
-              loops: Animation.Infinite
-              NumberAnimation { to: 0.3; duration: 600 }
-              NumberAnimation { to: 1; duration: 600 }
+              onTriggered: parent.opacity = parent.opacity < 1 ? 1 : 0.3
+              onRunningChanged: if (!running) parent.opacity = 1
             }
           }
           Text {

@@ -820,11 +820,13 @@ Item {
               height: width
               radius: width / 2
               color: root.listening ? root.recording : Commons.Color.accent
-              SequentialAnimation on opacity {
+              // blinks, not fades: a fade asked for 60 pictures a second while the level meter needs 20
+              Timer {
+                interval: 600
+                repeat: true
                 running: root.listening
-                loops: Animation.Infinite
-                NumberAnimation { from: 1; to: 0.45; duration: 600 }
-                NumberAnimation { from: 0.45; to: 1; duration: 600 }
+                onTriggered: parent.opacity = parent.opacity < 1 ? 1 : 0.45
+                onRunningChanged: if (!running) parent.opacity = 1
               }
             }
 

@@ -995,6 +995,16 @@ grep -c 'enabled: widget.shown' plugins/omamobile.home/ClockWidget.qml >/dev/nul
 if grep -nE 'repeat: true.*running: true|running: true.*repeat: true|loops: Animation.Infinite|FrameAnimation' plugins/omamobile.home/*.qml plugins/omamobile.home/owl/*.qml; then
   fail "nothing on the home screen animates or polls forever"
 fi
+# Small signs that something goes on (spinners, the recording dot) move in steps: an endless animation redraws at every picture
+# the screen can show and keeps the graphics chip awake (#89). The ringing call and the fingerprint's "here" are short.
+for f in quicksettings/GlyphButton update/Update voice/Voice bubble/VoicePopup; do
+  if grep -n 'loops: Animation.Infinite' "plugins/omamobile.$f.qml"; then fail "plugins/omamobile.$f.qml redraws without end"; fi
+done
+pass "spinners and the recording dot move in steps"
+rc=0; out=$(bash test/stepped-signs 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then pass "the spinner's steps # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then printf '%s\n' "$out" >&2; fail "the spinner turns in steps (test/stepped-signs)"
+else pass "the spinner turns in steps"; fi
 grep -c 'bind("shown", Qt.binding(function() { return frame.shown }))' plugins/omamobile.home/UserWidgetCell.qml >/dev/null || fail "user widgets get shown"
 grep -c '`property bool shown` (optional)' widgets/WIDGETS.md >/dev/null || fail "WIDGETS.md documents shown"
 rc=0; out=$(ci_part owl-idle bash test/owl-idle 2>&1) || rc=$?
