@@ -83,6 +83,7 @@ reset() {
   mkdir -p "$t/net/wlan0" "$t/ath/18800000.wifi"
   echo crashed >"$R/state"; echo disabled >"$R/recovery"; echo disabled >"$EDGE"; echo ok >"$t/behaviour"; echo running >"$t/sysstate"; echo up >"$t/net/wlan0/operstate"
 }
+export RESTART_NOTES=$t/restarts.tsv
 rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
 recovers() { wc -l <"$t/recovers"; }
 st() { sed -n "s/^$1=//p" "$t/var/modem-guard" 2>/dev/null; }
@@ -207,3 +208,5 @@ again; echo garbage >"$t/var/modem-guard-times"; UP=3700 default crash; ! reboot
 n=0; reset; for _ in 1 2 3 4 5 6 7 8; do echo crashed >"$R/state"; newboot; UP=100 default crash; if rebooted; then n=$((n + 1)); fi; UP=3700 default healthy; if rebooted; then n=$((n + 1)); fi; done
 [[ $n == 4 ]] || fail "a modem that crashes in every boot: 4 reboots, then none (got $n)"
 pass "never more than 4 guarded reboots in 24 hours"
+grep -q $'\tmodem-guard\t' "$RESTART_NOTES" || fail "its restarts are in the phone's record"
+echo "ok - modem-guard: its restarts are in the phone's record"

@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# restart-note WHO REASON | --init: the phone's own record of who ordered a restart, one line each, only ever added to.
+# Whoever orders a restart writes it first (the guards, the updater, the tools from the computer); the stable release's gate
+# counts those the phone ordered by itself. Not in the journal, which forgets; in /.snapshots, which an update that is undone
+# does not take back. Lines: time, boot, who, reason (fixed words and unit names, nothing private).
+#   --init   start the record ("# since TIME": from when on a missing line means nobody wrote one)
+# Never fails a restart: it says what went wrong and exits 0. RESTART_NOTES names another file (tests).
+set -u
+f=${RESTART_NOTES:-}
+[[ -n $f ]] || { if [[ -d /.snapshots ]]; then f=/.snapshots/omamobile-update/restarts.tsv; else f=/var/lib/omamobile/restarts.tsv; fi; }
+now=$(date +%Y%m%dT%H%M%S)
+mkdir -p "$(dirname "$f")" 2>/dev/null
+[[ -e $f ]] || printf '# since %s\n' "$now" >>"$f" 2>/dev/null
+if [[ ${1:-} != --init ]]; then
+  boot=$(tr -d '-' 2>/dev/null <"${BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}")
+  who=${1:-unknown} why=${2:-}
+  printf '%s\t%s\t%s\t%s\n' "$now" "${boot:0:8}" "${who//[$'\t\n']/ }" "$(printf '%s' "$why" | tr '\t\n' '  ' | head -c 120)" >>"$f" 2>/dev/null ||
+    echo "restart-note: cannot write $f" >&2
+fi
+sync "$f" 2>/dev/null
+exit 0

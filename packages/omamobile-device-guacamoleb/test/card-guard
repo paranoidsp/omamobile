@@ -53,6 +53,7 @@ run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says
     CG_REMOTEPROC=$t/rp CG_SHARED=$SHARED GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending CG_KMSG=/dev/null CG_FORCE=$t/force CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
     "$G" >"$t/out" 2>&1 || true
 }
+export RESTART_NOTES=$t/restarts.tsv
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
 state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
 reset() { rm -f "$t/force" "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }
@@ -118,3 +119,5 @@ reset; echo stopped >"$t/rp/remoteproc0/state"; CG_UPTIME_S=200 run
 grep -nE 'remoteproc.*(stop|start)|echo (stop|start)' "$G" >/dev/null && fail "guard must never stop or restart the ADSP"
 grep -qE '^exec systemctl reboot$' "$G" || fail "plain systemctl reboot"
 pass "plain systemctl reboot, no ADSP restart"
+grep -q $'\tcard-guard\t' "$RESTART_NOTES" || fail "its restarts are in the phone's record"
+echo "ok - card-guard: its restarts are in the phone's record"

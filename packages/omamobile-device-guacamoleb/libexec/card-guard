@@ -89,5 +89,6 @@ save $((a + 1)) || { log "no sound card, but the retry counter $STATE cannot be 
 log "no sound card: camera/audio teardown before the reboot"
 "$TEARDOWN" || { save "$a"; log "teardown refused (camera in use): not rebooting"; exit 0; }
 [[ -e $FORCE ]] && { rm -f "$FORCE"; log "forced no-card test trigger consumed"; }
+type guard_note >/dev/null 2>&1 && guard_note card-guard "no sound card"
 log "no sound card ${SECONDS}s after the service started (uptime $(now)s, attempts=$((a + 1))): rebooting once"
 exec systemctl reboot

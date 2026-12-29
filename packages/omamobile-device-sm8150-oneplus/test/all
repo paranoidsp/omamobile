@@ -400,6 +400,16 @@ grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system
 grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
 grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
 grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "journal capped at 2G"
+grep -qx 'SystemMaxFiles=1000' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "the journal's size is its limit, not 100 files"
+# restart-note: a header once, a line a call, nothing that stops the caller
+rn=$(mktemp -d); note=$r/usr/lib/omamobile/sm8150-oneplus/restart-note; echo aaaa-bbbb-cccc >"$rn/boot"
+RESTART_NOTES=$rn/d/restarts.tsv BOOT_ID_FILE=$rn/boot "$note" --init
+RESTART_NOTES=$rn/d/restarts.tsv BOOT_ID_FILE=$rn/boot "$note" modem-guard $'gone\tfor good'
+RESTART_NOTES=$rn/d/restarts.tsv BOOT_ID_FILE=$rn/boot "$note" bt-guard wedged
+[[ $(wc -l <"$rn/d/restarts.tsv") == 3 && $(grep -c '^# since 2' "$rn/d/restarts.tsv") == 1 ]] || fail "restart-note: one header, one line a call"
+[[ $(awk -F'\t' 'NR==2{print $2, $3, $4}' "$rn/d/restarts.tsv") == "aaaabbbb modem-guard gone for good" ]] || fail "restart-note: boot, who, reason"
+RESTART_NOTES=/proc/nope/x "$note" bt-guard wedged 2>/dev/null || fail "restart-note never fails its caller"
+rm -rf "$rn"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"
 command -v systemd-analyze >/dev/null && { systemd-analyze verify --man=no $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service 2>&1 | grep -v -e 'not found' -e 'Unknown key' >&2 || true; }

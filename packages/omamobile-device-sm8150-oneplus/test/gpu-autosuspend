@@ -17,6 +17,7 @@ for bad in \
   "7.0.0-sm8150-omamobile-r2000" \
   "7.0.0-sm8150" \
   "7.3.0-sm8150-omamobile-r1" \
+  "7.3.11-sm8150" \
   "6.12.0-arch1-1"; do
   if "$helper" "$bad"; then
     fail "expected reject for $bad"
@@ -30,7 +31,9 @@ for good in \
   "7.0.0-sm8150-omamobile-r100" \
   "7.0.0-sm8150-omamobile-r1991" \
   "7.0.0-sm8150-omamobile-r1992" \
-  "7.0.0-sm8150-omamobile-r1995"; do
+  "7.0.0-sm8150-omamobile-r1995" \
+  "7.3.11-sm8150-omamobile-r3" \
+  "7.3.12-sm8150-omamobile-r1"; do
   "$helper" "$good" || fail "expected accept for $good"
 done
 

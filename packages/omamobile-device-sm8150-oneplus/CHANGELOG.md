@@ -3,6 +3,18 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.6
+
+- A modem crash (it also takes Wi-Fi with it) now restarts only the modem. The phone restarts only if that does not help.
+
+## 0.13.5
+
+- The phone keeps its own record of restarts it ordered itself, and the system log keeps by size, so that a day with many restarts no longer pushes out older history.
+
+## 0.13.4
+
+- Ready for kernel 7.3: the graphics chip goes to sleep as early there as on kernel 7.0. Nothing changes on 7.0.
+
 ## 0.13.3
 
 - The file indexer is off: it used battery and storage for a search that Files does without it, and a damaged index left a failed service behind.
