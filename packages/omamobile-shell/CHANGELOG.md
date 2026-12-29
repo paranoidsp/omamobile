@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.23 (unreleased)
+
+- The screen agent has no built-in computer for work requests any more. Set "workHost" (the computer's ssh name) in
+  ~/.config/omamobile/bubble.json; without it a work request says so, and feedback needs gh signed in on the phone.
+
 ## 0.2.189-1.22 (unreleased)
 
 - The first press of a volume key shows the bar at once.

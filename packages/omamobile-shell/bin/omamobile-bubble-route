@@ -39,6 +39,9 @@ Environment:
   OMAMOBILE_BUBBLE_ASK_TIMEOUT=S     `ask`'s limit for claude -p (default 90 s, "askTimeout" in the config)
   OMAMOBILE_BUBBLE_CONFIG            config file (default ~/.config/omamobile/bubble.json: "llm", "workHost",
                                      "workDir", "classifyModel", "workModel")
+The computer that does "work" requests, and files feedback while the phone's own gh is signed out, is "workHost" in that
+file: an ssh name or user@host that the phone reaches without a password, e.g. {"workHost": "me@mycomputer"}. There
+is no default: without it both say so and nothing is sent.
 Exit codes: 0 done, 2 bad input, 3 needs confirmation, 4 refused (ambiguous/unsafe), 1 failed.
 """
 import glob
@@ -154,6 +157,13 @@ def config():
         return c if isinstance(c, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+NO_WORK_HOST = 'no computer is set: add "workHost" to ~/.config/omamobile/bubble.json'
+
+
+def work_host():
+    return str(config().get("workHost") or "").strip()
 
 
 def dry_run():
@@ -911,8 +921,11 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
         p["confirm"] = True
         p["summary"] = "File this as an issue on %s?" % FEEDBACK_REPO
     elif p["category"] == "work":
-        p["summary"] = "Start a Claude Code session (Opus) on %s?" % (config().get("workHost") or "daresso")
-        p["confirm"] = True
+        if work_host():
+            p["summary"] = "Start a Claude Code session (Opus) on %s?" % work_host()
+            p["confirm"] = True
+        else:
+            p.update(ok=False, refused=True, error=NO_WORK_HOST)
     elif p["category"] == "other":
         p["summary"] = p.get("answer") or "Ask the agent on this phone?"
         p["confirm"] = True
@@ -1024,7 +1037,9 @@ def file_issue(d):
         for a in ensure:
             execute(a, timeout=30)
         return execute(create, timeout=60, input=body)
-    host = config().get("workHost") or "daresso"
+    host = work_host()
+    if not host:
+        return 1, "", "gh is not signed in on this phone, and " + NO_WORK_HOST
     remote = " && ".join([" ".join(shlex.quote(x) for x in a) + " >/dev/null" for a in ensure] +
                          [" ".join(shlex.quote(x) for x in create)])
     return execute(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)],
@@ -1050,7 +1065,7 @@ def alarm_argv(when, label):
 
 def work_argv(text):
     cfg = config()
-    host = cfg.get("workHost") or "daresso"
+    host = work_host()
     workdir = cfg.get("workDir") or "~/git/journals/repos/mobile-os"
     model = cfg.get("workModel") or WORK_MODEL
     prompt = ("Request spoken into the screen agent bubble on the owner's phone (%s, omamobile). Work on it "
@@ -1123,6 +1138,8 @@ def carry_out(p, confirmed=False):
     if cat == "work":
         if not confirmed:
             return 3, {"needs": "confirm", "summary": p.get("summary")}
+        if not work_host():
+            return 1, {"did": "work", "error": NO_WORK_HOST}
         rc, so, se = execute(work_argv(p.get("text", "")), timeout=20)
         return (0 if rc == 0 else 1), {"did": "work", "rc": rc, "out": so.strip()[:400], "err": se.strip()[:300]}
     if cat == "feedback":
