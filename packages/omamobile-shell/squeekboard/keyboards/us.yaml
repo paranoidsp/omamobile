@@ -6,8 +6,6 @@
 # a 0-9 key (on the 123 and symbols views, 2026-12-20) that opens a phone-style number pad (view numpad: 1-9, 0, comma,
 # full stop, space, Backspace, Return, ABC back to the letters). The space bar
 # gave up the width. The globe stays on the 123 and symbols views.
-# Those two have Esc where the letters have Mic (2026-12-29): a dialog or a
-# full screen that only Escape ends.
 # Hand-made: squeekboard/generate leaves this file alone.
 # omamobile-setup-user links it into ~/.local/share/squeekboard/keyboards/.
 # Language: English (US)
@@ -43,13 +41,13 @@ views:
         - "show_upper Z X C V B N M BackSpace"
         - "show_numbers comma space-letters . Return-letters"
     numbers:
-        - "Esc Paste Emoji Hide"
+        - "Mic Paste Emoji Hide"
         - "1 2 3 4 5 6 7 8 9 0"
         - "@ # $ % & - _ + ( )"
         - "show_symbols , \" ' : ; ! ? BackSpace"
         - "show_letters preferences space-symbols . show_numpad Return"
     symbols:
-        - "Esc Paste Emoji Hide"
+        - "Mic Paste Emoji Hide"
         - "~ ` | · √ π τ ÷ × ¶"
         - "© ® £ € ¥ ^ ° * { }"
         - "show_numbers_from_symbols \\ / < > = [ ] BackSpace"
@@ -107,10 +105,6 @@ buttons:
         icon: "key-enter"
         keysym: "Return"
     # The action row (hypr/phone.lua binds the keysyms)
-    Esc:
-        outline: "mic"
-        keysym: "Escape"
-        label: "Esc"
     Mic:
         outline: "mic"
         keysym: "XF86Dictate"

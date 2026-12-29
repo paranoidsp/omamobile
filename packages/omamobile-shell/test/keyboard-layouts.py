@@ -26,7 +26,6 @@ except ImportError:
     sys.exit(77)
 
 ACTION_ROW = "Mic Paste Emoji Hide"
-ENGLISH = ("squeekboard/keyboards/us.yaml", "squeekboard/keyboards/us_wide.yaml")
 ACTION_KEYSYMS = {"Mic": "XF86Dictate", "Paste": "XF86Paste",
                   "Emoji": "XF86EmojiPicker", "Hide": "XF86Keyboard"}
 GLOBE_KEYSYM = "XF86MediaLanguageMenu"
@@ -104,13 +103,7 @@ for path in paths:
             fail(path, "%s sends %s" % (bname, sym))
     widths = {}
     for vname, rows in views.items():
-        # English: Esc where the 123 and symbols views would repeat Mic
-        first = ACTION_ROW
-        if path in ENGLISH and vname in ("numbers", "symbols"):
-            first = ACTION_ROW.replace("Mic", "Esc")
-            if buttons.get("Esc", {}).get("keysym") != "Escape":
-                fail(path, "Esc sends Escape")
-        if not rows or rows[0] != first:
+        if not rows or rows[0] != ACTION_ROW:
             fail(path, "view %s starts with the action row" % vname)
         for row in rows:
             total = 0.0
@@ -127,7 +120,7 @@ for path in paths:
     # action row and the terminal row are as wide as the widest, q-p
     widest = max(widths)
     for width, rows in widths.items():
-        if width != widest and any(ACTION_ROW[4:] in r or "Esc-small" in r for r in rows):
+        if width != widest and any(ACTION_ROW in r or "Esc-small" in r for r in rows):
             fail(path, "the action and terminal rows are %s wide: %s" % (widest, rows))
     if strict:
         print("ok - %s" % path)

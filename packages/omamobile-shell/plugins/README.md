@@ -150,13 +150,13 @@ to close it.
 The pencil under the expanded grid opens edit mode: tap a tile to remove it,
 hold one and drag to move it, tap one under "Add tiles" to add it; Reset (two taps) puts
 the default back, Done (or Escape) leaves. The layout is per user, in
-`~/.config/omamobile/quicksettings.json` (`{"version": 1, "tiles": [ids]}`,
+`~/.config/omamobile/quicksettings.json` (`{"version": 2, "tiles": [ids]}`,
 rules and default in `TilesModel.js`, tests in `test/tiles-model.js`). Edits
 to the file by hand show on the next refresh.
 
-Default order: Wi-Fi, Bluetooth, Do not disturb, Torch (the collapsed row),
+Default order: Wi-Fi, Bluetooth, Do not disturb, Keyboard (the collapsed row), Torch,
 Mobile data, Rotation lock, Airplane mode, Location, Battery saver, Dark
-theme, Night light, NFC, Fingerprint, Keyboard, Clipboard, Dictation.
+theme, Night light, NFC, Fingerprint, Clipboard, Dictation.
 Hotspot, Stay awake, Microphone, Screenshot, Screen record and Timer start under
 "Add tiles". A user who saved a layout before Clipboard and Dictation
 existed finds them under "Add tiles" too.
@@ -891,6 +891,15 @@ squeekboard's layouts would cover nothing, but the text layouts are
 squeekboard's own, one per language, and overriding them means carrying
 copies of all of them. Quick settings has a Keyboard tile that shows or
 folds the keyboard on demand (showing closes the sheet).
+
+A keyboard asked for by hand (the pill, the key beside it, the tile,
+`showKeyboard`) stays until it is put away by hand or another app is in
+front, with or without a text field: squeekboard drops it at each change of
+the input method, and then it is shown again. One that a full-screen window
+comes to cover is put away (a held one comes back on top). Over a full
+screen the pill and the bar are gone: a pull from the top edge
+(`omamobile-pull`, a 16 px strip of quick settings, there only then) opens
+quick settings, whose first row has the Keyboard tile.
 
 IPC: `omarchy-shell shell call omamobile.keyboard showKeyboard|hideKeyboard|toggleKeyboard|state ''`
 (not `show`/`hide`: the IPC command line takes `show` for itself).
