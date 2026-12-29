@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.40
+
+- The audio button is off until you switch it on: Settings > System > Screen agent > Audio button. Without it a tap on
+  the bubble opens the voice popup, as before.
+
 ## 0.2.189-1.39 (unreleased)
 
 - Apps open faster: the processor runs at full speed for the two seconds of a start (with

@@ -22,7 +22,8 @@ import "BubbleModel.js" as Model
 // 2026-12-22). A tap on the pill is a tap on the bubble; a drag brings the
 // whole bubble out. {"tuck": false} in bubble.json keeps it out.
 //
-// A press listens at once and shows the agent's session over the lower half of
+// With the audio button on ({"tap": "session"} in bubble.json, off by default):
+// a press listens at once and shows the agent's session over the lower half of
 // the app (AgentPanel.qml); a second tap, or letting go after a hold, ends the
 // recording and sends the words to that session (bin/omamobile-agent), which
 // decides with its skill what they are. No list of targets, no preview. The
@@ -30,9 +31,9 @@ import "BubbleModel.js" as Model
 // and a dot when it has answered or asks something, and goes away while the
 // agent's full window is in front: the microphone is in that window then.
 //
-// Without Claude Code (or with {"allowCloud": false}) a tap opens the older
-// voice popup (VoicePopup.qml): local commands, offline. {"tap": "voice"} in
-// bubble.json asks for it, {"tap": "agent"} for the screen agent's window.
+// Without it, without Claude Code or with {"allowCloud": false}, a tap opens the
+// voice popup (VoicePopup.qml): local commands, offline. {"tap": "agent"} asks
+// for the screen agent's window.
 Item {
   id: root
 
@@ -87,7 +88,7 @@ Item {
   }
 
   property bool enabled: true
-  property string tapMode: "session"
+  property string tapMode: "voice"
   property bool able: false
   readonly property bool sessionMode: tapMode === "session" && able
   property bool tuck: true

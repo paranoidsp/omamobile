@@ -22,7 +22,7 @@ The agent's tools (Claude Code runs these through Bash; see AGENT_PROMPT):
   omamobile-bubble confirm ...       the same as act, for a step that sends, posts, buys or deletes
 
 Settings:
-  omamobile-bubble setting get enabled | setting set enabled on|off
+  omamobile-bubble setting get enabled | setting set enabled on|off   (also: tuck, session)
 
 Nothing is captured on a tap: the bubble only starts (or swaps to) the agent,
 in its own foot window on a new workspace, opened silently, so the app in
@@ -134,16 +134,26 @@ def write_json(path, obj, mode=0o600):
 # ------------------------------------------------------------------ settings
 
 def cmd_setting(args):
-    if len(args) < 2 or args[0] not in ("get", "set") or args[1] not in ("enabled", "tuck"):
-        out({"error": "usage: setting get enabled|tuck | setting set enabled|tuck on|off"}); return 2
+    if len(args) < 2 or args[0] not in ("get", "set") or args[1] not in ("enabled", "tuck", "session"):
+        out({"error": "usage: setting get enabled|tuck|session | setting set enabled|tuck|session on|off"}); return 2
     c = read_json(CONFIG, {})
     if args[0] == "get":
+        if args[1] == "session":   # the audio button: only when it was asked for
+            print("on" if c.get("tap") == "session" else "off")
+            return 0
         print("off" if c.get(args[1]) is False else "on")
         return 0
     v = args[2] if len(args) > 2 else ""
     if v not in ("on", "off", "true", "false"):
         out({"error": "on or off"}); return 2
-    c[args[1]] = v in ("on", "true")
+    on = v in ("on", "true")
+    if args[1] == "session":
+        if on:
+            c.update(tap="session", enabled=True)   # a button that is hidden can't be pressed
+        elif c.get("tap") == "session":
+            del c["tap"]
+    else:
+        c[args[1]] = on
     write_json(CONFIG, c, 0o644)
     return 0
 

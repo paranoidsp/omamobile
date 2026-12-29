@@ -17,6 +17,20 @@ set = ["/usr/bin/omamobile-bubble", "setting", "set", "enabled", "{value}"]
 requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-bubble"]
 apply = "live"
 
+["agent.audio_button"]
+title = "Audio button"
+short = "audio button"
+summary = "Tap the bubble, speak, tap again: your words go to one Claude session, shown over the lower half of the screen. It needs Claude Code on the phone, signed in; what you say is sent to Claude and uses your plan. Off: the bubble opens the voice popup."
+page = "System"
+section = "Screen agent"
+order = 12
+type = "bool"
+default = false
+get = ["/usr/bin/omamobile-bubble", "setting", "get", "session"]
+set = ["/usr/bin/omamobile-bubble", "setting", "set", "session", "{value}"]
+requires = ["/usr/bin/test", "-x", "/usr/bin/omamobile-bubble"]
+apply = "live"
+
 ["agent.bubble_tuck"]
 title = "Tuck the bubble into the edge"
 summary = "Left alone, the bubble shrinks to a thin pill at the edge, so it covers nothing in the app. Off: it always stays in full view."

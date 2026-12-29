@@ -86,15 +86,16 @@ function readPlace(text) {
 
 // ~/.config/omamobile/bubble.json: {"enabled": false} turns it off
 // (Settings > Screen agent).
-// {"tap": "voice"}: the older voice popup instead of the agent's session (the
-// default); {"tap": "agent"}: start or swap to the screen agent's window.
+// {"tap": "session"}: the audio button (Settings > Audio button), off until it
+// is asked for: words go to the agent's session. Without it the voice popup
+// opens, as before; {"tap": "agent"}: start or swap to the screen agent's window.
 // {"tuck": false}: the whole bubble stays in view when left alone.
 function readConfig(text) {
-  var c = { enabled: true, tap: "session", tuck: true }
+  var c = { enabled: true, tap: "voice", tuck: true }
   try {
     var o = JSON.parse(String(text || ""))
     if (o && o.enabled === false) c.enabled = false
-    if (o && (o.tap === "agent" || o.tap === "voice")) c.tap = o.tap
+    if (o && (o.tap === "agent" || o.tap === "session")) c.tap = o.tap
     if (o && o.tuck === false) c.tuck = false
   } catch (e) { }
   return c

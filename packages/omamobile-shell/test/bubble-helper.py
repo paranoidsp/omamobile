@@ -124,4 +124,20 @@ rc, so, se, lg = bubble("setting", "get", "enabled")
 check("setting set enabled off sticks", so.strip() == "off" and
       json.load(open(os.path.join(t, "config/omamobile/bubble.json")))["enabled"] is False, so)
 
+# The audio button: off on a phone that never asked for it, also where the bubble was switched on before.
+rc, so, se, lg = bubble("setting", "get", "session")
+check("the audio button is off by default", so.strip() == "off", so)
+bubble("setting", "set", "enabled", "on")
+rc, so, se, lg = bubble("setting", "get", "session")
+check("a bubble switched on earlier doesn't switch it on", so.strip() == "off", so)
+bubble("setting", "set", "enabled", "off")
+bubble("setting", "set", "session", "on")
+rc, so, se, lg = bubble("setting", "get", "session")
+rc2, so2, se2, lg2 = bubble("setting", "get", "enabled")
+check("switched on, it shows the button too", so.strip() == "on" and so2.strip() == "on", so + so2)
+bubble("setting", "set", "session", "off")
+rc, so, se, lg = bubble("setting", "get", "session")
+rc2, so2, se2, lg2 = bubble("setting", "get", "enabled")
+check("switched off, the bubble stays as it was before", so.strip() == "off" and so2.strip() == "on", so + so2)
+
 sys.exit(1 if failed else 0)

@@ -40,10 +40,12 @@ test("the saved place and the config read safely", () => {
   assert.strictEqual(M.readConfig('{"enabled":false}').enabled, false)
 })
 
-test("a tap talks to the agent session unless bubble.json says tap: voice or tap: agent", () => {
-  assert.strictEqual(M.readConfig("").tap, "session")
+test("a tap talks to the agent session only when bubble.json says tap: session", () => {
+  assert.strictEqual(M.readConfig("").tap, "voice")
+  assert.strictEqual(M.readConfig('{"enabled":true}').tap, "voice")
+  assert.strictEqual(M.readConfig('{"tap":"session"}').tap, "session")
   assert.strictEqual(M.readConfig('{"tap":"agent"}').tap, "agent")
-  assert.strictEqual(M.readConfig('{"tap":"rm -rf"}').tap, "session")
+  assert.strictEqual(M.readConfig('{"tap":"rm -rf"}').tap, "voice")
   assert.strictEqual(M.readConfig('{"tap":"voice"}').tap, "voice")
   assert.strictEqual(M.stripRoom(true, 100, 56, 120, 180, 60), 64)
   assert.strictEqual(M.stripRoom(true, 10, 56, 120, 180, 60), 0)
