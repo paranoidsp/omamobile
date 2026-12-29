@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=An app is being started: see omamobile-sm8150-launch-boost.service
+After=systemd-tmpfiles-setup.service
+
+[Path]
+PathModified=/run/omamobile/launch-boost

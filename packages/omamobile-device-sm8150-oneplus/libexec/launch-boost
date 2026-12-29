@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# launch-boost: the processor at full speed for the two seconds in which an app starts, then as before.
+#   launch-boost        what omamobile-sm8150-launch-boost.service runs
+#   launch-boost off    its ExecStopPost: the lowest speed is the chip's own again, however the first one ended
+# The kernel raises the speed only once a core has been busy for a while, and it has no hint for a start (no uclamp here):
+# an app start is many short pieces of work on many threads, which mostly ran at half speed. Android's power HAL does the same.
+# Written to by omamobile-launch and the quick settings tiles: /run/omamobile/launch-boost. The path unit isn't watching while
+# this runs, so a second start meanwhile is seen here and gets its own two seconds.
+# The storage's and the graphics chip's clocks likewise: from an empty cache Chromium opened in 2.1 instead of 2.6 s with them.
+# It raises only the lowest speed. The heat guard lowers the highest one, and that wins in the kernel.
+root=${LAUNCH_BOOST_ROOT:-}
+asked=$root/run/omamobile/launch-boost
+seen=$root/run/omamobile/launch-boost-seen
+cpu=$root/sys/devices/system/cpu/cpufreq
+dev=$root/sys/class/devfreq
+
+off() {
+  for p in "$cpu"/policy*; do
+    read -r low <"$p/cpuinfo_min_freq" && echo "$low" >"$p/scaling_min_freq"
+  done
+  for d in "$dev"/*.ufshc "$dev"/*.gpu; do
+    [ ! -e "$d/min_freq" ] || echo 0 >"$d/min_freq"     # 0: the lowest it has
+  done
+}
+[ "${1:-}" != off ] || { off; exit 0; }
+
+# A battery at 43 degrees or more gets no extra heat
+for t in "$root"/sys/class/power_supply/*/temp; do
+  [ -r "$t" ] && read -r tenths <"$t" 2>/dev/null && [ "$tenths" -ge 430 ] && exit 0
+done
+for p in "$cpu"/policy*; do
+  read -r high <"$p/scaling_max_freq" && echo "$high" >"$p/scaling_min_freq"
+done
+for d in "$dev"/*.ufshc "$dev"/*.gpu; do
+  [ -e "$d/min_freq" ] && read -r high <"$d/max_freq" && echo "$high" >"$d/min_freq"
+done
+while :; do
+  : >"$seen"
+  sleep "${LAUNCH_BOOST_S:-2}"
+  [ "$asked" -nt "$seen" ] || break
+done
+off
