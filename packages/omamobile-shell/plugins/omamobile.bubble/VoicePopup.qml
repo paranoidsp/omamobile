@@ -57,7 +57,7 @@ Item {
   readonly property bool shown: phase !== "idle"
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string transcriptPath: Model.transcriptPath(runtimeDir)
-  readonly property int touchSize: Math.max(44, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property color foreground: Commons.Color.popups.text
   property double listenStart: 0
   property real elapsed: 0
@@ -806,7 +806,7 @@ Item {
     property string note: ""
     property bool chosen: false
     signal tapped()
-    height: Math.max(44, Style.space(44))
+    height: Math.max(56, Style.space(56))
     radius: Style.cornerRadius
     color: optionTouch.pressed ? Style.pressedFillFor(Commons.Color.popups.text, Commons.Color.accent)
       : optionItem.chosen ? Commons.Color.menu.selectedBackground : "transparent"
@@ -855,7 +855,7 @@ Item {
     property color tone: Commons.Color.accent
     property color foreground: Commons.Color.popups.text
     signal tapped()
-    height: visible ? Math.max(44, Style.space(48)) : 0
+    height: visible ? Math.max(56, Style.space(56)) : 0
     radius: Style.cornerRadius
     opacity: enabled ? 1 : 0.45
     color: actionTouch.pressed ? Style.pressedFillFor(actionItem.foreground, actionItem.tone)
