@@ -79,6 +79,15 @@ def split_words(text):
     return ("new", clean(text[m.end():])) if m else ("say", text)
 
 
+FAILURES = {"rate_limit": "Your Claude plan's limit is reached. The agent couldn't answer.",
+            "authentication_failed": "Claude Code needs you to sign in again.",
+            "server_error": "Claude can't be reached right now."}
+
+
+def running(h):
+    return any(isinstance(t, dict) and t.get("status") in ("running", "pending", None) for t in h.get("background_tasks") or [])
+
+
 def asks(answer):
     """Does the answer end with a question to the owner?"""
     lines = [l.strip(" *_`\"')") for l in str(answer or "").strip().splitlines() if l.strip()]
@@ -371,11 +380,11 @@ class Desk:
             self.phase = "idle"
             self.pending = self.watch = None
             text = h.get("last_assistant_message") or ""
-            self.background = bool(h.get("background_tasks"))
+            self.background = running(h)
             self.tokens = context_tokens(h.get("transcript_path", "")) or self.tokens
             self.question = name == "Stop" and asks(text)
             self.answer = first_line(text) if name == "Stop" else \
-                "The agent couldn't answer. Open it to see why." if name == "StopFailure" else ""
+                FAILURES.get(h.get("error"), "The agent couldn't answer. Open it to see why.") if name == "StopFailure" else ""
             self.touch()
             if name != "Interrupt":
                 self.tell(self.answer)
@@ -392,6 +401,7 @@ class Desk:
             self.agents += 1
         elif name == "SubagentStop":
             self.agents = max(0, self.agents - 1)
+            self.background = running(h)
 
     def tell(self, text):
         """The dot, and one quiet notice, when nobody is looking."""
@@ -603,7 +613,7 @@ def cmd_hook():
     except ValueError:
         return 0
     keep = ("hook_event_name", "session_id", "transcript_path", "last_assistant_message", "background_tasks",
-            "context_window", "notification_type", "agent_id", "source")
+            "context_window", "notification_type", "agent_id", "source", "error")
     to_desk({"hook": {k: h[k] for k in keep if k in h}})
     return 0        # and says nothing: a hook's output would be read by the session
 

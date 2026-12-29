@@ -114,7 +114,6 @@ Item {
     else link.say(text)
   }
 
-  Component.onCompleted: Hyprland.refreshMonitors()
   Component.onDestruction: if (phase !== "idle") Quickshell.execDetached(Voice.CANCEL_ARGV)
 
   Process {
@@ -199,6 +198,7 @@ Item {
     if (view === "full") wasFull = true
     link.ready()
     view = "overlay"
+    Hyprland.refreshMonitors()
     if (agentWindow) placeNow()
     else { opening.restart(); Quickshell.execDetached(Agent.WINDOW_ARGV) }
     return "ok"
@@ -206,14 +206,17 @@ Item {
   // The window has this long to appear before the overlay gives up on it.
   Timer { id: opening; interval: 8000; onTriggered: if (!panel.agentWindow) panel.view = "none" }
 
+  // What the bar keeps free at the top. Quickshell knows it only from the last time it asked, and that may have
+  // been before there was a bar: show() asks again.
+  readonly property int barRoom: {
+    var m = Hyprland.focusedMonitor, ipc = m ? m.lastIpcObject || {} : {}
+    return ipc.reserved ? Number(ipc.reserved[1]) || 0 : 0
+  }
+  onBarRoomChanged: if (overlay) placeSoon.restart()
+
   function placeNow() {
     if (!address || view !== "overlay" || areaHeight <= 0) return
-    var m = Hyprland.focusedMonitor, ipc = m ? m.lastIpcObject || {} : {}
-    // Quickshell doesn't know what the bar keeps free until it has asked once.
-    if (!ipc.reserved) { Hyprland.refreshMonitors(); placeSoon.interval = 100; placeSoon.restart(); return }
-    placeSoon.interval = 40
-    var barTop = Number(ipc.reserved[1]) || 0
-    request(Agent.overlayRequests(address, Agent.place(barTop, areaWidth, areaHeight, rowHeight), floating, pinned))
+    request(Agent.overlayRequests(address, Agent.place(barRoom,areaWidth, areaHeight, rowHeight), floating, pinned))
     floating = pinned = true
   }
   Timer { id: placeSoon; interval: 40; onTriggered: panel.placeNow() }

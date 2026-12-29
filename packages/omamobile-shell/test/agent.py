@@ -30,6 +30,7 @@ check("new topic, with and without more", A.split_words("New topic. What is the 
 check("a sentence about a new topic is just words", A.split_words("tell me about a new topic")[0] == "say")
 check("go on with what we had", A.split_words("Go on with what we had.") == ("resume", "") and A.split_words("go on with the list")[0] == "say")
 check("a question at the end is open", A.asks("I found two.\n\nWhich **one**?") and not A.asks("Is it? Yes."))
+check("a finished background task holds nothing", not A.running({"background_tasks": [{"status": "completed"}]}) and A.running({"background_tasks": [{"status": "running"}]}))
 rule = "─" * 30
 check("the suggestion in an empty line is nothing", len(A.input_line("%s\n❯\xa0\x1b[7mT\x1b[27m\x1b[2mry it\x1b[0m\n%s\n x" % (rule, rule))) <= 1)
 check("a coloured draft is a draft", A.input_line("%s\n❯ \x1b[38;2;2;2;2mhello\x1b[0m\n%s\n" % (rule, rule)) == "hello")
