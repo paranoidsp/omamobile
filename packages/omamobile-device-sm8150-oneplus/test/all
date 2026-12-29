@@ -648,3 +648,12 @@ PATH=$t/bin:$PATH NM_STATE=$t/none DMS_POLL_SLEEP=0 CARD_POLL_SLEEP=0 sh libexec
 awk '/dms-set-operating-mode=low-power/{lp=NR} /nas-set-system-selection-preference=lte/{lt=NR} /dms-set-operating-mode=online/{on=NR} END{exit !(lp && lt && on && lp<lt && lt<on)}' "$t/qmi.log" || fail "cellular-prep keeps low-power -> lte -> online order"
 rm -rf "$t"
 pass "the login waits for neither the sensors, a second ldconfig, nor slow cellular waits"
+
+# A leak ends only its own program: every service of ours has a ceiling, the ones that install packages have none
+for scope in system user; do
+  grep -qx 'MemoryMax=1G' "vendor/systemd/$scope/omamobile-.service.d/05-omamobile-memory.conf" || fail "$scope services of ours have a memory ceiling"
+done
+for u in sm8150-release-updates sm8150-small-updates sm8150-small-updates-recover sm8150-update-verify; do
+  grep -qx 'MemoryMax=infinity' "vendor/systemd/system/omamobile-$u.service.d/06-omamobile-memory.conf" || fail "an update is never stopped half way: $u"
+done
+pass "background services have a memory ceiling; updates have none"
