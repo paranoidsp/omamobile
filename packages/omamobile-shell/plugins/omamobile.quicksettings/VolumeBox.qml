@@ -226,7 +226,7 @@ Item {
     var levels = {}
     for (var i = 0; i < roles.length; i++) levels[roles[i]] = silenced(roles[i]) || percentOf(roles[i])
     return JSON.stringify({ opened: opened, expanded: expanded, role: role, levels: levels, mode: mode, slider: hasSlider,
-                            locked: locked, held: held, askedAt: askedAt, drawnAt: drawnAt,
+                            locked: locked, held: held, inCall: inCall, ringing: ringing, askedAt: askedAt, drawnAt: drawnAt,
                             box: [leftSide ? Style.gapsOut : screenWidth - card.width - Style.gapsOut, boxTop, card.width, card.height] })
   }
 

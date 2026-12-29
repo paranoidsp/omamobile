@@ -207,6 +207,14 @@ l = logged()
 check("work opens a silent window running ssh to workbox", "omamobile-bubble window --app-id "
       "org.omamobile.bubble-work" in l and " ssh -t " in l and " workbox " in l, l)
 check("work runs Opus 5.5 there", "claude-opus-5-5" in l, l)
+check("work starts in the home folder there unless workDir is set", "cd ~ && exec claude" in l, l)
+with open(cfg, "w") as f:
+    json.dump({"llm": "mock", "workHost": "workbox", "workDir": "~/some/repo"}, f)
+reset_log()
+tool("run", json.dumps({"ok": True, "category": "work", "text": "debug it"}), "--confirmed")
+check("workDir from bubble.json is where it starts", "cd ~/some/repo && exec claude" in logged(), logged())
+with open(cfg, "w") as f:
+    json.dump({"llm": "mock", "workHost": "workbox"}, f)
 
 # ---------------------------------------------------------------- other: the on-phone agent
 reset_log()

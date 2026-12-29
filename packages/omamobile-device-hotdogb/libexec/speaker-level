@@ -1,0 +1,21 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Once per user, when the loudspeakers first play at their full level (24 dB louder than before, see the ceiling in
+# ucm2/conf.d/sm8150): Media is put at 50 % at most, because a level set for the faint speaker would startle. Ringtone and
+# alarms stay as they are. The mark is written only when it's done, so an old audio session just means the next login.
+set -u
+mark=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/speaker-full-level
+[[ -e $mark ]] && exit 0
+for ((i = 0; i < ${SPEAKER_LEVEL_TRIES:-20}; i++)); do
+  if pw-dump 2>/dev/null | grep '"api.alsa.path": "[a-z]*_speaker"' >/dev/null; then
+    level=$(omamobile-volume get media 2>/dev/null)
+    if [[ $level =~ ^[0-9]+$ ]]; then
+      ((level <= 50)) || omamobile-volume set media 50 || exit 1
+      mkdir -p "${mark%/*}" && : >"$mark"
+      echo "media was at $level %"
+      exit 0
+    fi
+  fi
+  sleep "${SPEAKER_LEVEL_WAIT:-1}"
+done
+echo "the speaker isn't at its full level yet: next time"

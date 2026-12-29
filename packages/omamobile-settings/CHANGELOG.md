@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.0-78 (unreleased)
+## 0.2.0-79 (unreleased)
 
 - Settings can be opened at Sound & Haptics (`omamobile-settings --page sound`), for the volume box.
 

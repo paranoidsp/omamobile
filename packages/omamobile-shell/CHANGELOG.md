@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.27 (unreleased)
+## 0.2.189-1.28 (unreleased)
 
 - A volume key shows a box beside the keys: the volume it changes, the sound mode, and a button that opens the rest (media,
   ringtone and notifications, alarms, calls, the sound mode and the way to Sound settings). In a call the call comes first.
@@ -10,6 +10,11 @@ What changes for someone using the phone, newest first. A version is what `pacma
 - A phone without a slider for it has ring, vibrate and silent in the box at the first press.
 - Silent means the same everywhere: the Sound mode tile now turns Do not disturb on with silent and off with ring and
   vibrate, as the alert slider always did.
+
+## 0.2.189-1.25 (unreleased)
+
+- A work session from the screen agent starts in the home folder of your computer; set "workDir" in
+  ~/.config/omamobile/bubble.json for another one.
 
 ## 0.2.189-1.24 (unreleased)
 
