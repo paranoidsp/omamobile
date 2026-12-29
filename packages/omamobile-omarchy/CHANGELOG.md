@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.8 (unreleased)
+
+- A restart or power off from the phone's menu or a Restart button is noted as asked for by you, so that only restarts nobody asked for count as faults.
+
 ## 0.1.68-1.7 (unreleased)
 
 - While Find my phone rings, the lock screen shows one button, Stop. Before, it looked like an alarm, with Dismiss and "Snooze 5 min".

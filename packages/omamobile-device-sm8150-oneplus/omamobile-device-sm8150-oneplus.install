@@ -72,6 +72,10 @@ vacuum_journal() {
 # The record of restarts the phone orders itself starts now (restart-note); the release gate counts from there.
 start_restart_record() {
   /usr/lib/omamobile/sm8150-oneplus/restart-note --init >/dev/null 2>&1 || true
+  # running already, so that it notes this very boot's restart
+  systemd-tmpfiles --create omamobile-sm8150-restart-asked.conf >/dev/null 2>&1 || true
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl start omamobile-sm8150-restart-asked.service >/dev/null 2>&1 || true
 }
 
 # The Wi-Fi <-> mobile data handover works from now on, also for what is connected already; nothing is cut off.
