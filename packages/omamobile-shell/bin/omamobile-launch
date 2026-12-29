@@ -459,7 +459,8 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
 READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
 READAHEAD_MAX_BYTES = 512 * 1024 * 1024
 READAHEAD_MAX_FILES = 1024               # per app; the lists stay on the phone, under ~/.cache
-RECORD_AFTER = 10                        # s after the launch: the app has drawn and loaded
+RECORD_AT = (3, 6, 10)                   # s after the launch: written down at each, so that an app closed again before the
+                                         # last one (a look at a page and back) has a list too
 
 
 def readahead_list(app_id):
@@ -524,8 +525,11 @@ def mapped_files(before, proc="/proc"):
     return program_files(found)[:READAHEAD_MAX_FILES]
 
 
-def remember(app_id, before, proc="/proc"):
-    files = mapped_files(before, proc)
+def remember(app_id, before, proc="/proc", seen=None):
+    """`seen`: what earlier looks at this same launch found; kept, and added to."""
+    seen = {} if seen is None else seen
+    seen.update(dict.fromkeys(mapped_files(before, proc)))
+    files = list(seen)[:READAHEAD_MAX_FILES]
     if len(files) < 5:      # it never came up, or runs somewhere else: keep what is known
         return False
     path = readahead_list(app_id)
@@ -539,7 +543,7 @@ def remember(app_id, before, proc="/proc"):
     return True
 
 
-def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/meminfo", wait=RECORD_AFTER):
+def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/meminfo", looks=RECORD_AT):
     """Beside a launch, in a process of its own: read ahead what the app used last time, then write down what it uses now."""
     if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0" or not hasattr(os, "posix_fadvise"):
         return False
@@ -558,8 +562,11 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
                 advise(handle.read(256 * 1024).split("\n")[:READAHEAD_MAX_FILES])
         except OSError:
             pass
-        time.sleep(wait)
-        remember(app_id, before)
+        seen, waited = {}, 0
+        for at in looks:
+            time.sleep(at - waited)
+            waited = at
+            remember(app_id, before, seen=seen)
     except Exception:
         pass
     os._exit(0)

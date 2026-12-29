@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.13 (unreleased)
+
+- Read-ahead at app start now also covers an app closed again within ten seconds (Chromium had no list). Measured faster on a phone so far: Files only.
+
 ## 0.2.189-1.12 (unreleased)
 
 - The OnePlus 7 and 7T no longer show a charger wattage in the pull-down: their charger's reading is not a current and was far too low. The battery's own watts stay.

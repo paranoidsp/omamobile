@@ -542,6 +542,12 @@ def readahead_remembers_an_apps_program_files():
             assert mod.advise(listed + ["/etc/hostname"]) == 6
             assert mod.advise(listed, budget=0) == 0
             assert mod.remember("org.example.None", {"10", "11"}, proc) is False
+            # an app closed again before the last look keeps what the earlier ones saw
+            seen = {}
+            assert mod.remember("org.example.Brief", {"11"}, proc, seen) is True
+            os.remove(os.path.join(proc, "10", "maps"))
+            assert mod.remember("org.example.Brief", {"10", "11"}, proc, seen) is True
+            assert open(mod.readahead_list("org.example.Brief")).read().split() == libs[:6]
         finally:
             if old is None:
                 os.environ.pop("XDG_CACHE_HOME", None)
