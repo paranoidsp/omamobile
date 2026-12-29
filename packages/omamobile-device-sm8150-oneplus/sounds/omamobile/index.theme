@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Omamobile
+Comment=Notification sounds a phone speaker can carry (MIT, sounds/make-sounds.py); everything else from freedesktop
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo
