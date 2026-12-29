@@ -335,7 +335,7 @@ Item {
         id: buttons
         height: parent.height
         spacing: Style.space(4)
-        RoundButton { label: "Throw the words away"; visible: panel.phase !== "idle"; glyph: String.fromCodePoint(0xF0156); onTapped: panel.discard("") }
+        // Three places that never move, so the tap that sends lands where the tap to talk did.
         RoundButton {
           label: panel.recording ? "Send" : "Talk"
           strong: true
@@ -343,12 +343,19 @@ Item {
           opacity: panel.phase === "transcribing" ? 0.4 : 1
           onTapped: panel.press()
         }
-        RoundButton { label: "Full window"; visible: !strip.inWindow && panel.phase === "idle"; glyph: String.fromCodePoint(0xF0143); onTapped: panel.full() }
         RoundButton {
-          visible: panel.phase === "idle"
-          label: strip.inWindow ? "Back over the app" : "Close"
-          glyph: String.fromCodePoint(strip.inWindow ? 0xF0140 : 0xF0156)
-          onTapped: strip.inWindow ? panel.shrink() : panel.close()
+          label: "Full window"
+          visible: !strip.inWindow
+          enabled: panel.phase === "idle"
+          opacity: enabled ? 1 : 0
+          glyph: String.fromCodePoint(0xF0143)
+          onTapped: panel.full()
+        }
+        RoundButton {
+          readonly property bool down: strip.inWindow && panel.phase === "idle"
+          label: panel.phase !== "idle" ? "Throw the words away" : down ? "Back over the app" : "Close"
+          glyph: String.fromCodePoint(down ? 0xF0140 : 0xF0156)
+          onTapped: panel.phase !== "idle" ? panel.discard("") : down ? panel.shrink() : panel.close()
         }
       }
     }
