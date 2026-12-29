@@ -1232,7 +1232,7 @@ Item {
           // (in an empty one, always). So the tap asks for it, as the Settings app does.
           property real focusedAt: 0
           onActiveFocusChanged: focusedAt = Date.now()
-          onReleased: if (activeFocus && !readOnly && Date.now() - focusedAt > 600) root.keyboardCall("showKeyboard")
+          onReleased: if (activeFocus && !readOnly && Date.now() - focusedAt > 600) root.keyboardCall("showForField")
           Keys.onReturnPressed: root.activate()
           Keys.onEnterPressed: root.activate()
           Keys.onEscapePressed: {
