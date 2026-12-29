@@ -15,4 +15,6 @@ fi
 while read -r m; do
   timeout -k 1 3 umount "$m" 2>/dev/null || { echo "$m was still in use: detached"; timeout -k 1 3 umount -l "$m"; }
 done < <(awk -v r="$root/" 'index($2, r) == 1 && $2 !~ /\/lxc\// { print $2 }' "$mounts" | tac)
+# a start that didn't get as far as the time zone may have left /proc changed
+timeout -k 1 5 "${0%/*}/omamobile-waydroid-timezone" proc
 exit 0

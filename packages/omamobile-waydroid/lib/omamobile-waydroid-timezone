@@ -1,17 +1,30 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Android's clock shows GMT until someone sets its time zone: take the phone's.
+# Android's clock shows GMT until someone sets its time zone: take the phone's. And once Android is up, undo what its
+# start changes in the phone's /proc: owner and mode there count for the whole phone ("chown root radio /proc/cmdline"
+# leaves the phone's own programs unable to read the kernel's start line).
 #   omamobile-waydroid-timezone later   from LXC's start (it adds words of its own); never holds up or fails the start
 #   omamobile-waydroid-timezone now     wait until Android is up, then set it (omamobile-waydroid-timezone.service)
+#   omamobile-waydroid-timezone proc    put /proc back (also when Android has stopped, for a start that never finished)
 set -uo pipefail
 if [[ ${1:-} == later ]]; then systemctl restart --no-block omamobile-waydroid-timezone.service || true; exit 0; fi
-[[ ${1:-} == now ]] || { sed -n '3,5p' "$0"; exit 2; }
+put_proc_back() {
+  local f
+  for f in cmdline:444 kmsg:400 pagetypeinfo:400 slabinfo:400 vmallocinfo:400; do
+    [[ -e ${PROC:-/proc}/${f%:*} ]] || continue
+    chown 0:0 "${PROC:-/proc}/${f%:*}" && chmod "${f#*:}" "${PROC:-/proc}/${f%:*}" || echo "couldn't put /proc/${f%:*} back" >&2
+  done
+}
+if [[ ${1:-} == proc ]]; then put_proc_back; exit 0; fi
+[[ ${1:-} == now ]] || { sed -n '/^#   /p' "$0"; exit 2; }
 zone=$(readlink "${LOCALTIME:-/etc/localtime}") zone=${zone#*zoneinfo/}
 [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || { echo "the phone has no time zone set" >&2; exit 1; }
 for ((i = 0; i < ${TIMEZONE_WAIT:-90}; i++)); do
   if [[ $(waydroid shell -- getprop sys.boot_completed 2>/dev/null) == 1* ]]; then
+    put_proc_back
     waydroid shell -- cmd alarm set-timezone "$zone" && echo "Android's time zone: $zone"; exit
   fi
   sleep "${TIMEZONE_STEP:-2}"
 done
+put_proc_back
 echo "Android didn't come up; its time zone stays as it was" >&2; exit 1

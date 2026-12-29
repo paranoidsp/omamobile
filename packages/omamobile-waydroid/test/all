@@ -34,9 +34,6 @@ grep -q 'lxc-omamobile.conf' lib/omamobile-waydroid-harden || fail "harden does 
 grep -q 'case $SYSTEM_TYPE in VANILLA|FOSS) ;;' bin/omamobile-waydroid || fail "init does not limit SYSTEM_TYPE to VANILLA and FOSS"
 if grep -qi 'gapps' bin/omamobile-waydroid etc/omamobile/waydroid.conf; then fail "GAPPS is offered"; fi
 grep -qx 'lxc.cgroup2.devices.deny = b \*:\* rwm' lib/lxc-omamobile.conf || fail "block devices not denied"
-for n in cmdline kmsg pagetypeinfo slabinfo vmallocinfo; do
-  grep -qx "lxc.mount.entry = /proc/$n proc/$n none bind,ro 0 0" lib/lxc-omamobile.conf || fail "Android could change the owner of the phone's /proc/$n"
-done
 # LXC 7 allows nothing when there is only a deny rule, so the file carries an
 # allow list. Block devices stay out because no rule allows a "b" device; the
 # deny line covers an "allow = a" placed before the include. What must never
@@ -418,13 +415,25 @@ ln -sfn '/usr/share/zoneinfo/a;reboot' "$t/tz/localtime"; [[ $(tz 0 3) == "rc 1 
 printf '#!/bin/bash\nexit 1\n' > "$t/tz/systemctl"; chmod +x "$t/tz/systemctl"
 PATH=$t/tz:$PATH lib/omamobile-waydroid-timezone later waydroid lxc start-host || fail "a failed time zone would keep Android from starting"
 
+# Android's start changes owner and mode in /proc, which counts for the whole phone: put back once it is up, or never came
+mkdir -p "$t/proc"; printf '#!/bin/bash\necho "chown $*" >>"$TZT/calls"\n' > "$t/tz/chown"; chmod +x "$t/tz/chown"
+for waited in "2 5" "9 3"; do
+  for f in cmdline kmsg slabinfo; do rm -f "$t/proc/$f"; : > "$t/proc/$f"; chmod 440 "$t/proc/$f"; done
+  ln -sfn ../usr/share/zoneinfo/Asia/Kolkata "$t/tz/localtime"
+  # shellcheck disable=SC2086
+  got=$(PROC=$t/proc tz $waited)
+  [[ $(stat -c %a "$t/proc/cmdline" "$t/proc/kmsg" "$t/proc/slabinfo" | tr '\n' ' ') == "444 400 400 " && $got == *"chown 0:0 $t/proc/cmdline"* ]] \
+    || fail "/proc stays changed after Android's start: $got"
+done
+rm "$t/tz/chown"
+
 # After the container service ended: Android killed if it is still there, its mounts gone, last one first, a stuck one detached
 mkdir -p "$t/st"
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; cat "$ST/state"\n' > "$t/st/lxc-info"
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"\n' > "$t/st/lxc-stop"
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; [[ $1 == -l || $1 != *rootfs/vendor ]] || sleep 30\n' > "$t/st/umount"; chmod +x "$t/st/"*
 printf '%s\n' '/dev/loop0 /var/lib/waydroid/rootfs ext4 ro 0 0' '/dev/loop1 /var/lib/waydroid/rootfs/vendor ext4 ro 0 0' '/dev/sda19 / btrfs rw 0 0' '/dev/sda19 /var/lib/waydroid2/x btrfs rw 0 0' > "$t/st/mounts"
-stopped() { echo "$1" > "$t/st/state"; : > "$t/st/calls"; ST=$t/st MOUNTS=$t/st/mounts PATH=$t/st:$PATH lib/omamobile-waydroid-stopped >/dev/null 2>&1 || echo failed; cat "$t/st/calls"; }
+stopped() { echo "$1" > "$t/st/state"; : > "$t/st/calls"; PROC=$t/no-proc ST=$t/st MOUNTS=$t/st/mounts PATH=$t/st:$PATH lib/omamobile-waydroid-stopped >/dev/null 2>&1 || echo failed; cat "$t/st/calls"; }
 s0=$SECONDS; got=$(stopped RUNNING); ((SECONDS - s0 < 12)) || fail "a stuck unmount holds up the restart"
 [[ $got == "lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH
 lxc-stop -P /var/lib/waydroid/lxc -n waydroid -k
