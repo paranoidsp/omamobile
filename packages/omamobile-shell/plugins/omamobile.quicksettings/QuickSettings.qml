@@ -1922,7 +1922,8 @@ Item {
     function controlled() {
       var out = output
       if (!out || out.name !== "alsa_output.platform-sound.HiFi__Speaker__sink") return out
-      var role = playing("call") ? "call" : playing("alarm") ? "alarm" : playing("ring") ? "ring" : "media"
+      // the volume keys' choice where omamobile-volume serves it (a call on the modem has no stream to see here)
+      var role = volumeBox.available ? volumeBox.said.now : playing("call") ? "call" : playing("alarm") ? "alarm" : playing("ring") ? "ring" : "media"
       return node("omamobile.role." + role) || out   // no role sinks: the speaker is the volume, as before
     }
 
@@ -1935,7 +1936,9 @@ Item {
       return null
     }
     readonly property bool available: !!sink && !!sink.audio
-    readonly property real volume: available ? Math.min(1, sink.audio.volume) : 0
+    // A call's level is the modem's, not its sink's: omamobile-volume knows and sets it.
+    readonly property bool inCall: available && volumeBox.available && volumeBox.said.inCall === true && sink.name === "omamobile.role.call"
+    readonly property real volume: inCall ? volumeBox.percentOf("call") / 100 : available ? Math.min(1, sink.audio.volume) : 0
     readonly property bool muted: available ? sink.audio.muted : false
     readonly property string icon: {
       if (!available) return "󰖁"
@@ -1947,6 +1950,7 @@ Item {
 
     function setVolume(value) {
       if (!available) return
+      if (inCall) { volumeBox.drag("call", value); return }
       sink.audio.volume = Math.max(0, Math.min(1, value))
       if (sink.audio.muted && value > 0) sink.audio.muted = false
     }
@@ -1958,14 +1962,8 @@ Item {
 
   PwObjectTracker { objects: audio.sink ? [audio.sink] : [] }
 
-  // The box for the volume keys (VolumeBox.qml), asked for by omamobile-keys: `shell call omamobile.quicksettings
-  // volumeBar up|down|peek|hide` at the press, from the levels the shell has live; `volumeShow "media 45"` with what
-  // omamobile-volume sets it to. "no": no role volumes here, the key's bar is Omarchy's.
-  VolumeBox { id: volumeBox; pipes: audio }
-  function volumeBar(direction) { return volumeBox.key(String(direction)) }
-  function volumeShow(text) { return volumeBox.level(text) }
-  // omamobile.call: a call on the modem "rings", is "on" or is over ("off")
-  function volumeCall(text) { volumeBox.inCall = String(text) === "on"; volumeBox.ringing = String(text) === "rings"; return "ok" }
+  // The box for the volume keys (VolumeBox.qml); omamobile-volume, which it runs, has the levels and the choice of the volume.
+  VolumeBox { id: volumeBox }
   // Its state as JSON, for tests: `volumeState ''`
   function volumeState() { return volumeBox.state() }
 
