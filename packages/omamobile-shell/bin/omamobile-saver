@@ -11,7 +11,7 @@
   omamobile-saver check                  why apps would not be frozen now, or which would be (changes nothing)
   omamobile-saver watch | thaw           omamobile-saver.service
 
-On, it sets the power-saver profile, a limit for the brightness, the dark theme and no animations. What was there before
+On, it sets the power-saver profile, a limit for the brightness, the dark theme, no animations and a cursor that stays solid. What was there before
 is on disk before each change, and off puts back only what is still as the saver left it. Only with the setting "apps",
 off by default: while the screen is off behind the lock, the service freezes apps (systemd's cgroup freezer) and thaws them when it lights. The rules for which apps
 follow omamobile-dozed (Somnius, omamobile pull request 1025), with more left alone: anything unclear is not frozen.
@@ -159,6 +159,9 @@ def turn_on(by):
             apply(state, "brightness", [now, s["brightness"]], lambda: run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % s["brightness"]))
     if s["animations"] and not animations_off():
         apply(state, "animations", True, lambda: animations(False))
+    # a blinking text cursor is an animation too: Chromium and Qt blink for ever, redrawing while nothing moves
+    if s["animations"] and blinking():
+        apply(state, "blink", True, lambda: blink(False))
     if s["theme"] and run("omarchy-theme-color", "mode")[1].strip() == "light":
         apply(state, "theme", [theme(), ""], dark)
         state["before"]["theme"][1] = theme()
@@ -181,6 +184,14 @@ def animations(on):
     run("hyprctl", "reload")
 
 
+def blinking():
+    return run("gsettings", "get", "org.gnome.desktop.interface", "cursor-blink")[1].strip() == "true"
+
+
+def blink(on):
+    return run("gsettings", "set", "org.gnome.desktop.interface", "cursor-blink", "true" if on else "false")[0]
+
+
 def back(key, was):
     """Put one part back if it is still as the saver left it. False: it could not be, try again later."""
     if key == "profile":
@@ -196,6 +207,9 @@ def back(key, was):
     elif key == "animations" and animations_off():
         animations(True)
         return not animations_off()
+    elif key == "blink":
+        ok, out = run("gsettings", "get", "org.gnome.desktop.interface", "cursor-blink")
+        return ok and (out.strip() != "false" or blink(True))
     elif key == "theme" and was[0] and theme() == (was[1] or theme()) and theme() != was[0]:
         run("omarchy-theme-set", was[0], timeout=60)
         return theme() == was[0]

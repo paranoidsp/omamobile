@@ -2,9 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.17 (unreleased)
+## 0.2.189-1.18 (unreleased)
 
 - A swipe up on the small bar at the foot of the pull-down now closes it (it only took a tap).
+- In battery saver the text cursor stays solid: in the browser and many apps it redrew the screen several times a second for as long as a box was open.
 
 ## 0.2.189-1.16
 
