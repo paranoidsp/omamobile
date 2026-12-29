@@ -73,7 +73,7 @@ Item {
   function reckon() {
     var plugged = files.charger !== "" && online.word === "1"
     watts = MeterModel.watts(amps.word, volts.word, plugged, files.sign)
-    charger = MeterModel.chargerWatts(chargerAmps.word, chargerVolts.word, plugged)
+    charger = MeterModel.chargerWatts(chargerAmps.word, chargerVolts.word, plugged, files.charger)
   }
 
   component Sys: FileView {

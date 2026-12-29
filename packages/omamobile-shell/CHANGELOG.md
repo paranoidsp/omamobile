@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.12 (unreleased)
+
+- The OnePlus 7 and 7T no longer show a charger wattage in the pull-down: their charger's reading is not a current and was far too low. The battery's own watts stay.
+
 ## 0.2.189-1.11 (unreleased)
 
 - Apps open sooner from cold: what an app loaded last time is read ahead as it starts. On a OnePlus 7 from cold, Files opened in 3.1 s instead of 4.0 s. The lists stay on the phone and name program files only; nothing is read ahead in battery saver.

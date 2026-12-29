@@ -18,6 +18,10 @@ for (const w of [-0.06, 9.94, -9.94, 9.96, -99]) assert.ok(M.wattText(w).length 
 assert.ok(isNaN(M.chargerWatts("900000", "5000000", false)))
 assert.ok(isNaN(M.chargerWatts("", "5000000", true)))
 assert.strictEqual(M.powerLine(7.4, M.chargerWatts("1800000", "5000000", true)), "Battery +7.4 W  \u00b7  charger 9.0 W")
+// the OnePlus charger's "current" is a voltage (#69): no figure from it
+assert.ok(isNaN(M.chargerWatts("98000", "5000000", true, "/sys/class/power_supply/pm8150b-charger")))
+assert.ok(isNaN(M.chargerWatts("98000", "5000000", true, "/sys/class/power_supply/pmi8998-charger")))
+assert.strictEqual(M.chargerWatts("1800000", "5000000", true, "/sys/class/power_supply/max77759-charger"), 9)
 assert.strictEqual(M.powerLine(-1.94, NaN), "Battery \u22121.9 W")
 assert.strictEqual(M.powerLine(0, NaN), "Battery 0 W")
 assert.strictEqual(M.powerLine(NaN, NaN), "")

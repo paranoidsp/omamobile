@@ -30,9 +30,12 @@ function wattText(w) {
 }
 var WATT_WIDEST = "\u22128.8W"
 
-// What the charger delivers, in watts; NaN without a reading or a cable
-function chargerWatts(ua, uv, plugged) {
+// What the charger delivers, in watts; NaN without a reading or a cable. supply is the charger's folder. Qualcomm's
+// PMIC chargers (pm8150b-charger on the OnePlus 7 and 7T) hand out a sense voltage as current_now, far too low and not a
+// current (kernel: ADC channel usb_in_i_uv), so their figure is left out.
+function chargerWatts(ua, uv, plugged, supply) {
   var a = num(ua), v = num(uv)
+  if (/(^|\/)pmi?\d+[a-z]?-charger$/.test(String(supply || ""))) return NaN
   return !plugged || isNaN(a) || isNaN(v) || a <= 0 || v <= 0 ? NaN : a * v / 1e12
 }
 
