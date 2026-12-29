@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # hyprland (Omamobile build)
 
-This is Omarchy's Hyprland 0.57.0-2 recipe (`hyprland` and `hyprpm`), built
-for aarch64 with three changes. Hyprland gave up on a refused DPMS commit after
+This is Omarchy's Hyprland recipe (`hyprland` and `hyprpm`), now on 0.57.2 (what
+Arch Linux ARM and the OnePlus phones run), built for aarch64 with four changes. Hyprland gave up on a refused DPMS commit after
 a single retry, and aquamarine refuses commits while a page flip is in
 flight. So when a client kept rendering, DPMS off was lost: Hyprland
 reported the screen off, but the CRTC never turned off. See
@@ -15,6 +15,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0001-dpms-keep-retrying-a-refused-dpms-commit.patch` | The Omamobile change to `src/output/Monitor.cpp` |
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
+| `0004-touch-keep-every-finger-with-its-window.patch` | Each contact keeps its client, surface and origin from the touch down, in `SeatManager` and `input/Touch.cpp` (#68) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 

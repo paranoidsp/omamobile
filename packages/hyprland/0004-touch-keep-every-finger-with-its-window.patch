@@ -1,0 +1,405 @@
+touch: every finger stays with the window it came down on
+
+Hyprland kept one touch focus: after a second finger came down on another
+window, motion, up and frame of the first went to that window too. Keep the
+client, surface and origin per contact, and release a contact the hardware
+cancels. hyprwm/Hyprland discussion 16280; not fixed upstream as of 0579
+commits after v0.57.0.
+
+diff --git i/src/managers/SeatManager.cpp w/src/managers/SeatManager.cpp
+index 8e916389..0f3b20e6 100644
+--- i/src/managers/SeatManager.cpp
++++ w/src/managers/SeatManager.cpp
+@@ -505,9 +505,41 @@ void CSeatManager::sendPointerAxis(uint32_t timeMs, wl_pointer_axis axis, double
+     }
+ }
+ 
+-void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, int32_t id, const Vector2D& local) {
+-    m_listeners.touchSurfaceDestroy.reset();
++SP<CSeatManager::STouchPoint> CSeatManager::touchPoint(int32_t id) {
++    const auto IT = std::ranges::find_if(m_touchPoints, [id](const auto& p) { return p->id == id; });
++    return IT == m_touchPoints.end() ? nullptr : *IT;
++}
+ 
++void CSeatManager::dropTouchPoint(int32_t id) {
++    if (std::erase_if(m_touchPoints, [id](const auto& p) { return p->id == id; }) && m_touchPoints.empty())
++        m_events.touchFocusChange.emit();
++}
++
++// every wl_touch of the client that owns this seat resource
++void CSeatManager::forEachTouchOf(SP<CWLSeatResource> seat, const std::function<void(SP<CWLTouchResource>)>& fn) {
++    if (!seat)
++        return;
++
++    for (auto const& r : m_seatResources) {
++        if (r->resource->client() != seat->client())
++            continue;
++
++        for (auto const& t : r->resource->m_touches) {
++            if (!t)
++                continue;
++
++            fn(t.lock());
++        }
++    }
++}
++
++// the events sent to this client are closed by the next wl_touch.frame
++void CSeatManager::oweTouchFrame(SP<CWLSeatResource> seat) {
++    if (seat && std::ranges::none_of(m_touchFramePending, [&seat](const auto& pending) { return pending && pending->client() == seat->client(); }))
++        m_touchFramePending.emplace_back(seat);
++}
++
++void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, int32_t id, const Vector2D& local) {
+     m_state.touchFocusResource.reset();
+     m_state.touchFocus = surf;
+ 
+@@ -517,128 +549,96 @@ void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, i
+             continue;
+ 
+         m_state.touchFocusResource = r->resource;
+-        for (auto const& t : r->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendDown(surf, timeMs, id, local);
+-        }
++        break;
+     }
+ 
+-    m_listeners.touchSurfaceDestroy = surf->m_events.destroy.listen([this, timeMs, id] { sendTouchUp(timeMs + 10, id); });
++    // a finger whose up never came
++    if (touchPoint(id))
++        sendTouchUp(timeMs, id);
+ 
+-    m_touchLocks++;
++    auto point            = makeShared<STouchPoint>();
++    point->id             = id;
++    point->surface        = surf;
++    point->seat           = m_state.touchFocusResource;
++    point->surfaceDestroy = surf->m_events.destroy.listen([this, timeMs, id] { sendTouchUp(timeMs + 10, id); });
++    m_touchPoints.emplace_back(point);
+ 
+-    if (m_touchLocks <= 1)
++    forEachTouchOf(point->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendDown(surf, timeMs, id, local); });
++    oweTouchFrame(point->seat.lock());
++
++    if (m_touchPoints.size() == 1)
+         m_events.touchFocusChange.emit();
+ }
+ 
+ void CSeatManager::sendTouchUp(uint32_t timeMs, int32_t id) {
+-    if (!m_state.touchFocusResource || m_touchLocks <= 0)
++    const auto POINT = touchPoint(id);
++    if (!POINT)
+         return;
+ 
+-    auto client = m_state.touchFocusResource->client();
+-    for (auto const& r : m_seatResources | std::views::reverse) {
+-        if (r->resource->client() != client)
+-            continue;
+-
+-        m_state.touchFocusResource = r->resource;
+-        for (auto const& t : r->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendUp(timeMs, id);
+-        }
+-    }
+-
+-    m_touchLocks--;
+-
+-    if (m_touchLocks <= 0)
+-        m_events.touchFocusChange.emit();
++    forEachTouchOf(POINT->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendUp(timeMs, id); });
++    oweTouchFrame(POINT->seat.lock());
++    dropTouchPoint(id);
+ }
+ 
+ void CSeatManager::sendTouchMotion(uint32_t timeMs, int32_t id, const Vector2D& local) {
+-    if (!m_state.touchFocusResource)
++    const auto POINT = touchPoint(id);
++    if (!POINT)
+         return;
+ 
+-    for (auto const& s : m_seatResources) {
+-        if (s->resource->client() != m_state.touchFocusResource->client())
+-            continue;
+-
+-        for (auto const& t : s->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendMotion(timeMs, id, local);
+-        }
+-    }
++    forEachTouchOf(POINT->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendMotion(timeMs, id, local); });
++    oweTouchFrame(POINT->seat.lock());
+ }
+ 
+ void CSeatManager::sendTouchFrame() {
+-    if (!m_state.touchFocusResource)
+-        return;
++    const auto PENDING = std::move(m_touchFramePending);
++    m_touchFramePending.clear();
+ 
+-    for (auto const& s : m_seatResources) {
+-        if (s->resource->client() != m_state.touchFocusResource->client())
+-            continue;
+-
+-        for (auto const& t : s->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendFrame();
+-        }
++    for (auto const& seat : PENDING) {
++        forEachTouchOf(seat.lock(), [](SP<CWLTouchResource> t) { t->sendFrame(); });
+     }
+ }
+ 
+ void CSeatManager::sendTouchCancel() {
+-    if (!m_state.touchFocusResource)
+-        return;
++    for (auto const& p : m_touchPoints) {
++        forEachTouchOf(p->seat.lock(), [](SP<CWLTouchResource> t) { t->sendCancel(); });
++    }
+ 
+-    for (auto const& s : m_seatResources) {
+-        if (s->resource->client() != m_state.touchFocusResource->client())
+-            continue;
+-
+-        for (auto const& t : s->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendCancel();
+-        }
++    m_touchFramePending.clear();
++    if (!m_touchPoints.empty()) {
++        m_touchPoints.clear();
++        m_events.touchFocusChange.emit();
+     }
+ }
+ 
+-void CSeatManager::sendTouchShape(int32_t id, const Vector2D& shape) {
+-    if (!m_state.touchFocusResource)
++void CSeatManager::releaseTouch(uint32_t timeMs, int32_t id) {
++    const auto POINT = touchPoint(id);
++    if (!POINT)
+         return;
+ 
+-    for (auto const& s : m_seatResources) {
+-        if (s->resource->client() != m_state.touchFocusResource->client())
+-            continue;
++    const auto SEAT  = POINT->seat.lock();
++    const bool ALONE = SEAT && std::ranges::none_of(m_touchPoints, [&](const auto& p) { return p->id != id && p->seat && p->seat->client() == SEAT->client(); });
+ 
+-        for (auto const& t : s->resource->m_touches) {
+-            if (!t)
+-                continue;
++    // wl_touch.cancel ends all of a client's contacts: only right when this is its only one
++    if (!ALONE) {
++        sendTouchUp(timeMs, id);
++        return;
++    }
+ 
+-            t->sendShape(id, shape);
+-        }
++    forEachTouchOf(SEAT, [](SP<CWLTouchResource> t) { t->sendCancel(); });
++    dropTouchPoint(id);
++}
++
++void CSeatManager::sendTouchShape(int32_t id, const Vector2D& shape) {
++    if (const auto POINT = touchPoint(id)) {
++        forEachTouchOf(POINT->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendShape(id, shape); });
++        oweTouchFrame(POINT->seat.lock());
+     }
+ }
+ 
+ void CSeatManager::sendTouchOrientation(int32_t id, double angle) {
+-    if (!m_state.touchFocusResource)
+-        return;
+-
+-    for (auto const& s : m_seatResources) {
+-        if (s->resource->client() != m_state.touchFocusResource->client())
+-            continue;
+-
+-        for (auto const& t : s->resource->m_touches) {
+-            if (!t)
+-                continue;
+-
+-            t->sendOrientation(id, angle);
+-        }
++    if (const auto POINT = touchPoint(id)) {
++        forEachTouchOf(POINT->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendOrientation(id, angle); });
++        oweTouchFrame(POINT->seat.lock());
+     }
+ }
+ 
+diff --git i/src/managers/SeatManager.hpp w/src/managers/SeatManager.hpp
+index b7a9e7e7..ace6b075 100644
+--- i/src/managers/SeatManager.hpp
++++ w/src/managers/SeatManager.hpp
+@@ -6,12 +6,14 @@
+ #include "../helpers/math/Math.hpp"
+ #include "../protocols/types/DataDevice.hpp"
+ #include "../devices/IKeyboard.hpp"
++#include <functional>
+ #include <vector>
+ 
+ constexpr size_t MAX_SERIAL_STORE_LEN = 100;
+ 
+ class CWLSurfaceResource;
+ class CWLSeatResource;
++class CWLTouchResource;
+ class IPointer;
+ 
+ class IKeyboardEventHandler {
+@@ -99,6 +101,7 @@ class CSeatManager {
+     void                       sendTouchMotion(uint32_t timeMs, int32_t id, const Vector2D& local);
+     void                       sendTouchFrame();
+     void                       sendTouchCancel();
++    void                       releaseTouch(uint32_t timeMs, int32_t id); // one contact cancelled by the hardware
+     void                       sendTouchShape(int32_t id, const Vector2D& shape);
+     void                       sendTouchOrientation(int32_t id, double angle);
+ 
+@@ -184,17 +187,29 @@ class CSeatManager {
+     void                                    onNewSeatResource(SP<CWLSeatResource> resource);
+     SP<SSeatResourceContainer>              containerForResource(SP<CWLSeatResource> seatResource);
+ 
++    // every finger on the screen belongs to the client it came down on, until it lifts
++    struct STouchPoint {
++        int32_t                id = 0;
++        WP<CWLSurfaceResource> surface;
++        WP<CWLSeatResource>    seat;
++        CHyprSignalListener    surfaceDestroy;
++    };
++    std::vector<SP<STouchPoint>>     m_touchPoints;
++    std::vector<WP<CWLSeatResource>> m_touchFramePending; // clients owed a wl_touch.frame
++    SP<STouchPoint>                  touchPoint(int32_t id);
++    void                             dropTouchPoint(int32_t id);
++    void                             forEachTouchOf(SP<CWLSeatResource> seat, const std::function<void(SP<CWLTouchResource>)>& fn);
++    void                             oweTouchFrame(SP<CWLSeatResource> seat);
++
+     void                                    refocusGrab();
+ 
+     struct {
+         CHyprSignalListener newSeatResource;
+         CHyprSignalListener keyboardSurfaceDestroy;
+         CHyprSignalListener pointerSurfaceDestroy;
+-        CHyprSignalListener touchSurfaceDestroy;
+     } m_listeners;
+ 
+     Vector2D m_lastLocalCoords;
+-    int      m_touchLocks = 0; // we assume there aint like 20 touch devices at once...
+ 
+     friend struct SSeatResourceContainer;
+     friend class CSeatGrab;
+diff --git i/src/managers/input/InputManager.hpp w/src/managers/input/InputManager.hpp
+index 225e2867..3785b178 100644
+--- i/src/managers/input/InputManager.hpp
++++ w/src/managers/input/InputManager.hpp
+@@ -73,12 +73,23 @@ struct STouchData {
+     std::optional<SWorkspaceSwipe> workspaceSwipe;
+     std::vector<SConsumedTouch>    consumedTouches;
+ 
++    // where the finger that just came down landed; kept per finger in `fingers`
+     WP<SSessionLockSurface>        touchFocusLockSurface;
+     PHLWINDOWREF                   touchFocusWindow;
+     PHLLSREF                       touchFocusLS;
+     WP<CWLSurfaceResource>         touchFocusSurface;
+     Vector2D                       touchSurfaceOrigin;
+     Vector2D                       lastTouchPos;
++
++    struct SFinger {
++        WP<ITouch>              device;
++        int32_t                 id = 0;
++        WP<SSessionLockSurface> lockSurface;
++        PHLWINDOWREF            window;
++        PHLLSREF                LS;
++        Vector2D                origin;
++    };
++    std::vector<SFinger> fingers;
+ };
+ 
+ // The third row is always 0 0 1 and is not expected by `libinput_device_config_calibration_set_matrix`
+diff --git i/src/managers/input/Touch.cpp w/src/managers/input/Touch.cpp
+index 92c1fe93..da6d83b5 100644
+--- i/src/managers/input/Touch.cpp
++++ w/src/managers/input/Touch.cpp
+@@ -149,6 +149,16 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
+     } else
+         return; // oops, nothing found.
+ 
++    std::erase_if(m_touchData.fingers, [&e](const auto& finger) { return finger.device.expired() || (finger.device == e.device && finger.id == e.touchID); });
++    m_touchData.fingers.emplace_back(STouchData::SFinger{
++        .device      = e.device,
++        .id          = e.touchID,
++        .lockSurface = m_touchData.touchFocusLockSurface,
++        .window      = m_touchData.touchFocusWindow,
++        .LS          = m_touchData.touchFocusLS,
++        .origin      = m_touchData.touchSurfaceOrigin,
++    });
++
+     g_pSeatManager->sendTouchDown(m_touchData.touchFocusSurface.lock(), e.timeMs, e.touchID, local);
+ }
+ 
+@@ -175,7 +185,7 @@ void CInputManager::onTouchUp(ITouch::SUpEvent e, SP<ITouch> device) {
+     if (info.cancelled)
+         return;
+ 
+-    if (m_touchData.touchFocusSurface)
++    if (std::erase_if(m_touchData.fingers, [&e, &device](const auto& finger) { return finger.device == device && finger.id == e.touchID; }))
+         g_pSeatManager->sendTouchUp(e.timeMs, e.touchID);
+ }
+ 
+@@ -185,6 +195,8 @@ void CInputManager::onTouchCancel(ITouch::SCancelEvent e, SP<ITouch> device) {
+ 
+     // Aquamarine forwards libinput's seat slot for cancel, so this terminates one contact, just like up.
+     std::erase_if(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; });
++    if (std::erase_if(m_touchData.fingers, [&e, &device](const auto& finger) { return finger.device == device && finger.id == e.touchID; }))
++        g_pSeatManager->releaseTouch(e.timeMs, e.touchID);
+     if (!m_touchData.workspaceSwipe || m_touchData.workspaceSwipe->device != device || m_touchData.workspaceSwipe->id != e.touchID)
+         return;
+ 
+@@ -235,23 +247,28 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+         refocus(m_touchData.lastTouchPos);
+         return;
+     }
+-    if (m_touchData.touchFocusLockSurface) {
+-        const auto PMONITOR     = State::monitorState()->query().id(m_touchData.touchFocusLockSurface->iMonitorID).run();
++    // the window, layer or lock surface this finger came down on, not the last finger's
++    const auto FINGER = std::ranges::find_if(m_touchData.fingers, [&e, &device](const auto& finger) { return finger.device == device && finger.id == e.touchID; });
++    if (FINGER == m_touchData.fingers.end())
++        return;
++
++    if (FINGER->lockSurface) {
++        const auto PMONITOR     = State::monitorState()->query().id(FINGER->lockSurface->iMonitorID).run();
+         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
+         const auto LOCAL        = TOUCH_COORDS - PMONITOR->m_position;
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
+-    } else if (validMapped(m_touchData.touchFocusWindow)) {
+-        const auto PMONITOR     = m_touchData.touchFocusWindow->m_monitor.lock();
++    } else if (validMapped(FINGER->window)) {
++        const auto PMONITOR     = FINGER->window->m_monitor.lock();
+         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
+-        auto       local        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
+-        if (m_touchData.touchFocusWindow->backend().isX11())
+-            local = m_touchData.touchFocusWindow->backend().surfaceLocalToBuffer(local);
++        auto       local        = TOUCH_COORDS - FINGER->origin;
++        if (FINGER->window->backend().isX11())
++            local = FINGER->window->backend().surfaceLocalToBuffer(local);
+ 
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, local);
+-    } else if (validMapped(m_touchData.touchFocusLS)) {
+-        const auto PMONITOR     = m_touchData.touchFocusLS->m_monitor.lock();
++    } else if (validMapped(FINGER->LS)) {
++        const auto PMONITOR     = FINGER->LS->m_monitor.lock();
+         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
+-        const auto LOCAL        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
++        const auto LOCAL        = TOUCH_COORDS - FINGER->origin;
+ 
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
+     }
