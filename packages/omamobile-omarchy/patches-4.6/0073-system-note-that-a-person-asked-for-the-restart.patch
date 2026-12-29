@@ -1,0 +1,33 @@
+# A restart or power off a person asks for is noted for the device package's
+# record of restarts, which the release gate reads: a restart nobody noted
+# counts against the release. Power menu, Alt menu and every Restart button of
+# the shell go through omarchy-system. The write is one file in /run and its
+# failure changes nothing.
+#
+# Against Omarchy 4.6.3.
+#
+diff --git i/bin/omarchy-system w/bin/omarchy-system
+--- i/bin/omarchy-system
++++ w/bin/omarchy-system
+@@ -101,6 +101,13 @@
+     wait "$cover_pid"
+   fi
+ 
++  # omamobile (0073): a person asked for this restart or power off, say so for the release's restart count (the device
++  # package notes it at shutdown). Writing it never holds anything up.
++  local asked=${OMAMOBILE_ASKED:-/run/omamobile-asked}/person
++  if [[ $action != "logout" ]]; then
++    { printf '%s\n' "$action" >"$asked"; } 2>/dev/null || true
++  fi
++
+   if "${command[@]}"; then
+     # The unit kills the delayed OSD when this script exits, so stay until the session goes down.
+     if [[ -n $osd_pid ]]; then
+@@ -108,6 +115,7 @@
+     fi
+   else
+     local status=$?
++    rm -f "$asked" 2>/dev/null
+     if [[ -n $osd_pid ]]; then
+       kill "$osd_pid" 2>/dev/null
+       omarchy-shell -q osd close

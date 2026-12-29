@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Note at shutdown that a person asked for this restart
+# stopped before the file systems it writes to
+RequiresMountsFor=/var/lib
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/lib/omamobile/sm8150-oneplus/restart-asked
+TimeoutStopSec=5

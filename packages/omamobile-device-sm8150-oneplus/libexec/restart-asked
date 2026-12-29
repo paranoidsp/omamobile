@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# restart-asked: at shutdown, a restart or power off a person asked for in the menu goes into the record (restart-note).
+# The menu leaves a file in /run/omamobile-asked (omamobile-omarchy, patch 0073); one older than 3 minutes is from a try
+# that came to nothing. Its content is never read. A power key held until the phone goes off runs none of this: such an end
+# is unclean and counts.
+#   restart-asked [--now]   --now: don't ask systemd whether the phone is going down (tests)
+here=$(dirname "${BASH_SOURCE[0]}")
+f=${OMAMOBILE_ASKED:-/run/omamobile-asked}/person
+[[ -f $f && ! -L $f ]] || exit 0
+[[ ${1:-} == --now || $(systemctl is-system-running 2>/dev/null) == stopping ]] || exit 0
+(($(date +%s) - $(stat -c %Y "$f") > 180)) || "${RESTART_NOTE:-$here/restart-note}" person "restart or power off asked for in the menu" || true
+rm -f "$f"
+exit 0

@@ -409,6 +409,14 @@ RESTART_NOTES=$rn/d/restarts.tsv BOOT_ID_FILE=$rn/boot "$note" bt-guard wedged
 [[ $(wc -l <"$rn/d/restarts.tsv") == 3 && $(grep -c '^# since 2' "$rn/d/restarts.tsv") == 1 ]] || fail "restart-note: one header, one line a call"
 [[ $(awk -F'\t' 'NR==2{print $2, $3, $4}' "$rn/d/restarts.tsv") == "aaaabbbb modem-guard gone for good" ]] || fail "restart-note: boot, who, reason"
 RESTART_NOTES=/proc/nope/x "$note" bt-guard wedged 2>/dev/null || fail "restart-note never fails its caller"
+# restart-asked: a fresh request of the menu becomes "person", an old one doesn't, and it is used once
+asked=$r/usr/lib/omamobile/sm8150-oneplus/restart-asked
+ask() { echo reboot >"$rn/person"; OMAMOBILE_ASKED=$rn RESTART_NOTES=$rn/asked.tsv "$asked" --now; }
+ask; [[ $(awk -F'\t' 'END{print $3}' "$rn/asked.tsv") == person && ! -e $rn/person ]] || fail "restart-asked: noted once"
+echo reboot >"$rn/person"; touch -d '10 min ago' "$rn/person"; OMAMOBILE_ASKED=$rn RESTART_NOTES=$rn/asked.tsv "$asked" --now
+[[ $(grep -c person "$rn/asked.tsv") == 1 ]] || fail "restart-asked: a try that came to nothing is not noted"
+[[ $(readlink "$r/usr/lib/systemd/system/multi-user.target.wants/omamobile-sm8150-restart-asked.service") == ../omamobile-sm8150-restart-asked.service ]] || fail "restart-asked is running after a start"
+grep -qx 'ExecStop=/usr/lib/omamobile/sm8150-oneplus/restart-asked' "$r/usr/lib/systemd/system/omamobile-sm8150-restart-asked.service" || fail "restart-asked runs at shutdown"
 rm -rf "$rn"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"

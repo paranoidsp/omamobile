@@ -14,7 +14,7 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile test/update.sh \
-         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
+         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/restart-asked.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
 for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py test/lock-hint.py; do
@@ -158,7 +158,7 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   mkdir -p "$t/omarchy-pkg"
   bsdtar -xf "$pkg" -C "$t/omarchy-pkg" .PKGINFO usr/bin/omarchy-apply-lock usr/bin/omarchy-system-sleep-lock \
     usr/bin/omarchy-launch-shell usr/bin/omarchy-hyprland-session-lock-stranded \
-    usr/bin/omarchy-crash-watch usr/bin/omarchy-agent-crash
+    usr/bin/omarchy-crash-watch usr/bin/omarchy-agent-crash usr/bin/omarchy-system
   # The packaged source alias is absolute /usr/bin. Normalize this one test
   # input inside the fake root; never follow it into the host's installed tree.
   install -Dm755 "$t/omarchy-pkg/usr/bin/omarchy-system-sleep-lock" "$t/omarchy-pkg/usr/share/omarchy/bin/omarchy-system-sleep-lock"
@@ -172,6 +172,8 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/stranded-lock.sh || fail "stranded-lock"
   # Patch 0064 run against the real crash watcher, with fakes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/crash-notice.sh || fail "crash-notice"
+  # Patch 0073 run against the real omarchy-system, with fakes.
+  OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/restart-asked.sh || fail "restart-asked"
 else
   bash test/lock-pam.sh || fail "lock-pam"
   pass "lock-pam against the real omarchy-apply-lock # SKIP no omarchy package or bsdtar"
