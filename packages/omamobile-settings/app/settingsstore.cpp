@@ -721,6 +721,31 @@ void SettingsStore::change(const QStringList &args, const QString &okText) {
     });
 }
 
+void SettingsStore::preview(const QString &id, const QVariant &value) {
+    const auto s = setting(id);
+    QStringList argv = s.value("live_set").toStringList();
+    if (argv.isEmpty()) return;
+    const auto v = s.value("type") == "int" ? QString::number(qRound(value.toDouble())) : value.toString();
+    argv.replaceInStrings(QStringLiteral("{value}"), v);
+    if (m_preview) m_previewNext = argv;
+    else runPreview(argv);
+}
+
+void SettingsStore::runPreview(const QStringList &argv) {
+    m_preview = new QProcess(this);
+    m_preview->setStandardOutputFile(QProcess::nullDevice());
+    m_preview->setStandardErrorFile(QProcess::nullDevice());
+    const auto done = [this] {
+        if (!m_preview) return;
+        m_preview->deleteLater();
+        m_preview = nullptr;
+        if (!m_previewNext.isEmpty()) runPreview(std::exchange(m_previewNext, {}));
+    };
+    connect(m_preview, &QProcess::finished, this, done);
+    connect(m_preview, &QProcess::errorOccurred, this, [done](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) done(); });
+    m_preview->start(argv.first(), argv.mid(1));
+}
+
 void SettingsStore::set(const QString &id, const QVariant &value) {
     if (!kId.match(id).hasMatch()) return;
     QString v;

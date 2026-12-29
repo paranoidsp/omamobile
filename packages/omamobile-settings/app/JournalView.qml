@@ -659,7 +659,7 @@ Item {
                     SettingsBusy { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
                     SettingsLabel {
                         // follows the bar while it moves; the value being saved after that
-                        text: slider.visible && slider.pressed ? store.display(slider.value, dp.settingId) : root.valueText(dp.s)
+                        text: slider.visible && (slider.pressed || slider.held !== null) ? store.display(slider.value, dp.settingId) : root.valueText(dp.s)
                         color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold
                         opacity: dp.s.saving === true || !dp.known ? .5 : 1
                     }
@@ -677,9 +677,27 @@ Item {
                         Layout.fillWidth: true
                         from: dp.s.min !== undefined ? dp.s.min : 0; to: dp.s.max !== undefined ? dp.s.max : 100
                         stepSize: dp.s.step || (dp.s.type === "int" ? 1 : 0.05); snapMode: Slider.SnapAlways
-                        value: typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
-                        enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
-                        onPressedChanged: if (!pressed && value !== dp.s.value) store.set(dp.settingId, value)
+                        // What the finger chose, until it is saved: the phone has it already (preview), and the save,
+                        // which takes a second, comes once, a second after the last move. Never locked by a save.
+                        property var held: null
+                        property var sent: null
+                        value: held !== null ? held : typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
+                        enabled: !dp.checking && !dp.locked && !dp.off
+                        onMoved: { held = value; store.preview(dp.settingId, value); settle.restart() }
+                        onPressedChanged: if (!pressed && held !== null) settle.restart()
+                        function save() {
+                            if (held !== null && held !== sent && held !== dp.s.value) { sent = held; store.set(dp.settingId, held) }
+                        }
+                        Component.onDestruction: save()
+                        Timer {
+                            id: settle
+                            interval: 1000
+                            onTriggered: {
+                                if (slider.pressed || dp.s.saving === true) restart()
+                                else if (slider.held !== null && slider.held !== slider.sent && slider.held !== dp.s.value) { slider.save(); restart() }
+                                else { slider.held = null; slider.sent = null }   // saved, or refused: show what is true
+                            }
+                        }
                     }
                     RowLayout {
                         Layout.fillWidth: true

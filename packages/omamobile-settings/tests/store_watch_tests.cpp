@@ -262,6 +262,40 @@ private slots:
         }
         qputenv("OMAMOBILE_SETTINGS_CLI", cli);
     }
+    // A slider's level follows the finger while a save hangs: the previews don't wait for it, and ten quick moves
+    // don't queue ten runs, only the newest value is run after the one under way.
+    void aHungSaveDoesNotHoldTheSlider() {
+        const auto d = m_dir.path() + "/slider";
+        QDir().mkpath(d + "/schema");
+        const auto write = [](const QString &path, const QByteArray &text) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(text) == text.size(); };
+        QVERIFY(write(d + "/cli.sh", QStringLiteral("#!/bin/sh\n[ \"$1\" != set ] || exec sleep 30\nexec '%1' \"$@\"\n").arg(QString::fromUtf8(SOURCE_DIR "/bin/omamobile-set")).toUtf8()));
+        QVERIFY(write(d + "/apply.sh", QStringLiteral("#!/bin/sh\nsleep 0.05\necho \"$1\" >>'%1/levels'\n").arg(d).toUtf8()));
+        for (const auto &f : {d + "/cli.sh", d + "/apply.sh"}) QVERIFY(QFile::setPermissions(f, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(write(d + "/schema/10.toml", ("[\"sound.level\"]\ntype = \"int\"\npage = \"Sound & Haptics\"\nmin = 0\nmax = 100\nstep = 5\nenforce = false\napply = \"live\"\ndefault = 30\n"
+            "set = [\"" + d + "/apply.sh\", \"{value}\"]\nget = [\"echo\", \"30\"]\n").toUtf8()));
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS"), cli = qgetenv("OMAMOBILE_SETTINGS_CLI");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_CLI", (d + "/cli.sh").toUtf8());
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            store.begin("category:Sound & Haptics");
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready(), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(!row(store, "sound.level").value("checking").toBool(), 8000);
+            QCOMPARE(row(store, "sound.level").value("step").toInt(), 1);   // a percentage goes by ones
+            store.set("sound.level", 31);                                   // hangs for 30 s
+            for (int v = 41; v <= 50; ++v) store.preview("sound.level", v);
+            const auto levels = [&d] { QFile f(d + "/levels"); return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().split('\n') : QList<QByteArray>(); };
+            QTRY_VERIFY_WITH_TIMEOUT(!levels().isEmpty() && levels().last() == "50", 3000);
+            QVERIFY(levels().size() <= 3);
+            QVERIFY(row(store, "sound.level").value("saving").toBool());   // the save is still under way
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_CLI", cli);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
     // Regression settings-slow-start: the rows of the last run are there at once but never pass for the phone's state;
     // each value counts when its own probe has answered; a hung probe costs its own row only.
     static QVariantMap row(const SettingsStore &store, const QString &id) { return store.setting(id); }
