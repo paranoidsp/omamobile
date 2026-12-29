@@ -662,3 +662,11 @@ pass "background services have a memory ceiling; updates have none"
 grep -qx 'ExecStart=/usr/bin/voxtype -q --vad --vad-backend energy daemon' voice/65-voice-silence.conf || fail "voice typing without voice detection"
 grep -q 'voxtype.service.d/65-voice-silence.conf' install || fail "the voice detection setting isn't installed"
 pass "voice typing leaves a recording without speech alone"
+
+# The test unlock ends by itself
+t=$(mktemp -d); : > "$t/dev-unlock"
+expire=$(sed -n 's|^ExecStart=||p' vendor/systemd/system/omamobile-sm8150-test-unlock-expire.service)
+${expire/\/etc\/omamobile/$t}; [[ -e $t/dev-unlock ]] || fail "a fresh test unlock is removed at once"
+touch -d '-2 hours' "$t/dev-unlock"; ${expire/\/etc\/omamobile/$t}; [[ ! -e $t/dev-unlock ]] || fail "an old test unlock stays"
+[[ -L vendor/systemd/system/timers.target.wants/omamobile-sm8150-test-unlock-expire.timer ]] || fail "the timer isn't enabled"
+rm -rf "$t"; pass "the test unlock ends an hour after its last use"

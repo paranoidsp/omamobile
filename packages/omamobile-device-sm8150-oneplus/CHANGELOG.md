@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.19
+
+- The switch that lets tests open the lock screen turns itself off an hour after its last use.
+
 ## 0.13.17
 
 - Voice typing no longer types words it made up when the recording holds no speech.
