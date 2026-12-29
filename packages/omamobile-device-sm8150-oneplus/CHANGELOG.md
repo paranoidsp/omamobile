@@ -3,10 +3,14 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
-## 0.13.18
+## 0.13.20
 
 - Apps open faster: for the two seconds of a start the processor, the storage and the graphics chip run at full speed
   (with omamobile-shell 0.2.189-1.39). Not with a battery at 43 °C or more, and never faster than the heat guard allows.
+
+## 0.13.19
+
+- The switch that lets tests open the lock screen turns itself off an hour after its last use.
 
 ## 0.13.17
 
