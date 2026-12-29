@@ -323,6 +323,25 @@ def widget_of(s):
     return "text"
 
 
+def slider_step(s):
+    """What one notch of the app's slider is. A percentage goes by ones: the schema's 5 is for buttons and was what made
+    a slider jump. A coarser step (a call's volume, hours) is the hardware's or the meaning's and stays."""
+    step = s.get("step") or 1
+    return 1 if s["type"] == "int" and step <= 5 and s["id"] != "battery.charge_limit" and widget_of(s) == "slider" else step
+
+
+def slider_fields(s):
+    """What the app's slider needs: its notch, and what it may run by itself while the finger is on it (the value is
+    saved once, after)."""
+    d = {}
+    if s["type"] in ("int", "float") and widget_of(s) == "slider":
+        if "step" in s:
+            d["step"] = slider_step(s)
+        if s.get("apply") == "live" and s.get("risk", "safe") == "safe" and isinstance(s.get("set"), list):
+            d["live_set"] = s["set"]
+    return d
+
+
 def coerce(s, raw):
     """Parse and validate a value for schema entry s; raw may be a CLI string or a TOML value."""
     t = s["type"]
@@ -369,7 +388,7 @@ def coerce(s, raw):
         lo, hi = s.get("min"), s.get("max")
         if lo is not None and v < lo or hi is not None and v > hi:
             raise Fail(f"{s['id']} must be between {lo} and {hi}", 2)
-        step = s.get("step")
+        step = s.get("step") and slider_step(s)
         if step and lo is not None and t == "int" and (v - lo) % step:
             raise Fail(f"{s['id']} must be {lo} plus a multiple of {step}", 2)
     return v
@@ -1520,6 +1539,7 @@ def row(ctx, w, s, probe=False):
                            "apply", "scope", "per_device", "advanced", "summary") if k in s}
     d.update(id=i, value=w.effective(i), layer=w.source(i), locked=i in w.locks, backend=backend_kind(s),
              pending=os.path.exists(pending_path(i)))
+    d.update(slider_fields(s))
     if probe:
         d["available"] = available(s)
         if "choices_from" in s:
@@ -1616,6 +1636,7 @@ def build_row(w, i, s):
                                                  "choices_from")}
     d.update(value=w.effective(i), layer=w.source(i) or "default", locked=i in w.locks, widget=widget_of(s),
              backend=backend_kind(s), schema_source=s["source"])
+    d.update(slider_fields(s))
     return d
 
 

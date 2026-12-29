@@ -103,6 +103,9 @@ public:
     Q_INVOKABLE QString display(const QVariant &value, const QString &id) const;
     Q_INVOKABLE QString when(const QString &iso) const;
     Q_INVOKABLE void set(const QString &id, const QVariant &value);
+    // Applies a slider's value at once, without saving it: set() does that when the finger is done. One runs at a
+    // time and the newest value wins, so a drag never queues up and never waits for a save.
+    Q_INVOKABLE void preview(const QString &id, const QVariant &value);
     Q_INVOKABLE void reset(const QString &id);
     Q_INVOKABLE void undo(const QString &id);
     Q_INVOKABLE void revert(const QString &commit);
@@ -147,6 +150,9 @@ private:
     QStringList m_profiles;
     bool m_profilesKnown = false;
     QString m_justSet;
+    QProcess *m_preview = nullptr;
+    QStringList m_previewNext;
+    void runPreview(const QStringList &argv);
     // m_all: every row as the build gave it, plus what the probes said (available, live, choices). m_settings is what
     // the app draws, made from it by derive(). A row's value is the phone's own only once its probe has answered:
     // until then the row is `checking` (it shows the last value seen, faded, and takes no tap), and if the probe

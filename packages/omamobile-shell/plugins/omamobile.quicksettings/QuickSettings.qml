@@ -1897,7 +1897,30 @@ Item {
     // PipeWire names no default sink until something uses one (a volume key
     // through wpctl did), which left the row "No audio output" after boot.
     // Fall back to the first audio sink until it does.
-    readonly property var sink: Pipewire.defaultAudioSink || firstSink()
+    readonly property var output: Pipewire.defaultAudioSink || firstSink()
+    // omamobile-volume holds the phone's own speaker at a fixed level (0.1.6): moving it would only snap back. What
+    // the slider moves there is the volume of what is playing, its role's sink; earphones keep their own level.
+    readonly property var sink: controlled()
+
+    function node(name) {
+      var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+      for (var i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].name === name && nodes[i].audio) return nodes[i]
+      return null
+    }
+    function playing(role) {
+      var links = Pipewire.linkGroups ? Pipewire.linkGroups.values : []
+      for (var i = 0; i < links.length; i++) {
+        var l = links[i]
+        if (l && l.target && l.source && l.source.isStream && l.target.name === "omamobile.role." + role) return true
+      }
+      return false
+    }
+    function controlled() {
+      var out = output
+      if (!out || out.name !== "alsa_output.platform-sound.HiFi__Speaker__sink") return out
+      var role = playing("call") ? "call" : playing("alarm") ? "alarm" : playing("ring") ? "ring" : "media"
+      return node("omamobile.role." + role) || out   // no role sinks: the speaker is the volume, as before
+    }
 
     function firstSink() {
       var nodes = Pipewire.nodes ? Pipewire.nodes.values : []

@@ -182,7 +182,9 @@ ok(val("haptics.keypress.strength") == 40, "default comes from the schema")
 
 # --- validation
 ok(cli("set", "haptics.keypress.strength", "101").returncode == 2, "out of range refused")
-ok(cli("set", "haptics.keypress.strength", "42").returncode == 2, "off-step refused")
+ok(cli("set", "battery.charge_limit", "62").returncode == 2, "off-step refused")
+ok(next(r for r in json.loads(cli("list", "--json", check=0).stdout)["settings"] if r["id"] == "haptics.keypress.strength")["step"] == 1,
+   "a percentage slider goes by ones: the schema's 5 was what made it jump")
 ok(cli("set", "haptics.keypress.strength", "abc").returncode == 2, "not an int refused")
 ok(cli("set", "look.theme", "pink").returncode == 2, "enum outside its choices refused")
 ok(cli("set", "no.such", "1").returncode == 2, "unknown id refused")

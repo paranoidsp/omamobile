@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.9 (unreleased)
+
+- The audio panel's volume slider on the phone's speaker moves the Media volume, so it stays where you put it.
+
 ## 0.1.68-1.8 (unreleased)
 
 - A restart or power off from the phone's menu or a Restart button is noted as asked for by you, so that only restarts nobody asked for count as faults.

@@ -1186,6 +1186,17 @@ else
   pass "pull-down handle: a swipe up closes, a swipe down or a tap expands"
 fi
 
+# The volume slider moves what is playing while the speaker itself is held at its level.
+rc=0
+out=$(python3 -B test/quicksettings-volume.py 2>&1) || rc=$?
+if [[ $rc == 77 ]]; then
+  pass "volume slider's target # SKIP no qmltestrunner"
+elif [[ $rc != 0 ]]; then
+  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "volume slider's target (test/quicksettings-volume.py)"
+else
+  pass "volume slider: the playing role on the speaker, earphones their own level"
+fi
+
 # Open-time backend reads settle and spread out without delaying actions.
 rc=0
 out=$(python3 -B test/quicksettings-refresh.py \

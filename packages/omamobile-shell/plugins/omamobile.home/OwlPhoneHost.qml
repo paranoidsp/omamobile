@@ -162,7 +162,7 @@ QtObject {
     const fromCommand = function(text, parse) {
       return host.command(widget, text, 5, function(r) { done({ value: parse(String(r.out || "")) }) })
     }
-    if (kind === "volume") return fromCommand("wpctl get-volume @DEFAULT_AUDIO_SINK@", Phone.volumeFrom)
+    if (kind === "volume") return fromCommand("wpctl get-volume \"$(omamobile-volume node 2>/dev/null || echo @DEFAULT_AUDIO_SINK@)\"", Phone.volumeFrom)
     if (kind === "media") return fromCommand("playerctl metadata --format " + JSON.stringify(Phone.MEDIA_FORMAT) + " 2>/dev/null", Phone.mediaFrom)
     if (kind === "modes") return fromCommand("(" + Phone.TORCH_GET + ") 2>/dev/null || echo; makoctl mode 2>/dev/null", Phone.modesFrom)
     if (kind === "system") {

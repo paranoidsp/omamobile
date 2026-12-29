@@ -259,13 +259,19 @@ function actionArgv(name, args) {
   case "copy": return ["wl-copy", "--", s(0)]
   case "media": return ["playerctl", s(0) === "toggle" ? "play-pause" : s(0) === "open" ? "play" : s(0)]
   case "volume": {
-    var w = s(0), sink = "@DEFAULT_AUDIO_SINK@"
-    if (w === "up") return ["wpctl", "set-volume", sink, "5%+"]
-    if (w === "down") return ["wpctl", "set-volume", sink, "5%-"]
-    if (w === "mute") return ["wpctl", "set-mute", sink, "1"]
-    if (w === "unmute") return ["wpctl", "set-mute", sink, "0"]
-    if (w === "toggle") return ["wpctl", "set-mute", sink, "toggle"]
-    return ["wpctl", "set-volume", sink, Math.max(0, Math.min(100, Number(w) || 0)) + "%"]
+    // What a volume control may move is omamobile-volume's to say (the speaker itself is held at its level);
+    // without it, the output.
+    var w = s(0)
+    var cmd = function (verb, value) {
+      return ["sh", "-c", "if command -v omamobile-volume >/dev/null; then n=$(omamobile-volume node) || exit 1; else n=@DEFAULT_AUDIO_SINK@; fi; " +
+              "exec wpctl " + verb + " \"$n\" \"$0\"", value]
+    }
+    if (w === "up") return cmd("set-volume", "5%+")
+    if (w === "down") return cmd("set-volume", "5%-")
+    if (w === "mute") return cmd("set-mute", "1")
+    if (w === "unmute") return cmd("set-mute", "0")
+    if (w === "toggle") return cmd("set-mute", "toggle")
+    return cmd("set-volume", Math.max(0, Math.min(100, Number(w) || 0)) + "%")
   }
   }
   return null
