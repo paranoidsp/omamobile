@@ -35,7 +35,6 @@ Item {
   property real selTo: 0
   readonly property bool chosen: selTo > selFrom
 
-  // Rows and switches are a little lower here than elsewhere (56), so the graph and the first sources share one screen.
   readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property color ink: Commons.Color.popups.text
   readonly property color faint: Util.alpha(ink, 0.62)

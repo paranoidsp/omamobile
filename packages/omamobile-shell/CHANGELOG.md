@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.36 (unreleased)
+
+- The audio button: tap it, speak, tap again, and the words go to one Claude session, shown over the lower half of the
+  screen or as a full window.
+- Back always ends a full screen, a browser's own too. A pull from the top edge opens quick settings over a full screen;
+  the Keyboard tile stands in their first row, and a keyboard asked for there stays.
+- The buttons in the voice popup and the battery pages are at least 56 px high.
+
 ## 0.2.189-1.35 (unreleased)
 
 - The volume keys show one slim upright slider for one sound: the call's in a call, the ringtone's while a call rings,
