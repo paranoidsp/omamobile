@@ -142,6 +142,8 @@ Item {
     function init() {
       b.enabled = true
       b.sessionHidden = false
+      b.able = false
+      b.tapMode = "voice"
       b.shooting = false
       b.tuck = true
       b.place = { edge: "left", y: 0.5 }
@@ -206,7 +208,7 @@ Item {
       return null
     }
     function test_tapTalksAndNextTapSends() {
-      b.able = true
+      b.able = true; b.tapMode = "session"
       var a = findAgent(), y = find(b, "bubble").y + 20
       a.presses = a.finishes = 0
       tapTouch(8, y)
@@ -217,8 +219,17 @@ Item {
       compare(findPopup().taps, 0, "no list of targets")
       b.able = false
     }
-    function test_holdTalksUntilTheFingerLifts() {
+    function test_audioButtonIsOffUntilAskedFor() {
       b.able = true
+      var a = findAgent()
+      a.presses = 0
+      b.applyConfig('{"enabled": true}')
+      tapTouch(8, find(b, "bubble").y + 20)
+      compare(a.presses, 0, "Claude Code is there, but nobody switched the audio button on")
+      compare(findPopup().taps, 1, "the voice popup, as before")
+    }
+    function test_holdTalksUntilTheFingerLifts() {
+      b.able = true; b.tapMode = "session"
       var a = findAgent(), y = find(b, "bubble").y + 20
       a.presses = a.finishes = 0
       var t = touchEvent(top)

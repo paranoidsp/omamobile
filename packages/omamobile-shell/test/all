@@ -601,7 +601,7 @@ if command -v node >/dev/null; then
   node test/back-model.js || fail "back gesture model"
   node test/bubble-model.js || fail "screen agent bubble model"
   # 2026-12-20: a long press must not hide the bubble; dragging it onto the bottom X does
-  ! grep 'onLongPressed' plugins/omamobile.bubble/Bubble.qml | grep -q 'sessionHidden' || fail "bubble: a long press must not dismiss"
+  ! grep 'onLongPressed' plugins/omamobile.bubble/Bubble.qml | grep -c 'sessionHidden' >/dev/null || fail "bubble: a long press must not dismiss"
   grep -q 'dismissZone' plugins/omamobile.bubble/Bubble.qml && grep -q 'overDismiss' plugins/omamobile.bubble/Bubble.qml || fail "bubble: the drag-to-dismiss zone is missing"
   node test/agent-model.js || fail "the audio button's agent panel model"
   node test/bubble-popup-model.js || fail "screen agent bubble v2 popup model (mic released, confirm steps)"
