@@ -409,6 +409,26 @@ RESTART_NOTES=$rn/d/restarts.tsv BOOT_ID_FILE=$rn/boot "$note" bt-guard wedged
 [[ $(wc -l <"$rn/d/restarts.tsv") == 3 && $(grep -c '^# since 2' "$rn/d/restarts.tsv") == 1 ]] || fail "restart-note: one header, one line a call"
 [[ $(awk -F'\t' 'NR==2{print $2, $3, $4}' "$rn/d/restarts.tsv") == "aaaabbbb modem-guard gone for good" ]] || fail "restart-note: boot, who, reason"
 RESTART_NOTES=/proc/nope/x "$note" bt-guard wedged 2>/dev/null || fail "restart-note never fails its caller"
+# launch-boost: full speed while an app starts, the chip's own lowest speed again after it, whatever ended it
+lb=$tmp/boost; mkdir -p "$lb"/run/omamobile "$lb"/sys/devices/system/cpu/cpufreq/policy{0,4} "$lb"/sys/class/devfreq/{1.ufshc,2.gpu,3.other} "$lb"/sys/class/power_supply/b
+echo 300 >"$lb/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_min_freq"; echo 1785 >"$lb/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"
+echo 710 >"$lb/sys/devices/system/cpu/cpufreq/policy4/cpuinfo_min_freq"; echo 1400 >"$lb/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq"
+for d in 1.ufshc 2.gpu 3.other; do echo 99 >"$lb/sys/class/devfreq/$d/max_freq"; echo 9 >"$lb/sys/class/devfreq/$d/min_freq"; done
+echo 340 >"$lb/sys/class/power_supply/b/temp"
+speeds() { cat "$lb"/sys/devices/system/cpu/cpufreq/policy{0,4}/scaling_min_freq "$lb"/sys/class/devfreq/*/min_freq | xargs; }
+boost=$r/usr/lib/omamobile/sm8150-oneplus/launch-boost
+LAUNCH_BOOST_ROOT=$lb "$boost" off; [[ $(speeds) == "300 710 0 0 9" ]] || fail "launch-boost off: $(speeds)"
+LAUNCH_BOOST_ROOT=$lb LAUNCH_BOOST_S=1 "$boost" & bp=$!; sleep .4
+[[ $(speeds) == "1785 1400 99 99 9" ]] || fail "launch-boost: no faster than the heat guard allows, and nothing else: $(speeds)"
+echo 1 >"$lb/run/omamobile/launch-boost"; sleep 1; [[ $(speeds) == "1785 1400 99 99 9" ]] || fail "launch-boost: a second start gets its own time"
+wait $bp; [[ $(speeds) == "300 710 0 0 9" ]] || fail "launch-boost: back afterwards: $(speeds)"
+echo 431 >"$lb/sys/class/power_supply/b/temp"; LAUNCH_BOOST_ROOT=$lb LAUNCH_BOOST_S=1 "$boost" & bp=$!; sleep .3
+[[ $(speeds) == "300 710 0 0 9" ]] || fail "launch-boost: a hot battery gets no extra heat"; wait $bp
+u=$r/usr/lib/systemd/system
+[[ $(readlink "$u/multi-user.target.wants/omamobile-sm8150-launch-boost.path") == ../omamobile-sm8150-launch-boost.path ]] || fail "launch-boost waits for a start"
+grep -qx 'ExecStopPost=/usr/lib/omamobile/sm8150-oneplus/launch-boost off' "$u/omamobile-sm8150-launch-boost.service" || fail "launch-boost: back also after a crash"
+grep -qx 'f /run/omamobile/launch-boost 0620 root video -' "$r/usr/lib/tmpfiles.d/omamobile-sm8150-launch-boost.conf" || fail "launch-boost: the desktop's user may ask"
+pass "launch-boost: fast while an app starts, as before after it"
 # restart-asked: a fresh request of the menu becomes "person", an old one doesn't, and it is used once
 asked=$r/usr/lib/omamobile/sm8150-oneplus/restart-asked
 ask() { echo reboot >"$rn/person"; OMAMOBILE_ASKED=$rn RESTART_NOTES=$rn/asked.tsv "$asked" --now; }

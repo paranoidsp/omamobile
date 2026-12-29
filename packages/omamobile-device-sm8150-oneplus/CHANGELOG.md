@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.16
+
+- Apps open faster: for the two seconds of a start the processor, the storage and the graphics chip run at full speed
+  (with omamobile-shell 0.2.189-1.37). Not with a battery at 43 °C or more, and never faster than the heat guard allows.
+
 ## 0.13.15
 
 - A background program of the system that leaks memory is now stopped on its own, at 1 GB, before it can take the rest

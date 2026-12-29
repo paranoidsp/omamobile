@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Processor at full speed for the two seconds in which an app starts
+# someone who opens and closes apps quickly must not switch it off
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/launch-boost
+ExecStopPost=/usr/lib/omamobile/sm8150-oneplus/launch-boost off
+TimeoutStopSec=5
+LogLevelMax=notice
