@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.21
+
+- Wi-Fi is back about 3 seconds sooner after switching it on or waking the phone. The first question for an address often got
+  lost and was repeated only 2 seconds later; now it is repeated at once.
+- On a weak 5 GHz link the phone still asks the router for 2.4 GHz, but 15 seconds after joining, no longer while the first page loads.
+
 ## 0.13.20
 
 - Apps open faster: for the two seconds of a start the processor, the storage and the graphics chip run at full speed

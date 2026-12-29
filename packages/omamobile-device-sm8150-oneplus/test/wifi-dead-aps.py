@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """wifi-dead-aps: which access points it skips and when, from real kernel lines; then the real wpa_supplicant (in its own
 namespaces, no radio) takes and drops the list. The second part skips where wpa_supplicant or user namespaces are missing."""
-import importlib.machinery, importlib.util, os, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.machinery, importlib.util, os, shutil, struct, subprocess, sys, tempfile, time, unittest
 sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader('aps', os.path.join(here, '..', 'libexec', 'wifi-dead-aps'))
@@ -128,6 +128,92 @@ class Refused(unittest.TestCase):
         self.assertEqual(self.asked, [])
 
 
+    def test_after_joining_the_first_page_comes_before_the_question(self):
+        self.a.line('wlan0: deauthenticating from %s by local choice (Reason: 3=DEAUTH_LEAVING)' % B5, 100)       # Wi-Fi off
+        for x in ('%s denied authentication (status 33)' % B2, 'RX AssocResp from %s (capab=0x411 status=0 aid=1)' % B5, 'associated'):
+            self.a.line('wlan0: ' + x, 103)
+        self.assertEqual(self.a.tick(106), 103 + A.SETTLE - 106)
+        self.assertEqual(self.asked, [])
+        self.a.tick(103 + A.SETTLE)
+        self.assertEqual(self.asked, [B2])
+        self.assertEqual(self.refuse(120), A.AGAIN)     # that was a move, not a new join: 3 s as before
+
+    def test_switched_off_in_the_middle_of_a_move_is_a_new_join_too(self):
+        self.a.line('wlan0: disconnect from AP %s for new auth to %s' % (B5, B2), 100)       # then Wi-Fi off and on: no line for that
+        for x in ('%s denied authentication (status 33)' % B2, 'RX AssocResp from %s (capab=0x411 status=0 aid=1)' % B5, 'associated'):
+            self.a.line('wlan0: ' + x, 107)
+        self.assertEqual(self.a.tick(110), 107 + A.SETTLE - 110)
+
+
+def question(xid, kind=1, source=bytes(4), to=b'\xff' * 4, ports=(68, 67)):
+    body = bytes([1 if ports[0] == 68 else 2, 1, 6, 0]) + xid + bytes(228) + b'\x63\x82\x53\x63' + bytes([53, 1, kind, 255])
+    udp = struct.pack('!HHHH', *ports, len(body) + 8, 0) + body
+    return struct.pack('!BBHHHBBH', 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0) + source + to + udp
+
+
+class Address(unittest.TestCase):
+    ONE, TWO = b'\0\0\0\1', b'\0\0\0\2'
+
+    def test_repeated_until_the_answer(self):
+        q = A.Question()
+        q.seen(question(self.ONE), 0)
+        self.assertIsNone(q.due(.1))
+        self.assertEqual(q.due(.2), question(self.ONE))
+        self.assertIsNone(q.due(.3))
+        q.seen(question(self.TWO, 2, b'\1' * 4, ports=(67, 68)), .35)      # an answer to somebody else
+        self.assertEqual(q.due(.4), question(self.ONE))
+        q.seen(question(self.ONE, 2, b'\1' * 4, ports=(67, 68)), .5)
+        self.assertIsNone(q.due(.7))
+
+    def test_ends_before_networkmanager_asks_again_itself(self):
+        q = A.Question()
+        q.seen(question(self.ONE), 0)
+        sent = [t for t in range(1, 60) if q.due(t / 10 + .001)]
+        self.assertEqual(len(sent), A.REPEATS)
+        self.assertLess(sent[-1] / 10, 2)
+
+    def test_a_renewal_and_noise_are_left_alone(self):
+        for packet in (question(self.ONE, 3, b'\1' * 4, b'\2' * 4), b'', b'\x45' * 30, b'\x60' + bytes(300), question(self.ONE, ports=(5353, 5353))):
+            q = A.Question()
+            q.seen(packet, 0)
+            self.assertIsNone(q.due(1))
+
+
+WIRE = '''
+import runpy, socket, sys, time
+T = runpy.run_path(sys.argv[1] + '/wifi-dead-aps.py'); question = T['question']
+A, one = T['A'], b'\\0\\0\\0\\1'
+far = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x800)); far.bind(('far', 0x800)); far.settimeout(1)
+nm = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0)
+A.WATCH = 3; a = A.Asker(); a.link('near', time.monotonic()); time.sleep(.3)
+everyone = b'\\xff' * 6
+nm.sendto(b'\\x45' * 60, ('near', 0x800, 0, 0, everyone)); nm.sendto(question(one), ('near', 0x800, 0, 0, everyone))
+got = 0
+while got < 4:
+    got += far.recv(2048) == question(one)
+far.sendto(question(one, 5, b'\\1' * 4, ports=(67, 68)), ('far', 0x800, 0, 0, everyone)); time.sleep(.1)
+far.setblocking(False)
+try:
+    while far.recv(2048): pass
+except BlockingIOError: pass
+time.sleep(.7)
+try: far.recv(2048); sys.exit('asked again after the answer')
+except BlockingIOError: pass
+a.thread.join(4); sys.exit('still listening' if a.thread.is_alive() else 0)
+'''
+
+
+def wire():
+    """over a real pair of interfaces: a lost question comes again, an answer ends it, listening ends"""
+    ns = ['unshare', '-rn', 'sh', '-c', 'ip link add near type veth peer name far && ip link set near up && ip link set far up && exec "$@"', 'sh']
+    if subprocess.run(ns + ['true'], capture_output=True).returncode:
+        return print('skip - wifi-dead-aps: no network namespace here')
+    p = subprocess.run(ns + [sys.executable, '-B', '-c', WIRE, here], capture_output=True, text=True, timeout=30)
+    if p.returncode:
+        sys.exit('not ok - wifi-dead-aps: the question for an address over a real link: ' + (p.stderr or p.stdout)[-600:])
+    print('ok - wifi-dead-aps: a lost question for an address is asked again until the answer')
+
+
 BUS = '''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig><type>system</type><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth>
 <policy context="default"><allow user="*"/><allow own="*"/><allow send_type="method_call"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>'''
@@ -175,4 +261,5 @@ if __name__ == '__main__':
         subprocess.run(ns + [sys.executable, '-B', os.path.abspath(__file__), 'real'], check=True, timeout=60)
     else:
         print('skip - wifi-dead-aps: no wpa_supplicant or user namespaces')
+    wire()
     unittest.main()

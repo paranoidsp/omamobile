@@ -12,10 +12,19 @@ Scanning and moving to better access points stay as they are. Nothing is written
 The other way round: some routers refuse the first two tries on 2.4 GHz (status 33) to push a phone to 5 GHz, and take the
 third within seconds. wpa_supplicant tries once and then leaves that access point alone for up to half an hour, however weak
 5 GHz is. So after such a refusal, back on a weak link, it is asked again every 3 s, 3 times at most, then not for 10 min.
-"""
-import errno, os, re, select, subprocess, time
+Each question takes the link down for about 3 s, so after joining (Wi-Fi switched on, the phone woke) the first one waits 15 s:
+right away it fell on the first page and cost up to 20 s.
 
+And a third thing, because this sees first when the link is there (2026-12-30): what the phone sends in the first half second
+of a link can get lost. NetworkManager asks for an address right then and repeats it only after 2 s. So for a few seconds its
+question is watched, and sent again unchanged every 0.2 s until an answer comes. Listening ends with that; nothing runs in between.
+"""
+import ctypes, errno, os, re, select, socket, struct, subprocess, threading, time
+
+SO_ATTACH_FILTER = 26
 TIMEOUTS, KEEP, NO_LINK = 3, 3600, 5
+SETTLE = 15                             # seconds from joining to the first question that costs the link
+WATCH, REPEAT, REPEATS = 6, .2, 9       # NetworkManager's own second question comes 2 s after its first
 REFUSED, AGAIN, TRIES, REST, WEAK, BETTER = 33, 3, 3, 600, -75, 10    # dBm and dB
 MAC = '((?:[0-9a-f]{2}:){5}[0-9a-f]{2})'
 LINE = re.compile(r'(wl\w+): (?:(?:association|authentication) with %s timed out|RX (?:Re)?[Aa]ssocResp from %s .*status=(\d+)'
@@ -31,7 +40,8 @@ DENIED = re.compile(r'(wl\w+): %s denied authentication \(status (\d+)\)' % MAC)
 
 
 class Aps:
-    def __init__(self, tell, roam=lambda dev, ap: False):
+    def __init__(self, tell, roam=lambda dev, ap: False, link=lambda dev, now: None):
+        self.link = link                # link(interface, now): a link is there
         self.tell = tell                # tell(interface, set of BSSIDs): sets wpa_supplicant's list
         self.roam = roam                # roam(interface, BSSID): asks it to move there; False: not worth it or not possible
         self.asked = {}                 # BSSID: [tries so far, time of the first refusal]
@@ -39,6 +49,7 @@ class Aps:
         self.failed = {}                # BSSID: times of timeouts
         self.good = set()
         self.dev, self.linked, self.down_since, self.told = None, True, None, None
+        self.joining, self.joined = False, None         # the link was really gone, not a move; since when it is back
 
     def dead(self, now):
         for ap in list(self.failed):
@@ -64,10 +75,16 @@ class Aps:
                 self.again = None
                 self.asked.pop(answered, None)
         elif associated:
+            # Wi-Fi switched off in the middle of a move gives no line of its own: then the time without a link tells
+            if self.joining or self.down_since is not None and now - self.down_since >= NO_LINK:
+                self.joining, self.joined = False, now
             self.linked, self.down_since = True, None
+            self.link(self.dev, now)
             self.told = None            # NetworkManager may have made a new network object
         elif down:
             self.linked = False
+            if 'for new auth to' not in text:
+                self.joining = True
             if 'by local choice' in text:       # Wi-Fi off or another network picked
                 self.again = None
             if self.down_since is None:
@@ -85,6 +102,8 @@ class Aps:
         if not self.again or not self.linked:   # without a link wpa_supplicant tries by itself
             return None
         ap, due = self.again
+        if self.joined is not None:
+            due = max(due, self.joined + SETTLE)
         if now < due:
             return due - now
         self.again = None
@@ -162,11 +181,85 @@ class Wpa:
             log('ignoring %d access points of this network' % len(aps) if aps else 'all access points again')
 
 
+def dhcp(packet):
+    """(from the phone, transaction) of an IPv4 packet that is a broadcast DHCP question or an answer, else None"""
+    if len(packet) < 20 or packet[0] >> 4 != 4 or packet[9] != socket.IPPROTO_UDP:
+        return None
+    at = (packet[0] & 15) * 4
+    if len(packet) < at + 8 + 240:
+        return None
+    source, to = struct.unpack_from('!HH', packet, at)
+    if (source, to) == (68, 67) and packet[12:20] == bytes(4) + b'\xff' * 4:     # a renewal has an address and goes to the server
+        return True, packet[at + 12:at + 16]
+    if (source, to) == (67, 68):
+        return False, packet[at + 12:at + 16]
+
+
+class Question:
+    """NetworkManager's question for an address, as it goes out: what to send again, and when"""
+    def __init__(self):
+        self.packet = self.id = self.next = None
+        self.left = 0
+
+    def seen(self, packet, now):
+        kind = dhcp(packet)
+        if kind and kind[0]:
+            self.packet, self.id, self.next, self.left = packet, kind[1], now + REPEAT, REPEATS
+        elif kind and kind[1] == self.id:
+            self.left = 0
+
+    def due(self, now):
+        """the packet to send now, or None"""
+        if self.left and now >= self.next:
+            self.next, self.left = now + REPEAT, self.left - 1
+            return self.packet
+
+
+# IPv4, UDP, not a later fragment, to port 67 or 68: the kernel throws the rest away without waking us
+FILTER = [(0x28, 0, 0, 0xfffff000), (0x15, 0, 8, 0x800),        # protocol: IPv4
+          (0x30, 0, 0, 9), (0x15, 0, 6, 17), (0x28, 0, 0, 6), (0x45, 4, 0, 0x1fff),     # UDP, first fragment
+          (0xb1, 0, 0, 0), (0x48, 0, 0, 2), (0x15, 2, 0, 67), (0x15, 1, 0, 68),         # to port 67 or 68
+          (6, 0, 0, 0), (6, 0, 0, 0xffff)]
+
+
+class Asker:
+    """a new link: until WATCH seconds after it, NetworkManager's question is repeated while nobody answers"""
+    def __init__(self):
+        self.thread, self.until = None, 0
+
+    def link(self, dev, now):
+        self.until = now + WATCH
+        if not (self.thread and self.thread.is_alive()):
+            self.thread = threading.Thread(target=self.run, args=(dev,), daemon=True)
+            self.thread.start()
+
+    def run(self, dev):
+        try:
+            with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0) as s:
+                self.watch(s, dev)
+        except OSError as e:            # the interface went away: NetworkManager's own question remains
+            log('not watching for an address: %s' % e.strerror)
+
+    def watch(self, s, dev):
+        code = ctypes.create_string_buffer(b''.join(struct.pack('=HBBI', *x) for x in FILTER))
+        s.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER, struct.pack('@HP', len(FILTER), ctypes.addressof(code)))
+        s.bind((dev, 3))                # ETH_P_ALL: only this one shows what goes out; what this socket sends it doesn't see itself
+        q = Question()
+        while (now := time.monotonic()) < self.until:
+            again = q.due(now)
+            if again:
+                s.sendto(again, (dev, 0x800, 0, 0, b'\xff' * 6))
+            wait = min(self.until, q.next if q.left else self.until) - time.monotonic()
+            if select.select([s], [], [], max(0, wait))[0]:
+                q.seen(s.recv(2048), time.monotonic())
+
+
 def main():
     fd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
     os.lseek(fd, 0, os.SEEK_END)
     wpa = Wpa()
-    aps = Aps(wpa, wpa.roam)
+    asker = Asker()
+    aps = Aps(wpa, wpa.roam, asker.link)
     while True:
         select.select([fd], [], [], aps.tick(time.monotonic()))
         while True:
