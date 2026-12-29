@@ -61,6 +61,10 @@ import QtQuick
 Item {
   property real areaWidth
   property real areaHeight
+  property int leftRoom
+  property int rightRoom
+  property real stripTop
+  property int termHeight
   property bool inFull: false
   property bool recording: false
   property bool working: false

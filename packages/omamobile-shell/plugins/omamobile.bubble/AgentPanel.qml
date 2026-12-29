@@ -40,11 +40,15 @@ Item {
   readonly property bool recording: Agent.recording(phase)
   readonly property bool working: Agent.ring(desk)
   readonly property bool calls: Agent.dot(desk)
-  readonly property var top: Agent.find(ToplevelManager.toplevels.values)
-  readonly property bool inFull: view === "full" && top !== null && ToplevelManager.activeToplevel === top
+  readonly property var agentWindow: Agent.find(ToplevelManager.toplevels.values)
+  readonly property bool inFull: view === "full" && agentWindow !== null && ToplevelManager.activeToplevel === agentWindow
   readonly property bool overlay: view === "overlay"
   readonly property string transcriptPath: Voice.transcriptPath(Quickshell.env("XDG_RUNTIME_DIR") || "/tmp")
   readonly property int rowHeight: Math.max(48, Style.space(52))
+  // What the button takes of the strip at either side: it stays where the finger found it.
+  property int leftRoom: Style.space(12)
+  property int rightRoom: Style.space(4)
+  readonly property real stripTop: areaHeight - termHeight - overlayStrip.implicitHeight
   signal haptic()
 
   // ------------------------------------------------------------------ talking
@@ -67,8 +71,8 @@ Item {
     startProc.running = true
     startGuard.restart()
     lockProc.running = true
-    link.ready()
-    if (!inFull) show()
+    if (inFull) link.ready()
+    else show()
     return "ok"
   }
 
@@ -166,7 +170,7 @@ Item {
 
   AgentLink {
     id: link
-    shown: panel.top !== null && (panel.overlay || panel.inFull)
+    shown: panel.agentWindow !== null && (panel.overlay || panel.inFull)
     onFailed: panel.say("The agent didn't start. Your words are kept for the next try.")
   }
 
@@ -175,12 +179,12 @@ Item {
   property string address: ""
   readonly property var hyprTop: {
     var list = Hyprland.toplevels.values
-    for (var i = 0; i < list.length; i++) if (panel.top && list[i].wayland === panel.top) return list[i]
+    for (var i = 0; i < list.length; i++) if (panel.agentWindow && list[i].wayland === panel.agentWindow) return list[i]
     return null
   }
   onHyprTopChanged: if (hyprTop) { address = "0x" + String(hyprTop.address).replace(/^0x/, ""); placeSoon.restart() }
-  onTopChanged: {
-    if (top) { if (shownMs < 0 && pressed > 0) shownMs = Date.now() - pressed; opening.stop() }
+  onAgentWindowChanged: {
+    if (agentWindow) { if (shownMs < 0 && pressed > 0) shownMs = Date.now() - pressed; opening.stop() }
     else { address = ""; pinned = floating = true; wasFull = false; if (!opening.running) view = "none" }
   }
   // As phone.lua's rule opens it.
@@ -192,13 +196,14 @@ Item {
   function show() {
     if (view === "overlay") return "ok"
     if (view === "full") wasFull = true
+    link.ready()
     view = "overlay"
-    if (top) placeNow()
+    if (agentWindow) placeNow()
     else { opening.restart(); Quickshell.execDetached(Agent.WINDOW_ARGV) }
     return "ok"
   }
   // The window has this long to appear before the overlay gives up on it.
-  Timer { id: opening; interval: 8000; onTriggered: if (!panel.top) panel.view = "none" }
+  Timer { id: opening; interval: 8000; onTriggered: if (!panel.agentWindow) panel.view = "none" }
 
   function placeNow() {
     if (!address || view !== "overlay" || areaHeight <= 0) return
@@ -229,7 +234,7 @@ Item {
       return "ok"
     }
     view = "none"
-    if (top) top.close()
+    if (agentWindow) agentWindow.close()
     return "ok"
   }
 
@@ -311,7 +316,7 @@ Item {
     }
     Row {
       id: row
-      anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: Style.space(12); rightMargin: Style.space(4); bottomMargin: Style.space(2) }
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: panel.leftRoom; rightMargin: panel.rightRoom; bottomMargin: Style.space(2) }
       height: panel.rowHeight
       spacing: Style.space(4)
       Text {
@@ -350,7 +355,7 @@ Item {
     Text {
       id: words
       visible: panel.partial !== "" && panel.phase !== "idle"
-      anchors { left: parent.left; right: parent.right; bottom: row.top; leftMargin: Style.space(12); rightMargin: Style.space(12) }
+      anchors { left: parent.left; right: parent.right; bottom: row.top; leftMargin: panel.leftRoom; rightMargin: panel.rightRoom }
       height: Math.min(implicitHeight, font.pixelSize * 4.5)
       verticalAlignment: Text.AlignBottom
       clip: true
@@ -371,8 +376,8 @@ Item {
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     anchors { bottom: true; left: true; right: true }
     // Until the window is there, the strip stands on a plain ground of the same size: nothing jumps.
-    implicitHeight: overlayStrip.implicitHeight + (panel.top ? 0 : panel.termHeight)
-    margins.bottom: panel.top ? panel.termHeight : 0
+    implicitHeight: overlayStrip.implicitHeight + (panel.agentWindow ? 0 : panel.termHeight)
+    margins.bottom: panel.agentWindow ? panel.termHeight : 0
     exclusionMode: ExclusionMode.Normal
     color: Commons.Color.background
     WlrLayershell.namespace: "omamobile-agent"

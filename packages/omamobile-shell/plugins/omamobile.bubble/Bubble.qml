@@ -93,7 +93,7 @@ Item {
   property bool tuck: true
   // Out in full: for a moment after it was moved or came back.
   property bool out: true
-  readonly property bool tucked: tuck && !out
+  readonly property bool tucked: tuck && !out && !agentPanel.recording
   function comeOut() { out = true; tuckTimer.restart() }
   Timer { id: tuckTimer; interval: 2500; running: true; onTriggered: root.out = false }
   onShownChanged: if (shown) comeOut()
@@ -231,6 +231,10 @@ Item {
     id: agentPanel
     areaWidth: root.areaWidth
     areaHeight: root.areaHeight
+    readonly property int room: Model.stripRoom(root.shown, root.bubbleY, root.size, stripTop, areaHeight - termHeight,
+                                                root.tucked ? root.tuckWidth : root.size + root.margin)
+    leftRoom: Math.max(Style.space(12), root.place.edge === "left" ? room : 0)
+    rightRoom: Math.max(Style.space(4), root.place.edge === "right" ? room : 0)
     onHaptic: root.haptic()
   }
 

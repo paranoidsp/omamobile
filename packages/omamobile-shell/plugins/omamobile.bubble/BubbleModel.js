@@ -67,6 +67,11 @@ function restX(edge, tucked, size, tuckWidth, width, margin) {
   return edge === "left" ? 0 : Math.max(0, width - tuckWidth)
 }
 
+// How much of the agent strip (from top to bottom) the button stands on.
+function stripRoom(shown, bubbleY, size, top, bottom, width) {
+  return shown && bubbleY < bottom && bubbleY + size > top ? width + 4 : 0
+}
+
 // The saved place: {"edge": "left"|"right", "y": 0..1}. Default: right
 // edge, a little below the middle (in the thumb's reach).
 function readPlace(text) {
@@ -152,7 +157,7 @@ function hitBounds(bubbleX, bubbleWidth, windowWidth, tucked, dragging, backEdge
 if (typeof module !== "undefined") {
   module.exports = {
     TOGGLE_ARGV: TOGGLE_ARGV, AGENT_APP_ID: AGENT_APP_ID, edgeOf: edgeOf, dismissZone: dismissZone, overDismiss: overDismiss, clamp: clamp, yFrac: yFrac,
-    yFor: yFor, xFor: xFor, tuckedWidth: tuckedWidth, restX: restX, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen,
+    yFor: yFor, xFor: xFor, tuckedWidth: tuckedWidth, restX: restX, stripRoom: stripRoom, readPlace: readPlace, readConfig: readConfig, agentOpen: agentOpen,
     BACK_EDGE: BACK_EDGE, BACK_THRESHOLD: BACK_THRESHOLD, BACK_ARGV: BACK_ARGV,
     backEdgeAt: backEdgeAt, isBackSwipe: isBackSwipe, isVerticalEdgeDrag: isVerticalEdgeDrag, hitBounds: hitBounds
   }

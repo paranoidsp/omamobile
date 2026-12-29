@@ -7,7 +7,7 @@ W = os.environ["STANDIN"]
 a = sys.argv[1:]
 hooks = json.loads(a[a.index("--settings") + 1])["hooks"]
 sid = a[a.index("--resume") + 1] if "--resume" in a else "s%d" % time.time_ns()
-open(W + "/starts", "a").write(json.dumps(a[2:]) + "\n")
+open(W + "/starts", "a").write(json.dumps(a) + "\n")
 tokens = W + "/transcript"
 def hook(name, **k):
     k.update(hook_event_name=name, session_id=sid, transcript_path=tokens)

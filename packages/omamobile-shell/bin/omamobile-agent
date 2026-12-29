@@ -192,7 +192,7 @@ def claude_path():
 def session_argv(resume=""):
     c = read_json(CONFIG)
     if c.get("sessionCommand"):     # a stand-in, for tests
-        return shlex.split(str(c["sessionCommand"]))
+        return shlex.split(str(c["sessionCommand"])) + ["--settings", json.dumps(settings())]
     argv = [claude_path() or "claude", "--settings", json.dumps(settings()), "--name", "Phone"]
     model = c.get("sessionModel", MODEL)
     if model:
@@ -458,10 +458,14 @@ class Desk:
         if self.retry and now >= self.retry:
             self.flush()
         if self.phase == "starting" and self.queue:
-            if now - self.started > 20:
+            screen = ESC.sub("", tmux("capture-pane", "-p", "-t", "agent")[1])
+            if re.search(r"^\s*❯ \S", screen, re.M) and input_line(screen) is None:
+                self.note = "Answer the question below first. Your words are kept."
+            elif now - self.started > 20:
                 self.note = "The agent isn't ready yet. Its window says why."
             else:
-                self.retry = max(self.retry or 0, self.started + 20.1)
+                self.note = ""
+            self.retry = now + 1
         # Claude Code itself ended (/exit, a crash): so does the desk, unless words wait for a new one.
         if tmux("has-session", "-t", "agent")[0] != 0:
             if self.queue and now - self.started > 5:
