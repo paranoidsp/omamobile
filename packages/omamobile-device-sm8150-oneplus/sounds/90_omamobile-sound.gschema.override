@@ -1,3 +1,0 @@
-# the freedesktop notification sounds are too quiet for the phone's speaker (mobile-os#161)
-[org.gnome.desktop.sound]
-theme-name='omamobile'

@@ -57,12 +57,12 @@ install -d "$destination/etc/systemd/user"
 ln -sfn /dev/null "$destination/etc/systemd/user/localsearch-3.service"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
-# Notification sounds the speaker can carry (our own, sounds/make-sounds.py): a sound theme that inherits freedesktop,
-# made the default by a schema override; a theme the owner chooses still wins.
-for file in sounds/omamobile/index.theme sounds/omamobile/stereo/*.oga; do
-  install -Dm644 "$file" "$destination/usr/share/sounds/${file#sounds/}"
+# Notification sounds the speaker can carry (our own, sounds/make-sounds.py), under the freedesktop theme's names in
+# /usr/local/share, which libcanberra searches before /usr/share. A theme of our own would not be read: feedbackd follows
+# the sound theme setting only in a GNOME session.
+for file in sounds/stereo/*.oga; do
+  install -Dm644 "$file" "$destination/usr/local/share/sounds/freedesktop/stereo/${file##*/}"
 done
-install -Dm644 sounds/90_omamobile-sound.gschema.override "$destination/usr/share/glib-2.0/schemas/90_omamobile-sound.gschema.override"
 # No auto-sleep-default here: each phone's own package decides (the OnePlus 7's has it).
 for file in share/camera/simple/*.yaml; do install -Dm644 "$file" "$destination/etc/libcamera/ipa/simple/${file##*/}"; done
 install -Dm644 share/autobrightness.default "$destination/usr/share/omamobile/autobrightness.default"

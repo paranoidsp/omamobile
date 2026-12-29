@@ -1,11 +1,11 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""The two notification sounds of the "omamobile" sound theme, synthesized here (our own, no third-party samples):
+"""Our two notification sounds, synthesized here (our own, no third-party samples), under the freedesktop names:
 two or three short bell notes, high enough for the small speaker (the freedesktop ones peak at -15 dBFS around 460 Hz
 and can't be heard, mobile-os#161). Peak about -3 dBFS, below the ringtone's loudness, so earphones get nothing louder
 than they already do when the phone rings.
 
-  sounds/make-sounds.py      rewrites sounds/omamobile/stereo/*.oga (needs ffmpeg)
+  sounds/make-sounds.py      rewrites sounds/stereo/*.oga (needs ffmpeg)
 """
 import array, math, os, subprocess
 
@@ -36,7 +36,7 @@ def render(notes, tail=0.45, tau=0.16):
 
 
 if __name__ == "__main__":
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "omamobile", "stereo")
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo")
     for name, notes in SOUNDS.items():
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "-",
                         "-c:a", "libvorbis", "-q:a", "5", "-bitexact", "-fflags", "+bitexact",
