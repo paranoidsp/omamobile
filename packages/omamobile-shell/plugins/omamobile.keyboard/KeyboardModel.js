@@ -22,10 +22,24 @@
 // One that comes up later, for the drawer's search field, is not touched:
 // the home screen was up already.
 
-// Whether the keyboard is still one shown by hand after a visibility report
-// from omamobile-osk-watch: hiding ends it, showing keeps what we knew.
-function shownByHandAfter(shownByHand, visible) {
-  return visible ? !!shownByHand : false
+// Asked for by hand, a keyboard stays until it is put away by hand or the
+// application is left, with or without a text field. squeekboard drops it at
+// any change of the input method: as quick settings close and the focus goes
+// back to the window, or as a page gives a text field up. Then it is shown
+// again (holds), a few times and no more, in case something else insists.
+// The screen's lock ends it (Keyboard.qml asks before it shows it again).
+var HOLD_TRIES = 4
+var HOLD_WITHIN_MS = 5000
+// times: when it was shown again before (ms).
+function holds(shownByHand, visible, home, times, now) {
+  if (!shownByHand || visible || home) return false
+  return (times || []).filter(function(t) { return now - t < HOLD_WITHIN_MS }).length < HOLD_TRIES
+}
+
+// Another application is in front: a dialog of the same one isn't.
+function leftApp(from, to) {
+  if (!from || !to || from === to) return false
+  return String(from.appId || "") !== String(to.appId || "") || !from.appId
 }
 
 // The home screen is in front: the focused workspace holds no window (the
@@ -116,7 +130,7 @@ function addRows(listing) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { shownByHandAfter: shownByHandAfter, homeOnScreen: homeOnScreen, shouldHide: shouldHide,
+  module.exports = { HOLD_TRIES: HOLD_TRIES, HOLD_WITHIN_MS: HOLD_WITHIN_MS, holds: holds, leftApp: leftApp, homeOnScreen: homeOnScreen, shouldHide: shouldHide,
                      hideAsHomeComesUp: hideAsHomeComesUp, showAgain: showAgain,
                      TOGGLE_SETTLE_MS: TOGGLE_SETTLE_MS, toggleTarget: toggleTarget,
                      parseListing: parseListing, languageRows: languageRows, addRows: addRows }

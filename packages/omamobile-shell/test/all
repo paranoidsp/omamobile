@@ -162,7 +162,7 @@ if grep -n 'omamobile-back' hypr/phone.lua | grep -c above_lock >/dev/null; then
 # never sees the key (Pixel 7 Pro, 2026-11-10). Never ydotool (uinput, root).
 if grep -nE 'wtype|ydotool' "$b"; then fail "Back.qml sends Escape only through BackModel"; fi
 if grep -n 'ydotool' plugins/omamobile.back/BackModel.js; then fail "back never uses ydotool"; fi
-grep -c 'exec wtype -k Escape' plugins/omamobile.back/BackModel.js >/dev/null || fail "back sends Escape through a virtual keyboard"
+grep -c 'wtype -k Escape; ' plugins/omamobile.back/BackModel.js >/dev/null || fail "back sends Escape through a virtual keyboard"
 ( source ./PKGBUILD >/dev/null 2>&1; printf '%s\n' "${depends[@]}" | grep -cx wtype >/dev/null ) || fail "omamobile-shell depends on wtype for Back"
 # Back at an app's top level goes home: the app runs omamobile-home, the one
 # command for it (the shell can't tell that an app left Escape unused).
@@ -719,7 +719,7 @@ k=plugins/omamobile.keyboard/Keyboard.qml
 grep -c 'import "KeyboardModel.js" as KeyboardModel' "$k" >/dev/null || fail "the keyboard plugin imports its model"
 grep -c 'readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprland.focusedWorkspace)' "$k" >/dev/null || fail "the keyboard plugin follows the home screen"
 grep -c 'if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return' "$k" >/dev/null || fail "the keyboard plugin hides by the model's rule"
-grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'checkHome()' >/dev/null && grep -c 'shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)' "$k" >/dev/null \
+grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'checkHome()' >/dev/null && grep -c 'if (!oskOpen && shownByHand && !holdCheck.running) holdCheck.running = true' "$k" >/dev/null \
   || fail "the rule is checked when the home screen or the keyboard changes"
 grep -A3 'onHomeOnScreenChanged: {' "$k" | grep -c 'if (KeyboardModel.hideAsHomeComesUp(wasHome, homeOnScreen, oskOpen)) {' >/dev/null \
   && grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'wasHome = homeOnScreen' >/dev/null \

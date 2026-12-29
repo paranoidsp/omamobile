@@ -13,7 +13,7 @@ function plugin() {
   const p = { shownByHand: false, oskOpen: false, home: false, calls: [] }
   p.check = () => { if (M.shouldHide(p.shownByHand, p.oskOpen, p.home)) p.setVisible(false) }
   p.setVisible = (v) => { p.shownByHand = v; p.calls.push(v) }
-  p.report = (v) => { p.oskOpen = v; p.shownByHand = M.shownByHandAfter(p.shownByHand, v); p.check() }
+  p.report = (v) => { p.oskOpen = v; p.check() }
   p.goHome = (h) => {
     if (M.hideAsHomeComesUp(p.home, h, p.oskOpen)) p.setVisible(false)
     p.home = h
@@ -85,13 +85,24 @@ test("hiding ends 'shown by hand': a later automatic keyboard on home stays", ()
   assert.deepStrictEqual(p.calls, [true, false])
 })
 
-test("the keyboard going away on its own also ends it", () => {
-  const p = plugin()
-  p.setVisible(true); p.report(true)
-  p.report(false)             // squeekboard hid it (an input method change)
-  p.goHome(true)
-  p.report(true)
-  assert.deepStrictEqual(p.calls, [true])
+test("shown by hand and gone on its own (the input method changed): it comes up again, in the app only, not without end", () => {
+  assert.strictEqual(M.holds(true, false, false, [], 1000), true)
+  assert.strictEqual(M.holds(false, false, false, [], 1000), false, "put away by hand, or a text field's")
+  assert.strictEqual(M.holds(true, true, false, [], 1000), false, "it is up")
+  assert.strictEqual(M.holds(true, false, true, [], 1000), false, "home")
+  const often = [1000, 1100, 1200, 1300]
+  assert.strictEqual(often.length, M.HOLD_TRIES)
+  assert.strictEqual(M.holds(true, false, false, often, 1400), false, "something else insists")
+  assert.strictEqual(M.holds(true, false, false, often, 1300 + M.HOLD_WITHIN_MS), true, "a while later is another matter")
+})
+
+test("another app in front ends it; the same app's dialog doesn't", () => {
+  const a = { appId: "chromium" }, b = { appId: "chromium" }, c = { appId: "foot" }
+  assert.strictEqual(M.leftApp(a, a), false)
+  assert.strictEqual(M.leftApp(a, b), false)
+  assert.strictEqual(M.leftApp(a, c), true)
+  assert.strictEqual(M.leftApp(null, c), false)
+  assert.strictEqual(M.leftApp({ appId: "" }, { appId: "" }), true, "nameless windows: each its own")
 })
 
 test("staying in an app keeps a keyboard shown by hand", () => {

@@ -14,11 +14,15 @@ function dataOffStatus(status) {
 // Node can test the rules in test/tiles-model.js through module.exports.
 //
 // The layout is per user, in ~/.config/omamobile/quicksettings.json:
-//   { "version": 1, "tiles": ["wifi", "bluetooth", ...] }
+//   { "version": 2, "tiles": ["wifi", "bluetooth", ...] }
 // Unknown ids (a tile a later version dropped) and duplicates are skipped;
 // a missing or unreadable file means the default layout.
 
-var VERSION = 1
+// Version 2: the Keyboard tile stands in the first row, since a full screen
+// has no other way to the keyboard. A layout from before gets it there once,
+// as it is read; the next save writes version 2, and from then on the tile is
+// where the owner put it, or gone if removed.
+var VERSION = 2
 
 // Every tile the sheet knows, in the order the "available" list shows them.
 var CATALOG = [
@@ -57,10 +61,10 @@ var CATALOG = [
 // reaches them only by keyboard shortcut, so a tile is their touch path
 // (TOUCH-PLAN 1.12), and appending them leaves the first page as it was.
 var DEFAULT_LAYOUT = [
-  "wifi", "bluetooth", "dnd", "torch",
-  "mobile-data", "rotation-lock", "airplane", "location",
-  "battery-saver", "dark-theme", "night-light", "nfc",
-  "fingerprint", "keyboard", "clipboard", "dictation"
+  "wifi", "bluetooth", "dnd", "keyboard",
+  "torch", "mobile-data", "rotation-lock", "airplane",
+  "location", "battery-saver", "dark-theme", "night-light",
+  "nfc", "fingerprint", "clipboard", "dictation"
 ]
 
 var QUICK_COUNT = 4
@@ -102,7 +106,18 @@ function parseConfig(text) {
   var data = null
   try { data = JSON.parse(String(text || "")) } catch (error) { return defaults() }
   if (!data || typeof data !== "object" || !Array.isArray(data.tiles)) return defaults()
-  return sanitize(data.tiles)
+  var list = sanitize(data.tiles)
+  return Number(data.version) >= 2 ? list : withKeyboardUpFront(list)
+}
+
+// The Keyboard tile into the first row (its last place), if it isn't there.
+// A layout with no tiles at all stays so.
+function withKeyboardUpFront(list) {
+  var at = indexOf(list, "keyboard")
+  if (list.length === 0 || (at >= 0 && at < QUICK_COUNT)) return list
+  var rest = list.filter(function(id) { return id !== "keyboard" })
+  rest.splice(Math.min(QUICK_COUNT - 1, rest.length), 0, "keyboard")
+  return rest
 }
 
 // A layout from the command line: a JSON array, or ids separated by spaces
@@ -320,6 +335,7 @@ if (typeof module !== "undefined") {
     defaults: defaults,
     sanitize: sanitize,
     parseConfig: parseConfig,
+    withKeyboardUpFront: withKeyboardUpFront,
     parseList: parseList,
     serialize: serialize,
     available: available,

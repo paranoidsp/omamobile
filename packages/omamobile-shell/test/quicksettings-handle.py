@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""The pull-down's handle, as QuickSettings.qml has it: a swipe up on it closes, a tap expands, under real Qt events."""
+"""The pull-down's handle, as QuickSettings.qml has it: a swipe up on it closes, a tap expands, under real Qt events.
+And the strip at the top edge over a full-screen window: a pull opens quick settings, once; a tap doesn't."""
 
 import os
 import re
@@ -29,7 +30,9 @@ source = SOURCE.read_text()
 sheet_area = block(source, source.index("      MouseArea {\n        id: drag\n"))
 row = source.index("      Item {\n        id: handleRow\n")
 handle_area = block(source, source.index('        MouseArea {\n          objectName: "handle"', row))
-areas = [re.sub(r"\bStyle\.", "style.", a) for a in (sheet_area, handle_area)]
+areas = [re.sub(r"\bStyle\.", "style.", a) for a in (sheet_area, handle_area, block(source, source.index("    MouseArea {\n      id: pull\n")))]
+if not re.search(r"visible: root\.pullStripShown && \(!root\.opened \|\| pull\.pressed\)", source) or "launcher.saverOnScreen !== true" not in source:
+    sys.exit("the top edge strip: over a full-screen window, not over the screensaver, gone once quick settings are open")
 
 qml = """import QtQuick
 import QtTest
@@ -47,6 +50,10 @@ TestCase {
         property bool expanded: false
         property int dismissed: 0
         function dismiss() { dismissed++ }
+        property var summoned: []
+        readonly property string pluginId: "omamobile.quicksettings"
+        property var shell: ({ summon: function(id, payload) { root.summoned = root.summoned.concat([id]) } })
+        Item { width: 360; height: 16; z: 5; visible: test.strip; %s }
         Item {
             id: sheet
             width: 360
@@ -62,6 +69,15 @@ TestCase {
             }
         }
     }
+    property bool strip: false
+    function test_pull() {
+        strip = true
+        mousePress(root, 180, 4); mouseMove(root, 180, 20, 10); compare(root.summoned, [])
+        mouseMove(root, 180, 40, 10); mouseMove(root, 180, 90, 10); mouseRelease(root, 180, 90)
+        compare(root.summoned, ["omamobile.quicksettings"])
+        mouseClick(root, 180, 6); compare(root.summoned.length, 1)
+        strip = false
+    }
     function init() { root.expanded = false; root.dismissed = 0; drag.offset = 0; wait(10) }
     // from the handle, by `dy` in ten steps, the finger's place on the screen
     function swipe(dy) {
@@ -76,7 +92,7 @@ TestCase {
     function test_aLittleWayDoesNothing() { swipe(-30); compare(root.dismissed, 0); compare(root.expanded, false) }
     function test_swipeDownExpands() { swipe(120); compare(root.dismissed, 0); compare(root.expanded, true) }
 }
-""" % tuple(areas)
+""" % (areas[2], areas[0], areas[1])
 
 with tempfile.TemporaryDirectory() as d:
     path = Path(d) / "tst_handle.qml"
