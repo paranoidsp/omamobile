@@ -2554,7 +2554,24 @@ Item {
           width: Math.max(96, Style.space(120))
           height: Math.max(44, parent.height)
           cursorShape: Qt.PointingHandCursor
-          onClicked: root.expanded = !root.expanded
+          // This target lies over the sheet's own swipe area, so it swipes too:
+          // up puts the pull-down away, down expands it, a tap does either.
+          // Measured in the window: the sheet moves with the finger.
+          property real startY: 0
+          property bool moved: false
+          onPressed: function(mouse) { startY = mapToItem(null, mouse.x, mouse.y).y; moved = false; drag.offset = 0 }
+          onPositionChanged: function(mouse) {
+            var dy = mapToItem(null, mouse.x, mouse.y).y - startY
+            if (Math.abs(dy) > Style.space(8)) moved = true
+            drag.offset = Math.min(0, dy)
+            if (dy > Style.space(40) && !root.expanded) root.expanded = true
+          }
+          onReleased: {
+            if (drag.offset < -Style.space(60)) root.dismiss()
+            drag.offset = 0
+          }
+          onCanceled: drag.offset = 0
+          onClicked: if (!moved) root.expanded = !root.expanded
         }
       }
     }
