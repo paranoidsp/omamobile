@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
 """Night light: how warm, how much darker, and by itself from one time to another.
 
@@ -31,6 +31,8 @@ RANGE = {'warmth': (0, 100), 'dim': (0, 60)}
 FAKE = os.environ.get('NIGHTLIGHT_NOW')
 QUIET = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'timeout': 20}
 os.environ.setdefault('OMARCHY_PATH', '/usr/share/omarchy')
+if '/usr/share/omarchy/bin' not in os.environ.get('PATH', '').split(':'):
+    os.environ['PATH'] = os.environ.get('PATH', '/usr/bin') + ':/usr/share/omarchy/bin'
 
 
 def valid(key, v):
@@ -73,6 +75,46 @@ def boot():
         return f.read().strip()
 
 
+def temperature():
+    """What hyprsunset is set to, asked directly; None when it isn't running or doesn't say."""
+    try:
+        r = subprocess.run(['hyprctl', 'hyprsunset', 'temperature'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.fullmatch(r'(\d+)(\.\d+)?', r.stdout.strip())
+    return int(m.group(1)) if m else None
+
+
+def settled():
+    """hyprsunset has run for 3 s: a younger one may still set its own start value over ours (as in Omarchy's toggle)."""
+    try:
+        r = subprocess.run(['pgrep', '-u', str(os.getuid()), '-x', '-O', '3', 'hyprsunset'], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def quick(on):
+    """With hyprsunset running, what Omarchy's toggle does (4000 K or ours; 6500 K and the identity), without its four programs and
+    their waits: they took 0.8 s on the OnePlus 7. False: not done, go the long way."""
+    if temperature() is None or not settled():
+        return False
+    if on:
+        if not colour(settings()):
+            return False
+    elif not (sunset('temperature', 6500) and sunset('identity') and sunset('gamma', 100)):
+        return False
+    t = temperature()
+    if t is None or (t < 6000) != on:
+        return False
+    try:        # the sign in Omarchy's bar; nobody waits for it
+        subprocess.Popen(['omarchy-shell', '-q', 'nightlight', 'refresh'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+    return True
+
+
 def is_on():
     r = subprocess.run(['omarchy', 'toggle', 'nightlight', '--status'], capture_output=True, text=True, timeout=10)
     return '"enabled":true' in r.stdout
@@ -99,6 +141,8 @@ def darker():
 
 
 def switch(on):
+    if quick(on):
+        return
     if is_on() != on:
         subprocess.run(['omarchy', 'toggle', 'nightlight'], **QUIET)
         if is_on() != on:

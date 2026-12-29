@@ -19,14 +19,19 @@ with tempfile.TemporaryDirectory() as d:
 
     # Like Omarchy's: off is 6500, on is always 4000, the dimming (gamma) is left alone
     put('bin/omarchy', '''#!/bin/sh
+echo "$*" >> %s/toggled
 t=$(cat %s/temperature)
 [ "$3" = --status ] && { [ "$t" -lt 6000 ] && echo '{"enabled":true}' || echo '{"enabled":false}'; exit; }
 [ -e %s/stuck ] && exit
 [ "$t" -lt 6000 ] && t=6500 || t=4000
 echo $t > %s/temperature
-''' % (d, d, d))
-    put('bin/hyprctl', '#!/bin/sh\n[ $# = 3 ] || { cat %s/"$2"; exit; }\necho "$3" > %s/"$2"\necho ok\n' % (d, d))
-    for f in ('omarchy', 'hyprctl'):
+''' % (d, d, d, d))
+    # hyprsunset keeps saying 6500 after "identity", as the real one
+    put('bin/hyprctl', '#!/bin/sh\n[ "$2" = identity ] && { echo ok; exit; }\n[ $# = 3 ] || { cat %s/"$2"; exit; }\necho "$3" > %s/"$2"\necho ok\n' % (d, d))
+    put('bin/pgrep', '#!/bin/sh\n[ ! -e %s/young ]\n' % d)
+    put('bin/omarchy-shell', '#!/bin/sh\nexit 0\n')
+    put('toggled', '')
+    for f in ('omarchy', 'hyprctl', 'pgrep', 'omarchy-shell'):
         os.chmod(d + '/bin/' + f, 0o755)
     env = {**os.environ, 'PATH': d + '/bin:' + os.environ['PATH'], 'XDG_STATE_HOME': d + '/state', 'XDG_CONFIG_HOME': d + '/config',
            'NIGHTLIGHT_NOW': '2026-12-24T12:00', 'NIGHTLIGHT_BOOT': '1'}
@@ -87,6 +92,11 @@ echo $t > %s/temperature
     for bad in (('warmth', '101'), ('warmth', '-1'), ('dim', '61'), ('dim', 'x'), ('from', '24:00'), ('to', '7:00'), ('schedule', '1')):
         run('set', *bad, rc=2)
     run('get', 'x', rc=1)
+    # with hyprsunset running none of that went through Omarchy's toggle, which waits (0.8 s on the OnePlus 7)
+    assert [l for l in text('toggled').split('\n') if l and '--status' not in l] == [], text('toggled')
+    put('young', '')                            # one that has just started: Omarchy's way, which waits for it
+    run('switch', 'on'); assert screen() == (5500, 70) and 'toggle nightlight' in text('toggled').split('\n')
+    run('switch', 'off'); assert screen() == off
     put('stuck', '')
     r = subprocess.run([prog, 'switch', 'on'], env=env, capture_output=True, text=True)
     assert r.returncode == 1 and 'did not go on' in r.stderr, r         # the tile goes back

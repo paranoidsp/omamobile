@@ -5,6 +5,9 @@
 # except what polkit already guards (systemctl for mobile data).
 set -u
 
+# the processor at full speed for a moment, on phones that have it (omamobile-sm8150-launch-boost)
+{ [ ! -w /run/omamobile/launch-boost ] || echo 1 >/run/omamobile/launch-boost; } 2>/dev/null
+
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
 tile=${1:-}
 want=${2:-}

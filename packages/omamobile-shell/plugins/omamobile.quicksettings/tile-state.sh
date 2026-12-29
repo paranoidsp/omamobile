@@ -5,6 +5,8 @@
 # TilesModel.parseProbe. "none" means the tile has no backend on this device.
 # Nothing here writes; each probe is bounded by timeout so a hung daemon
 # cannot hold the sheet's refresh.
+# The groups run at once, so the lines come in any order (each is written whole): one after the other they took
+# 0.85 s on the OnePlus 7.
 #
 #   airplane      with ModemManager's modem: on when the modem's radio is off
 #                 (Wi-Fi and Bluetooth may be on again, as on Android); else
@@ -66,6 +68,7 @@ modem_silent() {
   timeout 3 nmcli -t -f TYPE connection show 2>/dev/null | grep -qx gsm
 }
 
+network() {
 # airplane. The modem has no rfkill switch on Qualcomm phones, so blocked
 # switches alone would say "on" while it transmits.
 mm=
@@ -98,131 +101,6 @@ if have nmcli; then
   fi
 else
   echo "hotspot=none"
-fi
-
-# powerprofile
-profile=$(have powerprofilesctl && t powerprofilesctl get)
-echo "powerprofile=${profile:-none}"
-
-# saver: the battery saver (omamobile-saver), from its state file
-if have omamobile-saver; then
-  if grep '"on": true' "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/saver.json" >/dev/null 2>&1; then echo "saver=on"; else echo "saver=off"; fi
-fi
-
-# reading: from its state file. Offline only while airplane mode really is on: it can be ended with its own tile.
-if have reading-mode || [ -x "$HOME/.local/bin/reading-mode" ]; then
-  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
-  said=$(cat "$st/reading-mode.json" 2>/dev/null)
-  case $said in
-    '') echo "reading=off" ;;
-    *'"on": true'*'"offline": true'*) if [ -e "$st/airplane-restore" ]; then echo "reading=offline"; else echo "reading=on"; fi ;;
-    *'"on": true'*) echo "reading=on" ;;
-    *) echo "reading=unfinished" ;;
-  esac
-else
-  echo "reading=none"
-fi
-
-# theme
-if have omarchy-theme-color; then
-  echo "theme_mode=$(t omarchy-theme-color mode)"
-fi
-name_file="$HOME/.local/state/omarchy/current/theme.name"
-[ -r "$name_file" ] && echo "theme_name=$(head -n1 "$name_file")"
-
-# nightlight
-if have hyprsunset && have omarchy-toggle-nightlight; then
-  case $(t omarchy-toggle-nightlight --status) in
-    *'"enabled":true'*) echo "nightlight=on" ;;
-    *) # Omarchy's own switch leaves the darkening of Settings' night light: still on, then, and a tap takes it off
-      case $(t hyprctl hyprsunset gamma 2>/dev/null) in
-        '' | *[!0-9.]* | 100 | 100.*) echo "nightlight=off" ;;
-        *) echo "nightlight=on" ;;
-      esac ;;
-  esac
-else
-  echo "nightlight=none"
-fi
-
-# stayawake
-if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
-  echo "stayawake=on"
-  # The end the tile's long press set (tile-action.sh stay-awake more).
-  until=$(cat "$HOME/.local/state/omarchy/indicators/stay-awake" 2>/dev/null)
-  case $until in '' | *[!0-9]*) ;; *) echo "stayawake_until=$until" ;; esac
-else
-  echo "stayawake=off"
-fi
-
-# dnd_alarms: what alarms do now, for the Do not disturb tile: that changes nothing for them, only the sound mode does
-# (haptics.py alarm_in has the rule). Read from Settings' file: a Python start per look is too much here.
-if have omamobile-alarm-ring && have gsettings; then
-  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
-  mode=$(t gsettings get org.sigxcpu.feedbackd profile)
-  case $mode in *silent*) [ ! -e "$st/dnd-prev-profile" ] || mode=$(head -n1 "$st/dnd-prev-profile") ;; esac
-  case $mode in
-    *quiet*) row=alarms-vibrate how=loud ;;
-    *silent*) row=alarms-silent how=off ;;
-    *) row= how=loud ;;
-  esac
-  set_to=
-  [ -z "$row" ] || set_to=$(sed -n "s/.*\"$row\": *\"\([a-z]*\)\".*/\1/p" "$st/alarms.json" 2>/dev/null)
-  echo "dnd_alarms=${set_to:-$how}"
-fi
-
-# sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"
-# unless ringing); none without feedbackd's schema
-if have gsettings && sp=$(t gsettings get org.sigxcpu.feedbackd profile); then
-  case $sp in
-    *full*) echo "sound=off"; echo "sound_mode=ring" ;;
-    *quiet*) echo "sound=on"; echo "sound_mode=vibrate" ;;
-    *silent*) echo "sound=on"; echo "sound_mode=silent" ;;
-    *) echo "sound=none" ;;
-  esac
-else
-  echo "sound=none"
-fi
-
-# record
-if have omamobile-screenrecord && have wf-recorder; then
-  echo "record=$(t omamobile-screenrecord status || echo off)"
-else
-  echo "record=none"
-fi
-
-# timer: an alarm of mobile-os (omamobile-settings)
-if have mobile-os; then echo "timer=yes"; else echo "timer=none"; fi
-
-# sleep_now
-if have omamobile-sleepd && t omamobile-sleepd once-offered; then echo "sleep_now=yes"; else echo "sleep_now=none"; fi
-
-# sleep_power: the flag omamobile-sleepd goes by
-if have omamobile-sleepd; then
-  if [ -f "$HOME/.local/state/omarchy/toggles/omamobile-sleep" ]; then echo "sleep_power=on"; else echo "sleep_power=off"; fi
-else
-  echo "sleep_power=none"
-fi
-
-# dictation: the daemon writes idle, recording or transcribing to its state
-# file (state_file = "auto" in Omarchy's voxtype config). A stale file
-# outlives a stopped daemon, so the user service has to be active too.
-if have voxtype; then
-  if t systemctl --user is-active --quiet voxtype.service; then
-    vstate=
-    [ -n "${XDG_RUNTIME_DIR:-}" ] && vstate=$(head -n1 "$XDG_RUNTIME_DIR/voxtype/state" 2>/dev/null)
-    case $vstate in
-      recording) echo "dictation=on" ;;
-      transcribing) echo "dictation=busy" ;;
-      *) echo "dictation=off" ;;
-    esac
-  elif [ -x "${OMAMOBILE_VOICE_DEMAND:-/usr/local/lib/omamobile-voice-demand/voice-demand}" ] && [ "$(t systemctl --user is-enabled voxtype.service)" = disabled ]; then
-    # started on demand: a tap starts it, by way of the voice bar
-    echo "dictation=off"
-  else
-    echo "dictation=down"
-  fi
-else
-  echo "dictation=none"
 fi
 
 # data: the daemon's public state is world-readable; the bearer service's
@@ -354,3 +232,151 @@ sys.exit(0 if isinstance(s, dict) and s.get("available") and not s.get("running"
   fi
   if [ -n "$why" ]; then echo "data_status=$why"; fi
 fi
+}
+
+power() {
+# powerprofile
+# over D-Bus: powerprofilesctl is a Python program and took 0.15 s
+pp=org.freedesktop.UPower.PowerProfiles
+profile=$(have busctl && t busctl --system get-property $pp /org/freedesktop/UPower/PowerProfiles $pp ActiveProfile)
+case $profile in 's "'*'"') profile=${profile#s \"}; profile=${profile%\"} ;; *) profile=$(have powerprofilesctl && t powerprofilesctl get) ;; esac
+echo "powerprofile=${profile:-none}"
+
+# saver: the battery saver (omamobile-saver), from its state file
+if have omamobile-saver; then
+  if grep '"on": true' "${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/saver.json" >/dev/null 2>&1; then echo "saver=on"; else echo "saver=off"; fi
+fi
+}
+
+looks() {
+# reading: from its state file. Offline only while airplane mode really is on: it can be ended with its own tile.
+if have reading-mode || [ -x "$HOME/.local/bin/reading-mode" ]; then
+  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
+  said=$(cat "$st/reading-mode.json" 2>/dev/null)
+  case $said in
+    '') echo "reading=off" ;;
+    *'"on": true'*'"offline": true'*) if [ -e "$st/airplane-restore" ]; then echo "reading=offline"; else echo "reading=on"; fi ;;
+    *'"on": true'*) echo "reading=on" ;;
+    *) echo "reading=unfinished" ;;
+  esac
+else
+  echo "reading=none"
+fi
+
+# theme
+if have omarchy-theme-color; then
+  echo "theme_mode=$(t omarchy-theme-color mode)"
+fi
+name_file="$HOME/.local/state/omarchy/current/theme.name"
+[ -r "$name_file" ] && echo "theme_name=$(head -n1 "$name_file")"
+}
+
+night() {
+# nightlight
+if have hyprsunset && have omarchy-toggle-nightlight; then
+  case $(t omarchy-toggle-nightlight --status) in
+    *'"enabled":true'*) echo "nightlight=on" ;;
+    *) # Omarchy's own switch leaves the darkening of Settings' night light: still on, then, and a tap takes it off
+      case $(t hyprctl hyprsunset gamma 2>/dev/null) in
+        '' | *[!0-9.]* | 100 | 100.*) echo "nightlight=off" ;;
+        *) echo "nightlight=on" ;;
+      esac ;;
+  esac
+else
+  echo "nightlight=none"
+fi
+}
+
+sounds() {
+# stayawake
+if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
+  echo "stayawake=on"
+  # The end the tile's long press set (tile-action.sh stay-awake more).
+  until=$(cat "$HOME/.local/state/omarchy/indicators/stay-awake" 2>/dev/null)
+  case $until in '' | *[!0-9]*) ;; *) echo "stayawake_until=$until" ;; esac
+else
+  echo "stayawake=off"
+fi
+
+# feedbackd's profile, asked once for the two below; empty without its schema
+sp=
+have gsettings && sp=$(t gsettings get org.sigxcpu.feedbackd profile)
+
+# dnd_alarms: what alarms do now, for the Do not disturb tile: that changes nothing for them, only the sound mode does
+# (haptics.py alarm_in has the rule). Read from Settings' file: a Python start per look is too much here.
+if have omamobile-alarm-ring && have gsettings; then
+  st="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
+  mode=$sp
+  case $mode in *silent*) [ ! -e "$st/dnd-prev-profile" ] || mode=$(head -n1 "$st/dnd-prev-profile") ;; esac
+  case $mode in
+    *quiet*) row=alarms-vibrate how=loud ;;
+    *silent*) row=alarms-silent how=off ;;
+    *) row= how=loud ;;
+  esac
+  set_to=
+  [ -z "$row" ] || set_to=$(sed -n "s/.*\"$row\": *\"\([a-z]*\)\".*/\1/p" "$st/alarms.json" 2>/dev/null)
+  echo "dnd_alarms=${set_to:-$how}"
+fi
+
+# sound: feedbackd's profile as ring, vibrate or silent (the tile is "on"
+# unless ringing); none without feedbackd's schema
+if [ -n "$sp" ]; then
+  case $sp in
+    *full*) echo "sound=off"; echo "sound_mode=ring" ;;
+    *quiet*) echo "sound=on"; echo "sound_mode=vibrate" ;;
+    *silent*) echo "sound=on"; echo "sound_mode=silent" ;;
+    *) echo "sound=none" ;;
+  esac
+else
+  echo "sound=none"
+fi
+}
+
+programs() {
+# record
+if have omamobile-screenrecord && have wf-recorder; then
+  echo "record=$(t omamobile-screenrecord status || echo off)"
+else
+  echo "record=none"
+fi
+
+# timer: an alarm of mobile-os (omamobile-settings)
+if have mobile-os; then echo "timer=yes"; else echo "timer=none"; fi
+
+# sleep_now
+if have omamobile-sleepd && t omamobile-sleepd once-offered; then echo "sleep_now=yes"; else echo "sleep_now=none"; fi
+
+# sleep_power: the flag omamobile-sleepd goes by
+if have omamobile-sleepd; then
+  if [ -f "$HOME/.local/state/omarchy/toggles/omamobile-sleep" ]; then echo "sleep_power=on"; else echo "sleep_power=off"; fi
+else
+  echo "sleep_power=none"
+fi
+}
+
+dictation() {
+# dictation: the daemon writes idle, recording or transcribing to its state
+# file (state_file = "auto" in Omarchy's voxtype config). A stale file
+# outlives a stopped daemon, so the user service has to be active too.
+if have voxtype; then
+  if t systemctl --user is-active --quiet voxtype.service; then
+    vstate=
+    [ -n "${XDG_RUNTIME_DIR:-}" ] && vstate=$(head -n1 "$XDG_RUNTIME_DIR/voxtype/state" 2>/dev/null)
+    case $vstate in
+      recording) echo "dictation=on" ;;
+      transcribing) echo "dictation=busy" ;;
+      *) echo "dictation=off" ;;
+    esac
+  elif [ -x "${OMAMOBILE_VOICE_DEMAND:-/usr/local/lib/omamobile-voice-demand/voice-demand}" ] && [ "$(t systemctl --user is-enabled voxtype.service)" = disabled ]; then
+    # started on demand: a tap starts it, by way of the voice bar
+    echo "dictation=off"
+  else
+    echo "dictation=down"
+  fi
+else
+  echo "dictation=none"
+fi
+}
+
+for group in network power looks night sounds programs dictation; do $group & done
+wait

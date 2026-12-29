@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-80 (unreleased)
+
+- Night light switches at once, from the tile and from Settings.
+
 ## 0.2.0-79 (unreleased)
 
 - Settings can be opened at Sound & Haptics (`omamobile-settings --page sound`), for the volume box.

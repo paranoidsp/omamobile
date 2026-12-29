@@ -26,6 +26,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 HOME = os.path.expanduser("~")
@@ -105,9 +106,48 @@ def settings():
 
 # ---------------------------------------------------------------- the parts: before() and back()
 
+# Asked over D-Bus: powerprofilesctl is a Python program of its own and took 0.15 s a call on the phones.
+PROFILES = ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles",
+            "ActiveProfile")
+
+
 def profile():
+    ok, out = run("busctl", "--system", "get-property", *PROFILES)
+    m = re.match(r's "([\w-]+)"', out) if ok else None
+    if m:
+        return m.group(1)
     ok, out = run("powerprofilesctl", "get")
     return out.strip() if ok else ""
+
+
+def set_profile(name):
+    return run("busctl", "--system", "set-property", *PROFILES, "s", name)[0] or run("powerprofilesctl", "set", name)[0]
+
+
+def boost():
+    """The processor at full speed for a moment, where the phone has that (omamobile-sm8150-launch-boost)."""
+    try:
+        with open("/run/omamobile/launch-boost", "w") as f:
+            f.write("1\n")
+    except OSError:
+        pass
+
+
+def together(jobs):
+    """Runs the jobs at once, each {key: function}; {key: what it returned}. Most of the saver's time was waiting for one after the other."""
+    done = {}
+
+    def one(key, job):
+        try:
+            done[key] = job()
+        except OSError:
+            done[key] = None
+    threads = [threading.Thread(target=one, args=j) for j in jobs.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return done
 
 
 def auto_brightness():
@@ -134,39 +174,46 @@ def theme():
     return read(HOME + "/.local/state/omarchy/current/theme.name")
 
 
-def apply(state, key, before, change):
-    """Write down what was there, then change it. What an "off" could not put back yet stays the older one."""
-    state["before"].setdefault(key, before)
-    save(STATE, state)
-    change()
-
-
 def turn_on(by):
     state = load(STATE)
     if state.get("on"):
         return
+    boost()
     s = settings()
     state = {"on": True, "by": by, "since": int(time.time()), "before": state.get("before", {})}
-    save(STATE, state)
-    was = profile()
-    if was and was != "power-saver":
+    was = together({
+        "profile": profile, "auto": auto_brightness, "bright": brightness,
+        "still": lambda: not s["animations"] or animations_off(),
+        # a blinking text cursor is an animation too: Chromium and Qt blink for ever, redrawing while nothing moves
+        "blink": lambda: s["animations"] and blinking(),
+        "light": lambda: s["theme"] and run("omarchy-theme-color", "mode")[1].strip() == "light"})
+    # what was there, and how to change it
+    parts = {}
+    if was["profile"] and was["profile"] != "power-saver":
         # not through Omarchy's setter: that would remember power-saver as the user's own choice
-        apply(state, "profile", was, lambda: run("powerprofilesctl", "set", "power-saver"))
+        parts["profile"] = (was["profile"], lambda: set_profile("power-saver"))
     if s["brightness"] < 100:
-        apply(state, "cap", True, lambda: cap(s["brightness"]))
-        now = brightness()
-        if not auto_brightness() and now is not None and now > s["brightness"]:
-            apply(state, "brightness", [now, s["brightness"]], lambda: run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % s["brightness"]))
-    if s["animations"] and not animations_off():
-        apply(state, "animations", True, lambda: animations(False))
-    # a blinking text cursor is an animation too: Chromium and Qt blink for ever, redrawing while nothing moves
-    if s["animations"] and blinking():
-        apply(state, "blink", True, lambda: blink(False))
-    if s["theme"] and run("omarchy-theme-color", "mode")[1].strip() == "light":
-        apply(state, "theme", [theme(), ""], dark)
+        parts["cap"] = (True, lambda: cap(s["brightness"]))
+        now = was["bright"]
+        if not was["auto"] and now is not None and now > s["brightness"]:
+            parts["brightness"] = ([now, s["brightness"]],
+                                   lambda: run("brightnessctl", "-q", "-c", "backlight", "set", "%d%%" % s["brightness"]))
+    if not was["still"]:
+        parts["animations"] = (True, lambda: animations(False))
+    if was["blink"]:
+        parts["blink"] = (True, lambda: blink(False))
+    if was["light"]:
+        parts["theme"] = ([theme(), ""], dark)
+    # All of it is written down, once, before the first change. What an "off" could not put back yet stays the older one.
+    for key, (before, _) in parts.items():
+        state["before"].setdefault(key, before)
+    save(STATE, state)
+    slow = parts.pop("theme", None)
+    together({**{key: change for key, (_, change) in parts.items()}, "service": lambda: watcher(s)})
+    if slow:            # takes a second or more: after everything else
+        slow[1]()
         state["before"]["theme"][1] = theme()
         save(STATE, state)
-    watcher(s)
 
 
 def dark():
@@ -181,7 +228,15 @@ def animations_off():
 
 def animations(on):
     run("omarchy-hyprland-toggle", "no-animations", "off" if on else "on")
-    run("hyprctl", "reload")
+    # Omarchy's toggle reloads Hyprland itself since 4.6; a second reload would only make the screen stutter
+    ok, out = run("hyprctl", "getoption", "animations:enabled", "-j")
+    try:
+        now = json.loads(out) if ok else {}
+        done = bool(now["int"] if "int" in now else now["bool"]) == on
+    except (ValueError, KeyError, TypeError):
+        done = False
+    if not done:
+        run("hyprctl", "reload")
 
 
 def blinking():
@@ -196,7 +251,7 @@ def back(key, was):
     """Put one part back if it is still as the saver left it. False: it could not be, try again later."""
     if key == "profile":
         now = profile()
-        return bool(now) and (now != "power-saver" or run("powerprofilesctl", "set", was)[0])
+        return bool(now) and (now != "power-saver" or set_profile(was))
     if key == "cap":
         cap(None)
     elif key == "brightness":
@@ -219,23 +274,27 @@ def back(key, was):
 
 
 def put_back(state):
+    """The parts at once, the theme last (it takes a second or more). One that is back already is no trouble the next time, so
+    writing it down once at the end is enough."""
     before = state.setdefault("before", {})
-    for key in list(before):
-        try:
-            done = back(key, before[key])
-        except OSError:
-            done = False
-        if done:
-            del before[key]
-            save(STATE, state)
-        else:
-            print("omamobile-saver: %s could not be put back yet" % key, file=sys.stderr, flush=True)
+    for keys in ([k for k in before if k != "theme"], [k for k in before if k == "theme"]):
+        if not keys:
+            continue
+        done = together({key: lambda key=key: back(key, before[key]) for key in keys})
+        for key in keys:
+            if done[key]:
+                del before[key]
+            else:
+                print("omamobile-saver: %s could not be put back yet" % key, file=sys.stderr, flush=True)
+        save(STATE, state)
 
 
 def turn_off():
     state = load(STATE)
     if not state.get("on"):
         return
+    boost()
+    # first: it freezes apps, and "apps" below thaws them
     run("systemctl", "--user", "--no-ask-password", "stop", UNIT, timeout=70)
     state.setdefault("before", {})["apps"] = True
     # ended by a crash before "on" is false, the next "off" goes on here; a part that fails now is tried again by level()
@@ -259,7 +318,7 @@ def level(percent, plugged, moved=False):
         when = [plugged, read("/proc/sys/kernel/random/boot_id")]
         if state.get("seen") != when or moved:
             if "seen" in state and "profile" in state.get("before", {}) and profile() not in ("", "power-saver"):
-                run("powerprofilesctl", "set", "power-saver")
+                set_profile("power-saver")
             state["seen"] = when
             save(STATE, state)
         watcher(s)

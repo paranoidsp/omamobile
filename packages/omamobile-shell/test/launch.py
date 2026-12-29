@@ -75,6 +75,7 @@ class Sandbox:
         self.write_exe("xdg-mime", "#!/bin/sh\nexit 0\n")
         self.set_clients(self.clients)
         json.dump({"id": 1, "windows": self.active_windows}, open(os.path.join(self.root, "activeworkspace.json"), "w"))
+        self.boost = os.path.join(self.root, "boost")
         self.env = dict(os.environ)
         self.env.update({
             "FAKE_ROOT": self.root,
@@ -86,6 +87,7 @@ class Sandbox:
             "XDG_RUNTIME_DIR": self.root,
             "XDG_CACHE_HOME": os.path.join(self.root, "cache"),
             "XDG_STATE_HOME": os.path.join(self.root, "state"),
+            "OMAMOBILE_LAUNCH_BOOST": self.boost,
             "OMAMOBILE_LAUNCH_READAHEAD": "0",   # its own test below
         })
         return self
@@ -524,45 +526,78 @@ def a_second_tap_while_the_app_starts_does_not_start_it_again():
 
 
 @test
-def readahead_remembers_an_apps_program_files():
+def readahead_remembers_the_pages_an_app_used():
     with tempfile.TemporaryDirectory() as d:
         proc = os.path.join(d, "proc")
-        for pid in ("10", "11"):
-            os.makedirs(os.path.join(proc, pid))
-            libs = sorted(p for p in (os.path.join("/usr/bin", n) for n in os.listdir("/usr/bin")) if os.path.isfile(p))
-            mine = libs[:6] if pid == "10" else libs[6:12]
-            open(os.path.join(proc, pid, "maps"), "w").write("".join("aa-bb r-xp 0 0:1 5 %s\n" % p for p in mine + ["/home/x/private"]))
+        libs = sorted(p for p in (os.path.join("/usr/bin", n) for n in os.listdir("/usr/bin")) if os.path.isfile(p))
+        page = mod.PAGE
+        there, gone = (0x81 << 56).to_bytes(8, "little"), bytes(8)
+
+        def process(pid, files, bits):
+            """Each file is mapped from its page 5 on, one after the other in memory; bits: which of the pages are present."""
+            os.makedirs(os.path.join(proc, pid), exist_ok=True)
+            with open(os.path.join(proc, pid, "maps"), "w") as f, open(os.path.join(proc, pid, "pagemap"), "wb") as m:
+                for i, name in enumerate(files):
+                    low = i * len(bits)
+                    f.write("%x-%x r-xp %08x 0:1 5     %s\n" % (low * page, (low + len(bits)) * page, 5 * page, name))
+                    m.write(b"".join(there if b == "x" else gone for b in bits))
+        process("10", libs[:6] + ["/home/x/private"], ".xx" + "." * 40 + "xxx" + ".." + "x")
+        process("11", libs[6:12], "x")
         old = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = d
         try:
-            assert mod.remember("org.gnome.Nautilus", {"11"}, proc) is True   # 11 ran already
-            listed = open(mod.readahead_list("org.gnome.Nautilus")).read().split()
-            assert listed == libs[:6], listed
-            assert mod.advise(listed) == 6
-            assert mod.advise(listed + ["/etc/hostname"]) == 6
-            assert mod.advise(listed, budget=0) == 0
-            # over the limit: not asked for, not written, and an older list is taken away
-            old_limit = mod.too_big
-            mod.too_big = lambda paths, limit=0: True
+            app = "org.gnome.Nautilus"
+            assert mod.remember(app, {"11"}, proc) is True   # 11 ran already
+            files = mod.read_list(app)
+            # from the file's page 6 two pages; after a big hole four, a hole of two read along
+            assert files == {p: [(6, 2), (48, 6)] for p in libs[:6]}, files
+            assert mod.size(files) == 6 * 8 * page
+            assert mod.advise(files) == 6
+            assert mod.advise({**files, "/etc/hostname": [(0, 1)]}) == 6
+            assert mod.advise(files, budget=page) == 0
+            # made again only after a week or a changed file
+            path = mod.readahead_list(app)
+            assert mod.fresh_list(app, files) is True and mod.fresh_list(app, {}) is False
+            newer = os.path.join(d, "newer"); open(newer, "w").write("x")
+            os.utime(path, (os.path.getmtime(path) - 60,) * 2)
+            assert mod.fresh_list(app, {newer: [(0, 1)]}) is False
+            os.utime(path, (os.path.getmtime(path) - mod.READAHEAD_KEPT_S,) * 2)
+            assert mod.fresh_list(app, files) is False
+            # shell 1.36's list of whole files, or junk: as if there were none
+            for text in ("\n".join(libs[:6]) + "\n", libs[0] + "\t1+x\n", libs[0] + "\t-4+2\n"):
+                open(path, "w").write(text)
+                assert mod.read_list(app) == {}, text
+            # over the limit: not written, and an older list is taken away
+            old_limit, mod.READAHEAD_MAX_BYTES = mod.READAHEAD_MAX_BYTES, page
             try:
-                assert mod.remember("org.gnome.Nautilus", {"11"}, proc) is False
-                assert not os.path.exists(mod.readahead_list("org.gnome.Nautilus"))
+                assert mod.remember(app, {"11"}, proc) is False
+                assert not os.path.exists(path)
             finally:
-                mod.too_big = old_limit
-            assert mod.too_big(listed, 0) is True and mod.too_big(listed, 10 ** 12) is False
-            assert mod.readahead_app("chromium") is False
+                mod.READAHEAD_MAX_BYTES = old_limit
             assert mod.remember("org.example.None", {"10", "11"}, proc) is False
-            # an app closed again before the last look keeps what the earlier ones saw
-            seen = {}
-            assert mod.remember("org.example.Brief", {"11"}, proc, seen) is True
-            os.remove(os.path.join(proc, "10", "maps"))
-            assert mod.remember("org.example.Brief", {"10", "11"}, proc, seen) is True
-            assert open(mod.readahead_list("org.example.Brief")).read().split() == libs[:6]
         finally:
             if old is None:
                 os.environ.pop("XDG_CACHE_HOME", None)
             else:
                 os.environ["XDG_CACHE_HOME"] = old
+
+
+@test
+def every_launch_asks_for_full_speed_but_not_in_battery_saver():
+    with Sandbox() as s:
+        s.desktop("claude", Exec="claude-desktop")
+        for args in (("app", "claude"), ("cmd", "--", "foot"), ("url", "https://example.org")):
+            open(s.boost, "w").close()
+            assert s.run(*args).returncode == 0 and open(s.boost).read() == "1\n", args
+        open(s.boost, "w").close()
+        s.run("match", "claude"); assert open(s.boost).read() == "", "a question is no start"
+        os.makedirs(os.path.join(s.root, "state", "omamobile"), exist_ok=True)
+        with open(os.path.join(s.root, "state", "omamobile", "saver.json"), "w") as f:
+            f.write('{"on": true}')
+        assert s.run("cmd", "--", "foot").returncode == 0 and open(s.boost).read() == "", "battery saver"
+        os.remove(s.boost)
+        os.remove(os.path.join(s.root, "state", "omamobile", "saver.json"))
+        assert s.run("cmd", "--", "foot").returncode == 0 and not os.path.exists(s.boost), "a phone without it"
 
 
 @test

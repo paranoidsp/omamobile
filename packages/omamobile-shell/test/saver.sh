@@ -13,6 +13,7 @@ fail() { echo "not ok - saver: $1" >&2; exit 1; }
 cmd() { cat >"$t/bin/$1"; chmod +x "$t/bin/$1"; }
 cmd powerprofilesctl <<'X'
 #!/bin/sh
+echo "$1" >>"$F/slowprofile"
 [ ! -e "$F/silent" ] || exit 1
 [ "$1" = get ] && cat "$F/profile"; [ "$1" = set ] && echo "$2" >"$F/profile"; exit 0
 X
@@ -72,6 +73,10 @@ cat "$F/$3"
 X
 cmd busctl <<'X'
 #!/bin/sh
+case "$*" in
+  *ActiveProfile*) [ ! -e "$F/silent" ] || exit 1
+    if [ "$2" = set-property ]; then for p; do :; done; echo "$p" >"$F/profile"; else printf 's "%s"\n' "$(cat "$F/profile")"; fi ;;
+esac
 case "$*" in *ListInhibitors*) cat "$F/inhibitors" ;; *InUse*) cat "$F/inuse" ;; esac
 X
 cmd systemd-inhibit <<'X'
@@ -113,6 +118,15 @@ fresh; before=$(now); "$S" on; is true || fail "on"
 "$S" setting set apps on; grep -qx "start omamobile-saver.service" "$F/service" || fail "switched on, the service that freezes apps starts"
 "$S" off; "$S" on; tail -1 "$F/service" | grep "^start" >/dev/null || fail "and with the saver from then on"
 "$S" on; "$S" off; [[ $(now) == "$before" ]] || fail "off puts everything back: $(now)"; is false || fail "off"
+[[ ! -e $F/slowprofile ]] || fail "the profile goes over D-Bus, not through a Python program each time"
+# without busctl's answer the slow way still works
+cp "$t/bin/busctl" "$t/busctl"; printf '#!/bin/sh\nexit 1\n' >"$t/bin/busctl"; "$S" on; [[ $(cat "$F/profile") == power-saver ]] || fail "powerprofilesctl as the second way"
+"$S" off; [[ $(now) == "$before" ]] || fail "and back: $(now)"; cp "$t/busctl" "$t/bin/busctl"
+# each part waits 0.3 s here: one after the other, on would take over 2 s (it took 1.5 s on the OnePlus 7)
+mkdir "$t/slow"; for c in busctl gsettings brightnessctl omarchy-hyprland-toggle omarchy-hyprland-toggle-enabled omarchy-theme-color; do
+  printf '#!/bin/sh\nsleep .3; exec %s "$@"\n' "$t/bin/$c" >"$t/slow/$c"; chmod +x "$t/slow/$c"; done
+a=$(date +%s%3N); PATH=$t/slow:$PATH "$S" on; b=$(date +%s%3N); "$S" off; [[ $(now) == "$before" ]] || fail "off after the slow on: $(now)"
+((b - a < 1500)) || fail "the parts go on at once ($((b - a)) ms)"
 # what the user changed meanwhile stays
 "$S" on; echo 25 >"$F/bright"; echo performance >"$F/profile"; settheme nord; "$S" off
 [[ $(now) == "performance 25 moving nord on=0 bias=3" ]] || fail "the user's own changes stay: $(now)"

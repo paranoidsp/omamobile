@@ -452,16 +452,17 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
 
 
 # A cold start is mostly waiting for the storage to hand over the app's own
-# libraries and data, a few at a time, as each is first touched. So what an app
-# had mapped a little after it started is written down, and the next start asks for all
-# of it at once, beside the launch. From a dropped cache on the OnePlus 7 (29 Dec), Files opened in 3.0 s
-# instead of 3.8 s, Chromium in 3.2 instead of 3.65.
+# libraries and data, a few at a time, as each is first touched. So the pages an app
+# had in memory a little after it started are written down, and the next start asks for all
+# of them at once, beside the launch (Android's IORap and systemd's old readahead do the same). Whole files were too much: a Qt or
+# GTK app maps 220 to 380 MB of them, mostly the graphics compiler it never runs.
 READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
-READAHEAD_MAX_BYTES = 256 * 1024 * 1024  # more than this is not asked for at all: Files (234 MB) gains, a bigger list only reads
-READAHEAD_NO_GAIN = {"chromium", "google-chrome"}   # measured with a list and without: no sooner (its program is read ahead above)
+READAHEAD_MAX_BYTES = 256 * 1024 * 1024  # more than this is not asked for at all
 READAHEAD_MAX_FILES = 1024               # per app; the lists stay on the phone, under ~/.cache
-RECORD_AT = (3, 6, 10)                   # s after the launch: written down at each, so that an app closed again before the
-                                         # last one (a look at a page and back) has a list too
+READAHEAD_GAP = 32                       # pages: a smaller hole is read along
+READAHEAD_KEPT_S = 7 * 86400             # a list is made again after a week, or once a file in it is newer
+RECORD_AT = (3, 6)                       # s after the launch; the second look only when the first saw nothing
+PAGE = os.sysconf("SC_PAGE_SIZE")
 
 
 def readahead_list(app_id):
@@ -483,27 +484,45 @@ def program_files(paths):
     return [p for p in paths if p.startswith(READAHEAD_ROOTS) and "/../" not in p and os.path.isfile(p)]
 
 
-def too_big(paths, limit=READAHEAD_MAX_BYTES):
-    total = 0
-    for path in paths:
-        try:
-            total += os.path.getsize(path)
-        except OSError:
-            pass
-    return total > limit
+def read_list(app_id):
+    """{file: [(first page, pages)]} as written down at an earlier start; {} without a list, or with one of whole files (shell 1.36)."""
+    found = {}
+    try:
+        with open(readahead_list(app_id)) as handle:
+            for line in handle.read(1024 * 1024).split("\n")[:READAHEAD_MAX_FILES]:
+                name, tab, runs = line.partition("\t")
+                if tab:
+                    found[name] = [tuple(int(n) for n in run.split("+")) for run in runs.split(",")]
+        ok = all(len(run) == 2 and min(run) >= 0 for runs in found.values() for run in runs)
+    except (OSError, ValueError):
+        return {}
+    return found if ok else {}
 
 
-def advise(paths, budget=READAHEAD_MAX_BYTES):
-    """Asks the kernel for every file, unless together they are over the budget: half a list only adds reading."""
-    paths = program_files(paths)
-    if too_big(paths, budget):
+def fresh_list(app_id, files):
+    """The list is under a week old, and no file in it was replaced since."""
+    try:
+        made = os.path.getmtime(readahead_list(app_id))
+        return bool(files) and 0 <= time.time() - made < READAHEAD_KEPT_S and all(os.stat(f).st_ctime < made for f in files)
+    except OSError:
+        return False
+
+
+def size(files):
+    return sum(pages for runs in files.values() for _, pages in runs) * PAGE
+
+
+def advise(files, budget=READAHEAD_MAX_BYTES):
+    """Asks the kernel for every run of pages, unless together they are over the budget: half a list only adds reading."""
+    if size(files) > budget:
         return 0
     asked = 0
-    for path in paths:
+    for path in program_files(files):
         try:
             fd = os.open(path, os.O_RDONLY)
             try:
-                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
+                for first, pages in files[path]:
+                    os.posix_fadvise(fd, first * PAGE, pages * PAGE, os.POSIX_FADV_WILLNEED)
                 asked += 1
             finally:
                 os.close(fd)
@@ -519,32 +538,51 @@ def running(proc="/proc"):
         return set()
 
 
-def mapped_files(before, proc="/proc"):
-    """What the processes that weren't there before the launch have mapped. Not by the app's unit: an app started
+def touched_pages(before, proc="/proc"):
+    """{file: [(first page, pages)]} the processes that weren't there before the launch really have in memory, from pagemap's
+    present bit. Not by the app's unit: an app started
     over D-Bus (Files) runs in the bus's, and Chromium's helpers move about. A little else that starts meanwhile
     goes along, which costs a few small reads."""
+    present = bytes(1 if byte & 0x80 else 0 for byte in range(256))     # bit 63 of each page's 8 bytes
     found = {}
     for pid in sorted(running(proc) - before - {str(os.getpid())}, key=int):
         try:
             with open(os.path.join(proc, pid, "maps")) as handle:
-                for line in handle:
-                    part = line.split(None, 5)
-                    if len(part) == 6:
-                        found[part[5].rstrip("\n")] = None
+                rows = [line.rstrip("\n").split(None, 5) for line in handle]
+            pagemap = open(os.path.join(proc, pid, "pagemap"), "rb", 0)
         except OSError:
             continue
-    return program_files(found)[:READAHEAD_MAX_FILES]
+        with pagemap:
+            for row in rows:
+                if len(row) != 6 or not row[5].startswith(READAHEAD_ROOTS):
+                    continue
+                low, high = (int(x, 16) // PAGE for x in row[0].split("-"))
+                offset = int(row[2], 16) // PAGE
+                try:
+                    pagemap.seek(low * 8)
+                    pages = pagemap.read((high - low) * 8)[7::8].translate(present)
+                except (OSError, OverflowError):
+                    continue
+                for run in re.finditer(b"\x01+", pages):
+                    found.setdefault(row[5], []).append((offset + run.start(), offset + run.end()))
+    files = {}
+    for path in program_files(found)[:READAHEAD_MAX_FILES]:
+        merged = []
+        for start, end in sorted(found[path]):
+            if merged and start - merged[-1][1] <= READAHEAD_GAP:
+                merged[-1][1] = max(end, merged[-1][1])
+            else:
+                merged.append([start, end])
+        files[path] = [(start, end - start) for start, end in merged]
+    return files
 
 
-def remember(app_id, before, proc="/proc", seen=None):
-    """`seen`: what earlier looks at this same launch found; kept, and added to."""
-    seen = {} if seen is None else seen
-    seen.update(dict.fromkeys(mapped_files(before, proc)))
-    files = list(seen)[:READAHEAD_MAX_FILES]
+def remember(app_id, before, proc="/proc"):
+    files = touched_pages(before, proc)
     if len(files) < 5:      # it never came up, or runs somewhere else: keep what is known
         return False
     path = readahead_list(app_id)
-    if too_big(files):      # no list for an app this big, and an older one goes
+    if size(files) > READAHEAD_MAX_BYTES:      # no list for an app this big, and an older one goes
         try:
             os.remove(path)
         except OSError:
@@ -553,7 +591,8 @@ def remember(app_id, before, proc="/proc", seen=None):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".new", "w") as handle:
-            handle.write("\n".join(files) + "\n")
+            for name, runs in files.items():
+                handle.write(name + "\t" + ",".join("%d+%d" % run for run in runs) + "\n")
         os.replace(path + ".new", path)
     except OSError:
         return False
@@ -561,10 +600,10 @@ def remember(app_id, before, proc="/proc", seen=None):
 
 
 def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/meminfo", looks=RECORD_AT):
-    """Beside a launch, in a process of its own: read ahead what the app used last time, then write down what it uses now."""
+    """Beside a launch, in a process of its own: read ahead what the app used last time; without a list, write down what it uses now."""
     if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0" or not hasattr(os, "posix_fadvise"):
         return False
-    if app_id.lower() in READAHEAD_NO_GAIN or "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
+    if "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
         return False
     before = running()      # ahead of the launch, which follows the return
     if os.fork() != 0:
@@ -574,22 +613,40 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
         null = os.open(os.devnull, os.O_RDWR)
         for fd_num in (0, 1, 2):
             os.dup2(null, fd_num)
-        try:
-            with open(readahead_list(app_id)) as handle:
-                advise(handle.read(256 * 1024).split("\n")[:READAHEAD_MAX_FILES])
-        except OSError:
-            pass
-        seen, waited = {}, 0
-        for at in looks:
+        files = read_list(app_id)
+        advise(files)
+        waited = 0
+        for at in () if fresh_list(app_id, files) else looks:
             time.sleep(at - waited)
             waited = at
-            remember(app_id, before, seen=seen)
+            if remember(app_id, before):
+                break
     except Exception:
         pass
     os._exit(0)
 
 
+BOOST = os.environ.get("OMAMOBILE_LAUNCH_BOOST", "/run/omamobile/launch-boost")
+
+
+def boost():
+    """The processor at full speed for the two seconds of a start, on phones whose package has that (omamobile-sm8150-launch-boost
+    watches the file). It halves most starts: they are many short pieces of work, which the kernel ran at half speed."""
+    if saving_battery():
+        return False
+    try:
+        fd = os.open(BOOST, os.O_WRONLY | os.O_TRUNC)     # never made here: a phone without it has no boost
+        try:
+            os.write(fd, b"1\n")
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
 def cmd_app(args):
+    boost()
     new = False
     if args and args[0] == "--new":
         new, args = True, args[1:]
@@ -642,6 +699,7 @@ def scoped(argv):
 
 
 def cmd_cmd(args):
+    boost()
     if args and args[0] == "--":
         args = args[1:]
     if not args:
@@ -662,6 +720,7 @@ def default_browser():
 
 
 def cmd_url(args):
+    boost()
     if len(args) != 1 or not args[0].strip():
         return usage()
     url = args[0].strip()

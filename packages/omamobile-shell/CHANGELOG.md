@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.37 (unreleased)
+
+- Apps open faster: the processor runs at full speed for the two seconds of a start (with
+  omamobile-device-sm8150-oneplus 0.13.16), and a first start reads ahead the parts of the app that were used last time,
+  now for every app and not only for Files.
+- The Battery saver tile takes effect sooner: its parts change at once instead of one after the other. The pull-down
+  reads the state of all tiles at once too.
+
 ## 0.2.189-1.36 (unreleased)
 
 - The audio button: tap it, speak, tap again, and the words go to one Claude session, shown over the lower half of the
