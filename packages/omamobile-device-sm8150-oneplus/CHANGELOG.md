@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.17
+
+- Voice typing no longer types words it made up when the recording holds no speech.
+
 ## 0.13.15
 
 - A background program of the system that leaks memory is now stopped on its own, at 1 GB, before it can take the rest
