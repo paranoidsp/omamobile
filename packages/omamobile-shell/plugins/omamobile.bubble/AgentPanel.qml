@@ -114,6 +114,7 @@ Item {
     else link.say(text)
   }
 
+  Component.onCompleted: Hyprland.refreshMonitors()
   Component.onDestruction: if (phase !== "idle") Quickshell.execDetached(Voice.CANCEL_ARGV)
 
   Process {
@@ -208,7 +209,10 @@ Item {
   function placeNow() {
     if (!address || view !== "overlay" || areaHeight <= 0) return
     var m = Hyprland.focusedMonitor, ipc = m ? m.lastIpcObject || {} : {}
-    var barTop = ipc.reserved ? Number(ipc.reserved[1]) || 0 : 0
+    // Quickshell doesn't know what the bar keeps free until it has asked once.
+    if (!ipc.reserved) { Hyprland.refreshMonitors(); placeSoon.interval = 100; placeSoon.restart(); return }
+    placeSoon.interval = 40
+    var barTop = Number(ipc.reserved[1]) || 0
     request(Agent.overlayRequests(address, Agent.place(barTop, areaWidth, areaHeight, rowHeight), floating, pinned))
     floating = pinned = true
   }
