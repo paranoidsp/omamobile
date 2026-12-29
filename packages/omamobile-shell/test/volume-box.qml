@@ -138,6 +138,8 @@ ShellRoot {
       box.close(); box.inCall = false; box.say("call", -1)
       pipes.busy = "alarm"; box.key("up"); check("an alarm plays: its volume", box.role === "alarm"); box.close(); pipes.busy = ""
 
+      box.ringing = true; check("a call rings: no box for the key that silences it", box.key("peek") === "not now" && !box.opened); box.ringing = false
+
       // the lock
       shell.sh("echo true >$HOME/locked"); wait(300); box.key("up"); wait(400); box.expand(); wait(200)
       check("over the lock: volumes and mode, no way into Settings", box.locked && !!shell.find(screen, "slider-ring") && !!shell.find(screen, "mode-ring") && !shell.find(screen, "settingsButton"))

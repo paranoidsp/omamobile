@@ -1961,8 +1961,8 @@ Item {
   VolumeBox { id: volumeBox; pipes: audio }
   function volumeBar(direction) { return volumeBox.key(String(direction)) }
   function volumeShow(text) { return volumeBox.level(text) }
-  // omamobile.call: a call on the modem began or ended ("yes", "no")
-  function volumeCall(text) { volumeBox.inCall = String(text) === "yes"; return "ok" }
+  // omamobile.call: a call on the modem "rings", is "on" or is over ("off")
+  function volumeCall(text) { volumeBox.inCall = String(text) === "on"; volumeBox.ringing = String(text) === "rings"; return "ok" }
   // Its state as JSON, for tests: `volumeState ''`
   function volumeState() { return volumeBox.state() }
 

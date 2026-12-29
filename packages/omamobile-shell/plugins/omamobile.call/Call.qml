@@ -47,8 +47,8 @@ Item {
   }
 
   // The volume box's first volume in a call is the call's. A plugin reaches another only through the shell's IPC.
-  readonly property bool talking: !!currentCall && !ringingCall
-  onTalkingChanged: Quickshell.execDetached(["omarchy-shell", "-q", "shell", "call", "omamobile.quicksettings", "volumeCall", talking ? "yes" : "no"])
+  readonly property string callNow: ringingCall ? "rings" : currentCall ? "on" : "off"
+  onCallNowChanged: Quickshell.execDetached(["omarchy-shell", "-q", "shell", "call", "omamobile.quicksettings", "volumeCall", callNow])
 
   // ---------------------------------------------------------------- host API
 

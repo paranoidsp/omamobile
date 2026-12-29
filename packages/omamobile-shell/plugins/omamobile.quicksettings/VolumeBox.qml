@@ -27,6 +27,8 @@ Item {
   property bool expanded: false
   // A call on the modem has no stream here; omamobile.call says when one runs (volumeCall).
   property bool inCall: false
+  // One rings: the next key silences it and does nothing else.
+  property bool ringing: false
   // Until the lock has answered, it counts as locked.
   property bool locked: true
 
@@ -140,11 +142,12 @@ Item {
 
   // ---------------------------------------------------------------- open and close
 
-  // A key: "up" and "down" with the level it leads to where that is known, "peek" before volume down has waited for the
-  // power key. "no" where there are no role volumes: omamobile-keys then has Omarchy's bar.
+  // A key: "up" and "down" with the level it leads to where that is known; "peek" is the box as soon as a key goes down,
+  // before omamobile-keys knows what the press does, so not where it does something else. "no" where there are no role volumes: omamobile-keys then has Omarchy's bar.
   function key(direction) {
     if (!available) return "no"
     if (direction === "hide") { close(); return "ok" }
+    if (direction === "peek" && (ringing || ToplevelManager.activeToplevel && ToplevelManager.activeToplevel.appId === "omacam")) return "not now"
     var r = activeRole()
     role = r
     if (direction === "up" && mutedOf(r)) sinks[r].audio.muted = false

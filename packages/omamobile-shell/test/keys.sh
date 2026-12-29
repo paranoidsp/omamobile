@@ -544,7 +544,7 @@ printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s
 rm -f "$queue"; : >"$queue.lock"
 flock "$queue.lock" sleep 4 & busy=$!; sleep 0.3
 reset; start=$(date +%s%N); for i in 1 2 3 4 5 6 7 8 9 10; do keys volume-up; done; ms=$((($(date +%s%N) - start) / 1000000))
-sleep 0.3; [[ $(grep -c . "$queue") == 10 ]] && ! grep -q . "$log" || fail "ten presses while one is at work: ten steps written down, nothing else run"
+sleep 0.3; [[ $(grep -c . "$queue") == 10 ]] && ! grep -qv "volumeBar peek" "$log" && (($(grep -c peek "$log") < 5)) || fail "ten presses while one is at work: ten steps written down, nothing else run"
 [[ $qemu ]] || ((ms < 2000)) || fail "and none waits for it (ten took ${ms} ms)"
 kill $busy 2>/dev/null; wait $busy 2>/dev/null || true
 rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"

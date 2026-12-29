@@ -41,7 +41,7 @@
 set -u
 
 state="${XDG_RUNTIME_DIR:-/tmp}/omamobile-keys"
-mkdir -p "$state"
+[[ -d $state ]] || mkdir -p "$state"
 
 # Milliseconds, from date's whole seconds and nanoseconds. Not the three-digit
 # form of %N (a 3 between the percent sign and the N; test/keys.sh refuses it):
@@ -164,6 +164,19 @@ volume_box() {
   fi
   if [[ ${2:-} ]]; then omarchy-shell shell call omamobile.quicksettings "$1" "$2" 2>/dev/null
   else omarchy-shell shell call omamobile.quicksettings volumeBar "$1" >/dev/null 2>&1; fi
+}
+
+# The box comes first, at the present level: what a press then does takes 0.1 s to find out (a call that rings, the
+# camera, power). Where it would be wrong it isn't asked for (an alarm, power held) or the shell refuses it (a call that
+# rings, the camera in front). A held key asks once a second at most.
+box_first() {
+  local at last=0
+  [[ -e $state/power || -e $state/ptt || -e ${XDG_RUNTIME_DIR:-/tmp}/omamobile-alarm.json ]] && return 0
+  printf -v at '%(%s)T' -1
+  { read -r last <"$state/box-asked"; } 2>/dev/null
+  [[ $last == "$at" ]] && return 0
+  echo "$at" >"$state/box-asked"
+  volume_box peek &
 }
 
 # The box for one line of omamobile-volume's JSON; without the box (no role volumes in the shell, an older plugin) the bar:
@@ -574,8 +587,10 @@ short_press() {
 }
 fi
 
+[[ ${1:-} == volume-up || ${1:-} == volume-down ]] && box_first
+
 # A volume press in the journal: in a call that did nothing, this is what tells whether the key arrived at all.
-[[ ${1:-} == volume-up || ${1:-} == volume-down ]] && logger -t omamobile-keys -- "$1" 2>/dev/null
+[[ ${1:-} == volume-up || ${1:-} == volume-down ]] && logger -t omamobile-keys -- "$1" 2>/dev/null &
 
 case "${1:-}" in
   power-down)
@@ -646,9 +661,7 @@ case "${1:-}" in
       volume_step lower
     # A fresh press: give power a moment to join, then lower the volume.
     else
-      # The box is there at once, at the present level.
       (
-        volume_box peek &
         sleep "$volume_wait"
         [[ -f $state/power ]] || in_chord || volume_step lower
       ) >/dev/null 2>&1 &

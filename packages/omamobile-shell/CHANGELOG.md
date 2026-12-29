@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.26 (unreleased)
+## 0.2.189-1.27 (unreleased)
 
 - A volume key shows a box beside the keys: the volume it changes, the sound mode, and a button that opens the rest (media,
   ringtone and notifications, alarms, calls, the sound mode and the way to Sound settings). In a call the call comes first.
