@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as t:
         put('now', '2026-12-' + at)
         run(sys.executable, SET + '/backends/dnd-schedule.py', 'tick')
 
-    def slider(v):      # 2 ring, 1 vibrate, 0 silent
+    def slider(v):      # 0 ring (top), 1 vibrate, 2 silent (bottom)
         with open(t + '/ev', 'wb') as f:
             f.write(struct.pack('llHHi', 0, 0, 3, 0x22, v))
         run(sys.executable, SLIDER)
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as t:
     def alarm():
         return run(*HAPTICS, 'alarm')
 
-    for v, mode in ((2, 'full'), (1, 'quiet')):
+    for v, mode in ((0, 'full'), (1, 'quiet')):
         evening(v)
         assert alarm() == 'loud'
         tick('25T07:00')
@@ -83,12 +83,12 @@ with tempfile.TemporaryDirectory() as t:
         tick('25T07:00')
         assert phone() == ('off', mode)
         # the slider moved to silent in the night: silent stays, with its Do not disturb
-        evening(v); slider(0); tick('25T07:00')
+        evening(v); slider(2); tick('25T07:00')
         assert phone() == ('on', 'silent') and alarm() == 'off', ('slider to silent', v, phone())
-        evening(v); slider(0); settings('off')
+        evening(v); slider(2); settings('off')
         assert phone() == ('off', 'silent'), ('slider on silent, Settings off', phone())
         # moved to silent and back
-        evening(v); slider(0); slider(v); tick('25T07:00')
+        evening(v); slider(2); slider(v); tick('25T07:00')
         assert phone() == ('off', mode) and alarm() == 'loud'
     print('ok - after a scheduled night the phone sounds as the slider says')
 
