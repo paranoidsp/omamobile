@@ -69,6 +69,20 @@ echo true >"$t/locked"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "a locked phone changes the volume, never takes a photo"
 echo "ok - volume keys: camera shutter in front, volume otherwise"
 
+# A ringing call: a volume key silences it and moves no volume; with nothing ringing the key is a volume key.
+cat >"$t/bin/busctl" <<STUB
+#!/bin/bash
+if [[ -e "$t/run/ringing" ]]; then rm "$t/run/ringing"; echo "silenced" >>"$log"; echo "b true"; else echo "b false"; fi
+STUB
+printf '#!/bin/bash\nshift\nexec "$@"\n' >"$t/bin/timeout"; chmod +x "$t/bin/busctl" "$t/bin/timeout"
+echo foot >"$t/class"; echo false >"$t/locked"
+for k in volume-up volume-down; do
+  reset; : >"$t/run/ringing"; keys $k; [[ $qemu ]] || keys $k; sleep 0.4
+  [[ $(cat "$log") == silenced ]] || fail "$k silences a ringing call, once, and changes no volume"
+done
+reset; keys volume-up; [[ $(tail -1 "$log") == "volume raise" ]] || fail "nothing ringing: the volume key is a volume key"
+rm "$t/bin/busctl" "$t/bin/timeout"
+
 # An alarm that rings: either volume key snoozes it, once, whatever is in front, and the volume stays
 cat >"$t/bin/mobile-os" <<STUB
 #!/bin/bash

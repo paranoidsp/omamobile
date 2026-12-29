@@ -188,6 +188,20 @@ volume_key() { # up|down
   omarchy-osd -i volume-muted -m "Volume not changed" >/dev/null 2>&1 || true
 }
 
+# A call that rings: the first press of either volume key silences it, as on Android, and changes no volume. The
+# call goes on ringing. The agent says whether anything was ringing; an agent without this, or none, says nothing.
+silences_call() {
+  local last
+  last=$(cat "$state/call-key" 2>/dev/null || echo 0)
+  if (($(now) - last < 700)); then
+    now >"$state/call-key"
+    return 0
+  fi
+  [[ $(timeout 1 busctl --user --auto-start=no --timeout=1 call org.omamobile.Phone1 /org/omamobile/Phone1 \
+    org.omamobile.Phone1 SilenceRinging 2>/dev/null) == "b true" ]] || return 1
+  now >"$state/call-key"
+}
+
 volume_step() { # raise|lower
   local dir=up j
   [[ $1 == lower ]] && dir=down
@@ -580,7 +594,7 @@ case "${1:-}" in
     echo "$press" >"$state/volume-up"
     touch "$state/volume-up-held"
     # Push-to-talk under way: key repeat while held does nothing.
-    if [[ -f $state/ptt ]] || snoozes_alarm; then
+    if [[ -f $state/ptt ]] || snoozes_alarm || silences_call; then
       :
     # Power held: the voice chord, when it is turned on.
     elif [[ -f $state/power ]] && voice_ptt_enabled; then
@@ -596,7 +610,7 @@ case "${1:-}" in
     press=$(now)
     previous=$(cat "$state/volume-down" 2>/dev/null || echo 0)
     echo "$press" >"$state/volume-down"
-    if snoozes_alarm; then
+    if snoozes_alarm || silences_call; then
       :
     # Power still held, or pressed just before: the screenshot chord.
     elif [[ -f $state/power ]]; then
