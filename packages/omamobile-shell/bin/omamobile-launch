@@ -457,7 +457,8 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
 # of it at once, beside the launch. From a dropped cache on the OnePlus 7 (29 Dec), Files opened in 3.0 s
 # instead of 3.8 s, Chromium in 3.2 instead of 3.65.
 READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
-READAHEAD_MAX_BYTES = 512 * 1024 * 1024
+READAHEAD_MAX_BYTES = 256 * 1024 * 1024  # more than this is not asked for at all: Files (234 MB) gains, a bigger list only reads
+READAHEAD_NO_GAIN = {"chromium", "google-chrome"}   # measured with a list and without: no sooner (its program is read ahead above)
 READAHEAD_MAX_FILES = 1024               # per app; the lists stay on the phone, under ~/.cache
 RECORD_AT = (3, 6, 10)                   # s after the launch: written down at each, so that an app closed again before the
                                          # last one (a look at a page and back) has a list too
@@ -482,16 +483,26 @@ def program_files(paths):
     return [p for p in paths if p.startswith(READAHEAD_ROOTS) and "/../" not in p and os.path.isfile(p)]
 
 
+def too_big(paths, limit=READAHEAD_MAX_BYTES):
+    total = 0
+    for path in paths:
+        try:
+            total += os.path.getsize(path)
+        except OSError:
+            pass
+    return total > limit
+
+
 def advise(paths, budget=READAHEAD_MAX_BYTES):
-    """Asks the kernel for each file, in order, until the budget; returns how many were asked for."""
+    """Asks the kernel for every file, unless together they are over the budget: half a list only adds reading."""
+    paths = program_files(paths)
+    if too_big(paths, budget):
+        return 0
     asked = 0
-    for path in program_files(paths):
+    for path in paths:
         try:
             fd = os.open(path, os.O_RDONLY)
             try:
-                budget -= os.fstat(fd).st_size
-                if budget < 0:
-                    break
                 os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
                 asked += 1
             finally:
@@ -533,6 +544,12 @@ def remember(app_id, before, proc="/proc", seen=None):
     if len(files) < 5:      # it never came up, or runs somewhere else: keep what is known
         return False
     path = readahead_list(app_id)
+    if too_big(files):      # no list for an app this big, and an older one goes
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return False
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".new", "w") as handle:
@@ -547,7 +564,7 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
     """Beside a launch, in a process of its own: read ahead what the app used last time, then write down what it uses now."""
     if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0" or not hasattr(os, "posix_fadvise"):
         return False
-    if "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
+    if app_id.lower() in READAHEAD_NO_GAIN or "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
         return False
     before = running()      # ahead of the launch, which follows the return
     if os.fork() != 0:

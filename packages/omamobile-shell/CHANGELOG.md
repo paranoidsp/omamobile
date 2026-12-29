@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.15 (unreleased)
+
+- No read-ahead for an app where it does not help: Chromium, or any app that loads more than 256 MB.
+
 ## 0.2.189-1.13 (unreleased)
 
 - Read-ahead at app start now also covers an app closed again within ten seconds (Chromium had no list). Measured faster on a phone so far: Files only.
