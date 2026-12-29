@@ -549,7 +549,7 @@ GLib.MainLoop().run()
 """
 
 
-@unittest.skipUnless(shutil.which('dbus-daemon') and shutil.which('busctl'), 'no D-Bus here')
+@unittest.skipUnless(shutil.which('dbus-daemon'), 'no D-Bus here')
 @unittest.skipUnless(importlib.util.find_spec('gi'), 'python-gobject is not here (package build chroot)')
 class ButtonOnABus(unittest.TestCase):
     """The service itself, with a private bus as session and system bus and a stand-in for BlueZ"""
@@ -574,35 +574,46 @@ class ButtonOnABus(unittest.TestCase):
         start([sys.executable, '-B', str(LIB / 'op7t-callaudio')], env=env)
         name = ['org.mobian_project.CallAudio', '/org/mobian_project/CallAudio', 'org.omamobile.CallHeadset1']
 
-        def busctl(*a):
-            r = subprocess.run(['busctl', '--address=' + addr, *a], capture_output=True, text=True, timeout=10)
-            return r.stdout.split()
+        # GLib and not busctl: busctl spins without end in an emulated (qemu-user) package build, so 0.2.10 was built unchecked
+        from gi.repository import Gio, GLib
+        con = Gio.DBusConnection.new_for_address_sync(
+            addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        self.addCleanup(con.close_sync, None)
+
+        def ask(iface, method, *a):
+            return con.call_sync(name[0], name[1], iface, method, *a, None, Gio.DBusCallFlags.NO_AUTO_START, 10000, None).unpack()
+
+        def prop(p):
+            return ask('org.freedesktop.DBus.Properties', 'Get', GLib.Variant('(ss)', (name[2], p)))[0]
 
         def write(file, **kw):
             Path(d + '/new').write_text(json.dumps(kw))
             os.replace(d + '/new', '%s/%s.json' % (d, file))
 
         def wait(available, route):
-            want = ['b', available, 's', '"%s"' % route]
-            for _ in range(100):
-                got = busctl('get-property', *name, 'Available', 'Route')
+            want, got = [available, route], None
+            for _ in range(600):
+                try:
+                    got = [prop('Available'), prop('Route')]
+                except GLib.Error as e:        # the service isn't on the bus yet
+                    got = e.message
                 if got == want:
                     return
                 time.sleep(0.05)
             self.assertEqual(got, want)
-        wait('false', '')
+        wait(False, '')
         write('audio', in_call=True, route='earpiece'); write('bluetooth', want=True, on=False, failed=False)
-        wait('false', 'earpiece')
+        wait(False, 'earpiece')
         fake.stdin.write('\n'); fake.stdin.flush()            # the headset connects during the call
-        wait('true', 'earpiece')
-        self.assertEqual(busctl('call', *name, 'Use', 'b', 'true'), ['b', 'true'])
+        wait(True, 'earpiece')
+        self.assertEqual(ask(name[2], 'Use', GLib.Variant('(b)', (True,))), (True,))
         self.assertEqual(os.read(fifo, 99), b'headset 1\n')
         write('bluetooth', want=True, on=True, failed=False); write('audio', in_call=True, route='bluetooth')
-        wait('true', 'bluetooth')
+        wait(True, 'bluetooth')
         fake.stdin.write('\n'); fake.stdin.flush()
-        wait('false', 'bluetooth')
+        wait(False, 'bluetooth')
         write('audio', in_call=False, route='earpiece'); write('bluetooth', want=False, on=False, failed=False)
-        wait('false', '')
+        wait(False, '')
 
 
 if __name__ == '__main__':
