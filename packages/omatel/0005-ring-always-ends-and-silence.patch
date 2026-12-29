@@ -1,0 +1,447 @@
+From 00964bc6beaf269d1443507e79f4583dfcafb2f5 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Tue, 29 Dec 2026 14:58:09 +0530
+Subject: [PATCH] agent: every ring has an end; volume keys can silence it
+
+---
+ apps/omatel-agent/src/audio.rs   |  20 ++++-
+ apps/omatel-agent/src/calls.rs   |  76 +++++++++++++++++--
+ apps/omatel-agent/src/iface.rs   |   9 +++
+ apps/omatel-agent/src/lib.rs     |   6 ++
+ apps/omatel-agent/tests/agent.rs | 125 ++++++++++++++++++++++++++++++-
+ apps/omatel-agent/tests/chain.rs |   1 +
+ crates/omatel-api/src/lib.rs     |   2 +
+ 7 files changed, 226 insertions(+), 13 deletions(-)
+
+diff --git a/apps/omatel-agent/src/audio.rs b/apps/omatel-agent/src/audio.rs
+index 366175d..0dd07ef 100644
+--- a/apps/omatel-agent/src/audio.rs
++++ b/apps/omatel-agent/src/audio.rs
+@@ -76,7 +76,9 @@ pub(crate) async fn start_feedbackd(session: &Connection) {
+ /// by D-Bus on first use, so right after a restart it may not run yet: ask the
+ /// bus to start it (a no-op when it runs). Starting it is a call of its own, so
+ /// that giving up on a slow start never leaves a ring behind that has no id.
+-pub async fn ring(session: &Connection) -> Option<u32> {
++/// `seconds`: how long it may ring at most (feedbackd ends it then, even if we
++/// never ask); `None` plays the ringtone once.
++pub async fn ring(session: &Connection, seconds: Option<u32>) -> Option<u32> {
+     let started = async {
+         let dbus = zbus::fdo::DBusProxy::new(session).await?;
+         if !has_owner(session, FEEDBACK).await {
+@@ -100,8 +102,9 @@ pub async fn ring(session: &Connection) -> Option<u32> {
+         "org.omamobile.Phone",
+         "phone-incoming-call",
+         HashMap::new(),
+-        // 0: again and again until end_feedback. -1 plays the ringtone once, 1.5 s.
+-        0,
++        // Again and again until end_feedback, at most this long. -1 plays the ringtone once, 1.5 s.
++        // Never 0 (no end): a lost signal or a late answer would ring for ever.
++        seconds.map_or(-1, |s| s.max(1) as i32),
+     );
+     match tokio::time::timeout(RING_WAIT, triggered).await {
+         Ok(Ok(id)) => Some(id),
+@@ -123,6 +126,9 @@ pub async fn ring(session: &Connection) -> Option<u32> {
+ /// minute.
+ static SPEAKER: Mutex<Option<Child>> = Mutex::new(None);
+ 
++/// A call rings for at most two minutes, whatever else happens.
++pub const RING_LIMIT_S: u32 = 120;
++
+ pub fn ring_speaker() {
+     let mut speaker = SPEAKER.lock().unwrap();
+     if let Some(c) = speaker.as_mut() {
+@@ -141,6 +147,14 @@ pub fn ring_speaker() {
+ 
+ pub fn stop_ring_speaker() {
+     if let Some(mut c) = SPEAKER.lock().unwrap().take() {
++        // TERM first: it stops the player it started; KILL if it lingers.
++        let _ = Command::new("kill").arg(c.id().to_string()).status();
++        for _ in 0..20 {
++            if !matches!(c.try_wait(), Ok(None)) {
++                return;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
+         let _ = c.kill();
+         let _ = c.wait();
+     }
+diff --git a/apps/omatel-agent/src/calls.rs b/apps/omatel-agent/src/calls.rs
+index 2a26e9e..e7e2943 100644
+--- a/apps/omatel-agent/src/calls.rs
++++ b/apps/omatel-agent/src/calls.rs
+@@ -90,6 +90,7 @@ pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath) {
+                 declined: false,
+                 blocked: false,
+                 silenced: false,
++                hushed: false,
+                 post_dial: String::new(),
+                 feedback: None,
+                 notification: None,
+@@ -219,11 +220,15 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+             }
+         }
+     };
++    // A second call during one: a single ring, not a ringtone over the talk.
++    let once = info.state == "waiting" || in_another_call(agent, key);
+     let feedback = if silenced {
+         None
++    } else if once {
++        audio::ring(&agent.session, None).await
+     } else {
+         audio::ring_speaker();
+-        audio::ring(&agent.session).await
++        audio::ring(&agent.session, Some(agent.cfg.ring_limit_s)).await
+     };
+     let still_ringing = {
+         let mut calls = agent.calls.lock().unwrap();
+@@ -232,7 +237,7 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+                 t.silenced = silenced;
+                 t.notification = note;
+                 t.feedback = feedback;
+-                t.info.is_ringing_in()
++                t.info.is_ringing_in() && !t.hushed
+             }
+             None => false,
+         }
+@@ -243,32 +248,66 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+         return;
+     }
+     if !silenced {
+-        tokio::spawn(keep_ringing(agent.clone(), key.to_string()));
++        tokio::spawn(keep_ringing(agent.clone(), key.to_string(), once));
+     }
+     if settings.show_incoming_call_page && !silenced && !card {
+         agent.cfg.launcher.launch(&["omaphone", "--incoming", key]);
+     }
+ }
+ 
++/// Whether a call other than `key` is being talked on or placed.
++fn in_another_call(agent: &Agent, key: &str) -> bool {
++    agent.calls.lock().unwrap().values().any(|t| {
++        t.info.id != key
++            && matches!(
++                t.info.state.as_str(),
++                "active" | "held" | "dialing" | "ringing-out"
++            )
++    })
++}
++
+ /// While the call rings: ring if nothing does yet (feedbackd wasn't there or
+ /// was slow), and again if feedbackd went away in the middle of the ring.
+-async fn keep_ringing(agent: Arc<Agent>, key: String) {
++/// After `ring_limit_s` the ring is stopped whatever the call says: a signal
++/// may have been lost.
++async fn keep_ringing(agent: Arc<Agent>, key: String, once: bool) {
+     let mut reported = false;
++    let limit = Duration::from_secs(agent.cfg.ring_limit_s.into());
++    let since = tokio::time::Instant::now();
+     let ringing = |t: Option<&mut Tracked>| {
+-        t.filter(|t| t.info.is_ringing_in())
++        t.filter(|t| t.info.is_ringing_in() && !t.hushed)
+             .map(|t| t.feedback)
+     };
+     loop {
+-        tokio::time::sleep(RETRY_EVERY).await;
++        tokio::time::sleep(RETRY_EVERY.min(limit)).await;
+         let Some(current) = ringing(agent.calls.lock().unwrap().get_mut(&key)) else {
+             return;
+         };
++        let left = limit.saturating_sub(since.elapsed()).as_secs() as u32;
++        if left == 0 || (!once && in_another_call(&agent, &key)) {
++            if left == 0 {
++                tracing::warn!(
++                    "still ringing after {} s: the ring is stopped",
++                    limit.as_secs()
++                );
++            }
++            let feedback = match agent.calls.lock().unwrap().get_mut(&key) {
++                Some(t) => t.feedback.take(),
++                None => None,
++            };
++            stop_alerting(&agent, feedback, None).await;
++            return;
++        }
++        if !once {
++            // Starts it again if it ended by itself or another call's end stopped it.
++            audio::ring_speaker();
++        }
+         if current.is_some() && audio::has_owner(&agent.session, audio::FEEDBACK).await {
+             continue;
+         }
+-        let new = audio::ring(&agent.session).await;
++        let new = audio::ring(&agent.session, (!once).then_some(left)).await;
+         let kept = match agent.calls.lock().unwrap().get_mut(&key) {
+-            Some(t) if t.info.is_ringing_in() => {
++            Some(t) if t.info.is_ringing_in() && !t.hushed => {
+                 t.feedback = new;
+                 true
+             }
+@@ -288,6 +327,27 @@ async fn keep_ringing(agent: Arc<Agent>, key: String) {
+     }
+ }
+ 
++/// Stop every ring by hand (a volume key); the calls go on ringing silently.
++/// True when something was ringing.
++pub async fn silence_ringing(agent: &Arc<Agent>) -> bool {
++    let rung: Vec<Option<u32>> = agent
++        .calls
++        .lock()
++        .unwrap()
++        .values_mut()
++        .filter(|t| t.info.is_ringing_in() && !t.silenced && !t.hushed)
++        .map(|t| {
++            t.hushed = true;
++            t.feedback.take()
++        })
++        .collect();
++    let any = !rung.is_empty();
++    for feedback in rung {
++        stop_alerting(agent, feedback, None).await;
++    }
++    any
++}
++
+ async fn stop_alerting(agent: &Agent, feedback: Option<u32>, note: Option<u32>) {
+     audio::stop_ring_speaker();
+     if let Some(f) = feedback {
+diff --git a/apps/omatel-agent/src/iface.rs b/apps/omatel-agent/src/iface.rs
+index af6cc4b..ac8d160 100644
+--- a/apps/omatel-agent/src/iface.rs
++++ b/apps/omatel-agent/src/iface.rs
+@@ -71,6 +71,15 @@ impl Phone {
+         }
+     }
+ 
++    /// Stop the ringing sound and vibration; the call keeps ringing. False
++    /// when nothing was ringing (the volume keys then change the volume).
++    async fn silence_ringing(&self) -> bool {
++        let a = self.agent.clone();
++        self.agent
++            .on_runtime(async move { calls::silence_ringing(&a).await })
++            .await
++    }
++
+     async fn decline(&self, id: &str) -> Result<(), PhoneError> {
+         let (a, i) = (self.agent.clone(), id.to_string());
+         if self
+diff --git a/apps/omatel-agent/src/lib.rs b/apps/omatel-agent/src/lib.rs
+index 09c8d3a..98a9425 100644
+--- a/apps/omatel-agent/src/lib.rs
++++ b/apps/omatel-agent/src/lib.rs
+@@ -67,6 +67,9 @@ pub struct Config {
+     /// Omarchy's notification settings (`~/.local/state/omarchy/
+     /// notifications.json`), whose `dnd` is Do Not Disturb.
+     pub dnd_path: PathBuf,
++    /// The longest a call rings, in seconds: the last net under everything
++    /// that should end the ring sooner.
++    pub ring_limit_s: u32,
+ }
+ 
+ impl Config {
+@@ -75,6 +78,7 @@ impl Config {
+             data_dir: omatel_store::data_dir(),
+             contacts_dir: omatel_contacts::default_root(),
+             settings_path: omatel_api::settings::path(),
++            ring_limit_s: audio::RING_LIMIT_S,
+             launcher: Launcher::Spawn,
+             lock_probe: LockProbe::System,
+             dnd_path: std::env::var_os("HOME")
+@@ -96,6 +100,8 @@ pub(crate) struct Tracked {
+     pub blocked: bool,
+     /// Rings silently (an unknown caller, when they don't ring).
+     pub silenced: bool,
++    /// The ring was stopped by hand (a volume key); the call still rings.
++    pub hushed: bool,
+     /// Post-dial digits ("," part of the dial string), sent once active.
+     pub post_dial: String,
+     pub feedback: Option<u32>,
+diff --git a/apps/omatel-agent/tests/agent.rs b/apps/omatel-agent/tests/agent.rs
+index b3247fa..82aa27d 100644
+--- a/apps/omatel-agent/tests/agent.rs
++++ b/apps/omatel-agent/tests/agent.rs
+@@ -51,6 +51,14 @@ impl Rig {
+ }
+ 
+ async fn rig_with(locked: bool, inline_reply: bool) -> Rig {
++    rig_full(locked, inline_reply, 120).await
++}
++
++async fn rig_limit(limit: u32) -> Rig {
++    rig_full(false, true, limit).await
++}
++
++async fn rig_full(locked: bool, inline_reply: bool, ring_limit_s: u32) -> Rig {
+     let system = PrivateBus::start().unwrap();
+     let session = PrivateBus::start().unwrap();
+     let dir = tempfile::tempdir().unwrap();
+@@ -77,6 +85,7 @@ async fn rig_with(locked: bool, inline_reply: bool) -> Rig {
+         launcher: Launcher::Record(launches.clone()),
+         lock_probe: LockProbe::Fixed(locked),
+         dnd_path: dir.path().join("omarchy/notifications.json"),
++        ring_limit_s,
+     };
+     let sys = system.connect().await.unwrap();
+     let ses = session.connect().await.unwrap();
+@@ -584,6 +593,7 @@ async fn modem_appearing_later_and_open_conversation() {
+         launcher: Launcher::Record(launches.clone()),
+         lock_probe: LockProbe::Fixed(false),
+         dnd_path: dir.path().join("omarchy/notifications.json"),
++        ring_limit_s: 120,
+     };
+     let (sys, ses) = (
+         system.connect().await.unwrap(),
+@@ -706,9 +716,16 @@ impl Feedbackd {
+         _hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>>,
+         timeout: i32,
+     ) -> u32 {
+-        assert_eq!(timeout, 0, "the ringtone loops until the call is taken or gone");
++        assert!(
++            timeout == -1 || (1..=120).contains(&timeout),
++            "a ring always has an end, {timeout}"
++        );
+         let mut rung = self.rung.lock().unwrap();
+-        rung.push(event.to_string());
++        rung.push(if timeout == -1 {
++            format!("{event} once")
++        } else {
++            event.to_string()
++        });
+         rung.len() as u32
+     }
+     fn end_feedback(&self, id: u32) {
+@@ -760,3 +777,107 @@ async fn a_call_rings_once_feedbackd_appears_and_again_if_it_dies() {
+     tokio::time::sleep(Duration::from_millis(2500)).await;
+     assert_eq!(rung.lock().unwrap().len(), n);
+ }
++
++/// A rig whose call is ringing and heard: the list of what feedbackd was asked.
++async fn ringing_rig(
++    limit: u32,
++) -> (
++    Rig,
++    Arc<Mutex<Vec<String>>>,
++    zbus::Connection,
++    zbus::zvariant::OwnedObjectPath,
++) {
++    let r = rig_limit(limit).await;
++    let rung = Arc::new(Mutex::new(Vec::<String>::new()));
++    let fb = feedbackd(&r, &rung).await;
++    let path = r.modem.ring(STRANGER).await.unwrap();
++    eventually(|| async { *rung.lock().unwrap() == ["phone-incoming-call"] }).await;
++    (r, rung, fb, path)
++}
++
++/// The ring was ended, and nothing rings after that.
++async fn ended_for_good(rung: &Arc<Mutex<Vec<String>>>) {
++    eventually(|| async { rung.lock().unwrap().iter().any(|e| e == "end 1") }).await;
++    let n = rung.lock().unwrap().len();
++    tokio::time::sleep(Duration::from_millis(2500)).await;
++    assert_eq!(rung.lock().unwrap().len(), n, "{:?}", rung.lock().unwrap());
++}
++
++#[tokio::test]
++async fn the_ring_ends_when_the_call_is_answered() {
++    let (r, rung, _fb, path) = ringing_rig(120).await;
++    r.phone.answer(path.as_str()).await.unwrap();
++    ended_for_good(&rung).await;
++}
++
++#[tokio::test]
++async fn the_ring_ends_when_it_is_answered_elsewhere() {
++    let (r, rung, _fb, path) = ringing_rig(120).await;
++    r.modem.remote_answer(&path).await.unwrap();
++    ended_for_good(&rung).await;
++}
++
++#[tokio::test]
++async fn the_ring_ends_when_the_caller_hangs_up() {
++    let (r, rung, _fb, path) = ringing_rig(120).await;
++    r.modem.remote_hangup(&path).await.unwrap();
++    ended_for_good(&rung).await;
++}
++
++#[tokio::test]
++async fn a_volume_key_silences_the_ring_and_the_call_goes_on() {
++    let (r, rung, _fb, path) = ringing_rig(120).await;
++    assert!(r.phone.silence_ringing().await.unwrap());
++    ended_for_good(&rung).await;
++    let calls = r.phone.list_calls().await.unwrap();
++    assert_eq!(calls.len(), 1);
++    assert!(calls[0].is_ringing_in());
++    assert!(
++        !r.phone.silence_ringing().await.unwrap(),
++        "nothing left to silence"
++    );
++    r.phone.answer(path.as_str()).await.unwrap();
++}
++
++#[tokio::test]
++async fn a_ring_that_nothing_ends_is_stopped_at_the_limit() {
++    let (r, rung, _fb, _path) = ringing_rig(2).await;
++    // No answer, no hang-up, as if every signal were lost.
++    ended_for_good(&rung).await;
++    assert_eq!(r.phone.list_calls().await.unwrap().len(), 1);
++}
++
++#[tokio::test]
++async fn a_second_call_during_one_rings_once() {
++    let (r, rung, _fb, path) = ringing_rig(120).await;
++    r.phone.answer(path.as_str()).await.unwrap();
++    eventually(|| async { rung.lock().unwrap().iter().any(|e| e == "end 1") }).await;
++    let second = r.modem.ring(FRIEND).await.unwrap();
++    eventually(|| async {
++        rung.lock()
++            .unwrap()
++            .iter()
++            .any(|e| e == "phone-incoming-call once")
++    })
++    .await;
++    tokio::time::sleep(Duration::from_millis(2500)).await;
++    let looped = rung
++        .lock()
++        .unwrap()
++        .iter()
++        .filter(|e| *e == "phone-incoming-call")
++        .count();
++    assert_eq!(looped, 1, "only the first call rang on and on");
++    r.modem.remote_hangup(&second).await.unwrap();
++}
++
++#[tokio::test]
++async fn the_ring_ends_when_the_modem_goes_away() {
++    let (r, rung, _fb, _path) = ringing_rig(120).await;
++    r.modem
++        .connection()
++        .release_name("org.freedesktop.ModemManager1")
++        .await
++        .unwrap();
++    ended_for_good(&rung).await;
++}
+diff --git a/apps/omatel-agent/tests/chain.rs b/apps/omatel-agent/tests/chain.rs
+index 0fe77af..da3be1d 100644
+--- a/apps/omatel-agent/tests/chain.rs
++++ b/apps/omatel-agent/tests/chain.rs
+@@ -191,6 +191,7 @@ async fn agent_over_the_real_bridge_and_ril() {
+         launcher: Launcher::Off,
+         lock_probe: LockProbe::Fixed(false),
+         dnd_path: dir.path().join("omarchy/notifications.json"),
++        ring_limit_s: 120,
+     };
+     let (sys, ses) = (
+         system.connect().await.unwrap(),
+diff --git a/crates/omatel-api/src/lib.rs b/crates/omatel-api/src/lib.rs
+index 8dfe1ec..c7e8f21 100644
+--- a/crates/omatel-api/src/lib.rs
++++ b/crates/omatel-api/src/lib.rs
+@@ -112,6 +112,8 @@ pub trait Phone1 {
+     fn dial(&self, number: &str) -> zbus::Result<String>;
+     fn answer(&self, id: &str) -> zbus::Result<()>;
+     fn decline(&self, id: &str) -> zbus::Result<()>;
++    /// Stop the ringing sound; the call keeps ringing.
++    fn silence_ringing(&self) -> zbus::Result<bool>;
+     fn hangup(&self, id: &str) -> zbus::Result<()>;
+     fn send_dtmf(&self, id: &str, keys: &str) -> zbus::Result<()>;
+     fn set_mute(&self, mute: bool) -> zbus::Result<()>;
+-- 
+2.56.1
+

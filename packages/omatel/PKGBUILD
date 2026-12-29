@@ -16,7 +16,7 @@
 # cross-compiles instead (omatel's bin/cross).
 pkgname=omatel-agent
 pkgver=0.2.4
-pkgrel=7
+pkgrel=8
 pkgdesc="Phone and Messages background service: rings, call log, SMS storage, notifications"
 arch=(aarch64)
 url="https://github.com/omamobile/omatel"
@@ -48,12 +48,16 @@ source=("omatel-$pkgver.tar.gz::https://github.com/omamobile/omatel/archive/refs
         # retried while the call rings).
         0003-ring-start-feedbackd.patch
         # The ringtone loops, and rings on the own speaker beside earphones.
-        0004-ring-loop-and-own-speaker.patch)
+        0004-ring-loop-and-own-speaker.patch
+        # Every ring has an end (two minutes at most), a second call during one
+        # rings once, and a volume key can silence the ring.
+        0005-ring-always-ends-and-silence.patch)
 sha256sums=('e02986f33b70e89accb67bf62c4d4e1b695b2d12acc801008db80c1bf6242670'
             '775492e8554d82d56a647141431ea4017a7e5ef2c7a8e6587e658f1694d864a6'
             '54ff8eeddcfa4dee403e9b0150ea6309c0b3350385277d3b3153d58008bc76eb'
             '281457e82dbbfeb8e3971cf135a55c809b96b4e51ad3ebdf781373d8be7786b5'
-            'd3a499fa032ddcd14d6dd805d440f66e686adbff7f30cff4fe205148f6409b22')
+            'd3a499fa032ddcd14d6dd805d440f66e686adbff7f30cff4fe205148f6409b22'
+            'b1fdeedf58d8919162b2100b512e092cc772e7982b6ee0a8d7402a2c5694aed5')
 
 prepare() {
   cd "omatel-$pkgver"
@@ -61,6 +65,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0002-agent-follow-EmergencyOnly.patch"
   patch -Np1 -i "$srcdir/0003-ring-start-feedbackd.patch"
   patch -Np1 -i "$srcdir/0004-ring-loop-and-own-speaker.patch"
+  patch -Np1 -i "$srcdir/0005-ring-always-ends-and-silence.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
