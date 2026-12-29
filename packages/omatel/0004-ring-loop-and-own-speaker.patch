@@ -1,0 +1,97 @@
+# The ringtone loops until the call is taken (it played once, 1.5 s), and a call also rings on the own speaker
+# when earphones are the output (needs omamobile-volume 0.1.6, which does the playing).
+diff --git c/apps/omatel-agent/src/audio.rs w/apps/omatel-agent/src/audio.rs
+index f2447f1..366175d 100644
+--- c/apps/omatel-agent/src/audio.rs
++++ w/apps/omatel-agent/src/audio.rs
+@@ -11,6 +11,8 @@
+ //!   and reported, but change nothing (`AudioRouting` is false).
+ 
+ use std::collections::HashMap;
++use std::process::{Child, Command, Stdio};
++use std::sync::Mutex;
+ use std::time::Duration;
+ 
+ use zbus::zvariant::Value;
+@@ -98,7 +100,8 @@ pub async fn ring(session: &Connection) -> Option<u32> {
+         "org.omamobile.Phone",
+         "phone-incoming-call",
+         HashMap::new(),
+-        -1,
++        // 0: again and again until end_feedback. -1 plays the ringtone once, 1.5 s.
++        0,
+     );
+     match tokio::time::timeout(RING_WAIT, triggered).await {
+         Ok(Ok(id)) => Some(id),
+@@ -113,6 +116,36 @@ pub async fn ring(session: &Connection) -> Option<u32> {
+     }
+ }
+ 
++/// The ringtone on the phone's own speaker beside feedbackd's, which follows
++/// the default output and so reaches only the earphones when they are
++/// connected. omamobile-volume decides whether there is anything to do (the
++/// output, the sound profile, the Ringtone level) and stops by itself after a
++/// minute.
++static SPEAKER: Mutex<Option<Child>> = Mutex::new(None);
++
++pub fn ring_speaker() {
++    let mut speaker = SPEAKER.lock().unwrap();
++    if let Some(c) = speaker.as_mut() {
++        if matches!(c.try_wait(), Ok(None)) {
++            return;
++        }
++    }
++    *speaker = Command::new("omamobile-volume")
++        .arg("ring-speaker")
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .spawn()
++        .map_err(|e| tracing::debug!(error = %e, "no ringing on the own speaker"))
++        .ok();
++}
++
++pub fn stop_ring_speaker() {
++    if let Some(mut c) = SPEAKER.lock().unwrap().take() {
++        let _ = c.kill();
++        let _ = c.wait();
++    }
++}
++
+ pub async fn stop_ring(session: &Connection, id: u32) {
+     if let Ok(p) = FeedbackProxy::new(session).await {
+         let _ = p.end_feedback(id).await;
+diff --git c/apps/omatel-agent/src/calls.rs w/apps/omatel-agent/src/calls.rs
+index 5ba8f3d..2a26e9e 100644
+--- c/apps/omatel-agent/src/calls.rs
++++ w/apps/omatel-agent/src/calls.rs
+@@ -222,6 +222,7 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+     let feedback = if silenced {
+         None
+     } else {
++        audio::ring_speaker();
+         audio::ring(&agent.session).await
+     };
+     let still_ringing = {
+@@ -288,6 +289,7 @@ async fn keep_ringing(agent: Arc<Agent>, key: String) {
+ }
+ 
+ async fn stop_alerting(agent: &Agent, feedback: Option<u32>, note: Option<u32>) {
++    audio::stop_ring_speaker();
+     if let Some(f) = feedback {
+         audio::stop_ring(&agent.session, f).await;
+     }
+diff --git c/apps/omatel-agent/tests/agent.rs w/apps/omatel-agent/tests/agent.rs
+index 63454f4..b3247fa 100644
+--- c/apps/omatel-agent/tests/agent.rs
++++ w/apps/omatel-agent/tests/agent.rs
+@@ -704,8 +704,9 @@ impl Feedbackd {
+         _app_id: &str,
+         event: &str,
+         _hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>>,
+-        _timeout: i32,
++        timeout: i32,
+     ) -> u32 {
++        assert_eq!(timeout, 0, "the ringtone loops until the call is taken or gone");
+         let mut rung = self.rung.lock().unwrap();
+         rung.push(event.to_string());
+         rung.len() as u32
