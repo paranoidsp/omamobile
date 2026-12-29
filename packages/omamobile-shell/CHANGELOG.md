@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.15 (unreleased)
+## 0.2.189-1.16 (unreleased)
 
 - No read-ahead for an app where it does not help: Chromium, or any app that loads more than 256 MB.
 - After the keyboard's Hide key, a tap on the launcher's search, the Wi-Fi password or a reply field brings it back.
