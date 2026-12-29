@@ -25,12 +25,12 @@ test("the sheet has a backend for every catalog tile", () => {
 test("the default keeps the old ten tiles and leads with the most used", () => {
   for (const id of ["wifi", "bluetooth", "mobile-data", "rotation-lock", "torch", "dnd", "location", "nfc", "fingerprint", "keyboard"])
     assert.ok(M.DEFAULT_LAYOUT.includes(id), id)
-  assert.deepStrictEqual(M.quickRow(M.defaults()), ["wifi", "bluetooth", "dnd", "torch"])
+  assert.deepStrictEqual(M.quickRow(M.defaults()), ["wifi", "bluetooth", "dnd", "keyboard"])
 })
 
-test("Clipboard and Dictation close the default's second page, leaving the first as it was", () => {
+test("Clipboard and Dictation close the default's second page", () => {
   assert.deepStrictEqual(M.pages(M.defaults())[0],
-    ["wifi", "bluetooth", "dnd", "torch", "mobile-data", "rotation-lock", "airplane", "location"])
+    ["wifi", "bluetooth", "dnd", "keyboard", "torch", "mobile-data", "rotation-lock", "airplane"])
   assert.deepStrictEqual(M.DEFAULT_LAYOUT.slice(-2), ["clipboard", "dictation"])
   assert.strictEqual(M.pages(M.defaults()).length, 2)
   assert.strictEqual(M.label("clipboard"), "Clipboard")
@@ -83,14 +83,27 @@ test("parseConfig falls back to the default on anything unreadable", () => {
   assert.deepStrictEqual(M.parseConfig("{"), M.DEFAULT_LAYOUT)
   assert.deepStrictEqual(M.parseConfig("[]"), M.DEFAULT_LAYOUT)
   assert.deepStrictEqual(M.parseConfig('{"tiles": "wifi"}'), M.DEFAULT_LAYOUT)
-  assert.deepStrictEqual(M.parseConfig('{"version": 1, "tiles": ["mic", "nope", "wifi"]}'), ["mic", "wifi"])
+  assert.deepStrictEqual(M.parseConfig('{"version": 2, "tiles": ["mic", "nope", "wifi"]}'), ["mic", "wifi"])
   assert.deepStrictEqual(M.parseConfig('{"version": 1, "tiles": []}'), [])
+})
+
+test("a layout from before gets the Keyboard tile into the first row, once", () => {
+  const old = tiles => M.parseConfig(JSON.stringify({ version: 1, tiles }))
+  assert.deepStrictEqual(old(["wifi", "bluetooth", "dnd", "torch", "nfc", "keyboard", "mic"]), ["wifi", "bluetooth", "dnd", "keyboard", "torch", "nfc", "mic"])
+  assert.deepStrictEqual(old(["wifi", "bluetooth", "dnd", "torch", "nfc"]), ["wifi", "bluetooth", "dnd", "keyboard", "torch", "nfc"])
+  assert.deepStrictEqual(old(["wifi"]), ["wifi", "keyboard"])
+  assert.deepStrictEqual(old(["keyboard", "wifi", "dnd", "torch", "nfc"]), ["keyboard", "wifi", "dnd", "torch", "nfc"], "in the row already: untouched")
+  assert.deepStrictEqual(old([]), [])
+  // Removed or moved by hand afterwards: it stays so
+  assert.deepStrictEqual(M.parseConfig(M.serialize(M.remove(old(["wifi", "nfc"]), "keyboard"))), ["wifi", "nfc"])
+  assert.deepStrictEqual(M.parseConfig(M.serialize(["wifi", "bluetooth", "dnd", "torch", "keyboard"])), ["wifi", "bluetooth", "dnd", "torch", "keyboard"])
+  assert.ok(M.quickRow(M.defaults()).includes("keyboard"))
 })
 
 test("serialize round-trips through parseConfig", () => {
   const text = M.serialize(["hotspot", "wifi", "bogus"])
   assert.ok(text.endsWith("\n"))
-  assert.deepStrictEqual(JSON.parse(text), { version: 1, tiles: ["hotspot", "wifi"] })
+  assert.deepStrictEqual(JSON.parse(text), { version: 2, tiles: ["hotspot", "wifi"] })
   assert.deepStrictEqual(M.parseConfig(text), ["hotspot", "wifi"])
 })
 

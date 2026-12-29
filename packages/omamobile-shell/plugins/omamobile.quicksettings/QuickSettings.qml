@@ -1754,14 +1754,17 @@ Item {
     onExited: function(exitCode) { if (exitCode !== 0) fingerprint.available = false }
   }
 
-  // The on-screen keyboard (squeekboard, sm.puri.OSK0 on the session bus):
-  // show it on demand, or fold it. Showing closes the sheet so the keys can
-  // be used.
+  // The on-screen keyboard: show it on demand, or fold it. Showing closes the
+  // sheet so the keys can be used. Through omamobile.keyboard, which keeps a
+  // keyboard asked for by hand up, in a full screen and without a text field
+  // too. Whether it is up comes from the launcher's watch where there is one:
+  // the read below is as old as the sheet's opening.
   QtObject {
     id: keyboard
 
-    property bool available: false
-    property bool enabled: false
+    property bool available: true
+    property bool seen: false
+    readonly property bool enabled: root.launcher ? root.launcher.oskOpen === true : seen
     readonly property string icon: "󰌌"
     readonly property string status: !available ? "No keyboard" : enabled ? "Shown" : "Hidden"
 
@@ -1772,9 +1775,9 @@ Item {
     function toggle() {
       if (!available) return
       var show = !enabled
-      Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
-                               "sm.puri.OSK0", "SetVisible", "b", show ? "true" : "false"])
-      enabled = show
+      Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.keyboard",
+                               show ? "showKeyboard" : "hideKeyboard", ""])
+      seen = show
       if (show) root.dismiss()
     }
   }
@@ -1787,7 +1790,7 @@ Item {
       onStreamFinished: {
         var t = String(text || "").trim()
         keyboard.available = t.indexOf("b ") === 0
-        keyboard.enabled = t === "b true"
+        keyboard.seen = t === "b true"
       }
     }
     onExited: function(exitCode) { if (exitCode !== 0) keyboard.available = false }
@@ -2026,6 +2029,45 @@ Item {
   property bool settled: false
   onRevealChanged: if (reveal <= 0) settled = false
   Timer { interval: 60; running: root.opened && root.reveal >= 1 && !root.settled; onTriggered: root.settled = true }
+
+  // Over a full-screen window (a video, a game, a browser's F11) the bar is
+  // covered, and the pull down with it. There a thin strip at the top edge
+  // takes the pull instead, so quick settings, and with it the keyboard, can
+  // be reached on any screen. Nothing is drawn, a tap on it does nothing. Not
+  // over the screensaver, which any touch ends, nor on the lock (hypr/phone.lua
+  // gives it no above_lock rule).
+  Loader {
+    id: drawerLink
+    source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
+  }
+  readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
+  readonly property bool pullStripShown: !!launcher && launcher.fullscreenOnScreen === true && launcher.saverOnScreen !== true
+  PanelWindow {
+    id: pullWindow
+    visible: root.pullStripShown && (!root.opened || pull.pressed)
+    anchors { top: true; left: true; right: true }
+    implicitHeight: 16
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.namespace: "omamobile-pull"
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    MouseArea {
+      id: pull
+      objectName: "pull"
+      anchors.fill: parent
+      property real fromY: 0
+      property bool pulled: false
+      onPressed: function(mouse) { fromY = mouse.y; pulled = false }
+      onPositionChanged: function(mouse) {
+        if (pulled || mouse.y - fromY <= Style.space(24)) return
+        pulled = true
+        if (root.shell && typeof root.shell.summon === "function") root.shell.summon(root.pluginId, "{}")
+        else root.open("{}")
+      }
+    }
+  }
 
   PanelWindow {
     id: window

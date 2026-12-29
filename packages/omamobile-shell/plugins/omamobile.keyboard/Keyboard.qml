@@ -171,6 +171,11 @@ Item {
     lastRequest = visible
     lastRequestAt = Date.now()
     shownByHand = visible
+    shownFor = visible ? ToplevelManager.activeToplevel || lastWindow : null
+    if (visible) shownAgainAt = []
+    send(visible)
+  }
+  function send(visible) {
     Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
                              "sm.puri.OSK0", "SetVisible", "b", visible ? "true" : "false"])
   }
@@ -215,6 +220,30 @@ Item {
   // A keyboard this plugin showed (KeyboardModel.js has why it matters) is
   // put away when the home screen comes up, as a text field's keyboard is.
   property bool shownByHand: false
+  // The window it was asked for in, and when it had to be shown again there
+  // (KeyboardModel.holds).
+  property var shownFor: null
+  property var shownAgainAt: []
+  // Asked first: a keyboard shown by hand isn't for the lock screen.
+  Process {
+    id: holdCheck
+    command: ["omarchy-shell", "lock", "isLocked"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var now = Date.now()
+        if (String(text).trim() === "true") { root.shownByHand = false; return }
+        if (!KeyboardModel.holds(root.shownByHand, root.oskOpen, root.homeOnScreen, root.shownAgainAt, now)) return
+        root.shownAgainAt = root.shownAgainAt.concat([now])
+        root.send(true)
+      }
+    }
+  }
+  // A window that takes the whole screen comes to lie over a keyboard that is
+  // up: nobody sees it, and Back would put it away first and seem to do
+  // nothing. It goes, and one asked for by hand comes again, over the window.
+  readonly property bool fullscreenOnScreen: !!launcher && launcher.fullscreenOnScreen === true
+  onFullscreenOnScreenChanged: if (fullscreenOnScreen && oskOpen) send(false)
   readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprland.focusedWorkspace)
   function checkHome() {
     if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return
@@ -222,7 +251,7 @@ Item {
     setVisible(false)
   }
   onOskOpenChanged: {
-    shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)
+    if (!oskOpen && shownByHand && !holdCheck.running) holdCheck.running = true
     checkHome()
   }
   // Any keyboard still up as the home screen comes up goes too
@@ -236,6 +265,10 @@ Item {
   property var lastWindow: null
   function windowInFront(toplevel) {
     if (!toplevel) return
+    if (shownByHand && KeyboardModel.leftApp(shownFor, toplevel)) {
+      console.log("omamobile.keyboard: another app in front, the keyboard shown by hand goes")
+      setVisible(false)
+    }
     if (KeyboardModel.showAgain(hiddenFor, toplevel, oskOpen)) {
       console.log("omamobile.keyboard: back in the app it was up for, showing the keyboard")
       setVisible(true)
@@ -256,6 +289,9 @@ Item {
     }
     wasHome = homeOnScreen
     checkHome()
+    // Down already as home came up: nothing to hold any more. Not one that was
+    // asked for this moment and isn't up yet: checkHome puts that away.
+    if (homeOnScreen && !oskOpen && Date.now() - lastRequestAt > KeyboardModel.TOGGLE_SETTLE_MS) shownByHand = false
   }
 
   Timer {

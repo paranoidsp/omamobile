@@ -610,6 +610,15 @@ Item {
     }
     return false
   }
+  // One of them is the screensaver, which is a full-screen window too.
+  readonly property bool saverOnScreen: {
+    var revision = hyprRevision
+    var workspace = Hyprland.focusedWorkspace
+    var windows = workspace && workspace.toplevels ? workspace.toplevels.values : []
+    for (var i = 0; i < windows.length; i++)
+      if ((windows[i].lastIpcObject || {}).class === "org.omarchy.screensaver") return true
+    return false
+  }
 
   Connections {
     target: Hyprland

@@ -64,14 +64,14 @@ var LEAVE_FULLSCREEN = 'hl.dsp.window.fullscreen_state({ internal = 1, client = 
 var ESCAPE_ARGV = ["sh", "-c",
                    'win=; full=; case $(hyprctl repl "$5" 2>/dev/null) in sheet=*) ;; ' +
                    '*) win=$(hyprctl activewindow -j 2>/dev/null) ;; esac; ' +
-                   'fills() { printf %s "$1" | jq -r "select(.fullscreen == 2 or .fullscreenClient == 2) | .address // \"?\"" 2>/dev/null; }; ' +
+                   'fills() { printf %s "$1" | jq -r "select(.fullscreen == 2 or .fullscreenClient == 2) | .address" 2>/dev/null; }; ' +
                    'leave() { hyprctl dispatch "$1" >/dev/null; }; ' +
                    'full=$(fills "$win"); ' +
                    'cls=$(printf %s "$win" | jq -r ".class // empty" 2>/dev/null); ' +
                    'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then ' +
                    'if [ -n "$full" ]; then leave "$6"; exit; fi; exec omamobile-home; fi; done; fi; ' +
                    'if command -v wtype >/dev/null 2>&1; then ' +
-                   'if [ -z "$full" ] && printf %s "$win" | jq -e --arg b "$4" "(.class // \"\" | test(\$b))" >/dev/null 2>&1; ' +
+                   'if [ -z "$full" ] && printf %s "$win" | jq -e --arg b "$4" "(.class // \\"\\" | test(\\$b))" >/dev/null 2>&1; ' +
                    'then exec wtype -M alt -k Left -m alt; fi; wtype -k Escape; ' +
                    'else hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null; fi; ' +
                    'if [ -n "$full" ]; then for i in 1 2 3; do sleep 0.1; ' +
