@@ -14,3 +14,32 @@ test/camera-teardown || { echo "not ok - camera-teardown host tests" >&2; exit 1
 bash test/card-guard || fail "card-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-guacamoleb-card-guard.service ]] || fail "card-guard is enabled by a vendor wants link"
 [[ -x libexec/card-guard ]] || fail "card-guard is executable"
+
+# The loudspeakers play 16-bit only through the definition that holds the ceiling, never on the bare card
+u=$(ls ucm2/conf.d/sm8150/*.conf) h=ucm2/OnePlus/$c/HiFi.conf
+[[ $(grep -v '^[[:space:]]*#' "$h" | grep -o 'PlaybackPCM .*') == "PlaybackPCM \"${c}_speaker\"" ]] || fail "the speaker plays through ${c}_speaker alone"
+python3 - "$u" "$c" <<'PY' || fail "the speaker's ceiling: S16_LE and at most 0.0625, each side to itself, in one definition"
+import re, sys
+t = "".join(l for l in open(sys.argv[1]) if not l.lstrip().startswith("#"))
+b = t[t.index("pcm.%s_speaker" % sys.argv[2]):t.index("SectionUseCase")]
+gains = re.findall(r"^\s*(\d\.\d) ([\d.]+)$", b[b.index("ttable"):], re.M)
+assert "type route" in b and "format S16_LE" in b
+assert [g[0] for g in gains] == ["0.0", "1.1"] and all(0 < float(g[1]) <= 0.0625 for g in gains), gains
+PY
+grep -c 'api.acp.disable-pro-audio = true' "$r/usr/share/wireplumber/wireplumber.conf.d/53-omamobile-$c-speaker.conf" >/dev/null || fail "no Pro Audio profile past the ceiling"
+pass "the loudspeakers' ceiling"
+
+# Media once at 50 % at most
+[[ $(readlink "$r/usr/lib/systemd/user/wireplumber.service.wants/omamobile-$c-speaker-level.service") == ../omamobile-$c-speaker-level.service ]] || fail "speaker-level starts with WirePlumber"
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\necho "  \\"api.alsa.path\\": \\"$SINK\\","\n' >"$tmp/bin/pw-dump"
+printf '#!/bin/sh\nif [ "$1" = get ]; then cat "$VOL"; else echo "$2 $3" >>"$VOL.set"; echo "$3" >"$VOL"; fi\n' >"$tmp/bin/omamobile-volume"
+chmod +x "$tmp/bin/pw-dump" "$tmp/bin/omamobile-volume"
+level() { PATH="$tmp/bin:$PATH" VOL=$tmp/vol SINK=$1 XDG_STATE_HOME=$tmp/state SPEAKER_LEVEL_TRIES=2 SPEAKER_LEVEL_WAIT=0 libexec/speaker-level >/dev/null; }
+echo 90 >"$tmp/vol"; level hw:0 || fail "speaker-level waits for the full level"
+[[ $(<"$tmp/vol") == 90 && ! -e $tmp/state/omamobile/speaker-full-level ]] || fail "speaker-level leaves the faint speaker alone"
+level "${c}_speaker"; [[ $(<"$tmp/vol") == 50 && $(<"$tmp/vol.set") == "media 50" ]] || fail "media goes to 50 %"
+echo 80 >"$tmp/vol"; level "${c}_speaker"; [[ $(<"$tmp/vol") == 80 ]] || fail "speaker-level runs once only"
+rm -rf "$tmp/state"; echo 30 >"$tmp/vol"; level "${c}_speaker"
+[[ $(<"$tmp/vol") == 30 && -e $tmp/state/omamobile/speaker-full-level ]] || fail "a lower media level stays"
+pass "media once at 50 % at most"

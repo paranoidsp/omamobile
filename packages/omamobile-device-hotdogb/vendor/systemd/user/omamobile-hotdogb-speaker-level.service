@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Turn media down once for the louder speaker
+After=wireplumber.service
+ConditionPathExists=!%S/omamobile/speaker-full-level
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/hotdogb/speaker-level

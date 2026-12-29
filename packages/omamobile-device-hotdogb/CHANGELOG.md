@@ -3,11 +3,15 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.12 (unreleased)
+
+- With the louder speaker, media is set to 50 % at most, once. Ringtone and alarms stay as you set them.
+- The "Pro Audio" sound profile is gone: it went past the speaker's ceiling.
+
 ## 0.2.11 (unreleased)
 
 - Ringtone, alarms and media play about 24 dB louder: they came out 48 dB too quietly. Half of that is held back as a
-  fixed ceiling no volume setting can pass, because no speaker protection runs on this phone. Turn media down once
-  before the first music. Calls, earphones and Bluetooth are unchanged.
+  fixed ceiling no volume setting can pass, because no speaker protection runs on this phone. Calls, earphones and Bluetooth are unchanged.
 
 ## 0.2.10 (unreleased)
 
