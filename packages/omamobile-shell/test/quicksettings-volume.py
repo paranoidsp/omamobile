@@ -24,6 +24,7 @@ TestCase {
         property var nodes: ({ values: [] })
         property var linkGroups: ({ values: [] })
     }
+    QtObject { id: volumeBox; property bool available: false; property var said: ({ now: "call" }) }
     QtObject {
         id: audio
         property var output: null
@@ -38,6 +39,10 @@ TestCase {
         compare(audio.controlled().name, "omamobile.role.media")
         Pipewire.linkGroups = { values: [{ source: { isStream: true }, target: ring }] }
         compare(audio.controlled().name, "omamobile.role.ring")
+        Pipewire.nodes = { values: [speaker, media, ring, sinkNamed("omamobile.role.call")] }
+        volumeBox.available = true
+        compare(audio.controlled().name, "omamobile.role.call")   // omamobile-volume knows of a call without a stream
+        volumeBox.available = false
         var phones = sinkNamed("bluez_output.made-up")
         audio.output = phones
         compare(audio.controlled().name, "bluez_output.made-up")

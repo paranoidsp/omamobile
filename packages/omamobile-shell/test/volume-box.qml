@@ -9,21 +9,11 @@ import "box" as Box
 ShellRoot {
   id: shell
 
-  component Sink: QtObject {
-    property string name
-    property QtObject audio: QtObject { property real volume: 0.5; property bool muted: false }
-  }
-  Sink { id: media; name: "omamobile.role.media" }
-  Sink { id: ring; name: "omamobile.role.ring" }
-  Sink { id: alarm; name: "omamobile.role.alarm" }
-  Sink { id: call; name: "omamobile.role.call" }
-  QtObject {
-    id: pipes
-    property var nodes: [media, ring, alarm, call]
-    property string busy: ""
-    function node(name) { return nodes.filter(function(n) { return n.name === name })[0] || null }
-    function playing(role) { return role === busy }
-  }
+  // omamobile-volume's line, as it stands
+  property var now: ({ serving: true, open: false, expanded: false, role: "media", now: "media", levels: { media: 50, ring: 40, alarm: 70, call: 60 },
+                       floors: { media: 0, ring: 0, alarm: 10, call: 0 }, muted: [], ringing: false, inCall: false, ack: 0 })
+  function says(changes) { now = Object.assign({}, now, changes); box.hear(JSON.stringify(now)) }
+  function level(role, percent) { var l = Object.assign({}, now.levels); l[role] = percent; return { levels: l } }
 
   FloatingWindow {
     implicitWidth: 1040; implicitHeight: 1040; color: "black"
@@ -31,7 +21,7 @@ ShellRoot {
       id: screen
       width: 480; height: 1040
       Rectangle { anchors.fill: parent; color: "#303030" }
-      Box.VolumeBox { id: box; anchors.fill: parent; pipes: pipes }
+      Box.VolumeBox { id: box; anchors.fill: parent }
     }
   }
 
@@ -52,7 +42,7 @@ ShellRoot {
     var b = find(screen, "volumeBox"), r = b ? at(b) : null
     check(what + ": all of it on the screen", !!r && r.x >= 0 && r.y >= 0 && r.x + r.w <= screen.width && r.y + r.h <= screen.height, JSON.stringify(r))
     var small = []
-    ;["modeButton", "moreButton", "mode-ring", "mode-vibrate", "mode-silent", "settingsButton", "slider-media", "slider-ring", "slider-alarm", "slider-call"].forEach(function(n) {
+    ;["modeButton", "moreButton", "mode-ring", "mode-vibrate", "mode-silent", "settingsButton", "upright", "slider-media", "slider-ring", "slider-alarm", "slider-call"].forEach(function(n) {
       var i = find(screen, n); if (i && (i.height < 56 || i.width < 56)) small.push(n)
       if (i && r && (at(i).x < r.x || at(i).x + i.width > r.x + r.w + 0.5 || at(i).y + i.height > r.y + r.h + 0.5)) small.push(n + " sticks out")
     })
@@ -70,92 +60,74 @@ ShellRoot {
     id: t
     when: false
     function tap(name) { var i = shell.find(screen, name); if (!i) { shell.check("there is a " + name, false); return } mouseClick(i, i.width / 2, i.height / 2) }
+    function upright(share) { var i = shell.find(screen, "upright"); return i.height * (1 - share) }
     function go() {
-      box.modeLine("slider yes"); box.modeLine("mode ring")
+      box.modeLine("slider yes"); box.modeLine("mode ring"); wait(200)
       check("closed at first", !shell.find(screen, "volumeBox"))
-      check("a key opens it", box.key("up") === "ok" && !!shell.find(screen, "volumeBox"))
-      check("with the level the key leads to", box.percentOf("media") === 55, box.percentOf("media"))
-      check("with a slider: the mode, no three buttons", !!shell.find(screen, "modeButton") && !shell.find(screen, "mode-ring"))
+      shell.says({}); check("and while nobody presses", box.available && !shell.find(screen, "volumeBox"))
+      shell.says({ open: true }); wait(100)
+      check("a press: one upright slider, the mode above, the rest below", ["upright", "modeButton", "moreButton"].every(function(n) { return !!shell.find(screen, n) }) && !shell.find(screen, "slider-media"))
+      var m = shell.at(shell.find(screen, "modeButton")), u = shell.at(shell.find(screen, "upright")), r = shell.at(shell.find(screen, "moreButton"))
+      check("in that order, upright", m.y < u.y && u.y < r.y && u.h > 2 * u.w, JSON.stringify([m, u, r]))
       wait(300); shell.whole("first press"); shell.shot("first-press")
-      box.level("media 65"); check("the next level", box.percentOf("media") === 65)
-      check("a level of nothing known is refused", box.level("bass 20") === "no" && box.level("media x") === "no")
+      check("slim", shell.find(screen, "volumeBox").width < 90, shell.find(screen, "volumeBox").width)
+      shell.says(shell.level("media", 65)); check("it draws what it is told", box.percentOf("media") === 65)
+      box.hear("not json"); box.hear("{}"); check("and nothing else", box.percentOf("media") === 65 && box.opened)
 
-      // a drag: the sink follows, one command at the end
-      var s = shell.find(screen, "slider-media")
-      mousePress(s, s.width * 0.5, 28)
-      for (var i = 0; i < 12; i++) mouseMove(s, s.width * (0.5 + i * 0.02), 28)
-      check("a drag moves the sink", media.audio.volume > 0.6 && media.audio.volume < 0.85, media.audio.volume)
-      wait(200); check("and starts nothing", shell.called().indexOf("omamobile-volume") < 0, shell.called())
-      wait(3300); check("it stays under a finger", box.opened)
-      mouseRelease(s, s.width * 0.72, 28); wait(300)
-      check("one save at the end", shell.called().split("omamobile-volume set media ").length === 2, shell.called())
-      check("in whole percent", Math.abs(media.audio.volume * 100 - Math.round(media.audio.volume * 100)) < 1e-6)
+      // a finger
+      var s = shell.find(screen, "upright"), x = s.width / 2
+      mousePress(s, x, upright(0.5)); for (var i = 1; i <= 10; i++) mouseMove(s, x, upright(0.5 + i * 0.02))
+      check("a drag: the slider is under the finger", Math.abs(box.percentOf("media") - 70) <= 1, box.percentOf("media"))
+      shell.says(Object.assign(shell.level("media", 55), { ack: 1 }))
+      check("an old answer doesn't move it", Math.abs(box.percentOf("media") - 70) <= 1, box.percentOf("media"))
+      mouseRelease(s, x, upright(0.7)); check("nor after the finger has gone", Math.abs(box.percentOf("media") - 70) <= 1)
+      shell.says(Object.assign(shell.level("media", 71), { ack: box.asked })); check("the answer to the last one does", box.percentOf("media") === 71 && !box.finger)
+      wait(300); var told = shell.called()
+      check("hold, the levels, release", /tell hold\n(.*\n)*tell set media \d+ \d+\n(.*\n)*tell release/.test(told) && (told.match(/tell set media/g) || []).length >= 10, told)
 
-      // the mode button steps, as the tile
       tap("modeButton"); wait(200)
       check("the mode button: vibrate", box.mode === "vibrate" && shell.called().indexOf("omamobile-ring-mode set vibrate --quiet") > 0, shell.called())
       box.modeLine("mode ring"); check("the slider moved: the box says so", box.mode === "ring")
 
-      tap("moreButton"); wait(300)
-      check("open: four volumes", ["media", "ring", "alarm", "call"].every(function(r) { return !!shell.find(screen, "slider-" + r) }))
+      tap("moreButton"); wait(200); check("the rest is asked for", shell.called().indexOf("tell expand") > 0)
+      shell.says({ expanded: true }); wait(300)
+      check("open: four volumes, no upright one", ["media", "ring", "alarm", "call"].every(function(r) { return !!shell.find(screen, "slider-" + r) }) && !shell.find(screen, "upright"))
       check("open: the three modes and Sound settings", !!shell.find(screen, "mode-silent") && !!shell.find(screen, "settingsButton"))
       shell.whole("open"); shell.shot("open")
       ;["ring", "alarm", "call"].forEach(function(r) { var i = shell.find(screen, "slider-" + r); t.mouseClick(i, i.width * 0.7, 28) })
       wait(300)
-      check("each can be tapped", [ring, alarm, call].every(function(n) { return n.audio.volume !== 0.5 }))
-      check("each is saved", ["ring", "alarm", "call"].every(function(r) { return shell.called().indexOf("omamobile-volume set " + r) > 0 }))
+      check("each can be tapped", ["ring", "alarm", "call"].every(function(r) { return shell.called().indexOf("tell set " + r) > 0 }), shell.called())
       var a = shell.find(screen, "slider-alarm"); mousePress(a, a.width * 0.6, 28); mouseMove(a, 70, 28); mouseMove(a, 60, 28); mouseRelease(a, 60, 28)
       check("alarms never under their floor", box.percentOf("alarm") === 10, box.percentOf("alarm"))
-      check("a key while open keeps it open", box.key("down") === "ok" && box.expanded)
       tap("mode-silent"); wait(400)
       check("silent: the ringtone's slider says so", box.mode === "silent" && box.silenced("ring") === "Silent"); shell.shot("silent")
-      tap("mode-ring")
+      tap("mode-ring"); shell.says({ ack: box.asked })
 
       wait(500); shell.sh("echo touch >>$HOME/touches"); wait(700)
-      check("a touch beside it closes it", !box.opened)
-      box.key("up"); wait(2000); check("still there after 2 s", box.opened); wait(1500); check("gone after 3 s", !box.opened && !shell.find(screen, "volumeBox"))
-      box.key("peek"); box.key("hide"); check("the screenshot's keys take it away", !box.opened)
+      check("a touch beside it closes it", shell.called().indexOf("tell close") > 0)
+      shell.says({ open: false, expanded: false }); check("gone", !shell.find(screen, "volumeBox"))
 
-      // no physical slider
-      box.modeLine("slider no"); var before = box.percentOf("media"); box.key("peek")
-      check("a peek changes no level", box.percentOf("media") === before)
-      wait(200)
-      check("no slider on the phone: three buttons at the first press", !!shell.find(screen, "mode-ring") && !!shell.find(screen, "mode-vibrate") && !!shell.find(screen, "mode-silent") && !shell.find(screen, "modeButton"))
-      shell.whole("no slider"); shell.shot("no-slider")
-      tap("mode-vibrate"); wait(200); check("and they set the mode", box.mode === "vibrate" && !box.expanded)
-      box.close(); box.modeLine("mode ring"); box.modeLine("slider yes")
-
-      // muted
-      media.audio.muted = true; box.key("down"); wait(200)
-      check("muted: it says so", box.silenced("media") === "Muted"); shell.shot("muted")
-      box.key("up"); check("volume up ends that", !media.audio.muted); box.close()
-
-      // a call
-      box.inCall = true; var c = box.percentOf("call"); box.key("up")
-      check("in a call the call's volume, its level not guessed", box.role === "call" && box.percentOf("call") === c)
-      box.level("call 80"); box.expand(); wait(200)
-      check("and first in the open box", box.roles[0] === "call" && box.percentOf("call") === 80); shell.shot("call")
-      box.close(); box.inCall = false; box.say("call", -1)
-      pipes.busy = "alarm"; box.key("up"); check("an alarm plays: its volume", box.role === "alarm"); box.close(); pipes.busy = ""
-
-      box.ringing = true; check("a call rings: no box for the key that silences it", box.key("peek") === "not now" && !box.opened); box.ringing = false
+      shell.says({ open: true, muted: ["media"] }); wait(200); check("muted: it says so", box.silenced("media") === "Muted"); shell.shot("muted")
+      shell.says({ open: false, muted: [] })
+      shell.says(Object.assign(shell.level("call", 20), { open: true, role: "call", now: "call", inCall: true })); wait(200)
+      check("a call: Calls", box.role === "call" && box.percentOf("call") === 20); shell.shot("call"); shell.says({ open: false, inCall: false, now: "media" })
+      var d = JSON.parse(box.state()).drawn, l = d.length
+      check("what was drawn is on record", d[l - 1].length === 1 && d[l - 2][1] === "call" && d[l - 2][2] === 20, JSON.stringify(d.slice(-3)))
 
       // the lock
-      shell.sh("echo true >$HOME/locked"); wait(300); box.key("up"); wait(400); box.expand(); wait(200)
+      shell.sh("echo true >$HOME/locked"); wait(300); shell.says({ open: true, role: "media" }); wait(400); shell.says({ expanded: true }); wait(200)
       check("over the lock: volumes and mode, no way into Settings", box.locked && !!shell.find(screen, "slider-ring") && !!shell.find(screen, "mode-ring") && !shell.find(screen, "settingsButton"))
-      box.openSettings(); wait(200); check("not even when asked", shell.called().indexOf("omamobile-settings") < 0); shell.shot("lock"); box.close()
+      box.openSettings(); wait(200); check("not even when asked", shell.called().indexOf("omamobile-settings") < 0); shell.shot("lock"); shell.says({ open: false, expanded: false })
       shell.sh("echo false >$HOME/locked"); wait(300)
 
       // on its side
       screen.width = 1040; screen.height = 480
-      box.key("up"); wait(200); shell.whole("on its side"); shell.shot("side")
-      box.expand(); wait(300); shell.whole("on its side, open"); shell.shot("side-open")
+      shell.says({ open: true }); wait(200); shell.whole("on its side"); shell.shot("side")
+      shell.says({ expanded: true }); wait(300); shell.whole("on its side, open"); shell.shot("side-open")
       check("on its side: Sound settings too", !!shell.find(screen, "settingsButton"))
       tap("settingsButton"); wait(300)
-      check("it opens the Sound page and the box goes", shell.called().indexOf("omamobile-settings --page sound") > 0 && !box.opened)
-      box.modeLine("slider no"); box.key("up"); wait(200); shell.whole("on its side, no slider"); box.close()
-
-      pipes.nodes = []; check("no role volumes: Omarchy's bar", box.key("up") === "no" && box.level("media 40") === "no")
+      check("it opens the Sound page", shell.called().indexOf("omamobile-settings --page sound") > 0)
+      shell.says({ serving: false }); check("no role volumes: no box", !box.opened && !shell.find(screen, "volumeBox"))
       check("all done", true)
     }
   }

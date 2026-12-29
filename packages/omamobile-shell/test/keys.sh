@@ -513,7 +513,7 @@ reset; keys volume-up
 grep -qx "omamobile-volume up" "$log" && ! grep -q "^volume " "$log" && grep -qx "osd -i volume-muted -m Volume not changed" "$log" ||
   fail "a failed role volume step does not change the hardware sink (shows an OSD instead)"
 echo default >"$t/role"
-reset; keys volume-up; sleep 0.3; [[ $(grep -v volumeBar "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
+reset; keys volume-up; sleep 0.3; [[ $(cat "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
 echo "ok - separate volumes: keys follow the active role, OSD names it; fallback unchanged"
 
 # a volume tool with `key`: a press beside the one at work only writes its step down
@@ -523,30 +523,31 @@ echo "omamobile-volume \$*" >>"$log"
 printf '{"role": "media", "label": "Media", "level": 35, "muted": false}\n{"role": "media", "label": "Media", "level": 50, "muted": false}\n'
 STUB
 queue=$t/run/omamobile-volume.keys
-cp "$t/bin/omarchy-shell" "$t/omarchy-shell.real"
-printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
 reset; rm -f "$queue" "$queue.lock"; keys volume-up; sleep 0.3
-grep -qx "shell shell call omamobile.quicksettings volumeBar up" "$log" || fail "the first press asks the shell for the box at once"
-[[ $(grep -v "^shell " "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and a shell without the box: the bar, with the newest level only"
-printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; echo ok; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
-rm -f "$queue" "$queue.lock"; reset; keys volume-up; sleep 0.3
-grep -qx "shell shell call omamobile.quicksettings volumeShow media 50" "$log" && ! grep -q "^osd" "$log" || fail "the box gets omamobile-volume's level, and there is no bar beside it"
-rm -f "$queue" "$queue.lock"; reset; keys volume-down; sleep 0.6
-[[ $(grep -o "volumeBar.*" "$log" | tr '\n' ' ') == "volumeBar peek volumeBar down " ]] || fail "volume down: the box at once, the level after the wait for power"
-rm -f "$queue" "$queue.lock"; reset; keys volume-down; keys power-down; sleep 0.6
-grep -q "volumeBar hide" "$log" && ! grep -q "omamobile-volume" "$log" || fail "with power it is a screenshot: the box goes and no volume changes"
-keys power-up; sleep 0.3
-echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; rm -f "$queue" "$queue.lock"; reset; keys volume-up; sleep 0.3
-grep -q "omamobile-volume key drain" "$log" && ! grep -q "volumeBar\|volumeShow" "$log" || fail "a dark screen: the volume changes, no box to be touched in a pocket"
-echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
-printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
+[[ $(cat "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and no box: the bar, with the newest level only"
 [[ $(cat "$queue") == +1 ]] || fail "the step is written down for it"
 rm -f "$queue"; : >"$queue.lock"
 flock "$queue.lock" sleep 4 & busy=$!; sleep 0.3
 reset; start=$(date +%s%N); for i in 1 2 3 4 5 6 7 8 9 10; do keys volume-up; done; ms=$((($(date +%s%N) - start) / 1000000))
-sleep 0.3; [[ $(grep -c . "$queue") == 10 ]] && ! grep -qv "volumeBar peek" "$log" && (($(grep -c peek "$log") < 5)) || fail "ten presses while one is at work: ten steps written down, nothing else run"
+sleep 0.3; [[ $(grep -c . "$queue") == 10 ]] && [[ ! -s $log ]] || fail "ten presses while one is at work: ten steps written down, nothing else run"
 [[ $qemu ]] || ((ms < 2000)) || fail "and none waits for it (ten took ${ms} ms)"
 kill $busy 2>/dev/null; wait $busy 2>/dev/null || true
-rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
-cp "$t/omarchy-shell.real" "$t/bin/omarchy-shell"
 echo "ok - volume keys: a press beside the worker only writes its step down"
+
+# `omamobile-volume serve` runs (the shell's box): a press is a word to it and nothing else is started
+mkfifo "$t/run/omamobile-volume.fifo"; : >"$t/run/omamobile-volume.serving"; : >"$t/says"
+( flock 9; exec sleep 60 ) 9>"$t/run/omamobile-volume.serving" & busy=$!
+cat <>"$t/run/omamobile-volume.fifo" >>"$t/says" & reader=$!; sleep 0.3
+says() { sleep 0.5; sed -E 's/ [0-9]+//' "$t/says" | tr '\n' ','; : >"$t/says"; }
+rm -f "$queue" "$queue.lock"; reset; keys volume-up; got=$(says); [[ $got == "peek,up," && ! -s $log && ! -e $queue ]] || fail "volume up: the box, then the step, by the box's program only (got $got, $(cat "$log"))"
+reset; keys volume-down; got=$(says); [[ $got == "peek,down," ]] || fail "volume down: the box at once, the level after the wait for power (got $got)"
+reset; keys volume-down; sleep 0.4; [[ $(grep -oE '[0-9]+' "$t/says" | sort -u | grep -c .) == 1 ]] || fail "both words of a press carry its number"; : >"$t/says"
+reset; keys volume-down; keys power-down; got=$(says); [[ $got == peek,*hide, && $got != *down* ]] || fail "with power it is a screenshot: the box goes and no volume changes (got $got)"
+keys power-up; sleep 0.3; says >/dev/null
+echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; reset; keys volume-up; got=$(says); [[ $got == "peek quiet,up quiet," ]] || fail "a dark screen: the volume changes, no box to be touched in a pocket (got $got)"
+echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
+echo omacam >"$t/class"; reset; keys volume-up; got=$(says); [[ $got == "peek,no," ]] || fail "the Camera app in front: no step (got $got)"; echo foot >"$t/class"
+kill $busy $reader 2>/dev/null; wait $busy $reader 2>/dev/null || true
+reset; rm -f "$queue" "$queue.lock"; timeout 5 bash "$here/bin/omamobile-keys" volume-up; grep -q "omamobile-volume key drain" "$log" || fail "a fifo nobody reads: the key does its own work and doesn't hang"
+rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd" "$t/run/omamobile-volume."{fifo,serving}
+echo "ok - volume keys: a word to the box's program where it runs, no box on a dark screen"

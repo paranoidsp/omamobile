@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# The volume keys' box (omamobile.quicksettings, VolumeBox.qml), offscreen, with made-up role sinks: what the first press
-# shows with and without a physical slider, the open box upright, on its side and over the lock, drags, taps, the call
-# first, and when it goes. Commands are written down instead of run. Skips without quickshell or Omarchy's shell.
+# The volume keys' box (omamobile.quicksettings, VolumeBox.qml), offscreen, with a made-up omamobile-volume: the one
+# slider of a press, the open box upright, on its side and over the lock, drags, taps, and that it draws what
+# omamobile-volume says and nothing else (the choice of the volume and the levels are tested there). Commands are written down instead of run. Skips without quickshell or Omarchy's shell.
 #   test/volume-box [DIR]     DIR: keep pictures of it there
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -15,10 +15,9 @@ find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
   -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
 for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
 mkdir "$h/box"; cp "$here"/../plugins/omamobile.quicksettings/{VolumeBox,SliderRow}.qml "$here"/../plugins/omamobile.quicksettings/Readable.js "$h/box/"
-# The layer window is a plain Item at the box's place, the screen's size is the test's; the made-up sinks aren't PipeWire's.
+# The layer window is a plain Item at the box's place, the screen's size is the test's.
 sed -i -E -e '/^    (anchors \{ top: true|margins \{|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' \
-  -e 's/^  PanelWindow \{$/  Item { property var screen: root.parent; x: JSON.parse(root.state()).box[0]; y: root.boxTop; width: implicitWidth; height: implicitHeight/' \
-  -e '/^  PwObjectTracker/d' "$h/box/VolumeBox.qml"
+  -e 's/^  PanelWindow \{$/  Item { property var screen: root.parent; x: JSON.parse(root.state()).box[0]; y: root.boxTop; width: implicitWidth; height: implicitHeight/' "$h/box/VolumeBox.qml"
 cp "$here/volume-box.qml" "$h/"
 export HOME=$h/home OUT=${1:-} CALLS=$h/calls
 [[ -z $OUT ]] || { mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); }
@@ -31,6 +30,7 @@ done
 cat >>"$h/bin/omamobile-ring-mode" <<'X'
 [[ $1 == watch ]] && exec sleep 100
 X
+echo '[[ $1 != serve ]] || while read -r l; do echo "tell $l" >>"$CALLS"; done' >>"$h/bin/omamobile-volume"
 echo 'echo loud' >>"$h/bin/omamobile-alarm-ring"
 echo '[[ $* == "lock isLocked" ]] && cat "$HOME/locked"' >>"$h/bin/omarchy-shell"
 echo 'exec tail -n0 -f "$HOME/touches"' >>"$h/bin/omamobile-doubletap"

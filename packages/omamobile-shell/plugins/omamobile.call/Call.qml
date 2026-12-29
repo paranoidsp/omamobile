@@ -46,10 +46,6 @@ Item {
     if (!currentCall || currentCall.id !== foldedFor) folded = false
   }
 
-  // The volume box's first volume in a call is the call's. A plugin reaches another only through the shell's IPC.
-  readonly property string callNow: ringingCall ? "rings" : currentCall ? "on" : "off"
-  onCallNowChanged: Quickshell.execDetached(["omarchy-shell", "-q", "shell", "call", "omamobile.quicksettings", "volumeCall", callNow])
-
   // ---------------------------------------------------------------- host API
 
   function open(payloadJson) {}

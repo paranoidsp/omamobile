@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.35 (unreleased)
+
+- The volume keys show one slim upright slider for one sound: the call's in a call, the ringtone's while a call rings,
+  otherwise what plays. It keeps to that sound until it has gone, goes the way of the keys and never back. Above it a
+  button for ring, vibrate and silent, below it one that opens all volumes as a list. Needs omamobile-volume 0.1.13;
+  with an older one the keys have Omarchy's bar.
+- The volume slider in the pull-down moves the call's own volume during a call.
+
 ## 0.2.189-1.28 (unreleased)
 
 - A volume key shows a box beside the keys: the volume it changes, the sound mode, and a button that opens the rest (media,

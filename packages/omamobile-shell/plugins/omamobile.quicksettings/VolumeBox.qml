@@ -2,103 +2,93 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Readable.js" as Readable
 
-// The volume keys' box, as Android's: at the edge beside the keys, the slider of the volume the keys are changing, the
-// sound mode, and a button for the rest (every volume, the mode, Sound settings). omamobile-keys asks for it through
-// QuickSettings.qml (volumeBar, volumeShow); omamobile-volume does the steps and stays the only one who knows a call's.
+// The volume keys' box, as Android's: beside the keys, one upright slider for one sound. Above it the sound mode, below it
+// a button that opens every volume as a list. Android's rules, from SystemUI's volume dialog and AudioService: the sound is
+// the one that plays, in a call always the call's; the box goes 3 s after the last press or touch; a finger on the slider
+// has the last word over what the system says meanwhile.
 //
-// The sliders move the role sinks in this process (PipeWire), so a drag starts nothing; on letting go
-// `omamobile-volume set` runs once (the alarms' floor, a call's own gain).
+// One owner: `omamobile-volume serve`, run by this box. The keys tell it their presses (omamobile-keys, straight to its
+// fifo), the box tells it a finger's (its stdin); it chooses the sound, sets the level, opens and closes the box, and says
+// all that as a line of JSON. This file draws the last line and decides nothing. Before (29 Dec 2026) the keys, the box, the
+// call card and omamobile-volume each had an opinion, and in a call the box drew them in turn.
 //
 // The window is only as large as the box, takes no keyboard focus, and closed it takes no touch. hypr/phone.lua lets it
 // above the lock (above_lock 2): there it has volumes and the mode, and no way into Settings.
 Item {
   id: root
 
-  // QuickSettings.qml's `audio`: node(name), playing(role)
-  property var pipes: null
-  property bool opened: false
-  property bool expanded: false
-  // A call on the modem has no stream here; omamobile.call says when one runs (volumeCall).
-  property bool inCall: false
-  // One rings: the next key silences it and does nothing else.
-  property bool ringing: false
-  // Until the lock has answered, it counts as locked.
-  property bool locked: true
-
   readonly property var names: ({ media: "Media", ring: "Ringtone & notifications", alarm: "Alarms", call: "Calls" })
-  readonly property int alarmFloor: 10
+  readonly property var shortNames: ({ media: "Media", ring: "Ring", alarm: "Alarms", call: "Calls" })
+  readonly property var glyphs: ({ media: "󰎈", ring: "󰂚", alarm: "󰀠", call: "󰏲" })
 
-  // ---------------------------------------------------------------- volumes
+  // ---------------------------------------------------------------- what omamobile-volume says
 
-  function sink(role) { return pipes ? pipes.node("omamobile.role." + role) : null }
-  readonly property var sinks: ({ media: sink("media"), ring: sink("ring"), alarm: sink("alarm"), call: sink("call") })
-  readonly property bool available: !!sinks.media
-  PwObjectTracker { objects: [root.sinks.media, root.sinks.ring, root.sinks.alarm, root.sinks.call].filter(function(s) { return !!s }) }
+  property var said: ({ serving: false, open: false, expanded: false, role: "media", now: "media", levels: {}, floors: {}, muted: [], ack: 0 })
+  // False (no such program, no role volumes): the keys then have Omarchy's bar.
+  readonly property bool available: said.serving === true
+  // The camera takes the keys as its shutter.
+  readonly property bool cameraInFront: !!ToplevelManager.activeToplevel && ToplevelManager.activeToplevel.appId === "omacam"
+  readonly property bool opened: available && said.open === true && !cameraInFront
+  readonly property bool expanded: opened && said.expanded === true
+  readonly property string role: said.role
+  readonly property var roles: ["media", "ring", "alarm", "call"]
 
-  // As omamobile-volume's `active`: what a key changes right now.
-  function activeRole() {
-    if (inCall || (pipes && pipes.playing("call"))) return "call"
-    return pipes && pipes.playing("alarm") ? "alarm" : pipes && pipes.playing("ring") ? "ring" : "media"
+  Process {
+    id: server
+    command: ["omamobile-volume", "serve"]
+    running: true
+    stdinEnabled: true
+    stdout: SplitParser { onRead: function(line) { root.hear(line) } }
+    onExited: function(code) {
+      root.said = Object.assign({}, root.said, { serving: false, open: false, expanded: false, ack: 0 })
+      root.asked = 0
+      root.finger = null
+      again.interval = code === 2 ? 60000 : 1000      // 2: an omamobile-volume without `serve`
+      again.start()
+    }
   }
-  // The volume the box is about: the keys' at the last press.
-  property string role: "media"
-  readonly property var roles: {
-    var all = ["media", "ring", "alarm", "call"].filter(function(r) { return !!root.sinks[r] && r !== root.role })
-    return root.sinks[root.role] ? [root.role].concat(all) : all
+  Timer { id: again; onTriggered: server.running = true }
+  function hear(line) {
+    var s
+    try { s = JSON.parse(line) } catch (e) { return }
+    if (!s || !s.levels) return
+    said = s
+    if (finger && !held && s.ack >= finger.n) finger = null
   }
+  function tell(line) { if (server.running) server.write(line + "\n") }
 
-  // A level said before the sink has it (a key's step, the end of a drag, a call's step): shown until then.
-  property var said: ({})
-  function say(role, percent) {
-    var next = {}
-    for (var r in said) next[r] = said[r]
-    if (percent < 0) delete next[role]
-    else next[role] = percent
-    said = next
-    if (percent >= 0) saidTimer.restart()
-  }
-  // omamobile-volume writes a call's level to its sink 1.5 s after the last press
-  Timer { id: saidTimer; interval: root.role === "call" ? 4000 : 1500; onTriggered: root.said = ({}) }
+  // A finger's level stands until omamobile-volume has answered that very one.
+  property var finger: null
+  property int asked: 0
+  function percentOf(role) { return finger && finger.role === role ? finger.percent : said.levels[role] || 0 }
+  function mutedOf(role) { return said.muted.indexOf(role) >= 0 }
 
-  function percentOf(role) {
-    if (said[role] !== undefined) return said[role]
-    var s = sinks[role]
-    return s && s.audio ? Math.round(Math.min(1, s.audio.volume) * 100) : 0
-  }
-  function mutedOf(role) { var s = sinks[role]; return !!(s && s.audio && s.audio.muted) }
-
-  // What to say in place of a slider that would change nothing.
+  // What to say where a level would change nothing.
   function silenced(role) {
     if (mutedOf(role)) return "Muted"
-    if (role === "ring" && mode === "vibrate") return "Vibrate only"
+    if (role === "ring" && mode === "vibrate") return "Vibrate"
     if (role === "ring" && mode === "silent") return "Silent"
     if (role === "alarm" && alarms === "off") return "No alarms in this mode"
-    if (role === "alarm" && alarms === "vibrate") return "Vibrate only"
+    if (role === "alarm" && alarms === "vibrate") return "Vibrate"
     return ""
   }
 
   function drag(role, value) {
-    var s = sinks[role]
-    if (!s || !s.audio) return
-    var percent = Math.max(role === "alarm" ? alarmFloor : 0, Math.round(value * 100))
-    say(role, percent)
-    s.audio.volume = percent / 100
+    var percent = Math.max(said.floors[role] || 0, Math.min(100, Math.round(value * 100)))
+    if (percentOf(role) === percent) return
+    finger = { role: role, percent: percent, n: ++asked }
+    tell("set " + role + " " + percent + " " + asked)
   }
-  function drop(role, value) {
-    drag(role, value)
-    Quickshell.execDetached(["omamobile-volume", "set", role, String(percentOf(role))])
-  }
-  function toggleMute(role) {
-    var s = sinks[role]
-    if (s && s.audio && role !== "alarm") s.audio.muted = !s.audio.muted
-  }
+  function toggleMute(role) { if (role !== "alarm") tell("mute " + role) }
+
+  // Until the lock has answered, it counts as locked.
+  property bool locked: true
 
   // ---------------------------------------------------------------- sound mode
 
@@ -142,64 +132,37 @@ Item {
 
   // ---------------------------------------------------------------- open and close
 
-  // A key: "up" and "down" with the level it leads to where that is known; "peek" is the box as soon as a key goes down,
-  // before omamobile-keys knows what the press does, so not where it does something else. "no" where there are no role volumes: omamobile-keys then has Omarchy's bar.
-  function key(direction) {
-    if (!available) return "no"
-    if (direction === "hide") { close(); return "ok" }
-    if (direction === "peek" && (ringing || ToplevelManager.activeToplevel && ToplevelManager.activeToplevel.appId === "omacam")) return "not now"
-    var r = activeRole()
-    role = r
-    if (direction === "up" && mutedOf(r)) sinks[r].audio.muted = false
-    if (direction !== "peek" && !inCall)
-      say(r, Math.max(r === "alarm" ? alarmFloor : 0, Math.min(100, percentOf(r) + (direction === "down" ? -5 : 5))))
-    show()
-    return "ok"
-  }
-  // omamobile-volume's own answer: "media 45"
-  function level(text) {
-    var words = String(text).trim().split(/\s+/)
-    var percent = parseInt(words[1], 10)
-    if (!available || !names[words[0]] || !(percent >= 0 && percent <= 100)) return "no"
-    role = words[0]
-    say(role, percent)
-    show()
-    return "ok"
-  }
-  function show() {
-    if (!opened) {
-      askedAt = Date.now()
-      drawnAt = 0
-      expanded = false
-      locked = true
-      lockCheck.running = true
-      opened = true
-    }
-    stay()
-  }
   function expand() {
-    expanded = true
+    tell("expand")
     alarmsRead.running = true
-    stay()
   }
-  function close() {
-    opened = false
-    expanded = false
-    held = false
-  }
+  function close() { tell("close") }
 
-  // Gone 3 s after the last key or touch; never under a finger.
+  // Never gone under a finger.
   property bool held: false
-  function stay() { if (opened && !held) closeTimer.restart(); else closeTimer.stop() }
-  onHeldChanged: { touchedAt = Date.now(); stay() }
-  Timer { id: closeTimer; interval: 3000; onTriggered: root.close() }
+  onHeldChanged: {
+    touchedAt = Date.now()
+    tell(held ? "hold" : "release")
+    if (!held && finger && said.ack >= finger.n) finger = null
+  }
 
   // A touch beside the box closes it and still reaches what is there, so this window can't be the one that hears it:
   // `omamobile-doubletap touches` says when a finger goes down anywhere, and one the box did not get was beside it.
   // Started a moment later, when the key's own work is done.
   property double touchedAt: 0
   Timer { id: touchesLater; interval: 400; running: root.opened; onTriggered: touches.running = true }
-  onOpenedChanged: if (!opened) touches.running = false
+  onOpenedChanged: {
+    if (opened) {
+      openedAt = Date.now()
+      drawnAt = 0
+      locked = true
+      lockCheck.running = true
+      if (role === "alarm") alarmsRead.running = true
+    } else {
+      touches.running = false
+      held = false
+    }
+  }
   Process {
     id: touches
     command: ["omamobile-doubletap", "touches"]
@@ -219,14 +182,21 @@ Item {
     Quickshell.execDetached(["sh", "-c", "omamobile-settings --page sound || omamobile-settings"])
   }
 
-  // For tests and measurements: when the last box was asked for and when its first picture was done (ms).
-  property double askedAt: 0
+  // For tests and measurements: when the box last opened and when its first picture was done (ms), and what it has drawn
+  // since the shell started, the newest 200: [ms, volume, percent], or [ms] where the box went.
+  property double openedAt: 0
   property double drawnAt: 0
+  property var drawn: []
+  readonly property string picture: opened ? role + " " + percentOf(role) : ""
+  onPictureChanged: {
+    var p = picture.split(" ")
+    drawn = drawn.slice(-199).concat([picture === "" ? [Date.now()] : [Date.now(), p[0], parseInt(p[1], 10)]])
+  }
   function state() {
     var levels = {}
     for (var i = 0; i < roles.length; i++) levels[roles[i]] = silenced(roles[i]) || percentOf(roles[i])
-    return JSON.stringify({ opened: opened, expanded: expanded, role: role, levels: levels, mode: mode, slider: hasSlider,
-                            locked: locked, held: held, inCall: inCall, ringing: ringing, askedAt: askedAt, drawnAt: drawnAt,
+    return JSON.stringify({ available: available, opened: opened, expanded: expanded, role: role, now: said.now, levels: levels, mode: mode,
+                            slider: hasSlider, locked: locked, held: held, inCall: said.inCall === true, openedAt: openedAt, drawnAt: drawnAt, drawn: drawn,
                             box: [leftSide ? Style.gapsOut : screenWidth - card.width - Style.gapsOut, boxTop, card.width, card.height] })
   }
 
@@ -244,9 +214,10 @@ Item {
   // On its side the open box has two columns: four rows don't fit under each other.
   readonly property bool wide: screenWidth > screenHeight
   readonly property int columns: expanded && wide ? 2 : 1
+  readonly property int trackHeight: Math.min(Style.space(224), screenHeight - Style.gapsOut * 2 - Style.spacing.md * 2 - touchSize * 2 - gap * 3 - Style.space(44))
   readonly property real columnWidth: Math.min(Style.space(300), screenWidth - Style.gapsOut * 2 - Style.spacing.lg * 2)
 
-  // The keys' height on an upright phone; always whole on the screen.
+  // At the keys' height on an upright phone; always whole on the screen.
   readonly property real boxTop: Math.round(Math.max(Style.gapsOut, Math.min(screenHeight * (wide ? 0.12 : 0.2), screenHeight - card.height - Style.gapsOut)))
 
   // One button of the box: a glyph, a word under it, chosen or not.
@@ -296,7 +267,6 @@ Item {
     id: row
     property string role: "media"
     readonly property string instead: root.silenced(role)
-    property bool muteButton: true
     Item {
       width: parent.width
       height: nameText.implicitHeight
@@ -307,7 +277,7 @@ Item {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: root.names[row.role] || ""
-        color: root.foreground
+        color: row.role === root.role ? Commons.Color.accent : root.foreground     // the one the keys change
         font.family: Style.font.family
         font.pixelSize: Style.font.body
       }
@@ -327,17 +297,59 @@ Item {
       opacity: 1   // what stands in for a slider is there to be read
       width: parent.width
       showValue: false
-      showIcon: row.muteButton
       iconEnabled: row.role !== "alarm"
-      icon: row.instead ? "󰖁" : row.role === "alarm" ? "󰀠" : row.role === "ring" ? "󰂚" : row.role === "call" ? "󰏲" : "󰎈"
+      icon: row.instead ? "󰖁" : root.glyphs[row.role]
       available: !row.instead
       unavailableText: row.instead
       foreground: root.foreground
       value: root.percentOf(row.role) / 100
       onMoved: function(value) { root.drag(row.role, value) }
-      onReleased: function(value) { root.drop(row.role, value) }
+      onReleased: function(value) { root.drag(row.role, value) }
       onHeldChanged: root.held = held
       onIconClicked: root.toggleMute(row.role)
+    }
+  }
+
+  // The one volume of a key press: upright, filled from below, its sign at the foot. A finger anywhere on it sets it.
+  component UprightSlider: Item {
+    id: upright
+    readonly property string instead: root.silenced(root.role)
+    readonly property real level: root.percentOf(root.role) / 100
+    width: root.touchSize
+    height: root.trackHeight
+    Rectangle {
+      id: track
+      anchors.fill: parent
+      radius: Math.min(width / 2, Style.cornerRadius)
+      color: Style.selectedFillFor(root.foreground, Commons.Color.accent)
+      clip: true
+      Rectangle {
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: Math.round(parent.height * upright.level)
+        radius: parent.radius
+        color: Commons.Color.accent
+        opacity: upright.instead ? 0.35 : 1
+        // The new level, not the way to it: only while the box stands and no finger is on it.
+        Behavior on height { enabled: root.opened && root.drawnAt > 0 && !root.held; NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
+      }
+      Text {
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Style.spacing.lg }
+        textFormat: Text.PlainText
+        text: upright.instead ? "󰖁" : root.glyphs[root.role]
+        // on the filled part or, near the bottom, on the empty one
+        color: upright.level * upright.height > Style.spacing.lg + height / 2 && !upright.instead ? Commons.Color.popups.background : root.foreground
+        font.family: Style.font.family
+        font.pixelSize: Style.font.display
+      }
+    }
+    MouseArea {
+      anchors.fill: parent
+      preventStealing: true
+      function to(y) { root.drag(root.role, 1 - Math.max(0, Math.min(height, y)) / height) }
+      onPressed: function(mouse) { root.held = true; to(mouse.y) }
+      onPositionChanged: function(mouse) { to(mouse.y) }
+      onReleased: root.held = false
+      onCanceled: root.held = false
     }
   }
 
@@ -384,7 +396,7 @@ Item {
       visible: root.opened
       width: content.width + contentLeftInset + contentRightInset
       height: content.height + contentTopInset + contentBottomInset
-      padding: Style.spacing.lg
+      padding: root.expanded ? Style.spacing.lg : Style.spacing.md
       radius: Style.cornerRadius
       color: Commons.Color.popups.background
       borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
@@ -403,37 +415,50 @@ Item {
         id: content
         x: card.contentLeftInset
         y: card.contentTopInset
-        width: root.columnWidth * root.columns + root.gap * 2 * (root.columns - 1)
+        width: root.expanded ? root.columnWidth * root.columns + root.gap * 2 * (root.columns - 1) : root.touchSize
         spacing: root.gap
 
-        // At a key press: this volume, the mode (or, without a slider for it, its three buttons below), the rest.
-        Row {
+        BoxButton {
+          objectName: "modeButton"
+          visible: !root.expanded && root.mode !== ""
+          glyph: root.modeNow.glyph
+          label: root.modeNow.label
+          onTapped: root.nextMode()
+        }
+        UprightSlider {
+          objectName: "upright"
+          visible: !root.expanded
+        }
+        Column {
+          objectName: "caption"
           visible: !root.expanded
           width: parent.width
-          spacing: root.gap
-          BoxButton {
-            id: modeButton
-            objectName: "modeButton"
-            visible: root.hasSlider && root.mode !== ""
-            anchors.bottom: parent.bottom
-            glyph: root.modeNow.glyph
-            label: root.modeNow.label
-            onTapped: root.nextMode()
+          Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: root.shortNames[root.role] || ""
+            color: root.foreground
+            font.family: Style.font.family
+            font.pixelSize: Readable.px(Style.font.caption)
           }
-          VolumeRow {
-            objectName: "volumeRow"
-            role: root.role
-            // the glyph makes room for the mode, but a muted volume needs it to be switched on again
-            muteButton: !modeButton.visible || root.mutedOf(root.role)
-            width: parent.width - moreButton.width - root.gap - (modeButton.visible ? modeButton.width + root.gap : 0)
+          Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: root.silenced(root.role) || root.percentOf(root.role) + "%"
+            color: root.foreground
+            font.family: Style.font.family
+            font.pixelSize: Readable.px(Style.font.caption)
+            font.bold: true
           }
-          BoxButton {
-            id: moreButton
-            objectName: "moreButton"
-            anchors.bottom: parent.bottom
-            glyph: "󰇘"
-            onTapped: root.expand()
-          }
+        }
+        BoxButton {
+          objectName: "moreButton"
+          visible: !root.expanded
+          glyph: "󰇘"
+          onTapped: root.expand()
         }
 
         Grid {
@@ -453,7 +478,7 @@ Item {
         }
 
         Row {
-          visible: root.mode !== "" && (root.expanded || !root.hasSlider) || root.expanded && !root.locked
+          visible: root.expanded && (root.mode !== "" || !root.locked)
           width: parent.width
           spacing: root.gap * 2
           ModeRow {
