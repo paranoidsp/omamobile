@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.21 (unreleased)
+
+- While a call rings, a press of a volume key silences the ringtone and the vibration. The call goes on ringing.
+
 ## 0.2.189-1.20 (unreleased)
 
 - The pull-down's volume slider stays where you put it: on the phone's speaker it moves the volume that is playing
