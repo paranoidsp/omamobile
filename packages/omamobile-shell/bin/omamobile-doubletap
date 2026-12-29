@@ -64,9 +64,8 @@ def has(mask, bit):
     return bool(mask >> bit & 1)
 
 
-def find_touchscreen(sysfs="/sys"):
-    """The /dev/input node of the first direct (on-screen) multi-touch
-    device, or None."""
+def touchscreens(sysfs="/sys"):
+    """The /dev/input nodes of the direct (on-screen) multi-touch devices, lowest number first."""
     def number(path):
         return int(path.rsplit("event", 1)[1])
     for event in sorted(glob.glob(sysfs + "/class/input/event*"), key=number):
@@ -78,8 +77,37 @@ def find_touchscreen(sysfs="/sys"):
         except (OSError, ValueError):
             continue
         if has(props, INPUT_PROP_DIRECT) and has(keys, BTN_TOUCH) and has(abs_, ABS_MT_POSITION_X):
-            return "/dev/input/" + os.path.basename(event)
-    return None
+            yield "/dev/input/" + os.path.basename(event)
+
+
+def find_touchscreen(sysfs="/sys"):
+    """The first of them, or None."""
+    return next(touchscreens(sysfs), None)
+
+
+def report_touches(out=sys.stdout):
+    """`omamobile-doubletap touches`: a line for every finger that goes down, until killed or stdout closes. For the
+    volume box, which closes at a touch beside it: a Wayland window hears only the touches it takes, and the box must
+    leave the others to the app under it. Only while the box is open."""
+    fds = []
+    for path in touchscreens():
+        try:
+            fds.append(os.open(path, os.O_RDONLY))
+        except OSError:
+            pass
+    while fds:
+        for fd in select.select(fds, [], [])[0]:
+            try:
+                data = os.read(fd, EVENT.size * 64)
+            except OSError:
+                data = b""
+            if not data:
+                fds.remove(fd)
+                continue
+            for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                _, _, type_, code, value = EVENT.unpack_from(data, i)
+                if type_ == EV_KEY and code == BTN_TOUCH and value == 1:
+                    print("touch", file=out, flush=True)
 
 
 def x_range(fd):
@@ -309,6 +337,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
-    except KeyboardInterrupt:
+        if sys.argv[1:] == ["touches"]:
+            report_touches()
+        else:
+            main()
+    except (KeyboardInterrupt, BrokenPipeError):
         sys.exit(0)

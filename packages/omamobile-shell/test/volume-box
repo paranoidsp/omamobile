@@ -1,0 +1,45 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The volume keys' box (omamobile.quicksettings, VolumeBox.qml), offscreen, with made-up role sinks: what the first press
+# shows with and without a physical slider, the open box upright, on its side and over the lock, drags, taps, the call
+# first, and when it goes. Commands are written down instead of run. Skips without quickshell or Omarchy's shell.
+#   test/volume-box [DIR]     DIR: keep pictures of it there
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+omarchy=/usr/share/omarchy
+command -v quickshell >/dev/null && [[ -d $omarchy/shell/Ui && -d $omarchy/themes/tokyo-night ]] || { echo "skip - volume-box: no quickshell or no Omarchy shell"; exit 0; }
+h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+for m in Commons Ui services; do cp -r "$omarchy/shell/$m" "$h/$m"; done
+find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E \
+  -e 's/(^|[^.[:alnum:]_])Color\./\1Commons.Color./g' \
+  -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
+for f in "$h"/Commons/*.qml; do grep -c '^import qs.Commons as Commons' "$f" >/dev/null || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
+mkdir "$h/box"; cp "$here"/../plugins/omamobile.quicksettings/{VolumeBox,SliderRow}.qml "$here"/../plugins/omamobile.quicksettings/Readable.js "$h/box/"
+# The layer window is a plain Item at the box's place, the screen's size is the test's; the made-up sinks aren't PipeWire's.
+sed -i -E -e '/^    (anchors \{ top: true|margins \{|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' \
+  -e 's/^  PanelWindow \{$/  Item { property var screen: root.parent; x: JSON.parse(root.state()).box[0]; y: root.boxTop; width: implicitWidth; height: implicitHeight/' \
+  -e '/^  PwObjectTracker/d' "$h/box/VolumeBox.qml"
+cp "$here/volume-box.qml" "$h/"
+export HOME=$h/home OUT=${1:-} CALLS=$h/calls
+[[ -z $OUT ]] || { mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); }
+mkdir -p "$h/bin" "$h/run" "$HOME/.local/state/omarchy/current"; : >"$CALLS"
+ln -s "$omarchy/themes/tokyo-night" "$HOME/.local/state/omarchy/current/theme"
+for c in omamobile-volume omamobile-ring-mode omamobile-settings omamobile-doubletap omamobile-alarm-ring omarchy-shell; do
+  printf '#!/bin/bash\necho "%s $*" >>"$CALLS"\n' "$c" >"$h/bin/$c"
+done
+# the mode and the slider are what the test says; the lock answers from a file; touches are lines the test writes
+cat >>"$h/bin/omamobile-ring-mode" <<'X'
+[[ $1 == watch ]] && exec sleep 100
+X
+echo 'echo loud' >>"$h/bin/omamobile-alarm-ring"
+echo '[[ $* == "lock isLocked" ]] && cat "$HOME/locked"' >>"$h/bin/omarchy-shell"
+echo 'exec tail -n0 -f "$HOME/touches"' >>"$h/bin/omamobile-doubletap"
+echo false >"$HOME/locked"; : >"$HOME/touches"
+chmod +x "$h"/bin/*
+PATH="$h/bin:$PATH" XDG_RUNTIME_DIR="$h/run" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
+  timeout 90 quickshell -p "$h/volume-box.qml" >"$h/log" 2>&1 || true
+sed -n 's/^.*\(ok - .*\)$/\1/p' "$h/log" | sed 's/\x1b\[[0-9;]*m//g' >"$h/results"
+grep -E 'not ok|^ok' "$h/log" >/dev/null 2>&1 || true
+grep -oE '(not )?ok - .*' "$h/log" | sed 's/\x1b\[[0-9;]*m//g'
+if grep -E 'TypeError|ReferenceError|is not a type|Cannot assign' "$h/log" | grep -v hyprctl; then exit 1; fi
+grep -q 'ok - all done' "$h/log" && ! grep -q 'not ok' "$h/log" || { tail -20 "$h/log" >&2; exit 1; }

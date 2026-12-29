@@ -1,0 +1,85 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# The phone's sound mode, in one place: ring, vibrate or silent, with the Do not disturb that goes with it. The alert
+# slider (device packages), the Sound mode tile (tile-action.sh) and the volume box all set it here.
+#
+#   omamobile-ring-mode get                     ring | vibrate | silent
+#   omamobile-ring-mode set MODE [--quiet] [--wait]
+#                                               --quiet: no card on the screen; --wait: the shell may still be starting
+#                                               (at boot), ask it for up to 30 s
+#   omamobile-ring-mode cycle [--quiet]         ring, vibrate, silent, ring
+#   omamobile-ring-mode slider                  yes | no: does this phone have a physical slider for it? Looked up among
+#                                               the input devices, never by the phone's name
+#   omamobile-ring-mode watch                   "slider yes|no", "mode MODE", then "mode MODE" at every change
+#
+#   ring     feedbackd profile full     Do not disturb off
+#   vibrate  feedbackd profile quiet    Do not disturb off
+#   silent   feedbackd profile silent   Do not disturb on (no banners)
+#
+# The mode is a stored setting and Do not disturb is kept by the shell, so both survive a restart. On a phone with a
+# slider the slider decides at the start of the session and at every move; what is set elsewhere holds until then.
+# Env (tests): OMAMOBILE_RING_MODE_SYSFS, OMAMOBILE_RING_MODE_SHELL (the shell's folder).
+schema=org.sigxcpu.feedbackd
+state="${XDG_STATE_HOME:-$HOME/.local/state}/omamobile"
+shell="${OMAMOBILE_RING_MODE_SHELL:-/usr/share/omarchy/shell}"
+
+usage() { sed -n '6,14s/^#   \{0,1\}//p' "$0" >&2; exit 2; }
+
+mode_of() { # a profile, as gsettings prints it
+  case $1 in *full*) echo ring ;; *quiet*) echo vibrate ;; *silent*) echo silent ;; *) return 1 ;; esac
+}
+
+get() { mode_of "$(gsettings get $schema profile 2>/dev/null)"; }
+
+slider() {
+  for f in "${OMAMOBILE_RING_MODE_SYSFS:-/sys}"/class/input/event*/device/name; do
+    { read -r name <"$f"; } 2>/dev/null || continue
+    [ "$name" = "Alert slider" ] && { echo yes; return; }
+  done
+  echo no
+}
+
+set_mode() {
+  case $mode in
+    ring) profile=full dnd=off ;;
+    vibrate) profile=quiet dnd=off ;;
+    silent) profile=silent dnd=on ;;
+    *) usage ;;
+  esac
+  gsettings set $schema profile "$profile" || exit $?
+  # what the Do not disturb tile remembered is over: the mode was chosen after it
+  rm -f "$state/dnd-prev-profile"
+  tries=1
+  [ -z "$wait" ] || tries=15
+  while ! qs ipc -p "$shell" call notifications setDnd "$dnd" >/dev/null 2>&1; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || break
+    sleep 2
+  done
+  [ -n "$quiet" ] || omamobile-sound-osd "$mode" >/dev/null 2>&1 || true
+}
+
+cmd=${1:-}
+[ $# = 0 ] || shift
+mode= quiet= wait=
+for a in "$@"; do
+  case $a in --quiet) quiet=1 ;; --wait) wait=1 ;; -*) usage ;; *) mode=$a ;; esac
+done
+case $cmd in
+  get) get ;;
+  set) set_mode ;;
+  cycle)
+    case $(get) in ring) mode=vibrate ;; vibrate) mode=silent ;; *) mode=ring ;; esac
+    set_mode
+    ;;
+  slider) slider ;;
+  watch)
+    echo "slider $(slider)"
+    m=$(get) || exit 3        # no feedbackd here
+    echo "mode $m"
+    gsettings monitor $schema profile | while read -r _ value; do
+      m=$(mode_of "$value") && echo "mode $m"
+    done
+    ;;
+  *) usage ;;
+esac

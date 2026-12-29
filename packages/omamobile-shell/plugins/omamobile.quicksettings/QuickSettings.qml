@@ -499,7 +499,8 @@ Item {
   }
 
   function nextTileAction() {
-    if (actionQueue.length === 0) { probeProc.readAgain(); return }
+    // (the sound mode sets Do not disturb too)
+    if (actionQueue.length === 0) { probeProc.readAgain(); refreshDnd(); return }
     var job = actionQueue[0]
     actionQueue = actionQueue.slice(1)
     actionProc.command = ["sh", scriptPath("tile-action.sh"), job[0], job[1]]
@@ -1922,14 +1923,6 @@ Item {
       return node("omamobile.role." + role) || out   // no role sinks: the speaker is the volume, as before
     }
 
-    // Where a volume key will take the Media level, or -1 where the shell can't tell (another role plays, or there
-    // is no role sink): then omamobile-volume draws the bar, a third of a second later.
-    function keyLevel(direction) {
-      var s = controlled()
-      if (!s || !s.audio || s.name !== "omamobile.role.media") return -1
-      return Math.max(0, Math.min(100, Math.round(s.audio.volume * 100) + (direction === "down" ? -5 : 5)))
-    }
-
     function firstSink() {
       var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
       for (var i = 0; i < nodes.length; i++) {
@@ -1962,16 +1955,16 @@ Item {
 
   PwObjectTracker { objects: audio.sink ? [audio.sink] : [] }
 
-  // `shell call omamobile.quicksettings volumeBar up|down`: the bar for a volume key, at once, from the level the
-  // shell has live; omamobile-volume sets it and draws the same value after.
-  // Not root.shell.summon("omarchy.osd"): the shell gives a plugin no say over another plugin's surface and refuses
-  // it without a word, so the bar is asked for the way omamobile-keys asks, with omarchy-osd.
-  function volumeBar(direction) {
-    var level = audio.keyLevel(direction)
-    if (level < 0) return "no"
-    Quickshell.execDetached(["omarchy-osd", "-i", level === 0 ? "volume-muted" : "volume-high", "-p", String(level)])
-    return String(level)
-  }
+  // The box for the volume keys (VolumeBox.qml), asked for by omamobile-keys: `shell call omamobile.quicksettings
+  // volumeBar up|down|peek|hide` at the press, from the levels the shell has live; `volumeShow "media 45"` with what
+  // omamobile-volume sets it to. "no": no role volumes here, the key's bar is Omarchy's.
+  VolumeBox { id: volumeBox; pipes: audio }
+  function volumeBar(direction) { return volumeBox.key(String(direction)) }
+  function volumeShow(text) { return volumeBox.level(text) }
+  // omamobile.call: a call on the modem began or ended ("yes", "no")
+  function volumeCall(text) { volumeBox.inCall = String(text) === "yes"; return "ok" }
+  // Its state as JSON, for tests: `volumeState ''`
+  function volumeState() { return volumeBox.state() }
 
   // ---------------------------------------------------------------- surface
 

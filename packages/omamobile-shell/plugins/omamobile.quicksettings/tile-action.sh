@@ -265,20 +265,13 @@ case $tile in
     exec nmcli connection down uuid "$uuid"
     ;;
   sound)
-    # The ringer, as feedbackd's profile (the alert slider and Settings > Sound
-    # move the same one): full = ring, quiet = vibrate, silent = silent.
+    # Ring, vibrate, silent: omamobile-ring-mode has the rule, Do not disturb included.
     # "cycle" steps ring, vibrate, silent, ring; on = silent, off = ring.
-    cur=$(gsettings get org.sigxcpu.feedbackd profile 2>/dev/null | tr -d "'")
     case $want in
-      on) next=silent ;;
-      off) next=full ;;
-      *) case $cur in full) next=quiet ;; quiet) next=silent ;; *) next=full ;; esac ;;
+      on) exec omamobile-ring-mode set silent ;;
+      off) exec omamobile-ring-mode set ring ;;
+      *) exec omamobile-ring-mode cycle ;;
     esac
-    gsettings set org.sigxcpu.feedbackd profile "$next" || exit $?
-    # silent by hand while Do not disturb is on: silent stays when that ends, and alarms go by it
-    if [ "$next" = silent ] && [ -e "$state_dir/dnd-prev-profile" ]; then echo silent >"$state_dir/dnd-prev-profile"; fi
-    omamobile-sound-osd "$next" >/dev/null 2>&1 || true
-    exit 0
     ;;
   dnd)
     # Do not disturb also silences the phone, sound and vibration:

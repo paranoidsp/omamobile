@@ -16,6 +16,14 @@ Item {
   property string unavailableText: ""
   property color foreground: Commons.Color.popups.text
 
+  // The volume box says the value beside the name, and can go without the glyph.
+  property bool showValue: true
+  property bool showIcon: true
+  // The glyph still works while there is no slider (a muted volume is switched on again with it).
+  property bool iconEnabled: available
+  // A finger is on it.
+  readonly property bool held: slider.dragging || iconTouch.pressed
+
   signal moved(real value)
   signal released(real value)
   signal iconClicked()
@@ -27,7 +35,8 @@ Item {
 
   Item {
     id: iconButton
-    width: root.touchSize
+    visible: root.showIcon
+    width: root.showIcon ? root.touchSize : 0
     height: root.touchSize
     anchors.left: parent.left
     anchors.verticalCenter: parent.verticalCenter
@@ -50,7 +59,7 @@ Item {
     MouseArea {
       id: iconTouch
       anchors.fill: parent
-      enabled: root.available
+      enabled: root.iconEnabled
       onClicked: root.iconClicked()
     }
   }
@@ -59,9 +68,9 @@ Item {
     id: slider
     visible: root.available
     anchors.left: iconButton.right
-    anchors.leftMargin: Style.spacing.lg
+    anchors.leftMargin: root.showIcon ? Style.spacing.lg : 0
     anchors.right: valueText.left
-    anchors.rightMargin: Style.spacing.lg
+    anchors.rightMargin: root.showValue ? Style.spacing.lg : 0
     anchors.verticalCenter: parent.verticalCenter
     height: root.touchSize
     value: root.value
@@ -81,7 +90,7 @@ Item {
   Text {
     visible: !root.available
     anchors.left: iconButton.right
-    anchors.leftMargin: Style.spacing.lg
+    anchors.leftMargin: root.showIcon ? Style.spacing.lg : 0
     anchors.verticalCenter: parent.verticalCenter
     textFormat: Text.PlainText
     text: root.unavailableText
@@ -94,7 +103,8 @@ Item {
     id: valueText
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
-    width: root.available ? Style.space(40) : 0
+    visible: root.showValue
+    width: root.available && root.showValue ? Style.space(40) : 0
     horizontalAlignment: Text.AlignRight
     textFormat: Text.PlainText
     text: root.available ? Math.round(slider.liveValue * 100) + "%" : ""

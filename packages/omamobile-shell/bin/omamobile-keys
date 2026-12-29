@@ -152,7 +152,22 @@ screen_off() {
 # Volume up/down. With separate volumes (omamobile-volume and its WirePlumber role sinks), the keys change the
 # role that is playing (a call, the ringtone, an alarm, else media) and the OSD names it; without them, Omarchy's
 # own volume command as before.
-# The bar for one line of omamobile-volume's JSON. omarchy-osd shows either a message or the level bar, not both:
+# The shell's volume box (omamobile.quicksettings, VolumeBox.qml): up, down, peek (at the present level) or hide. Not on
+# a dark screen: nobody sees it there, and a pocket would touch it.
+volume_box() {
+  local f v
+  if [[ $1 != hide ]]; then
+    call_proximity_holds && return 0
+    for f in "${OMAMOBILE_KEYS_SYSFS:-/sys}"/class/drm/card*-{DSI,eDP,LVDS}-*/dpms; do
+      { read -r v <"$f"; } 2>/dev/null && [[ $v == Off ]] && return 0
+    done
+  fi
+  if [[ ${2:-} ]]; then omarchy-shell shell call omamobile.quicksettings "$1" "$2" 2>/dev/null
+  else omarchy-shell shell call omamobile.quicksettings volumeBar "$1" >/dev/null 2>&1; fi
+}
+
+# The box for one line of omamobile-volume's JSON; without the box (no role volumes in the shell, an older plugin) the bar:
+# omarchy-osd shows either a message or the level bar, not both:
 # media (the usual case) gets Omarchy's own bar; the other roles name themselves with the level, so it is clear
 # which volume moved.
 volume_osd() {
@@ -160,6 +175,7 @@ volume_osd() {
   label=$(sed -n 's/.*"label": "\([^"]*\)".*/\1/p' <<<"$1")
   level=$(sed -n 's/.*"level": \([0-9]*\).*/\1/p' <<<"$1")
   role=$(sed -n 's/.*"role": "\([^"]*\)".*/\1/p' <<<"$1")
+  [[ $(volume_box volumeShow "${role:-media} ${level:-0}") == ok ]] && return 0
   icon=$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)
   if [[ $role == media ]]; then
     omarchy-osd -i "$icon" -p "${level:-0}" >/dev/null 2>&1 || true
@@ -176,9 +192,9 @@ volume_key() { # up|down
   command -v omamobile-volume >/dev/null 2>&1 || return 1
   [[ $1 == up ]] && echo +1 >>"$queue" || echo -1 >>"$queue"
   if [[ -e $queue.lock ]] && ! flock -n "$queue.lock" true; then return 0; fi
-  # Nobody at work yet: the first bar would wait for Python and the sound server's list. The shell has the level live
-  # and shows it at once. Not in a call, where the key moves the call's own level, which the shell does not know.
-  call_proximity_holds || omarchy-shell shell call omamobile.quicksettings volumeBar "$1" >/dev/null 2>&1 &
+  # Nobody at work yet: the first level would wait for Python and the sound server's list. The shell has the levels live
+  # and shows the box at once.
+  volume_box "$1" &
   omamobile-volume key drain 2>/dev/null | while read -r j; do
     while read -r -t 0.005 k; do j=$k; done
     volume_osd "$j"
@@ -262,6 +278,7 @@ chord() {
   # panel is off or still shutting down (#1238): a capture while dark fails to
   # allocate a scanout buffer and crashes Hyprland in a loop.
   (
+    volume_box hide
     sleep 0.4
     if [[ -f $state/going-off ]]; then
       local going_off
@@ -629,7 +646,9 @@ case "${1:-}" in
       volume_step lower
     # A fresh press: give power a moment to join, then lower the volume.
     else
+      # The box is there at once, at the present level.
       (
+        volume_box peek &
         sleep "$volume_wait"
         [[ -f $state/power ]] || in_chord || volume_step lower
       ) >/dev/null 2>&1 &

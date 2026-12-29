@@ -200,6 +200,10 @@ hl.layer_rule({ match = { namespace = "^osk$" }, above_lock = 2 })
 -- reachable while it's locked. The card offers call actions only.
 hl.layer_rule({ match = { namespace = "^omamobile-call(-top)?$" }, above_lock = 2 })
 
+-- The volume keys' box (VolumeBox.qml) above the lock too, taking touches (2): it has volumes and the sound mode only
+-- there. Over the other surfaces of its layer (order), and at once: no animation between a key and its box.
+hl.layer_rule({ match = { namespace = "^omamobile-volume$" }, above_lock = 2, order = -2, no_anim = true })
+
 -- The microphone and camera sign (omamobile.bar) above the lock as well, no
 -- touches (1). Its card with the programs' names stays below.
 hl.layer_rule({ match = { namespace = "^omamobile-in-use$" }, above_lock = 1, no_anim = true })

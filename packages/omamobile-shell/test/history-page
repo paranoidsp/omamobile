@@ -19,7 +19,7 @@ cp -r "$plugins/omamobile.quicksettings" "$h/quicksettings"; cp -r "$plugins/oma
 mkdir -p "$h/plugins/notifications"; cp "$omarchy"/shell/plugins/notifications/*.js "$omarchy/shell/plugins/notifications/ShadeLinkClient.qml" "$h/plugins/notifications/"
 for f in "$h"/quicksettings/*.qml; do
   grep -c '^  PanelWindow {$' "$f" >/dev/null || continue
-  sed -i -E -e '/^    (anchors \{ (top|left): true|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
+  sed -i -E -e '/^    (anchors \{ (top|left): true|margins \{|exclusionMode:|mask:|WlrLayershell\.|color: "transparent")/d' -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' "$f"
 done
 sed -i "s/^  NotificationHistory {\$/  NotificationHistory { objectName: \"history\"; anchors.fill: parent; z: 5/" "$h/quicksettings/QuickSettings.qml"   # a window fills the screen by itself
 cp "$here/history-page.qml" "$h/"
