@@ -677,3 +677,8 @@ for u in sm8150-release-updates sm8150-small-updates sm8150-small-updates-recove
   grep -qx 'MemoryMax=infinity' "vendor/systemd/system/omamobile-$u.service.d/06-omamobile-memory.conf" || fail "an update is never stopped half way: $u"
 done
 pass "background services have a memory ceiling; updates have none"
+
+# A recording without speech types nothing: the voice typing daemon runs with voice detection
+grep -qx 'ExecStart=/usr/bin/voxtype -q --vad --vad-backend energy daemon' voice/65-voice-silence.conf || fail "voice typing without voice detection"
+grep -q 'voxtype.service.d/65-voice-silence.conf' install || fail "the voice detection setting isn't installed"
+pass "voice typing leaves a recording without speech alone"

@@ -44,6 +44,7 @@ install -Dm755 voice/voxtype "$destination/usr/local/bin/voxtype"
 install -Dm755 voice/voice-demand "$destination/usr/local/lib/omamobile-voice-demand/voice-demand"
 install -Dm644 voice/voxtype-idle.service "$destination/usr/lib/systemd/user/voxtype-idle.service"
 install -Dm644 voice/60-on-demand.conf "$destination/usr/lib/systemd/user/voxtype.service.d/60-on-demand.conf"
+install -Dm644 voice/65-voice-silence.conf "$destination/usr/lib/systemd/user/voxtype.service.d/65-voice-silence.conf"
 install -Dm644 voice/70-voice-on-demand.toml "$destination/usr/share/omamobile/settings.d/70-voice-on-demand.toml"
 # The modem's partitions are never served: any udev rule an rmtfs build may
 # ship to start rmtfs.service is masked here (rmtfs.service itself is masked
