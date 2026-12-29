@@ -1,8 +1,10 @@
 [Sound Theme]
 Name=Omamobile
 Comment=Notification sounds a phone speaker can carry (MIT, sounds/make-sounds.py); everything else from freedesktop
-Inherits=freedesktop
+# Directories before Inherits: libcanberra searches directories in the order it reads them, and with freedesktop
+# read first its quiet files won (OP7, 29 Dec 2026)
 Directories=stereo
+Inherits=freedesktop
 
 [stereo]
 OutputProfile=stereo
