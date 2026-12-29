@@ -1,0 +1,273 @@
+From f828b003092d2022a15c07708929d4c70d74ab67 Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Tue, 29 Dec 2026 13:44:30 +0530
+Subject: [PATCH] app: read small, turned and dim QR codes
+
+A search took every other pixel of the preview, which broke up small and turned
+codes. Searches now take turns: the middle of the frame pixel for pixel, and the
+whole frame shrunk by averaging.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md             |   7 +-
+ crates/omacam/src/app.rs |   7 +-
+ crates/omacam/src/qr.rs  | 161 +++++++++++++++++++++++++++++++++++----
+ 3 files changed, 158 insertions(+), 17 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index efd1a13..f245ef4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,7 +3,12 @@
+ What this build adds to [omacam](https://github.com/omamobile/omacam)
+ 0.3.3, for the OnePlus 7 and 7T. Newest first.
+ 
+-## 0.3.3-1.6
++## 0.3.3-1.7 (29 December 2026)
++
++- QR codes are read when they are small in the picture, turned or tilted,
++  and more often in poor light.
++
++## 0.3.3-1.6 (29 December 2026)
+ 
+ - Night and HDR photos in a dark place are as bright as the picture on the
+   screen. Before, they came out much darker.
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 04d7a59..967519b 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -282,6 +282,8 @@ struct App {
+     /// When a frame was last searched, and whether that still runs.
+     qr_searched: Cell<Option<Instant>>,
+     qr_busy: Cell<bool>,
++    /// What of a frame the next search reads.
++    qr_look: Cell<crate::qr::Look>,
+     fps_toggle: gtk::ToggleButton,
+     setting_fps: Cell<bool>,
+     /// Photo: HDR bursts on or off.
+@@ -843,6 +845,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         qr_code: RefCell::new(None),
+         qr_searched: Cell::new(None),
+         qr_busy: Cell::new(false),
++        qr_look: Cell::new(crate::qr::Look::Middle),
+         fps_toggle: fps_toggle.clone(),
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
+@@ -1531,7 +1534,9 @@ impl App {
+             return;
+         }
+         self.qr_searched.set(Some(Instant::now()));
+-        let Some(luma) = crate::qr::luma(frame) else {
++        let look = self.qr_look.get();
++        self.qr_look.set(look.other());
++        let Some(luma) = crate::qr::luma(frame, look) else {
+             return;
+         };
+         self.qr_busy.set(true);
+diff --git a/crates/omacam/src/qr.rs b/crates/omacam/src/qr.rs
+index 6b5da21..c0cab93 100644
+--- a/crates/omacam/src/qr.rs
++++ b/crates/omacam/src/qr.rs
+@@ -13,6 +13,26 @@ use omacam_core::backend::{Frame, FrameData};
+ /// The longer side of the picture the reader gets, at most.
+ const READ_SIZE: u32 = 1000;
+ 
++/// What the reader gets of a preview frame. The two take turns: the middle
++/// finds small and turned codes, the whole picture big ones, codes off to
++/// the side and codes in poor light.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Look {
++    /// The middle of the frame, pixel for pixel.
++    Middle,
++    /// The whole frame, shrunk by averaging.
++    Whole,
++}
++
++impl Look {
++    pub fn other(self) -> Look {
++        match self {
++            Look::Middle => Look::Whole,
++            Look::Whole => Look::Middle,
++        }
++    }
++}
++
+ /// A small brightness picture.
+ #[derive(Debug, Clone)]
+ pub struct Luma {
+@@ -242,29 +262,51 @@ impl Wifi {
+ }
+ 
+ /// A small brightness picture of a frame.
+-pub fn luma(frame: &Frame) -> Option<Luma> {
++pub fn luma(frame: &Frame, look: Look) -> Option<Luma> {
+     let bpp = frame.layout.bytes_per_pixel() as usize;
+     let (w, h) = (frame.size.width, frame.size.height);
+     match &frame.data {
+         FrameData::Dmabuf { fd, offset, .. } => {
+             let map = Mapped::new(*fd, *offset as usize, frame.stride as usize * h as usize)?;
+-            shrink(map.bytes(), w, h, frame.stride, bpp)
++            picture(map.bytes(), w, h, frame.stride, bpp, look)
+         }
+-        data => shrink(data.bytes()?, w, h, frame.stride, bpp),
++        data => picture(data.bytes()?, w, h, frame.stride, bpp, look),
+     }
+ }
+ 
+-/// Every nth pixel's green, which is close to the brightness.
+-fn shrink(px: &[u8], w: u32, h: u32, stride: u32, bpp: usize) -> Option<Luma> {
+-    let step = w.max(h).div_ceil(READ_SIZE).max(1) as usize;
+-    let (width, height) = (w as usize / step, h as usize / step);
++/// The green of a frame's pixels, which is close to the brightness: its
++/// middle at full size, or all of it with every block of pixels averaged.
++/// Taking every other pixel instead, as before, broke up small and turned
++/// codes.
++fn picture(px: &[u8], w: u32, h: u32, stride: u32, bpp: usize, look: Look) -> Option<Luma> {
++    let (step, x0, y0, width, height) = match look {
++        Look::Middle => {
++            let (cw, ch) = (w.min(READ_SIZE), h.min(READ_SIZE));
++            (1, (w - cw) / 2, (h - ch) / 2, cw as usize, ch as usize)
++        }
++        Look::Whole => {
++            let step = w.max(h).div_ceil(READ_SIZE).max(1);
++            (step, 0, 0, (w / step) as usize, (h / step) as usize)
++        }
++    };
++    let step = step as usize;
++    let mut sum = vec![0u32; width];
+     let mut data = Vec::with_capacity(width * height);
+     for y in 0..height {
+-        let start = y * step * stride as usize;
+-        let row = px.get(start..start + w as usize * bpp)?;
+-        data.extend(row.chunks_exact(bpp * step).take(width).map(|p| p[1]));
++        sum.fill(0);
++        for line in 0..step {
++            let start = (y0 as usize + y * step + line) * stride as usize + x0 as usize * bpp;
++            let row = px.get(start..start + width * step * bpp)?;
++            for (s, block) in sum.iter_mut().zip(row.chunks_exact(bpp * step)) {
++                *s += block
++                    .chunks_exact(bpp)
++                    .map(|p| u32::from(p[1]))
++                    .sum::<u32>();
++            }
++        }
++        data.extend(sum.iter().map(|&s| (s / (step * step) as u32) as u8));
+     }
+-    (data.len() == width * height && width > 0).then_some(Luma {
++    (width > 0 && height > 0).then_some(Luma {
+         width,
+         height,
+         data,
+@@ -388,16 +430,105 @@ mod tests {
+     fn reads_a_code_from_a_preview_frame() {
+         let text = "https://example.org/a/rather/long/path?with=a&query=1234567890";
+         let (px, stride) = picture(text, 10, (1984, 1488));
+-        let l = shrink(&px, 1984, 1488, stride, 4).unwrap();
++        let l = super::picture(&px, 1984, 1488, stride, 4, Look::Whole).unwrap();
+         assert_eq!((l.width, l.height), (992, 744));
+         assert_eq!(read(&l).as_deref(), Some(text));
++        let l = super::picture(&px, 1984, 1488, stride, 4, Look::Middle).unwrap();
++        assert_eq!((l.width, l.height), (1000, 1000));
++        assert_eq!(read(&l).as_deref(), Some(text));
++    }
++
++    /// Made-up frames as a camera sees a code: turned, with blur and noise.
++    fn seen(text: &str, module: f32, angle: f32, dark: f32, light: f32, noise: f32) -> Vec<u8> {
++        const W: usize = 1984;
++        const H: usize = 1488;
++        let code = qrcode::QrCode::new(text).unwrap();
++        let (n, colors) = (code.width() as f32, code.to_colors());
++        let (s, c) = angle.to_radians().sin_cos();
++        let mut seed = 0x2545_f491_4f6c_dd1du64;
++        let mut rand = move || {
++            seed ^= seed << 13;
++            seed ^= seed >> 7;
++            seed ^= seed << 17;
++            (seed >> 40) as f32 / (1u64 << 24) as f32
++        };
++        let mut sharp = vec![light * 0.8; W * H];
++        for y in 0..H {
++            for x in 0..W {
++                let (dx, dy) = (x as f32 - 1003.0, y as f32 - 731.0);
++                if dx.abs() > n * module || dy.abs() > n * module {
++                    continue;
++                }
++                let mut v = 0.0;
++                for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
++                    let (px, py) = (dx + ox - 0.5, dy + oy - 0.5);
++                    let mx = (px * c + py * s) / module + n / 2.0;
++                    let my = (py * c - px * s) / module + n / 2.0;
++                    let inside = |lo: f32, hi: f32| mx >= lo && my >= lo && mx < hi && my < hi;
++                    let is_dark = inside(0.0, n)
++                        && colors[my as usize * n as usize + mx as usize] == qrcode::Color::Dark;
++                    v += if is_dark {
++                        dark
++                    } else if inside(-4.0, n + 4.0) {
++                        light
++                    } else {
++                        light * 0.8
++                    };
++                }
++                sharp[y * W + x] = v / 4.0;
++            }
++        }
++        let mut px = vec![0u8; W * H * 4];
++        for y in 1..H - 1 {
++            for x in 1..W - 1 {
++                let at = |x: usize, y: usize| sharp[y * W + x];
++                let blurred = (4.0 * at(x, y)
++                    + 2.0 * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1))
++                    + at(x - 1, y - 1)
++                    + at(x + 1, y - 1)
++                    + at(x - 1, y + 1)
++                    + at(x + 1, y + 1))
++                    / 16.0;
++                // Roughly normal noise, `noise` its standard deviation.
++                let grain = (rand() + rand() + rand() + rand() - 2.0) * 1.73 * noise;
++                px[(y * W + x) * 4..][..3].fill((blurred + grain).round().clamp(0.0, 255.0) as u8);
++            }
++        }
++        px
++    }
++
++    fn found(px: &[u8], look: Look) -> Option<String> {
++        read(&super::picture(px, 1984, 1488, 1984 * 4, 4, look)?)
++    }
++
++    #[test]
++    fn small_turned_and_dim_codes_are_read_by_one_of_the_two_looks() {
++        let text = "WIFI:T:WPA;S:Made-Up Cafe 5G;P:correct-horse-battery;;";
++        // 3 and 5 frame pixels a module: codes a few centimetres wide, at
++        // arm's length or turned. Only the full-size middle has the detail.
++        for (module, angle) in [(3.0, 5.0), (5.0, 30.0)] {
++            let px = seen(text, module, angle, 40.0, 190.0, 3.0);
++            assert_eq!(
++                found(&px, Look::Middle).as_deref(),
++                Some(text),
++                "{module} {angle}"
++            );
++        }
++        // A dim room with noise: averaging reads it.
++        let px = seen(text, 6.0, 5.0, 12.0, 45.0, 6.0);
++        assert_eq!(found(&px, Look::Whole).as_deref(), Some(text));
++        assert_eq!(Look::Middle.other(), Look::Whole);
++        assert_eq!(Look::Whole.other(), Look::Middle);
+     }
+ 
+     #[test]
+     fn nothing_in_a_plain_picture() {
+-        let l = shrink(&vec![128; 640 * 480 * 4], 640, 480, 640 * 4, 4).unwrap();
+-        assert_eq!(read(&l), None);
+-        assert!(shrink(&[0; 100], 640, 480, 2560, 4).is_none());
++        let plain = vec![128; 640 * 480 * 4];
++        for look in [Look::Middle, Look::Whole] {
++            let l = super::picture(&plain, 640, 480, 640 * 4, 4, look).unwrap();
++            assert_eq!(read(&l), None);
++            assert!(super::picture(&[0; 100], 640, 480, 2560, 4, look).is_none());
++        }
+     }
+ 
+     #[test]
+-- 
+2.56.1
+
