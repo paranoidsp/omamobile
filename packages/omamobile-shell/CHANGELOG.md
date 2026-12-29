@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.25 (unreleased)
+
+- A work session from the screen agent starts in the home folder of your computer; set "workDir" in
+  ~/.config/omamobile/bubble.json for another one.
+
 ## 0.2.189-1.24 (unreleased)
 
 - The screen agent has no built-in computer for work requests any more. Set "workHost" (the computer's ssh name) in
