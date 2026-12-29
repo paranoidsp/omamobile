@@ -541,6 +541,16 @@ def readahead_remembers_an_apps_program_files():
             assert mod.advise(listed) == 6
             assert mod.advise(listed + ["/etc/hostname"]) == 6
             assert mod.advise(listed, budget=0) == 0
+            # over the limit: not asked for, not written, and an older list is taken away
+            old_limit = mod.too_big
+            mod.too_big = lambda paths, limit=0: True
+            try:
+                assert mod.remember("org.gnome.Nautilus", {"11"}, proc) is False
+                assert not os.path.exists(mod.readahead_list("org.gnome.Nautilus"))
+            finally:
+                mod.too_big = old_limit
+            assert mod.too_big(listed, 0) is True and mod.too_big(listed, 10 ** 12) is False
+            assert mod.readahead_app("chromium") is False
             assert mod.remember("org.example.None", {"10", "11"}, proc) is False
             # an app closed again before the last look keeps what the earlier ones saw
             seen = {}
