@@ -1922,6 +1922,14 @@ Item {
       return node("omamobile.role." + role) || out   // no role sinks: the speaker is the volume, as before
     }
 
+    // Where a volume key will take the Media level, or -1 where the shell can't tell (another role plays, or there
+    // is no role sink): then omamobile-volume draws the bar, a third of a second later.
+    function keyLevel(direction) {
+      var s = controlled()
+      if (!s || !s.audio || s.name !== "omamobile.role.media") return -1
+      return Math.max(0, Math.min(100, Math.round(s.audio.volume * 100) + (direction === "down" ? -5 : 5)))
+    }
+
     function firstSink() {
       var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
       for (var i = 0; i < nodes.length; i++) {
@@ -1953,6 +1961,15 @@ Item {
   }
 
   PwObjectTracker { objects: audio.sink ? [audio.sink] : [] }
+
+  // `shell call omamobile.quicksettings volumeBar up|down`: the bar for a volume key, at once, from the level the
+  // shell has live; omamobile-volume sets it and draws the same value after.
+  function volumeBar(direction) {
+    var level = audio.keyLevel(direction)
+    if (level < 0 || !root.shell || typeof root.shell.summon !== "function") return "no"
+    root.shell.summon("omarchy.osd", JSON.stringify({ icon: level === 0 ? "volume-muted" : "volume-high", value: String(level) }))
+    return String(level)
+  }
 
   // ---------------------------------------------------------------- surface
 

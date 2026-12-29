@@ -37,8 +37,14 @@ TestCase {
         audio.output = speaker
         Pipewire.nodes = { values: [speaker, media, ring] }
         compare(audio.controlled().name, "omamobile.role.media")
+        media.audio = { volume: 0.3 }
+        compare(audio.keyLevel("up"), 35)
+        compare(audio.keyLevel("down"), 25)
+        media.audio = { volume: 0.02 }
+        compare(audio.keyLevel("down"), 0)
         Pipewire.linkGroups = { values: [{ source: { isStream: true }, target: ring }] }
         compare(audio.controlled().name, "omamobile.role.ring")
+        compare(audio.keyLevel("up"), -1)
         var phones = sinkNamed("bluez_output.made-up")
         audio.output = phones
         compare(audio.controlled().name, "bluez_output.made-up")

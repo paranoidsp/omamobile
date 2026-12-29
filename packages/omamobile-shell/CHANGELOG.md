@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.22 (unreleased)
+
+- The first press of a volume key shows the bar at once.
+
 ## 0.2.189-1.21 (unreleased)
 
 - While a call rings, a press of a volume key silences the ringtone and the vibration. The call goes on ringing.

@@ -513,7 +513,7 @@ reset; keys volume-up
 grep -qx "omamobile-volume up" "$log" && ! grep -q "^volume " "$log" && grep -qx "osd -i volume-muted -m Volume not changed" "$log" ||
   fail "a failed role volume step does not change the hardware sink (shows an OSD instead)"
 echo default >"$t/role"
-reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
+reset; keys volume-up; sleep 0.3; [[ $(grep -v volumeBar "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
 echo "ok - separate volumes: keys follow the active role, OSD names it; fallback unchanged"
 
 # a volume tool with `key`: a press beside the one at work only writes its step down
@@ -523,14 +523,18 @@ echo "omamobile-volume \$*" >>"$log"
 printf '{"role": "media", "label": "Media", "level": 35, "muted": false}\n{"role": "media", "label": "Media", "level": 50, "muted": false}\n'
 STUB
 queue=$t/run/omamobile-volume.keys
-reset; rm -f "$queue" "$queue.lock"; keys volume-up
-[[ $(cat "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and the bar shows the newest level only"
+cp "$t/bin/omarchy-shell" "$t/omarchy-shell.real"
+printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
+reset; rm -f "$queue" "$queue.lock"; keys volume-up; sleep 0.3
+grep -qx "shell shell call omamobile.quicksettings volumeBar up" "$log" || fail "the first press asks the shell for the bar at once"
+[[ $(grep -v "^shell " "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and the bar shows the newest level only"
 [[ $(cat "$queue") == +1 ]] || fail "the step is written down for it"
 rm -f "$queue"; : >"$queue.lock"
 flock "$queue.lock" sleep 4 & busy=$!; sleep 0.3
 reset; start=$(date +%s%N); for i in 1 2 3 4 5 6 7 8 9 10; do keys volume-up; done; ms=$((($(date +%s%N) - start) / 1000000))
-[[ $(grep -c . "$queue") == 10 ]] && ! grep -q . "$log" || fail "ten presses while one is at work: ten steps written down, nothing else run"
+sleep 0.3; [[ $(grep -c . "$queue") == 10 ]] && ! grep -q . "$log" || fail "ten presses while one is at work: ten steps written down, nothing else run"
 [[ $qemu ]] || ((ms < 2000)) || fail "and none waits for it (ten took ${ms} ms)"
 kill $busy 2>/dev/null; wait $busy 2>/dev/null || true
 rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
+cp "$t/omarchy-shell.real" "$t/bin/omarchy-shell"
 echo "ok - volume keys: a press beside the worker only writes its step down"
