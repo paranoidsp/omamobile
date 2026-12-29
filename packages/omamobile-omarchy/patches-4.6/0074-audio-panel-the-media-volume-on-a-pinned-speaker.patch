@@ -1,0 +1,19 @@
+# The audio panel on a phone: omamobile-volume holds the speaker at a fixed
+# level and puts back anything that lowers it, so the panel's slider snapped
+# back. With the speaker as the output it moves the Media volume instead;
+# other outputs keep their own level. Nothing changes without that sink.
+
+--- i/shell/plugins/panels/audio/Panel.qml
++++ w/shell/plugins/panels/audio/Panel.qml
+@@ -132,6 +132,11 @@
+   property real wheelAccumulator: 0
+ 
+   readonly property var volumeSink: {
++    // omamobile-volume holds a phone's own speaker at a fixed level: the slider moves the Media volume there
++    if (sink && String(sink.name) === "alsa_output.platform-sound.HiFi__Speaker__sink") {
++      for (var m = 0; m < nodes.length; m++)
++        if (nodes[m] && String(nodes[m].name) === "omamobile.role.media" && nodes[m].audio) return nodes[m]
++    }
+     if (volumeSinkName === "" || !sink) return sink
+     if (volumeSinkName === String(sink.name)) return sink
+     for (var i = 0; i < nodes.length; i++) {

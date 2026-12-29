@@ -201,8 +201,11 @@ volume_step() { # raise|lower
       return 0
     fi
     volume_osd "$j"
-  else
+  elif command -v omamobile-volume >/dev/null 2>&1 && omamobile-volume node >/dev/null 2>&1 || ! command -v omamobile-volume >/dev/null 2>&1 || ! [[ -e ${XDG_STATE_HOME:-$HOME/.local/state}/omamobile-volume/speaker-level ]]; then
     omarchy-audio-output-volume "$1"
+  else
+    # the speaker is held at its level and the role volumes are away (the sound server restarting): nothing to move
+    omarchy-osd -i volume-muted -m "Volume not ready" >/dev/null 2>&1 || true
   fi
 }
 
