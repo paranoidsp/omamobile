@@ -33,6 +33,7 @@ EXPECT = {
     "omamobile.quicksettings/QuickSettings.qml": ["quick settings", "reply", "notification history"],
     "omamobile.switcher/Switcher.qml": ["recent apps"],
     "omamobile.share/Share.qml": ["share sheet"],
+    "omamobile.bubble/Bubble.qml": ["agent"],
     "omamobile.home/Home.qml": ["home screen"],
     "omamobile.home/OwlCell.qml": ["widget screen"],
 }
@@ -108,6 +109,8 @@ FAKES = '''
     property bool authPending: false
     property string phase: "idle"
     property bool homeShown: false
+    property bool agentOverlay: false
+    function agentBack() { note("agentBack"); agentOverlay = false; return true }
     property string backLevel: ""
     property var layersOver: ({})
     property var calls: []
@@ -179,6 +182,7 @@ TestCase {
   Component { id: old; SurfNotificationHistory {} }
   Component { id: recents; SurfRecentApps {} }
   Component { id: share; SurfShareSheet {} }
+  Component { id: agent; SurfAgent {} }
   Component { id: home; SurfHomeScreen {} }
   Component { id: wscreen; SurfWidgetScreen {} }
   Component { id: plain; BackLinkClient {} }
@@ -222,6 +226,7 @@ TestCase {
     compare(sent(), 0)
   }
   function test_recentApps() { alone(make(recents), "recent apps", function(o) { o.fake.opened = true }, "back") }
+  function test_agentOverlay() { alone(make(agent), "agent", function(o) { o.fake.agentOverlay = true }, "agentBack") }
   function test_shareSheet() {
     var o = make(share)
     alone(o, "share sheet", function(o) { o.fake.opened = true }, "")

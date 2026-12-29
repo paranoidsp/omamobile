@@ -66,6 +66,7 @@ Item {
   property real stripTop
   property int termHeight
   property bool inFull: false
+  property bool overlay: false
   property bool recording: false
   property bool working: false
   property bool calls: false

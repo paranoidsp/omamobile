@@ -238,6 +238,18 @@ Item {
     onHaptic: root.haptic()
   }
 
+  // Back closes the agent's overlay before it reaches the app under it.
+  readonly property bool agentOverlay: agentPanel.overlay
+  function agentBack() { return agentPanel.back() }
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "agent"
+      item.handler = function() { return root.agentBack() }
+      item.active = Qt.binding(function() { return root.agentOverlay })
+    }
+  }
+
   Process {
     id: toggleProc
     command: Model.TOGGLE_ARGV

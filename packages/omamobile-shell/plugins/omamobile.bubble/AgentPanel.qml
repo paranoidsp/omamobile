@@ -260,15 +260,8 @@ Item {
       kept: link.words.length, address: address, listenMs: listenMs, shownMs: shownMs })
   }
 
-  // Back closes the overlay; what is under it keeps its own Back.
-  Loader {
-    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
-    onLoaded: {
-      item.name = "agent"
-      item.handler = function() { if (panel.recording) panel.discard(""); panel.close(); return true }
-      item.active = Qt.binding(function() { return panel.overlay })
-    }
-  }
+  // Back (Bubble.qml registers it): words being spoken are thrown away, the overlay goes.
+  function back() { if (phase !== "idle") discard(""); close(); return true }
 
   // ------------------------------------------------------------------ the strip
 
@@ -425,8 +418,8 @@ Item {
     exclusiveZone: implicitHeight
     color: "transparent"
     WlrLayershell.namespace: "omamobile-agent-full"
-    // Below the keyboard's layer: then it gets its room after the keyboard, and stands on top of it.
-    WlrLayershell.layer: WlrLayer.Bottom
+    // Above the keyboard's layer: then it gets its room after the keyboard, and stands on top of it.
+    WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     IdleInhibitor { window: fullWindow; enabled: panel.phase !== "idle" }
     Strip { id: fullStrip; inWindow: true; anchors.fill: parent }

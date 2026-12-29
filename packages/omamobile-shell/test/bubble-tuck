@@ -17,7 +17,7 @@ find "$h/Commons" "$h/Ui" "$h/services" -name '*.qml' -exec sed -i -E -e 's/(^|[
   -e '0,/^import qs\.Commons$/s//import qs.Commons\nimport qs.Commons as Commons/' {} +
 for f in "$h"/Commons/*.qml; do grep -q '^import qs.Commons as Commons' "$f" || sed -i '0,/^import QtQuick$/s//import QtQuick\nimport qs.Commons as Commons/' "$f"; done
 mkdir "$h/b"; cp "$here"/../plugins/omamobile.bubble/BubbleModel.js "$h/b/"
-printf 'import QtQuick\nItem { property real areaWidth; property real areaHeight; property int leftRoom; property int rightRoom; property real stripTop; property int termHeight; property bool inFull; property bool recording; property bool working; property bool calls; signal haptic(); function press() {} function finish() {} }\n' >"$h/b/AgentPanel.qml"
+printf 'import QtQuick\nItem { property real areaWidth; property real areaHeight; property int leftRoom; property int rightRoom; property real stripTop; property int termHeight; property bool inFull; property bool overlay; property bool recording; property bool working; property bool calls; signal haptic(); function press() {} function finish() {} }\n' >"$h/b/AgentPanel.qml"
 printf 'import QtQuick\nItem { property bool agentOpen; signal haptic(); signal openAgent(); property int taps: 0; function toggle() { taps++; console.log("tapped"); return "ok" } }\n' >"$h/b/VoicePopup.qml"
 python3 -B - "$here/../plugins/omamobile.bubble/Bubble.qml" "$h/b/Bubble.qml" <<'PY'
 import re, sys
