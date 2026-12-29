@@ -154,6 +154,9 @@ Item {
   // for itself)
   function hideKeyboard() { setVisible(false); return "ok" }
   function showKeyboard() { setVisible(true); return "ok" }
+  // A text field asks (a tap on it after the Hide key): not a keyboard shown
+  // by hand, so it is not put away for the home screen under the drawer.
+  function showForField() { setVisible(true); shownByHand = false; return "ok" }
   function toggleKeyboard() {
     var show = KeyboardModel.toggleTarget(oskOpen, lastRequest, Date.now() - lastRequestAt)
     setVisible(show)
