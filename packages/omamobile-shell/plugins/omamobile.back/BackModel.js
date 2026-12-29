@@ -36,7 +36,7 @@ function isTerminal(windowClass) {
 // A browser gets Alt+Left, its own key for the page before: a page doesn't go
 // back on Escape, so Back did nothing on the web. Web apps are windows of the
 // browser too (chrome-web.whatsapp.com__-Default). With a video on the whole
-// window it is Escape after all, which leaves the video. WhatsApp Web's app
+// window it is Escape after all, which leaves the video (LEAVE_FULLSCREEN). WhatsApp Web's app
 // keeps Escape: it has no page before, and Escape closes the chat. The same families as
 // bin/omamobile-longpress-menu, and Firefox. (Idea: latentoperator.)
 var BROWSERS = /^(?![a-z]+-web\.whatsapp\.com_)(?:(?:google-)?chrome(?:-stable)?|chromium(?:-browser)?|org\.chromium\.Chromium|com\.google\.Chrome|brave-browser|com\.brave\.Browser|vivaldi(?:-stable)?|microsoft-edge(?:-stable)?|thorium-browser|firefox|org\.mozilla\.firefox|(?:chrome|chromium|brave|vivaldi|msedge|thorium)-.+-(?:Default|Profile[_ ]\d+))$/
@@ -51,17 +51,32 @@ function isBrowser(windowClass) {
 // bin/omamobile-longpress-menu). No answer: as if there were none.
 var SHEET_LUA = 'for _,l in ipairs(hl.get_layers()) do if l.mapped and l.layer>=2 and l.keyboard_interactivity~=0 ' +
                 'then return "sheet="..l.namespace end end return "none"'
+// A window on the whole screen (state 2, with nothing of the shell around it):
+// Back always ends that. A page's own full screen (a video) goes on Escape,
+// the browser's own (F11) doesn't: Chromium wants Escape held, which no swipe
+// can say, and there is no key for F11 on a phone. So Escape first, and if the
+// same window still fills the screen 0.3 s later, Hyprland takes the full
+// screen away: maximized (1), as every window here. The browser hears of it
+// and brings its own bars back, so F11 isn't needed, which would put the full
+// screen back if Escape was only slow. Hyprland's word can't do that. A
+// terminal gets no Escape here either; its next Back goes home.
+var LEAVE_FULLSCREEN = 'hl.dsp.window.fullscreen_state({ internal = 1, client = 1 })'
 var ESCAPE_ARGV = ["sh", "-c",
-                   'win=; case $(hyprctl repl "$5" 2>/dev/null) in sheet=*) ;; ' +
+                   'win=; full=; case $(hyprctl repl "$5" 2>/dev/null) in sheet=*) ;; ' +
                    '*) win=$(hyprctl activewindow -j 2>/dev/null) ;; esac; ' +
+                   'fills() { printf %s "$1" | jq -r "select(.fullscreen == 2 or .fullscreenClient == 2) | .address // \"?\"" 2>/dev/null; }; ' +
+                   'leave() { hyprctl dispatch "$1" >/dev/null; }; ' +
+                   'full=$(fills "$win"); ' +
                    'cls=$(printf %s "$win" | jq -r ".class // empty" 2>/dev/null); ' +
-                   'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; fi; ' +
-                   'if command -v wtype >/dev/null 2>&1 && printf %s "$win" | jq -e --arg b "$4" ' +
-                   '"(.class // \\"\\" | test(\\$b)) and ([.fullscreen, .fullscreenClient] | all(. != 2))" >/dev/null 2>&1; ' +
-                   'then exec wtype -M alt -k Left -m alt; fi; ' +
-                   'if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; ' +
-                   'hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null',
-                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.source, SHEET_LUA]
+                   'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then ' +
+                   'if [ -n "$full" ]; then leave "$6"; exit; fi; exec omamobile-home; fi; done; fi; ' +
+                   'if command -v wtype >/dev/null 2>&1; then ' +
+                   'if [ -z "$full" ] && printf %s "$win" | jq -e --arg b "$4" "(.class // \"\" | test(\$b))" >/dev/null 2>&1; ' +
+                   'then exec wtype -M alt -k Left -m alt; fi; wtype -k Escape; ' +
+                   'else hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null; fi; ' +
+                   'if [ -n "$full" ]; then for i in 1 2 3; do sleep 0.1; ' +
+                   '[ "$(fills "$(hyprctl activewindow -j 2>/dev/null)")" = "$full" ] || exit 0; done; leave "$6"; fi',
+                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.source, SHEET_LUA, LEAVE_FULLSCREEN]
 
 // Home, for an app at its top level: Back is phone-wide, so an app goes back
 // one level on Escape while it has one, and at its top level runs this
@@ -145,7 +160,7 @@ function inwardFor(rightEdge, translationX) {
 
 if (typeof module !== "undefined") {
   module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal, BROWSERS: BROWSERS, isBrowser: isBrowser,
-    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
+    ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, SHEET_LUA: SHEET_LUA, LEAVE_FULLSCREEN: LEAVE_FULLSCREEN, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
     SHEETS: SHEETS, sheetsAfter: sheetsAfter,
     PASSWORD_PROMPT_RE: PASSWORD_PROMPT_RE, FOREIGN_SHEETS: FOREIGN_SHEETS,
     isPasswordPromptLayer: isPasswordPromptLayer, isForeignSheet: isForeignSheet,

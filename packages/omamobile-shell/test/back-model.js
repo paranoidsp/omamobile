@@ -11,17 +11,17 @@ const test = (name, fn) => tests.push([name, fn])
 test("Escape goes through a virtual keyboard, with Hyprland's dispatcher (down then up, one process) as the fallback", () => {
   assert.strictEqual(M.ESCAPE_DOWN, 'hl.dsp.send_key_state({ mods = "", key = "code:9", state = "down" })')
   assert.strictEqual(M.ESCAPE_UP, 'hl.dsp.send_key_state({ mods = "", key = "code:9", state = "up" })')
-  const [sh, c, script, name, down, up, terminals, browsers, sheet] = M.ESCAPE_ARGV
+  const [sh, c, script, name, down, up, terminals, browsers, sheet, leave] = M.ESCAPE_ARGV
   assert.deepStrictEqual([sh, c, name, down, up], ["sh", "-c", "sh", M.ESCAPE_DOWN, M.ESCAPE_UP])
   assert.strictEqual(terminals, M.TERMINALS.join(" "))
   assert.strictEqual(browsers, M.BROWSERS.source)
   assert.strictEqual(sheet, M.SHEET_LUA)
+  assert.strictEqual(leave, M.LEAVE_FULLSCREEN)
   // The dispatches are positional arguments, never spliced into the script.
   assert.ok(!script.includes("send_key_state"))
-  // wtype first, and nothing after it when it is there (exec): Hyprland says
-  // "ok" to the dispatches and the app never sees the key (7 Pro, 2026-11-10)
-  assert.ok(script.includes("if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; "))
-  assert.ok(script.indexOf("exec wtype -k Escape") < script.indexOf('hyprctl dispatch "$1"'))
+  // wtype when it is there, the dispatches only without it: Hyprland says
+  // "ok" to them and the app never sees the key (7 Pro, 2026-11-10)
+  assert.ok(script.includes('wtype -k Escape; else hyprctl dispatch "$1"'))
   assert.ok(script.indexOf('hyprctl dispatch "$1"') < script.indexOf("sleep 0.05"))
   assert.ok(script.indexOf("sleep 0.05") < script.indexOf('hyprctl dispatch "$2"'))
 })
@@ -35,12 +35,12 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
   const stub = (name, body) => { fs.writeFileSync(path.join(dir, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 }) }
   const real = n => cp.execSync("command -v " + n, { shell: "/bin/sh" }).toString().trim()
   for (const n of ["sh", "jq", "sleep"]) fs.symlinkSync(real(n), path.join(dir, n))
-  stub("hyprctl", 'if [ "$1" = activewindow ]; then printf %s "$ACTIVE"; elif [ "$1" = repl ]; then [ "$2" = "$LUA" ] && printf "%s\n" "$SHEET"; else echo "hyprctl $*" >> "$LOG"; fi')
+  stub("hyprctl", 'if [ "$1" = activewindow ]; then if [ -s "$LOG" ] && [ -n "$AFTER" ]; then printf %s "$AFTER"; else printf %s "$ACTIVE"; fi; elif [ "$1" = repl ]; then [ "$2" = "$LUA" ] && printf "%s\n" "$SHEET"; else echo "hyprctl $*" >> "$LOG"; fi')
   stub("omamobile-home", 'echo home >> "$LOG"')
-  const run = (active, withWtype, sheet) => {
+  const run = (active, withWtype, sheet, after) => {
     fs.writeFileSync(log, "")
     if (withWtype) stub("wtype", 'echo "wtype $*" >> "$LOG"'); else fs.rmSync(path.join(dir, "wtype"), { force: true })
-    cp.execFileSync(M.ESCAPE_ARGV[0], M.ESCAPE_ARGV.slice(1), { env: { PATH: dir, LOG: log, ACTIVE: active, LUA: M.SHEET_LUA, SHEET: sheet || "none" } })
+    cp.execFileSync(M.ESCAPE_ARGV[0], M.ESCAPE_ARGV.slice(1), { env: { PATH: dir, LOG: log, ACTIVE: active, LUA: M.SHEET_LUA, SHEET: sheet || "none", AFTER: after || "" } })
     return fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
   }
   try {
@@ -68,8 +68,25 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
     }
     assert.deepStrictEqual(run('{"class":"chromium","fullscreen":1,"fullscreenClient":1}', true), alt)   // maximized
     assert.deepStrictEqual(run('{"class":"chromium"}', true), alt)
-    assert.deepStrictEqual(run('{"class":"chromium","fullscreen":2,"fullscreenClient":2}', true), ["wtype -k Escape"])
-    assert.deepStrictEqual(run('{"class":"chromium","fullscreen":0,"fullscreenClient":2}', true), ["wtype -k Escape"])
+    // On the whole screen: Escape, and nothing more when that ended it (AFTER:
+    // what Hyprland says once a key was sent) or another window came to the front
+    const leave = "hyprctl dispatch " + M.LEAVE_FULLSCREEN
+    const full = (c, f, fc) => JSON.stringify({ address: "0x1", class: c, fullscreen: f, fullscreenClient: fc })
+    for (const c of ["chromium", "chrome-web.whatsapp.com__-Default", "mpv"]) {
+      assert.deepStrictEqual(run(full(c, 2, 2), true, "", full(c, 1, 1)), ["wtype -k Escape"], c)
+      assert.deepStrictEqual(run(full(c, 0, 2), true, "", full(c, 1, 0)), ["wtype -k Escape"], c)
+      assert.deepStrictEqual(run(full(c, 2, 2), true, "", full(c, 2, 2).replace("0x1", "0x2")), ["wtype -k Escape"], c)
+      assert.deepStrictEqual(run(full(c, 2, 2), true, "", "{}"), ["wtype -k Escape"], c)
+      // Escape didn't: Hyprland takes the full screen away. Never F11.
+      assert.deepStrictEqual(run(full(c, 2, 2), true), ["wtype -k Escape", leave], c)
+      assert.deepStrictEqual(run(full(c, 0, 2), true), ["wtype -k Escape", leave], c)
+      assert.deepStrictEqual(run(full(c, 2, 2), false), ["hyprctl dispatch " + M.ESCAPE_DOWN, "hyprctl dispatch " + M.ESCAPE_UP, leave], c)
+    }
+    // a terminal: no Escape, out of the full screen; from there the next Back goes home
+    assert.deepStrictEqual(run(full("foot", 2, 2), true), [leave])
+    assert.deepStrictEqual(run(full("foot", 1, 1), true), ["home"])
+    // a sheet over it: the sheet only
+    assert.deepStrictEqual(run(full("chromium", 2, 2), true, "sheet=omamobile-quicksettings"), ["wtype -k Escape"])
     for (const n of ["chrome-web.whatsapp.com__-Default", "chrome-password-dialog", "chromium-prompt", "google-chrome-helper", "my chromium", "firefoxy", "Claude", "chrome--Default"]) {
       assert.deepStrictEqual(run(JSON.stringify({ class: n }), true), ["wtype -k Escape"], n)
       assert.ok(!M.isBrowser(n), n)
