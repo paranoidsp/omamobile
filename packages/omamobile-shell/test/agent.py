@@ -108,11 +108,19 @@ try:
     d.say("go on with what we had")
     check("go on with what we had: the last conversation", d.until(lambda s: s["session"] == second), (second, d.state()))
     check("hooks say nothing to the session", got("hook-output") == "")
+    d.until(lambda s: s["phase"] == "idle" and not s["queued"]); time.sleep(.5)
+    cpu = lambda: sum(int(x) for x in open("/proc/%d/stat" % d.p.pid).read().rsplit(")", 1)[1].split()[11:15])
+    before = cpu(); time.sleep(3)
+    check("a waiting desk uses no processor time (it once span, 2026-12-29)", cpu() - before <= 2, cpu() - before)
     # somebody else's words
     env = dict(ENV); n = len(said())
     subprocess.run(["sh", "-c", 'printf \'{"say":"not mine"}\\n\' | perl -MIO::Socket::UNIX -e \'$s=IO::Socket::UNIX->new($ARGV[0]);print $s <STDIN>\' "$0"', W + "/omamobile-agent/desk"], env=env)
     time.sleep(.5)
     check("only the shell hands in words", len(said()) == n)
+    subprocess.run(["tmux", "-S", W + "/omamobile-agent/tmux", "respawn-pane", "-k", "-t", "agent", "true"], env=ENV)
+    try: d.p.wait(8); gone = True
+    except subprocess.TimeoutExpired: gone = False
+    check("when Claude Code ends, the desk does too", gone and not os.path.exists(W + "/omamobile-agent/desk"))
 finally:
     d.end()
 check("the end takes the session with it", subprocess.run(["tmux", "-S", W + "/omamobile-agent/tmux", "has-session"], capture_output=True, env=ENV).returncode != 0)

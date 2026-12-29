@@ -245,7 +245,8 @@ class Desk:
         self.started = time.monotonic()
         self.retry = None           # monotonic time of the next try for words in line
         self.watch = None           # monotonic time by which pending must be confirmed
-        self.over = False
+        self.over = self.ended = False
+        self.claude = None
         self.saved = self.viewer = None
         self.clients = {}           # socket -> (is it the shell, bytes so far)
         self.notice = None
@@ -266,6 +267,14 @@ class Desk:
             rc, _ = tmux("new-session", "-d", "-s", "agent", "-x", "56", "-y", "28", "-c", DIR, cmd)
         if rc != 0:
             self.note = "The agent didn't start."
+        if self.claude is not None:
+            os.close(self.claude)
+            self.claude = None
+        pid = tmux("display-message", "-p", "-t", "agent", "#{pane_pid}")[1].strip()
+        try:
+            self.claude = os.pidfd_open(int(pid))   # readable once Claude Code has ended
+        except (OSError, ValueError):
+            self.ended = True
         self.touch()
 
     def touch(self):
@@ -477,11 +486,14 @@ class Desk:
                 self.note = ""
             self.retry = now + 1
         # Claude Code itself ended (/exit, a crash): so does the desk, unless words wait for a new one.
-        if tmux("has-session", "-t", "agent")[0] != 0:
-            if self.queue and now - self.started > 5:
-                self.start()
-            elif not self.queue:
+        if self.ended:
+            if not self.queue:
                 self.over = True
+            elif now - self.started > 5:
+                self.ended = False
+                self.start()
+            else:
+                self.retry = now + 1
 
     def serve(self):
         os.makedirs(RUN, mode=0o700, exist_ok=True)
@@ -495,20 +507,20 @@ class Desk:
         self.start()
         self.save()
         clients = self.clients
-        gone = tmux_gone()
         while not self.over:
             self.set_timer()
             due = [t for t in (self.retry, self.watch) if t]
             timeout = max(0, min(due) - time.monotonic()) if due else None
-            ready, _, _ = select.select([server, self.timer, gone, *clients], [], [], timeout)
+            ready, _, _ = select.select([server, self.timer, *clients, *([] if self.claude is None else [self.claude])], [], [], timeout)
             for r in ready:
                 if r is server:
                     c, _ = server.accept()
                     clients[c] = (is_speaker(c), b"")
                     if clients[c][0] and self.saved:
                         self.send(c, self.saved)
-                elif r is gone:
-                    os.read(gone, 100)
+                elif r == self.claude:
+                    os.close(self.claude)
+                    self.claude, self.ended = None, True
                 elif r == self.timer:
                     try:
                         os.read(self.timer, 8)
@@ -554,14 +566,6 @@ class Desk:
                 os.unlink(p)
             except OSError:
                 pass
-
-
-def tmux_gone():
-    """A pipe that says something when a child ends."""
-    r, w = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
-    signal.set_wakeup_fd(w)
-    signal.signal(signal.SIGCHLD, lambda *a: None)
-    return r
 
 
 def is_speaker(c):
