@@ -417,6 +417,7 @@ echo reboot >"$rn/person"; touch -d '10 min ago' "$rn/person"; OMAMOBILE_ASKED=$
 [[ $(grep -c person "$rn/asked.tsv") == 1 ]] || fail "restart-asked: a try that came to nothing is not noted"
 [[ $(readlink "$r/usr/lib/systemd/system/multi-user.target.wants/omamobile-sm8150-restart-asked.service") == ../omamobile-sm8150-restart-asked.service ]] || fail "restart-asked is running after a start"
 grep -qx 'ExecStop=/usr/lib/omamobile/sm8150-oneplus/restart-asked' "$r/usr/lib/systemd/system/omamobile-sm8150-restart-asked.service" || fail "restart-asked runs at shutdown"
+grep -qx 'RequiresMountsFor=/.snapshots /var/lib' "$r/usr/lib/systemd/system/omamobile-sm8150-restart-asked.service" || fail "restart-asked stops before the record's file system is unmounted"
 rm -rf "$rn"
 grep -q '^  vacuum_journal$' omamobile-device-sm8150-oneplus.install || fail "install script vacuums the journal"
 [[ $(awk '/^post_(install|upgrade)\(\)/{f=1} f&&/vacuum_journal/{n++} /^}/{f=0} END{print n+0}' omamobile-device-sm8150-oneplus.install) == 2 ]] || fail "post_install and post_upgrade both vacuum"

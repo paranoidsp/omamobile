@@ -3,6 +3,10 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.8
+
+- A restart you ask for is now really noted: the note was written after the place it belongs in had been closed.
+
 ## 0.13.7
 
 - A restart or power off you ask for from the menu is noted in the phone's record of restarts.
