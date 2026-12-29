@@ -538,14 +538,15 @@ echo "ok - volume keys: a press beside the worker only writes its step down"
 mkfifo "$t/run/omamobile-volume.fifo"; : >"$t/run/omamobile-volume.serving"; : >"$t/says"
 ( flock 9; exec sleep 60 ) 9>"$t/run/omamobile-volume.serving" & busy=$!
 cat <>"$t/run/omamobile-volume.fifo" >>"$t/says" & reader=$!; sleep 0.3
-says() { sleep 0.5; tr '\n' ',' <"$t/says"; : >"$t/says"; }
+says() { sleep 0.5; sed -E 's/ [0-9]+//' "$t/says" | tr '\n' ','; : >"$t/says"; }
 rm -f "$queue" "$queue.lock"; reset; keys volume-up; got=$(says); [[ $got == "peek,up," && ! -s $log && ! -e $queue ]] || fail "volume up: the box, then the step, by the box's program only (got $got, $(cat "$log"))"
 reset; keys volume-down; got=$(says); [[ $got == "peek,down," ]] || fail "volume down: the box at once, the level after the wait for power (got $got)"
+reset; keys volume-down; sleep 0.4; [[ $(grep -oE '[0-9]+' "$t/says" | sort -u | grep -c .) == 1 ]] || fail "both words of a press carry its number"; : >"$t/says"
 reset; keys volume-down; keys power-down; got=$(says); [[ $got == peek,*hide, && $got != *down* ]] || fail "with power it is a screenshot: the box goes and no volume changes (got $got)"
 keys power-up; sleep 0.3; says >/dev/null
-echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; reset; keys volume-up; got=$(says); [[ $got == "up quiet," ]] || fail "a dark screen: the volume changes, no box to be touched in a pocket (got $got)"
+echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; reset; keys volume-up; got=$(says); [[ $got == "peek quiet,up quiet," ]] || fail "a dark screen: the volume changes, no box to be touched in a pocket (got $got)"
 echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
-echo omacam >"$t/class"; reset; keys volume-up; got=$(says); [[ $got == "peek," ]] || fail "the Camera app in front: no step (got $got)"; echo foot >"$t/class"
+echo omacam >"$t/class"; reset; keys volume-up; got=$(says); [[ $got == "peek,no," ]] || fail "the Camera app in front: no step (got $got)"; echo foot >"$t/class"
 kill $busy $reader 2>/dev/null; wait $busy $reader 2>/dev/null || true
 reset; rm -f "$queue" "$queue.lock"; timeout 5 bash "$here/bin/omamobile-keys" volume-up; grep -q "omamobile-volume key drain" "$log" || fail "a fifo nobody reads: the key does its own work and doesn't hang"
 rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd" "$t/run/omamobile-volume."{fifo,serving}

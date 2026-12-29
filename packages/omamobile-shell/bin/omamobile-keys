@@ -153,17 +153,18 @@ screen_off() {
 # box: a press is a word written to it, so that quick presses are neither lost nor wait. Without it (the shell is starting,
 # the sound server is away, another phone) omamobile-volume does one press at a time, with Omarchy's bar; without role
 # sinks it is Omarchy's own volume command.
-# up, down, peek (the box at the present level) or hide. On a dark screen no box: nobody sees it, and a pocket would touch it.
+# peek: the box at the present level, and this press's place in the order; then up, down or no (it was for something else).
+# silenced: a ringing call was. hide: a screenshot. On a dark screen no box: nobody sees it, and a pocket would touch it.
 volume_says() {
   local f v run="${XDG_RUNTIME_DIR:-/tmp}/omamobile-volume" quiet=
   [[ -p $run.fifo && -e $run.serving ]] && ! flock -n -s "$run.serving" true || return 1
-  if [[ $1 != hide ]]; then
+  if [[ $1 == up || $1 == down || $1 == peek ]]; then
     call_proximity_holds && quiet=" quiet"
     for f in "${OMAMOBILE_KEYS_SYSFS:-/sys}"/class/drm/card*-{DSI,eDP,LVDS}-*/dpms; do
       { read -r v <"$f"; } 2>/dev/null && [[ $v == Off ]] && quiet=" quiet"
     done
   fi
-  [[ $1 == peek && $quiet ]] || echo "$1$quiet" 1<>"$run.fifo"
+  echo "$1 $$$quiet" 1<>"$run.fifo"
 }
 
 # The box comes first, at the present level: what a press then does takes 0.1 s to find out (a call that rings, the camera,
@@ -223,6 +224,8 @@ silences_call() {
   [[ $(timeout 1 busctl --user --auto-start=no --timeout=1 call org.omamobile.Phone1 /org/omamobile/Phone1 \
     org.omamobile.Phone1 SilenceRinging 2>/dev/null) == "b true" ]] || return 1
   now >"$state/call-key"
+  volume_says silenced || :
+  return 0
 }
 
 volume_step() { # raise|lower
@@ -283,7 +286,7 @@ chord() {
   # panel is off or still shutting down (#1238): a capture while dark fails to
   # allocate a scanout buffer and crashes Hyprland in a loop.
   (
-    volume_says hide
+    volume_says hide || :
     sleep 0.4
     if [[ -f $state/going-off ]]; then
       local going_off
@@ -622,11 +625,13 @@ case "${1:-}" in
     touch "$state/volume-up-held"
     # Push-to-talk under way: key repeat while held does nothing.
     if [[ -f $state/ptt ]] || snoozes_alarm || silences_call; then
-      :
+      volume_says no || :
     # Power held: the voice chord, when it is turned on.
     elif [[ -f $state/power ]] && voice_ptt_enabled; then
+      volume_says no || :
       start_ptt
     elif camera_in_front; then
+      volume_says no || :
       # One photo per press: key repeat while held takes no more.
       ((press - previous < 700)) || omacam --remote shutter
     else
@@ -638,16 +643,17 @@ case "${1:-}" in
     previous=$(cat "$state/volume-down" 2>/dev/null || echo 0)
     echo "$press" >"$state/volume-down"
     if snoozes_alarm || silences_call; then
-      :
+      volume_says no || :
     # Power still held, or pressed just before: the screenshot chord.
     elif [[ -f $state/power ]]; then
       chord
     # The Camera app in front: a photo, once per press.
     elif camera_in_front; then
+      volume_says no || :
       ((press - previous < 700)) || omacam --remote shutter
     # Part of a chord that's still held: no volume change.
     elif in_chord; then
-      :
+      volume_says no || :
     # Key repeat while held (or a quick second press): lower right away.
     elif ((press - previous < 700)); then
       volume_step lower
