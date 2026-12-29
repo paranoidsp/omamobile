@@ -555,23 +555,38 @@ python3 test/battery-weak.py "$r/usr/lib/omamobile/sm8150-oneplus/battery-weak" 
 sed -n '/^post_upgrade()/,/^}/p' omamobile-device-sm8150-oneplus.install | grep -cx '  start_battery_weak' >/dev/null || fail "an update starts the weak battery warning at once"
 pass "weak battery warning"
 
-# Alert slider: positions 2/1/0 -> full+DND off / quiet+DND off / silent+DND on; read at start and on every move
+# Alert slider: 0 is the top, 2 the bottom. Ring at the top (the default): 0/1/2 -> full+DND off / quiet+DND off /
+# silent+DND on; read at start and on every move. slider.ring_at = bottom turns the ends round.
 t=$(mktemp -d); mkdir -p "$t/bin" "$t/state"; log=$t/log
 for c in gsettings qs omamobile-sound-osd; do printf '#!/bin/sh\necho "%s $*" >>%s\n' "$c" "$log" >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
 python3 - "$t/ev" <<'PY'
 import struct, sys
 with open(sys.argv[1], "wb") as f:
-    for v in (1, 0, 2, 0, 1):
+    for v in (1, 2, 0, 2, 1):
         f.write(struct.pack("llHHi", 0, 0, 3, 0x22, v)); f.write(struct.pack("llHHi", 0, 0, 0, 0, 0))
     f.write(struct.pack("llHHi", 0, 0, 3, 0x01, 9))
 PY
 : >"$t/state/dnd-prev-profile"
-SLIDER_DEV=$t/ev SLIDER_BIN=$t/bin SLIDER_STATE=$t/state python3 "$r/usr/lib/omamobile/sm8150-oneplus/alert-slider" >/dev/null || fail "alert-slider runs"
+SLIDER_DEV=$t/ev SLIDER_BIN=$t/bin SLIDER_STATE=$t/state XDG_CONFIG_HOME=$t/conf python3 "$r/usr/lib/omamobile/sm8150-oneplus/alert-slider" >/dev/null || fail "alert-slider runs"
 exp=$'gsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile full\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd ring\ngsettings set org.sigxcpu.feedbackd profile silent\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd on\nomamobile-sound-osd silent\ngsettings set org.sigxcpu.feedbackd profile quiet\nqs ipc -p /usr/share/omarchy/shell call notifications setDnd off\nomamobile-sound-osd vibrate'
-[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,0,2,0,1 to quiet/silent+dnd/full/silent+dnd/quiet, with the sound OSD on each move (the boot read, an ioctl on the real device, shows none) (got: $(<"$log"))"
+[[ $(<"$log") == "$exp" ]] || fail "alert-slider maps 1,2,0,2,1 to quiet/silent+dnd/full/silent+dnd/quiet, with the sound OSD on each move (the boot read, an ioctl on the real device, shows none) (got: $(<"$log"))"
 [[ ! -e $t/state/dnd-prev-profile ]] || fail "the slider clears the DND tile's memory"
+s=$r/usr/lib/omamobile/sm8150-oneplus/alert-slider
+[[ $(XDG_CONFIG_HOME=$t/conf python3 "$s" ring-at) == top ]] || fail "slider.ring_at is top unless chosen"
+XDG_CONFIG_HOME=$t/conf python3 "$s" ring-at bottom && [[ $(XDG_CONFIG_HOME=$t/conf python3 "$s" ring-at) == bottom ]] || fail "slider.ring_at is kept"
+! XDG_CONFIG_HOME=$t/conf python3 "$s" ring-at left 2>/dev/null || fail "slider.ring_at takes top or bottom only"
+python3 - "$t/ev2" <<'PY'
+import struct, sys
+with open(sys.argv[1], "wb") as f:
+    for v in (0, 2):
+        f.write(struct.pack("llHHi", 0, 0, 3, 0x22, v))
+PY
+: >"$log"
+SLIDER_DEV=$t/ev2 SLIDER_BIN=$t/bin SLIDER_STATE=$t/state XDG_CONFIG_HOME=$t/conf python3 "$s" >/dev/null || fail "alert-slider runs with ring at the bottom"
+[[ $(grep omamobile-sound-osd "$log" | tr '\n' ' ') == "omamobile-sound-osd silent omamobile-sound-osd ring " ]] || fail "ring at the bottom: 0 is silent, 2 rings (got: $(<"$log"))"
+grep -q 'sm8150-oneplus/alert-slider", "ring-at"' "$r/usr/share/omamobile/settings.d/59-alert-slider.toml" || fail "the slider setting is installed"
 rm -rf "$t"
-pass "alert slider: top normal, middle vibrate, bottom DND (profile silent + banners off); other keys ignored"
+pass "alert slider: top rings, middle vibrates, bottom DND (profile silent + banners off); the ends turn round by setting"
 
 test/airplane || fail "airplane mode and mobile data off over a restart"
 test/gpu-autosuspend || fail "Adreno 640 autosuspend rule and version guard"

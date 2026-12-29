@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.9
+
+- The alert slider is the right way round: top rings, middle vibrates, bottom is silent. Settings > Sound & Haptics can
+  turn the ends round.
+
 ## 0.13.8
 
 - A restart you ask for is now really noted: the note was written after the place it belongs in had been closed.

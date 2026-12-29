@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Which end of the alert slider rings. The service reads it at its start and at each move.
+["slider.ring_at"]
+title = "Alert slider: ring is"
+short = "slider ring end"
+summary = "The other end is silent, the middle vibrates. Counts from the next move of the slider."
+page = "Sound & Haptics"
+section = "Mode"
+order = 2
+type = "enum"
+choices = ["top", "bottom"]
+labels = { top = "At the top", bottom = "At the bottom" }
+default = "top"
+get = ["/usr/lib/omamobile/sm8150-oneplus/alert-slider", "ring-at"]
+set = ["/usr/lib/omamobile/sm8150-oneplus/alert-slider", "ring-at", "{value}"]
+requires = ["/usr/lib/omamobile/sm8150-oneplus/alert-slider", "ring-at"]
+risk = "safe"
+apply = "live"
