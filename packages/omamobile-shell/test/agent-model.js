@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT
+const M = require("../plugins/omamobile.bubble/AgentModel.js"), assert = require("assert")
+const r = M.place(44, 480, 996, 52)
+assert.equal(r.y + r.h, 44 + 996); assert.equal(r.x, 0); assert(r.h > 400 && r.h < 520)
+const k = M.place(44, 480, 560, 52)   // the keyboard is up
+assert.equal(k.y + k.h, 604); assert(k.h >= 220 && k.h <= 560 - 52 - 40)
+assert(M.overlayRequests("0x1", r, true, true).every(q => !/pin|float/.test(q)), "placing again doesn't toggle the pin")
+assert(M.overlayRequests("0x1", r, false, false).some(q => q.includes("pin")))
+assert(M.fullRequests("0x1", true)[0].includes("pin") && !M.fullRequests("0x1", false)[0].includes("pin"))
+assert.equal(M.swipe(3, -80), "up"); assert.equal(M.swipe(3, 80), "down"); assert.equal(M.swipe(90, 80), ""); assert.equal(M.swipe(0, 20), "")
+assert(M.recording("starting") && M.recording("listening") && !M.recording("transcribing"))
+assert.equal(M.status({ phase: "working" }, "listening", ""), "Listening")
+assert(M.dot({ unseen: true }) && M.dot({ phase: "waiting" }) && !M.dot({ phase: "idle" }))
+assert.equal(M.readState("nonsense"), null)
+console.log("ok - agent panel model")

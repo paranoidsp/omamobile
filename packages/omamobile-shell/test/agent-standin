@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stands in for Claude Code in a terminal: the same input line, the same hooks, no model. test/agent.py runs it.
+What is said: "permission" asks with a menu, "slow" works for a second, "question" ends with one, else an answer."""
+import json, os, re, select, subprocess, sys, termios, time, tty
+W = os.environ["STANDIN"]
+a = sys.argv[1:]
+hooks = json.loads(a[a.index("--settings") + 1])["hooks"]
+sid = a[a.index("--resume") + 1] if "--resume" in a else "s%d" % time.time_ns()
+open(W + "/starts", "a").write(json.dumps(a[2:]) + "\n")
+tokens = W + "/transcript"
+def hook(name, **k):
+    k.update(hook_event_name=name, session_id=sid, transcript_path=tokens)
+    for h in hooks.get(name, [{}])[0].get("hooks", []):
+        out = subprocess.run(h["command"], shell=True, input=json.dumps(k), text=True, capture_output=True).stdout
+        if out: open(W + "/hook-output", "a").write(out)
+draft, menu = "", False
+def draw():
+    w = os.get_terminal_size().columns
+    s = "\x1b[H\x1b[2J" + sid + "\r\n"
+    if menu: s += "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
+    else: s += "─" * w + "\r\n❯\xa0" + (draft or "\x1b[7mT\x1b[27m\x1b[2mry \"something\"\x1b[22m") + "\r\n" + "─" * w + "\r\n  ? for help"
+    sys.stdout.write(s); sys.stdout.flush()
+tty.setraw(0); sys.stdout.write("\x1b[?2004h")
+time.sleep(float(os.environ.get("STANDIN_START", "0.3")))
+draw(); hook("SessionStart", source="startup")
+buf = ""
+while True:
+    buf += os.read(0, 4096).decode()
+    if "\x1b[200~" in buf and "\x1b[201~" not in buf: continue
+    keys, buf = re.sub("\x1b\\[20[01]~", "", buf), ""
+    open(W + "/keys", "a").write(json.dumps({"menu": menu, "keys": keys}) + "\n")
+    if menu:
+        if "\r" in keys:
+            menu = False; draw(); hook("PostToolUse"); hook("Stop", last_assistant_message="Done.")
+        continue
+    draft += keys.replace("\r", "")
+    draw()
+    if "\r" in keys and draft:
+        said, draft = draft, ""; draw()
+        open(W + "/said", "a").write(said + "\n")
+        hook("UserPromptSubmit")
+        if "permission" in said: menu = True; draw(); hook("PermissionRequest"); continue
+        if "slow" in said: time.sleep(1)
+        hook("Stop", last_assistant_message="Which one do you mean?" if "question" in said else "**Done**, it is at 40.\nMore.")

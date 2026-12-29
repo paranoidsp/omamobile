@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# The desk behind the audio button (bin/omamobile-agent): one Claude Code session, started by the first press and
+# ending by itself an hour after the last use. Never enabled.
+[Unit]
+Description=Omamobile agent session (audio button)
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/omamobile-agent serve
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin
+Environment=TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8
+KillMode=control-group
+TimeoutStopSec=8

@@ -1,0 +1,653 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""The desk behind the audio button: one Claude Code session, and the owner's spoken words typed into it.
+
+  omamobile-agent serve      the desk (omamobile-agent.service: started by a press, never enabled)
+  omamobile-agent window     show the session in this terminal (the button's overlay and full window run this)
+  omamobile-agent status     its state as JSON; {"phase": "off"} when none runs
+  omamobile-agent stop       end the session now
+  omamobile-agent hook       Claude Code's hooks report here (reads the hook's JSON)
+
+The session is an ordinary interactive `claude`, started with nothing that changes its rights: it has the
+owner's own settings and asks for permission as it always does, in its window. It runs in tmux on a server of
+its own, so a window can attach and leave while it works on.
+
+Words. Only the shell (Quickshell, checked by the socket's peer) can hand in words. They are pasted into the
+session's input line and sent with Enter, as if typed, and only
+  - while the session is idle: never into a permission prompt, a menu or a running job. Words spoken meanwhile
+    wait in line. Its state comes from its own hooks, so a folder that isn't trusted yet gets nothing either;
+  - after the line was seen to hold exactly these words. If the owner has a draft there, the words wait;
+  - while the phone is unlocked.
+
+Life. The first press starts it. An hour after the last use it ends, and the next press begins a new
+conversation: by then the prompt cache is gone, and old history costs more than it helps. A long conversation
+(LONG tokens) ends after ten quiet minutes. Never while it works, asks something, has a job in the background
+or is on the screen of an unlocked phone. The clock is one kernel timer that counts sleep but wakes no sleeping phone.
+
+"New topic" at the start of what is said begins a new conversation; "go on with what we had" opens the last one.
+"""
+import json
+import os
+import re
+import select
+import shlex
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile-agent")
+SOCK = os.path.join(RUN, "desk")
+STATE = os.path.join(RUN, "state.json")
+TMUX_SOCK = os.path.join(RUN, "tmux")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "omamobile", "bubble.json")
+DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share")), "omamobile", "agent")
+LAST = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")), "omamobile", "agent.json")
+SHARE = os.environ.get("OMAMOBILE_AGENT_SHARE", "/usr/share/omamobile/agent")
+SPEAKERS = {"quickshell", "qs", ".quickshell-wrapped"}
+
+KEEP = 3600          # seconds after the last use
+LONG = 60000         # tokens in the conversation
+KEEP_LONG = 600
+MODEL = "sonnet"
+MAX_WORDS = 4000
+HOOKS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "PermissionRequest", "PostToolUse",
+         "PostToolUseFailure", "PermissionDenied", "SubagentStart", "SubagentStop", "Notification"]
+
+NEW = re.compile(r"^\W*(?:new topic|new conversation|start over)\b[\s.,:;!-]*", re.I)
+RESUME = re.compile(r"^\W*(?:go on|continue|carry on) with what we (?:had|were doing|did)\W*$", re.I)
+
+
+# ---------------------------------------------------------------- pure parts
+
+def clean(text):
+    """One line, and nothing at its start that Claude Code reads as a command, a shell line or a memory."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+    return text.lstrip("/!#& ")[:MAX_WORDS]
+
+
+def split_words(text):
+    """What was said: ("new", rest), ("resume", "") or ("say", words)."""
+    text = clean(text)
+    if RESUME.match(text):
+        return "resume", ""
+    m = NEW.match(text)
+    return ("new", clean(text[m.end():])) if m else ("say", text)
+
+
+def asks(answer):
+    """Does the answer end with a question to the owner?"""
+    lines = [l.strip(" *_`\"')") for l in str(answer or "").strip().splitlines() if l.strip()]
+    return bool(lines) and lines[-1].endswith("?")
+
+
+def first_line(answer, limit=140):
+    for l in str(answer or "").splitlines():
+        l = re.sub(r"[*_`#>]+", "", l).strip()
+        if l:
+            return l if len(l) <= limit else l[:limit - 1].rstrip() + "…"
+    return ""
+
+
+SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+ESC = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][A-Z0-9]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def undim(line):
+    """The line without what is drawn dim (Claude Code's suggestion in an empty input line)."""
+    out, dim, at = "", False, 0
+    for m in SGR.finditer(line):
+        out += "" if dim else line[at:m.start()]
+        at = m.end()
+        codes = m.group(1).split(";") if m.group(1) else ["0"]
+        i = 0
+        while i < len(codes):
+            c = codes[i]
+            if c in ("38", "48"):   # a colour: its numbers are no attributes
+                i += 5 if codes[i + 1:i + 2] == ["2"] else 3
+                continue
+            dim = True if c == "2" else False if c in ("0", "", "22") else dim
+            i += 1
+    out += "" if dim else line[at:]
+    return ESC.sub("", out)
+
+
+def input_line(screen):
+    """What stands in the input line, None when there is none (a menu, a prompt, still starting)."""
+    lines = screen.split("\n")
+    plain = [ESC.sub("", l) for l in lines]
+    rules = [i for i, l in enumerate(plain) if re.match(r"^\s*[─━╭╰]{8,}", l)]
+    if len(rules) < 2:
+        return None
+    top, bottom = rules[-2], rules[-1]
+    body = [undim(l) for l in lines[top + 1:bottom]]
+    if not body or not re.match(r"^\s*[│|]?\s*[❯>]", ESC.sub("", lines[top + 1])):
+        return None
+    body[0] = re.sub(r"^\s*[│|]?\s*[❯>]", "", body[0])
+    text = " ".join(l.replace("│", " ") for l in body).replace("\xa0", " ")
+    return " ".join(text.split())
+
+
+def same_words(shown, words):
+    squeeze = lambda t: re.sub(r"\s+", "", t)
+    return squeeze(shown) == squeeze(words) or re.fullmatch(r"\[Pasted text[^\]]*\]", shown.strip()) is not None
+
+
+def settings():
+    """Hooks that only report; they decide nothing."""
+    me = shlex.quote(os.path.abspath(__file__))
+    hook = {"type": "command", "command": me + " hook", "timeout": 10}
+    return {"hooks": {name: [{"hooks": [dict(hook, **({"async": True} if name in ("PermissionRequest", "PostToolUse") else {}))]}]
+                      for name in HOOKS}}
+
+
+# ---------------------------------------------------------------- helpers
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f)
+        f.write("\n")
+    os.replace(path + ".new", path)
+
+
+def tmux(*args, input=None):
+    try:
+        p = subprocess.run(["tmux", "-S", TMUX_SOCK, "-f", os.path.join(SHARE, "tmux.conf"), *args], input=input,
+                           capture_output=True, text=True, timeout=10)
+        return p.returncode, p.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+def locked():
+    """Locked unless the shell says it isn't: no answer counts as locked."""
+    try:
+        p = subprocess.run(["omarchy-shell", "lock", "isLocked"], capture_output=True, text=True, timeout=5)
+        return p.returncode != 0 or p.stdout.strip() != "false"
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
+def claude_path():
+    return shutil.which("claude") or next(
+        (p for p in (os.path.join(HOME, ".local/bin/claude"), os.path.join(HOME, ".local/share/mise/shims/claude"),
+                     "/usr/bin/claude") if os.access(p, os.X_OK)), None)
+
+
+def session_argv(resume=""):
+    c = read_json(CONFIG)
+    if c.get("sessionCommand"):     # a stand-in, for tests
+        return shlex.split(str(c["sessionCommand"]))
+    argv = [claude_path() or "claude", "--settings", json.dumps(settings()), "--name", "Phone"]
+    model = c.get("sessionModel", MODEL)
+    if model:
+        argv += ["--model", str(model)]
+    return argv + (["--resume", resume] if resume else [])
+
+
+def prepare_dir():
+    """The session's folder: a small CLAUDE.md, the skill, and the notes the session keeps itself."""
+    skill = os.path.join(DIR, ".claude", "skills", "phone-voice")
+    os.makedirs(skill, exist_ok=True)
+    for src, dst in (("CLAUDE.md", os.path.join(DIR, "CLAUDE.md")), ("phone-voice/SKILL.md", os.path.join(skill, "SKILL.md"))):
+        try:
+            with open(os.path.join(SHARE, src)) as f:
+                new = f.read()
+            old = open(dst).read() if os.path.exists(dst) else None
+            if new != old:
+                with open(dst, "w") as f:
+                    f.write(new)
+        except OSError as e:
+            print("omamobile-agent:", e, file=sys.stderr)
+    notes = os.path.join(DIR, "notes.md")
+    if not os.path.exists(notes):
+        with open(notes, "w") as f:
+            f.write("# Notes\n\n## Preferences\n\n## Open jobs\n\n## Last results\n")
+
+
+# ---------------------------------------------------------------- the desk
+
+class Desk:
+    def __init__(self):
+        self.phase = "starting"     # starting | idle | working | waiting (for the owner, in its window)
+        self.queue = []             # ("say" | "new" | "resume", words)
+        self.pending = None         # words sent, not yet confirmed by the session
+        self.shown = self.unseen = self.question = False
+        self.answer = self.note = self.session = self.transcript = ""
+        self.tokens = 0
+        self.agents = 0
+        self.background = False
+        self.last_use = time.clock_gettime(time.CLOCK_BOOTTIME)
+        self.started = time.monotonic()
+        self.retry = None           # monotonic time of the next try for words in line
+        self.watch = None           # monotonic time by which pending must be confirmed
+        self.over = False
+        self.saved = self.viewer = None
+        self.clients = {}           # socket -> (is it the shell, bytes so far)
+        self.notice = None
+        self.timer = os.timerfd_create(time.CLOCK_BOOTTIME, flags=os.TFD_CLOEXEC | os.TFD_NONBLOCK)
+
+    # -- the session
+
+    def start(self, resume=""):
+        prepare_dir()
+        self.phase, self.started = "starting", time.monotonic()
+        self.question = self.background = False
+        self.agents = self.tokens = 0
+        self.answer = self.note = self.session = self.transcript = ""
+        cmd = " ".join(shlex.quote(a) for a in session_argv(resume))
+        if tmux("has-session", "-t", "agent")[0] == 0:
+            rc, _ = tmux("respawn-pane", "-k", "-c", DIR, "-t", "agent", cmd)
+        else:
+            rc, _ = tmux("new-session", "-d", "-s", "agent", "-x", "56", "-y", "28", "-c", DIR, cmd)
+        if rc != 0:
+            self.note = "The agent didn't start."
+        self.touch()
+
+    def touch(self):
+        self.last_use = time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def keep(self):
+        try:
+            hour = max(60, int(read_json(CONFIG).get("sessionKeep", KEEP)))
+        except (TypeError, ValueError):
+            hour = KEEP
+        return min(hour, KEEP_LONG) if self.tokens >= LONG else hour
+
+    def busy(self):
+        # "starting" for more than ten minutes is a folder nobody trusted or a sign-in nobody made: not a job.
+        starting = self.phase == "starting" and time.monotonic() - self.started < 600
+        return bool(self.phase in ("working", "waiting") or starting or self.queue or self.pending or self.question
+                    or self.agents > 0 or self.background)
+
+    def set_timer(self):
+        left = 0
+        if not self.busy():
+            left = max(0.01, self.last_use + self.keep() - time.clock_gettime(time.CLOCK_BOOTTIME))
+        elif self.phase == "starting" and not self.queue:
+            left = 660
+        os.timerfd_settime(self.timer, initial=left)
+
+    def expired(self):
+        return not self.busy() and time.clock_gettime(time.CLOCK_BOOTTIME) >= self.last_use + self.keep()
+
+    def wake(self):
+        """A press or a look, perhaps after a sleep past the hour and before the timer: then a new conversation."""
+        if self.expired():
+            self.start()
+        self.touch()
+
+    # -- words
+
+    def say(self, text):
+        kind, words = split_words(text)
+        self.wake()
+        if kind in ("new", "resume"):
+            self.queue.append((kind, ""))
+        if words:
+            self.queue.append(("say", words))
+        self.touch()
+        self.flush()
+
+    def flush(self):
+        self.retry = None
+        if not self.queue or self.pending:
+            return
+        kind, words = self.queue[0]
+        if kind in ("new", "resume") and self.phase in ("idle", "starting"):
+            last = read_json(LAST).get("session", "")
+            self.queue.pop(0)
+            if kind == "new":
+                if self.session or self.phase == "idle":
+                    self.start()
+            elif last and last != self.session:
+                self.start(resume=last)
+            return self.flush()
+        if self.phase != "idle":
+            return              # its next hook brings us back
+        if locked():
+            self.note = "Waits until the phone is unlocked."
+            self.retry = time.monotonic() + 5
+            return
+        there = input_line(tmux("capture-pane", "-e", "-p", "-t", "agent")[1])
+        if there is None or len(there) > 1:
+            self.note = "Your words wait: something else stands in the agent's line." if there else ""
+            self.retry = time.monotonic() + (2 if there else 0.4)
+            return
+        tmux("load-buffer", "-b", "words", "-", input=words)
+        tmux("paste-buffer", "-p", "-d", "-b", "words", "-t", "agent")
+        for _ in range(20):
+            time.sleep(0.05)
+            there = input_line(tmux("capture-pane", "-e", "-p", "-t", "agent")[1])
+            if there is not None and same_words(there, words):
+                break
+        else:
+            self.queue.pop(0)
+            self.note = "Your words stand in the agent's line. Check them and send them there."
+            return
+        self.queue.pop(0)
+        self.note = ""
+        self.pending = words
+        self.watch = time.monotonic() + 8
+        tmux("send-keys", "-t", "agent", "Enter")
+
+    # -- what the session reports
+
+    def hook(self, h):
+        name = h.get("hook_event_name")
+        if h.get("agent_id") and name not in ("SubagentStart", "SubagentStop", "PermissionRequest"):
+            return
+        window = h.get("context_window")
+        if isinstance(window, dict):
+            for k in ("total_input_tokens", "used_tokens", "current_tokens"):
+                if isinstance(window.get(k), (int, float)):
+                    self.tokens = int(window[k]); break
+        if name == "SessionStart":
+            self.session = h.get("session_id", "")
+            self.phase = "idle"
+            self.retry = time.monotonic() + 0.1
+        elif name == "UserPromptSubmit":
+            self.phase, self.pending, self.watch = "working", None, None
+            self.question = self.unseen = False
+            self.answer = self.note = ""
+            self.touch()
+            write_json(LAST, {"session": h.get("session_id", ""), "at": int(time.time())})
+        elif name in ("Stop", "StopFailure", "Interrupt"):
+            self.phase = "idle"
+            self.pending = self.watch = None
+            text = h.get("last_assistant_message") or ""
+            self.background = bool(h.get("background_tasks"))
+            self.tokens = context_tokens(h.get("transcript_path", "")) or self.tokens
+            self.question = name == "Stop" and asks(text)
+            self.answer = first_line(text) if name == "Stop" else \
+                "The agent couldn't answer. Open it to see why." if name == "StopFailure" else ""
+            self.touch()
+            if name != "Interrupt":
+                self.tell(self.answer)
+            self.retry = time.monotonic() + 0.1 if self.queue else None
+        elif name == "PermissionRequest" or (name == "Notification" and h.get("notification_type") in
+                                             ("permission_prompt", "elicitation_dialog")):
+            if self.phase != "waiting":
+                self.phase = "waiting"
+                self.tell("The agent asks for your permission.")
+        elif name in ("PostToolUse", "PostToolUseFailure", "PermissionDenied"):
+            if self.phase == "waiting":
+                self.phase = "working"
+        elif name == "SubagentStart":
+            self.agents += 1
+        elif name == "SubagentStop":
+            self.agents = max(0, self.agents - 1)
+
+    def tell(self, text):
+        """The dot, and one quiet notice, when nobody is looking."""
+        if self.shown and not locked():
+            return
+        self.unseen = True
+        if self.notice and self.notice.poll() is None:
+            self.notice.terminate()
+        if not text or locked():
+            text = "Open it to read the answer."
+        try:
+            self.notice = subprocess.Popen(
+                [os.path.abspath(__file__), "notice", text], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.notice = None
+
+    # -- the loop
+
+    def save(self):
+        state = {"phase": self.phase, "queued": len(self.queue) + bool(self.pending), "unseen": self.unseen,
+                 "question": self.question, "answer": self.answer, "note": self.note,
+                 "tokens": self.tokens, "session": self.session}
+        if state != self.saved:
+            self.saved = state
+            write_json(STATE, state)
+            for c, (speaker, _) in self.clients.items():
+                if speaker:
+                    self.send(c, state)
+
+    def send(self, c, obj):
+        try:
+            c.send(json.dumps(obj).encode() + b"\n", socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
+        except OSError:
+            pass
+
+    def message(self, m, speaker, c=None):
+        if "hook" in m:
+            self.hook(m["hook"] if isinstance(m["hook"], dict) else {})
+        elif "stop" in m:
+            self.over = True
+        elif not speaker:
+            return False
+        elif "say" in m:
+            self.say(m["say"])
+            if c is not None:
+                self.send(c, {"got": m.get("id")})
+        elif "ready" in m:          # a press: the owner starts to speak
+            self.wake()
+        elif "shown" in m:
+            self.wake()
+            self.shown, self.viewer = m["shown"] is True, c
+            if self.shown:
+                self.unseen = False
+                if self.notice and self.notice.poll() is None:
+                    self.notice.terminate()
+        return True
+
+    def tick(self):
+        now = time.monotonic()
+        if self.watch and now >= self.watch:
+            self.pending = self.watch = None
+            self.note = "Check the agent's line: your words may still stand there."
+        if self.retry and now >= self.retry:
+            self.flush()
+        if self.phase == "starting" and self.queue:
+            if now - self.started > 20:
+                self.note = "The agent isn't ready yet. Its window says why."
+            else:
+                self.retry = max(self.retry or 0, self.started + 20.1)
+        # Claude Code itself ended (/exit, a crash): so does the desk, unless words wait for a new one.
+        if tmux("has-session", "-t", "agent")[0] != 0:
+            if self.queue and now - self.started > 5:
+                self.start()
+            elif not self.queue:
+                self.over = True
+
+    def serve(self):
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        os.chmod(RUN, 0o700)
+        if os.path.exists(SOCK):
+            os.unlink(SOCK)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        server.bind(SOCK)
+        os.chmod(SOCK, 0o600)
+        server.listen(16)
+        self.start()
+        self.save()
+        clients = self.clients
+        gone = tmux_gone()
+        while not self.over:
+            self.set_timer()
+            due = [t for t in (self.retry, self.watch) if t]
+            timeout = max(0, min(due) - time.monotonic()) if due else None
+            ready, _, _ = select.select([server, self.timer, gone, *clients], [], [], timeout)
+            for r in ready:
+                if r is server:
+                    c, _ = server.accept()
+                    clients[c] = (is_speaker(c), b"")
+                    if clients[c][0] and self.saved:
+                        self.send(c, self.saved)
+                elif r is gone:
+                    os.read(gone, 100)
+                elif r == self.timer:
+                    try:
+                        os.read(self.timer, 8)
+                    except BlockingIOError:
+                        pass
+                    if self.expired():
+                        if self.shown and not locked():     # on the screen: look again in ten minutes of use
+                            self.last_use = time.clock_gettime(time.CLOCK_BOOTTIME) - self.keep() + 600
+                        else:
+                            self.over = True
+                else:
+                    speaker, data = clients[r]
+                    try:
+                        got = r.recv(65536)
+                    except OSError:
+                        got = b""
+                    data += got
+                    *lines, data = data.split(b"\n")
+                    for line in lines:
+                        try:
+                            m = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(m, dict):
+                            self.message(m, speaker, r)
+                    if got and len(data) < 1 << 22:
+                        clients[r] = (speaker, data)
+                    else:
+                        r.close()
+                        del clients[r]
+                        if r is self.viewer:
+                            self.shown, self.viewer = False, None
+            self.tick()
+            self.save()
+        self.close()
+
+    def close(self):
+        if self.notice and self.notice.poll() is None and not self.unseen:
+            self.notice.terminate()
+        tmux("kill-server")
+        for p in (SOCK, STATE):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def tmux_gone():
+    """A pipe that says something when a child ends."""
+    r, w = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+    signal.set_wakeup_fd(w)
+    signal.signal(signal.SIGCHLD, lambda *a: None)
+    return r
+
+
+def is_speaker(c):
+    """Is the shell at the other end? Only it hands in the owner's words."""
+    try:
+        pid, uid, _ = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        exe = os.path.basename(os.readlink("/proc/%d/exe" % pid)).removesuffix(" (deleted)")
+        return uid == os.getuid() and exe in SPEAKERS | set(filter(None, [os.environ.get("OMAMOBILE_AGENT_TEST_SPEAKER")]))
+    except OSError:
+        return False
+
+
+def context_tokens(path):
+    """How long the conversation is: what the last request read."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 400000))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        try:
+            m = json.loads(line)
+            u = m["message"]["usage"]
+            if m.get("type") == "assistant" and not m.get("isSidechain"):
+                return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                        "cache_creation_input_tokens", "output_tokens"))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return 0
+
+
+# ---------------------------------------------------------------- commands
+
+def to_desk(message):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(3)
+            s.connect(SOCK)
+            s.sendall(json.dumps(message).encode() + b"\n")
+        return 0
+    except OSError:
+        return 1
+
+
+def cmd_hook():
+    try:
+        h = json.loads(sys.stdin.read())
+    except ValueError:
+        return 0
+    keep = ("hook_event_name", "session_id", "transcript_path", "last_assistant_message", "background_tasks",
+            "context_window", "notification_type", "agent_id", "source")
+    to_desk({"hook": {k: h[k] for k in keep if k in h}})
+    return 0        # and says nothing: a hook's output would be read by the session
+
+
+def cmd_window():
+    for _ in range(100):
+        if tmux("has-session", "-t", "agent")[0] == 0:
+            os.execvp("tmux", ["tmux", "-S", TMUX_SOCK, "attach-session", "-d", "-t", "agent"])
+        time.sleep(0.05)
+    print("The agent didn't start. journalctl --user -u omamobile-agent says why.")
+    time.sleep(5)
+    return 1
+
+
+def cmd_notice(text):
+    argv = ["notify-send", "-a", "Agent", "-i", "audio-input-microphone", "-u", "low", "-h", "boolean:suppress-sound:true",
+            "-A", "default=Open", "Agent", text]
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    signal.signal(signal.SIGTERM, lambda *a: (p.terminate(), sys.exit(0)))
+    if p.communicate()[0].strip() == "default":
+        subprocess.run(["omarchy-shell", "-q", "shell", "call", "omamobile.bubble", "overlay", ""])
+    return 0
+
+
+def main(args):
+    what = args[0] if args else ""
+    if what == "able":              # is there a Claude Code to talk to? (the button asks once)
+        c = read_json(CONFIG)
+        return 0 if c.get("allowCloud") is not False and (c.get("sessionCommand") or claude_path()) else 1
+    if what == "serve":
+        desk = Desk()
+        signal.signal(signal.SIGTERM, lambda *a: (desk.close(), sys.exit(0)))
+        desk.serve()
+        return 0
+    if what == "window":
+        return cmd_window()
+    if what == "hook":
+        return cmd_hook()
+    if what == "notice":
+        return cmd_notice(args[1] if len(args) > 1 else "")
+    if what == "status":
+        print(json.dumps(read_json(STATE) or {"phase": "off"}))
+        return 0
+    if what == "stop":
+        return to_desk({"stop": True})
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -22,22 +22,17 @@ import "BubbleModel.js" as Model
 // 2026-12-22). A tap on the pill is a tap on the bubble; a drag brings the
 // whole bubble out. {"tuck": false} in bubble.json keeps it out.
 //
-// A tap captures nothing. It runs `omamobile-bubble
-// toggle`: with no agent open, Claude Code starts in a new foot window on
-// its own workspace, opened silently, so the app in front keeps the focus
-// and the keyboard; with the agent open, the tap swaps to it, and a tap in
-// the agent swaps back to the app. A dot on the bubble says an agent is
-// running. The agent looks at the screen only when a request needs it
-// (`omamobile-bubble screenshot`) and acts through the helper's small set
-// (open, tap, type, key), where a step that sends, posts, buys or deletes
-// needs the user's approval in the agent window.
+// A press listens at once and shows the agent's session over the lower half of
+// the app (AgentPanel.qml); a second tap, or letting go after a hold, ends the
+// recording and sends the words to that session (bin/omamobile-agent), which
+// decides with its skill what they are. No list of targets, no preview. The
+// button is red while the microphone is open, has a ring while the agent works
+// and a dot when it has answered or asks something, and goes away while the
+// agent's full window is in front: the microphone is in that window then.
 //
-// Bubble v2: a tap opens the voice popup
-// (VoicePopup.qml) instead: live words while you speak, then edit, then
-// "Do it", routed by omamobile-bubble-route (phone control, work on
-// your computer, feedback issue, or this agent with the words). With the agent
-// window open, the popup's "Agent" link swaps to it as the alpha's tap did.
-// {"tap": "agent"} in bubble.json brings the alpha's tap back.
+// Without Claude Code (or with {"allowCloud": false}) a tap opens the older
+// voice popup (VoicePopup.qml): local commands, offline. {"tap": "voice"} in
+// bubble.json asks for it, {"tap": "agent"} for the screen agent's window.
 Item {
   id: root
 
@@ -73,19 +68,28 @@ Item {
   function done() { return voicePopup.done() }
   function cancel() { return voicePopup.close() }
   function popup() { return voicePopup.snapshot() }
+  // The agent panel: overlay, full window, away; its state. No way in for words: only the microphone.
+  function overlay() { return agentPanel.show() }
+  function full() { return agentPanel.full() }
+  function shrink() { return agentPanel.shrink() }
+  function away() { return agentPanel.close() }
+  function discard() { return agentPanel.discard("") }
+  function panel() { return agentPanel.snapshot() }
   function show() { sessionHidden = false; return "ok" }
   function hide() { sessionHidden = true; return "ok" }
   // The helper hides the bubble for the length of a screenshot.
   function hideForShot() { shooting = true; shotGuard.restart(); return "ok" }
   function showAfterShot() { shooting = false; return "ok" }
   function state() {
-    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, tucked: tucked, agent: agentOpen,
+    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, tucked: tucked, agent: agentOpen, session: sessionMode,
                             busy: toggleProc.running, place: place, x: bubbleX, y: bubbleY,
                             area: [areaWidth, areaHeight], fullscreen: fullscreenOnScreen })
   }
 
   property bool enabled: true
-  property string tapMode: "voice"
+  property string tapMode: "session"
+  property bool able: false
+  readonly property bool sessionMode: tapMode === "session" && able
   property bool tuck: true
   // Out in full: for a moment after it was moved or came back.
   property bool out: true
@@ -109,7 +113,7 @@ Item {
   }
   property var place: ({ edge: "right", y: 0.62 })
   readonly property bool agentOpen: Model.agentOpen(ToplevelManager.toplevels.values)
-  readonly property bool shown: enabled && !sessionHidden && !fullscreenOnScreen && !shooting
+  readonly property bool shown: enabled && !sessionHidden && !fullscreenOnScreen && !shooting && !agentPanel.inFull
 
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omamobile/bubble.json"
   readonly property string placeDir: Quickshell.env("HOME") + "/.local/state/omamobile"
@@ -145,6 +149,12 @@ Item {
     enabled = c.enabled
     tapMode = c.tap
     tuck = c.tuck
+    ableProc.running = true
+  }
+  Process {
+    id: ableProc
+    command: ["omamobile-agent", "able"]
+    onExited: function(code) { root.able = code === 0 }
   }
 
   FileView {
@@ -195,7 +205,8 @@ Item {
 
   function tapBubble() {
     if (!enabled) return
-    if (tapMode === "voice") {
+    if (sessionMode) { comeOut(); agentPanel.press(); return }
+    if (tapMode !== "agent") {
       voicePopup.toggle()
       return
     }
@@ -214,6 +225,13 @@ Item {
     agentOpen: root.agentOpen
     onHaptic: root.haptic()
     onOpenAgent: { voicePopup.close(); root.swapAgent() }
+  }
+
+  AgentPanel {
+    id: agentPanel
+    areaWidth: root.areaWidth
+    areaHeight: root.areaHeight
+    onHaptic: root.haptic()
   }
 
   Process {
@@ -294,24 +312,38 @@ Item {
         x: root.bubbleX
         y: root.bubbleY
         Behavior on x { enabled: !bubble.dragging; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
-        color: tapper.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+        readonly property color ground: agentPanel.recording ? Commons.Color.urgent : Commons.Color.accent
+        color: tapper.pressed ? Qt.darker(ground, 1.2) : ground
         opacity: bubble.dragging ? 0.95 : 0.85
         border.width: Math.max(1, Style.space(2))
         border.color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
+
+        // The agent works: a still ring, no animation (it can stand there for minutes).
+        Rectangle {
+          objectName: "workRing"
+          visible: agentPanel.working
+          anchors.fill: parent
+          anchors.margins: Math.max(2, Style.space(3))
+          radius: width / 2
+          color: "transparent"
+          border.width: Math.max(2, Style.space(3))
+          border.color: Commons.Color.background
+        }
 
         Text {
           anchors.centerIn: parent
           textFormat: Text.PlainText
           // nf-md-robot_outline when the agent is open, else nf-md-microphone
-          text: String.fromCodePoint(root.agentOpen ? 0xF167A : 0xF036C)
+          text: String.fromCodePoint(agentPanel.recording ? 0xF048A : root.agentOpen ? 0xF167A : 0xF036C)
           color: Commons.Color.background
           font.family: Style.font.family
           font.pixelSize: Math.round(Math.min(root.size * 0.48, bubble.width * 0.8))
         }
 
-        // The agent is running.
+        // It has answered or asks something, and nobody has looked (or the screen agent's window is open).
         Rectangle {
-          visible: root.agentOpen
+          objectName: "dot"
+          visible: root.agentOpen || agentPanel.calls
           width: Math.round(root.size * 0.28)
           height: width
           radius: width / 2
@@ -409,8 +441,12 @@ Item {
         TapHandler {
           id: tapper
           gesturePolicy: TapHandler.DragThreshold
-          // A long press does nothing; a tap is a tap.
-          onTapped: root.tapBubble()
+          // A tap starts, the next one sends. A hold talks until the finger lifts. Neither hides the button.
+          property bool held: false
+          longPressThreshold: 0.3
+          onTapped: if (!held) root.tapBubble()
+          onLongPressed: if (root.enabled && root.sessionMode && !agentPanel.recording) { held = true; root.tapBubble() }
+          onPressedChanged: if (!pressed && held) { agentPanel.finish(); Qt.callLater(function() { tapper.held = false }) }
         }
       }
     }

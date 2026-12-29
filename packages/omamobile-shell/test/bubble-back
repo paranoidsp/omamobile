@@ -56,6 +56,22 @@ Item {
   function snapshot() { return "{}" }
 }
 Q
+cat >"$work/AgentPanel.qml" <<'Q'
+import QtQuick
+Item {
+  property real areaWidth
+  property real areaHeight
+  property bool inFull: false
+  property bool recording: false
+  property bool working: false
+  property bool calls: false
+  property int presses: 0
+  property int finishes: 0
+  signal haptic()
+  function press() { presses++; recording = !recording; return "ok" }
+  function finish() { finishes++; recording = false; return "ok" }
+}
+Q
 python3 -B - "$here/../plugins/omamobile.bubble/Bubble.qml" "$work/Bubble.qml" <<'PY'
 import re, sys
 s = open(sys.argv[1]).read()
@@ -179,6 +195,40 @@ Item {
       tapTouch(8, y)
       compare(findPopup().taps, 1, "full tucked pill remains tappable")
       compare(backs(), 0)
+    }
+    function findAgent() {
+      for (var i = 0; i < b.children.length; i++) if (b.children[i].presses !== undefined) return b.children[i]
+      return null
+    }
+    function test_tapTalksAndNextTapSends() {
+      b.able = true
+      var a = findAgent(), y = find(b, "bubble").y + 20
+      a.presses = a.finishes = 0
+      tapTouch(8, y)
+      compare(a.presses, 1); verify(a.recording)
+      wait(400)
+      tapTouch(8, y)
+      compare(a.presses, 2); verify(!a.recording)
+      compare(findPopup().taps, 0, "no list of targets")
+      b.able = false
+    }
+    function test_holdTalksUntilTheFingerLifts() {
+      b.able = true
+      var a = findAgent(), y = find(b, "bubble").y + 20
+      a.presses = a.finishes = 0
+      var t = touchEvent(top)
+      t.press(0, top, 8, y).commit()
+      wait(500)
+      compare(a.presses, 1); verify(a.recording); compare(a.finishes, 0)
+      t.release(0, top, 8, y).commit()
+      wait(30)
+      compare(a.finishes, 1); compare(a.presses, 1); verify(!a.recording)
+      verify(!b.sessionHidden)
+      b.able = false
+    }
+    function test_buttonGoesAwayInTheFullWindow() {
+      findAgent().inFull = true; verify(!b.shown)
+      findAgent().inFull = false; verify(b.shown)
     }
     function test_shortEdgeTwitchDoesNeitherBackNorDrag() {
       var bubble = find(b, "bubble")

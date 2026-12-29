@@ -67,6 +67,8 @@ for unit in plocate-updatedb man-db omamobile-sm8150-small-updates omamobile-sm8
   install -Dm644 systemd/not-in-saver.conf "$destination/usr/lib/systemd/system/$unit.service.d/omamobile-saver.conf"
 done
 install -Dm644 systemd/user/omamobile-osk-guard.service "$destination/usr/lib/systemd/user/omamobile-osk-guard.service"
+install -Dm644 systemd/user/omamobile-agent.service "$destination/usr/lib/systemd/user/omamobile-agent.service"
+for f in tmux.conf CLAUDE.md phone-voice/SKILL.md; do install -Dm644 "agent/$f" "$destination/usr/share/omamobile/agent/$f"; done
 install -d "$destination/usr/lib/systemd/user/graphical-session.target.wants"
 ln -sfn ../omamobile-osk-guard.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-osk-guard.service"
 # Sleep on screen-off, for every user's graphical session; it does nothing

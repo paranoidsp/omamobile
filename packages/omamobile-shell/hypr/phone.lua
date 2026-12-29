@@ -68,6 +68,18 @@ hl.window_rule({
   float = false,
   maximize = true,
 })
+-- The audio button's agent (omamobile.bubble, AgentPanel.qml) opens as an overlay: over the lower part of the
+-- app, on every workspace, and the app keeps the keyboard. The shell places it exactly and makes it a full
+-- window on request.
+hl.window_rule({
+  match = { class = "^org\\.omamobile\\.agent$" },
+  maximize = false,
+  float = true,
+  pin = true,
+  no_initial_focus = true,
+  size = { "monitor_w", "monitor_h*0.45" },
+  move = { "0", "monitor_h*0.55" },
+})
 -- Tensaku, the screenshot editor (Open With, or the toast without Loupe): Omarchy floats
 -- it by class (default/hypr/apps/system.lua), not through the floating-window
 -- tag the first rule drops, so it opened as a desktop-sized float (814x936 on

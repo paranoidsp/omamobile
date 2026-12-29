@@ -17,6 +17,7 @@ depends=(omarchy omamobile-apps omamobile-earphones 'omamobile-omarchy>=0.1.66-1
          iproute2 jq  # omamobile-sleepd: ss for SSH sessions; jq also for omamobile-keys
          # Both are in Omarchy's base package list, which root images install.
          dnsmasq  # the Hotspot tile: NetworkManager's shared mode hands out addresses with it
+         tmux  # omamobile-agent: the audio button's session, which windows attach to and leave
          foot xdg-terminal-exec  # guard for hand-built/partial installations
          xdg-desktop-portal-gnome)  # the file chooser (portal/hyprland-portals.conf)
 checkdepends=(nodejs)  # test/weather.py runs HomeModel.js under node

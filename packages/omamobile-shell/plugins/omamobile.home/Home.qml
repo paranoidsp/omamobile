@@ -678,7 +678,9 @@ Item {
   // workspace, no drawer, recent apps or call card covers the home screen
   // (HomeModel.homeShown), and their page shows (pageShown). Kept running
   // behind an app, a koi pond on page 2 cost the phone about 118 % CPU.
-  readonly property bool appOnScreen: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels.values.length > 0
+  // The agent's overlay floats over the home screen, too, and covers only part of it.
+  readonly property bool appOnScreen: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels.values.some(function(t) {
+    return !(t.wayland && t.wayland.appId === "org.omamobile.agent" && !t.wayland.maximized) })
   // The covering surfaces mapped now, from Hyprland's openlayer and
   // closelayer events ({ namespace: count }).
   property var coveringLayers: ({})
