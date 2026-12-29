@@ -683,14 +683,14 @@ Item {
                         property var sent: null
                         value: held !== null ? held : typeof dp.s.value === "number" ? dp.s.value : (dp.s.default !== undefined ? dp.s.default : from)
                         enabled: !dp.checking && !dp.locked && !dp.off
-                        onMoved: { held = value; store.preview(dp.settingId, value); settle.restart() }
-                        onPressedChanged: if (!pressed && held !== null) settle.restart()
+                        onMoved: { held = value; store.preview(dp.settingId, value); sliderSettle.restart() }
+                        onPressedChanged: if (!pressed && held !== null) sliderSettle.restart()
                         function save() {
                             if (held !== null && held !== sent && held !== dp.s.value) { sent = held; store.set(dp.settingId, held) }
                         }
                         Component.onDestruction: save()
                         Timer {
-                            id: settle
+                            id: sliderSettle
                             interval: 1000
                             onTriggered: {
                                 if (slider.pressed || dp.s.saving === true) restart()

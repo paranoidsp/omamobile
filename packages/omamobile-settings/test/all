@@ -31,6 +31,15 @@ if [ -n "$part" ] && [ "$part" != rest ]; then
   echo "ok - $part"; exit 0
 fi
 "$source_dir/bin/build"
+# The whole app loads: a mistake in one page's QML (a second item with the same id) leaves the window empty, and the
+# tests that cut single items out of a file do not see it.
+if command -v dbus-run-session >/dev/null; then
+  loaded=$(mktemp -d); mkdir -m 700 "$loaded/rt"
+  HOME=$loaded XDG_RUNTIME_DIR=$loaded/rt QT_QPA_PLATFORM=offscreen OMAMOBILE_SETTINGS_CLI=/bin/true \
+    dbus-run-session -- timeout 6 "${OMAMOBILE_SETTINGS_BUILD_DIR:-$source_dir/build}/omamobile-settings" >"$loaded/log" 2>&1 || true
+  if grep -q '^qrc:' "$loaded/log"; then grep '^qrc:' "$loaded/log" >&2; echo "not ok - the app loads" >&2; rm -rf "$loaded"; exit 1; fi
+  rm -rf "$loaded"; echo "ok - the app loads without a QML error"
+fi
 "$source_dir/test/display-backend.sh"
 "$source_dir/test/charge-backend.sh"
 ci_part settings-cli python3 "$source_dir/test/settings-cli.py"

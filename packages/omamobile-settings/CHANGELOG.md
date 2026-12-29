@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.0-76 (unreleased)
+## 0.2.0-77 (unreleased)
 
 - Sliders follow the finger in single steps and the phone changes while you drag. The value is saved once, a second
   after you let go, and a slider is no longer locked while it saves.
