@@ -24,6 +24,17 @@ grep -c "'omamobile-sm8150-mobile-data'" libexec/op7t-call-audio >/dev/null || f
 grep -c "81voltd" PKGBUILD >/dev/null || fail "the package depends on 81voltd"
 [[ -x $r/usr/lib/omamobile/hotdogb/ims-status ]] || fail "ims-status is staged"
 grep -c "IMS_STATUS, '--check', 'voice'" libexec/op7t-call-audio >/dev/null || fail "the call daemon keeps VoLTE calls on LTE"
+# The loudspeakers play 16-bit only through the definition that holds the ceiling, never on the bare card
+u="ucm2/conf.d/sm8150/OnePlus 7T.conf" h=ucm2/OnePlus/hotdogb/HiFi.conf
+[[ $(grep -v '^[[:space:]]*#' "$h" | grep -o 'PlaybackPCM .*') == 'PlaybackPCM "hotdogb_speaker"' ]] || fail "the speaker plays through hotdogb_speaker alone"
+python3 - "$u" <<'PY' || fail "the speaker's ceiling: S16_LE and at most 0.0625, each side to itself, in one definition"
+import re, sys
+t = "".join(l for l in open(sys.argv[1]) if not l.lstrip().startswith("#"))
+b = t[t.index("pcm.hotdogb_speaker"):t.index("SectionUseCase")]
+gains = re.findall(r"^\s*(\d\.\d) ([\d.]+)$", b[b.index("ttable"):], re.M)
+assert "type route" in b and "format S16_LE" in b
+assert [g[0] for g in gains] == ["0.0", "1.1"] and all(0 < float(g[1]) <= 0.0625 for g in gains), gains
+PY
 pass "OnePlus 7T values, call handling layout"
 
 python3 libexec/voldown --selftest >/dev/null || fail "voldown self-test"
