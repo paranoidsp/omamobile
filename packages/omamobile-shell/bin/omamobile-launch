@@ -459,6 +459,7 @@ def readahead_binary(app_id, targets=None, min_avail_kb=READAHEAD_MIN_AVAIL_KB, 
 READAHEAD_ROOTS = ("/usr/", "/opt/")     # program files only, never anything of the person's
 READAHEAD_MAX_BYTES = 256 * 1024 * 1024  # more than this is not asked for at all
 READAHEAD_MAX_FILES = 1024               # per app; the lists stay on the phone, under ~/.cache
+# A browser gets no list: it uses 340 MB, most of it the program itself, which is read ahead above.
 READAHEAD_GAP = 32                       # pages: a smaller hole is read along
 READAHEAD_KEPT_S = 7 * 86400             # a list is made again after a week, or once a file in it is newer
 RECORD_AT = (3, 6)                       # s after the launch; the second look only when the first saw nothing
@@ -538,6 +539,18 @@ def running(proc="/proc"):
         return set()
 
 
+def passing(pid, proc="/proc"):
+    """Started less than 1.5 s ago: not the app that was launched 3 s ago, but some short program that happens to run now. One such
+    alone, with the app closed again already, once stood as Messages' list."""
+    try:
+        with open(os.path.join(proc, pid, "stat")) as handle:
+            started = int(handle.read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+        with open(os.path.join(proc, "uptime")) as handle:
+            return float(handle.read().split()[0]) - started < 1.5
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def touched_pages(before, proc="/proc"):
     """{file: [(first page, pages)]} the processes that weren't there before the launch really have in memory, from pagemap's
     present bit. Not by the app's unit: an app started
@@ -546,6 +559,8 @@ def touched_pages(before, proc="/proc"):
     present = bytes(1 if byte & 0x80 else 0 for byte in range(256))     # bit 63 of each page's 8 bytes
     found = {}
     for pid in sorted(running(proc) - before - {str(os.getpid())}, key=int):
+        if passing(pid, proc):
+            continue
         try:
             with open(os.path.join(proc, pid, "maps")) as handle:
                 rows = [line.rstrip("\n").split(None, 5) for line in handle]
@@ -603,7 +618,7 @@ def readahead_app(app_id, min_avail_kb=READAHEAD_MIN_AVAIL_KB, meminfo="/proc/me
     """Beside a launch, in a process of its own: read ahead what the app used last time; without a list, write down what it uses now."""
     if os.environ.get("OMAMOBILE_LAUNCH_READAHEAD", "1") == "0" or not hasattr(os, "posix_fadvise"):
         return False
-    if "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
+    if app_id.lower() in READAHEAD_TARGETS or "/" in app_id or app_id.startswith(".") or saving_battery() or mem_available_kb(meminfo) < min_avail_kb:
         return False
     before = running()      # ahead of the launch, which follows the return
     if os.fork() != 0:

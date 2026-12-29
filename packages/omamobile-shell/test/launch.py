@@ -575,6 +575,13 @@ def readahead_remembers_the_pages_an_app_used():
             finally:
                 mod.READAHEAD_MAX_BYTES = old_limit
             assert mod.remember("org.example.None", {"10", "11"}, proc) is False
+            assert mod.readahead_app("chromium") is False
+            # a short program that happens to run at that moment is not the app
+            tick = os.sysconf("SC_CLK_TCK")
+            open(os.path.join(proc, "uptime"), "w").write("100.00 1.0\n")
+            for started, want in ((99.5, False), (97, True)):
+                open(os.path.join(proc, "10", "stat"), "w").write("10 (a (b) c) S " + "0 " * 18 + "%d 0 0\n" % (started * tick))
+                assert mod.remember("org.example.Short", {"11"}, proc) is want, started
         finally:
             if old is None:
                 os.environ.pop("XDG_CACHE_HOME", None)
