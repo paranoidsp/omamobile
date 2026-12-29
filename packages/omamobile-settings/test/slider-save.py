@@ -11,7 +11,8 @@ from pathlib import Path
 
 RUNNER = "/usr/lib/qt6/bin/qmltestrunner"
 if not os.path.exists(RUNNER):
-    sys.exit(77)
+    print("ok - slider save # SKIP no qmltestrunner")
+    sys.exit(0)
 source = (Path(__file__).parent.parent / "app/JournalView.qml").read_text()
 start = source.index("                    SettingsSlider {\n                        id: slider\n")
 depth = 0
