@@ -7,7 +7,7 @@ cancels. hyprwm/Hyprland discussion 16280; not fixed upstream as of 0579
 commits after v0.57.0.
 
 diff --git i/src/managers/SeatManager.cpp w/src/managers/SeatManager.cpp
-index 8e916389..0f3b20e6 100644
+index 8e916389..bb2cdfef 100644
 --- i/src/managers/SeatManager.cpp
 +++ w/src/managers/SeatManager.cpp
 @@ -505,9 +505,41 @@ void CSeatManager::sendPointerAxis(uint32_t timeMs, wl_pointer_axis axis, double
@@ -54,7 +54,7 @@ index 8e916389..0f3b20e6 100644
      m_state.touchFocusResource.reset();
      m_state.touchFocus = surf;
  
-@@ -517,128 +549,96 @@ void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, i
+@@ -517,128 +549,99 @@ void CSeatManager::sendTouchDown(SP<CWLSurfaceResource> surf, uint32_t timeMs, i
              continue;
  
          m_state.touchFocusResource = r->resource;
@@ -111,10 +111,12 @@ index 8e916389..0f3b20e6 100644
 -    m_touchLocks--;
 -
 -    if (m_touchLocks <= 0)
--        m_events.touchFocusChange.emit();
++    // gone before anything is sent: this can be entered again while the surface is being destroyed
++    std::erase(m_touchPoints, POINT);
 +    forEachTouchOf(POINT->seat.lock(), [&](SP<CWLTouchResource> t) { t->sendUp(timeMs, id); });
 +    oweTouchFrame(POINT->seat.lock());
-+    dropTouchPoint(id);
++    if (m_touchPoints.empty())
+         m_events.touchFocusChange.emit();
  }
  
  void CSeatManager::sendTouchMotion(uint32_t timeMs, int32_t id, const Vector2D& local) {
@@ -403,3 +405,17 @@ index 92c1fe93..da6d83b5 100644
  
          g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, LOCAL);
      }
+diff --git i/src/protocols/core/Seat.cpp w/src/protocols/core/Seat.cpp
+index 9ad5dca5..12876d44 100644
+--- i/src/protocols/core/Seat.cpp
++++ w/src/protocols/core/Seat.cpp
+@@ -33,8 +33,7 @@ void CWLTouchResource::sendDown(SP<CWLSurfaceResource> surface, uint32_t timeMs,
+ 
+     ASSERT(surface->client() == m_owner->client());
+ 
+-    m_currentSurface           = surface;
+-    m_listeners.destroySurface = surface->m_events.destroy.listen([this, timeMs, id] { sendUp(timeMs + 10 /* hack */, id); });
++    m_currentSurface = surface; // a surface that goes away lifts its fingers in SeatManager, every one of them, once
+ 
+     m_resource->sendDown(g_pSeatManager->nextSerial(m_owner.lock()), timeMs, surface->getResource().get(), id, wl_fixed_from_double(local.x), wl_fixed_from_double(local.y));
+ 
