@@ -1,0 +1,250 @@
+From 1456e0f682a1af20b7a0c85ac82c81d0fddbf23c Mon Sep 17 00:00:00 2001
+From: karvi <karthik@wisefowl.org>
+Date: Tue, 29 Dec 2026 10:54:26 +0530
+Subject: [PATCH] Night and HDR: keep the preview's digital gain
+
+A burst sets the exposure by hand, and the camera then applies no digital gain,
+so in a dark room the merge came out over a stop darker than the preview. The
+analog gain now takes what it has room for and the merge applies the rest.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                         |  5 +++
+ crates/omacam-core/src/capture.rs    | 62 ++++++++++++++++++++++++++++
+ crates/omacam-core/src/controller.rs | 18 +++++---
+ crates/omacam-merge/tests/burst.rs   | 38 +++++++++++++++++
+ crates/omacam/src/photo.rs           |  5 ++-
+ 5 files changed, 121 insertions(+), 7 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 14a270b..efd1a13 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,11 @@
+ What this build adds to [omacam](https://github.com/omamobile/omacam)
+ 0.3.3, for the OnePlus 7 and 7T. Newest first.
+ 
++## 0.3.3-1.6
++
++- Night and HDR photos in a dark place are as bright as the picture on the
++  screen. Before, they came out much darker.
++
+ ## 0.3.3-1.5 (24 December 2026)
+ 
+ - Flash for photos: off, automatic or on, with the button in the top row.
+diff --git a/crates/omacam-core/src/capture.rs b/crates/omacam-core/src/capture.rs
+index 293379f..5357a06 100644
+--- a/crates/omacam-core/src/capture.rs
++++ b/crates/omacam-core/src/capture.rs
+@@ -97,6 +97,19 @@ impl BurstSpec {
+         max_gain: None,
+     };
+ 
++    /// The settled frame's digital gain, shared out for the burst: the
++    /// analog gain takes what it has room for, and what is left is returned
++    /// for the merge to apply. A burst sets the exposure by hand, and the
++    /// camera then applies no digital gain of its own.
++    pub fn take_digital_gain(&self, gain: f32, digital: f32) -> (f32, f32) {
++        let digital = digital.max(1.0);
++        let analog = match self.max_gain {
++            Some(max) => (gain * digital).min(max).max(gain),
++            None => gain,
++        };
++        (analog, (gain * digital / analog).max(1.0))
++    }
++
+     /// The burst's exposure time and analog gain, from the settled ones.
+     pub fn exposure(&self, settled_us: i32, settled_gain: f32) -> (i32, f32) {
+         let mut t = settled_us as f64 * 2f64.powf(-self.under_stops as f64);
+@@ -206,6 +219,8 @@ pub struct CaptureController {
+     last_still: Option<StillReport>,
+     /// The burst this capture takes, if it is one.
+     burst: Option<BurstSpec>,
++    /// The digital gain its frames still need.
++    burst_gain: f32,
+ }
+ 
+ impl Default for CaptureController {
+@@ -235,6 +250,7 @@ impl CaptureController {
+             locked: Controls::default(),
+             last_still: None,
+             burst: None,
++            burst_gain: 1.0,
+         }
+     }
+ 
+@@ -265,6 +281,12 @@ impl CaptureController {
+         self.burst
+     }
+ 
++    /// The digital gain the current (or last) burst's frames still need
++    /// to be as bright as the preview.
++    pub fn burst_gain(&self) -> f32 {
++        self.burst_gain
++    }
++
+     /// The shutter was pressed.
+     pub fn begin(
+         &mut self,
+@@ -401,6 +423,8 @@ impl CaptureController {
+                     .unwrap_or(10_000),
+                 meta.analog_gain.or(self.locked.analog_gain).unwrap_or(1.0),
+             );
++            let (g, rest) = spec.take_digital_gain(g, meta.digital_gain.unwrap_or(1.0));
++            self.burst_gain = rest;
+             self.locked = Controls {
+                 lens_position: settled_controls.lens_position.or(self.locked.lens_position),
+                 ..settled_controls
+@@ -907,6 +931,44 @@ mod tests {
+         assert!(matches!(step, Step::Fail(_)), "{step:?}");
+     }
+ 
++    #[test]
++    fn a_burst_keeps_the_previews_digital_gain() {
++        let night = BurstSpec {
++            max_gain: Some(32.0),
++            ..BurstSpec::NIGHT
++        };
++        // A dark room: the sensor's gain is used up, the merge brightens.
++        let (g, rest) = night.take_digital_gain(32.0, 2.35);
++        assert_eq!(g, 32.0);
++        assert!((rest - 2.35).abs() < 1e-5);
++        // Room in the sensor: it takes all of it.
++        let (g, rest) = night.take_digital_gain(8.0, 2.0);
++        assert_eq!((g, rest), (16.0, 1.0));
++        // And part of it.
++        let (g, rest) = night.take_digital_gain(20.0, 2.0);
++        assert_eq!(g, 32.0);
++        assert!((rest - 1.25).abs() < 1e-5);
++        // A camera that doesn't say its limit, and no gain below 1.
++        assert_eq!(BurstSpec::NIGHT.take_digital_gain(4.0, 2.0), (4.0, 2.0));
++        assert_eq!(night.take_digital_gain(4.0, 0.0), (4.0, 1.0));
++
++        // Through a capture: the settled frame says 2.35, and it is kept.
++        let t0 = Instant::now();
++        let mut c = CaptureController::new();
++        let mut preview = settled(33_334, 32.0);
++        preview.digital_gain = Some(2.35);
++        c.begin(Mode::Burst(night), false, Some(&preview), t0);
++        let mut step = Step::Nothing;
++        for i in 0..=MIN_DISCARD {
++            step = c.on_still_frame(&preview, t0 + Duration::from_millis(100 * i as u64));
++        }
++        assert!(
++            matches!(step, Step::Apply(ref a) if a.analog_gain == Some(32.0)),
++            "{step:?}"
++        );
++        assert!((c.burst_gain() - 2.35).abs() < 1e-5);
++    }
++
+     #[test]
+     fn full_mode_still_keeps_one_frame() {
+         let t0 = Instant::now();
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index a4cb44e..6b5c75a 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -1288,14 +1288,18 @@ impl Controller {
+                         );
+                     }
+                     if self.capture.burst().is_some() {
+-                        out.push(burst_frame(self.picture(frame, lens_idx, purpose)));
++                        let gain = self.capture.burst_gain();
++                        out.push(burst_frame(self.picture(frame, lens_idx, purpose), gain));
+                         out.push(Output::BurstDone);
+                     } else {
+                         out.push(self.picture(frame, lens_idx, purpose));
+                     }
+                     self.restore_preview(now, out);
+                 }
+-                Step::KeepBurst => out.push(burst_frame(self.picture(frame, lens_idx, purpose))),
++                Step::KeepBurst => {
++                    let gain = self.capture.burst_gain();
++                    out.push(burst_frame(self.picture(frame, lens_idx, purpose), gain));
++                }
+                 Step::Discard => {}
+                 step => self.capture_step(step, now, out),
+             },
+@@ -1303,10 +1307,14 @@ impl Controller {
+     }
+ }
+ 
+-/// A picture output as one frame of a burst.
+-fn burst_frame(o: Output) -> Output {
++/// A picture output as one frame of a burst. Its digital gain is what the
++/// merge still has to apply.
++fn burst_frame(o: Output, gain: f32) -> Output {
+     match o {
+-        Output::Picture(p) => Output::BurstFrame(p),
++        Output::Picture(mut p) => {
++            p.frame.meta.digital_gain = Some(gain);
++            Output::BurstFrame(p)
++        }
+         other => other,
+     }
+ }
+diff --git a/crates/omacam-merge/tests/burst.rs b/crates/omacam-merge/tests/burst.rs
+index 14812c7..7dcd744 100644
+--- a/crates/omacam-merge/tests/burst.rs
++++ b/crates/omacam-merge/tests/burst.rs
+@@ -148,3 +148,41 @@ fn bad_bursts_are_refused() {
+         MergeError::TooSmall(16, 16)
+     );
+ }
++
++#[test]
++fn a_raw_bursts_gain_brightens_a_dark_room() {
++    use omacam_merge::{merge_raw_burst, IspParams, RawFinish, RawQuads};
++    // A dim, flat room: every sample 90 of 1023 with noise, black at 64.
++    let mut rng = Rng::new(3);
++    let frames: Vec<RawQuads> = (0..6)
++        .map(|_| RawQuads {
++            width: W / 2,
++            height: H / 2,
++            data: (0..W * H)
++                .map(|_| (90.0 + 3.0 * rng.normal()).round().max(0.0) as u16)
++                .collect(),
++        })
++        .collect();
++    let finish = |gain: f32| RawFinish {
++        isp: IspParams {
++            black: 64.0 / 1020.0,
++            awb: [1.0; 3],
++            ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
++            gamma: 1.0 / 2.2,
++            contrast_exp: 1.0,
++            shading: [0.0; 3],
++            look: Default::default(),
++            detail: Default::default(),
++        },
++        first_red: (0, 0),
++        gain,
++    };
++    let mean = |gain: f32| {
++        let out = merge_raw_burst(&frames, &finish(gain), &plain()).unwrap();
++        out.image.data.iter().map(|&v| v as f32).sum::<f32>() / out.image.data.len() as f32
++    };
++    let (dim, bright) = (mean(1.0), mean(2.35));
++    eprintln!("mean {dim:.1} without the preview's digital gain, {bright:.1} with it");
++    // 2.35 times the light, after a 1/2.2 gamma, is 1.47 times the value.
++    assert!((bright / dim - 2.35f32.powf(1.0 / 2.2)).abs() < 0.08, "{dim} {bright}");
++}
+diff --git a/crates/omacam/src/photo.rs b/crates/omacam/src/photo.rs
+index 7615039..54f6790 100644
+--- a/crates/omacam/src/photo.rs
++++ b/crates/omacam/src/photo.rs
+@@ -374,8 +374,9 @@ fn merge_burst_in_pool(
+             first_red,
+             // HDR's burst stays at its own exposure through the finish, so
+             // the look doesn't wash out bright colors, and the fusion brings
+-            // it back up as on the processed path.
+-            gain: 1.0,
++            // it back up as on the processed path. Only the digital gain the
++            // preview had is applied: without it Night came out darker.
++            gain: frames[0].frame.meta.digital_gain.unwrap_or(1.0).max(1.0),
+         };
+         let unpacked = started.elapsed();
+         let out = omacam_merge::merge_raw_burst(&quads, &finish, &merge_params(hdr))?;
+-- 
+2.56.1
+
