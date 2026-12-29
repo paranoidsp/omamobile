@@ -323,7 +323,8 @@ Item {
         width: parent.width - buttons.width - parent.spacing
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        text: Agent.status(panel.desk, panel.phase, panel.message) + (panel.phase === "listening" ? "  " + Math.floor(panel.elapsed / 60) + ":" + ("0" + panel.elapsed % 60).slice(-2) : "")
+        text: strip.inWindow && panel.partial !== "" && panel.phase !== "idle" ? Agent.tail(panel.partial, 70)
+              : Agent.status(panel.desk, panel.phase, panel.message) + (panel.phase === "listening" ? "  " + Math.floor(panel.elapsed / 60) + ":" + ("0" + panel.elapsed % 60).slice(-2) : "")
         color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.body
@@ -361,7 +362,7 @@ Item {
     }
     Text {
       id: words
-      visible: panel.partial !== "" && panel.phase !== "idle"
+      visible: !strip.inWindow && panel.partial !== "" && panel.phase !== "idle"
       anchors { left: parent.left; right: parent.right; bottom: row.top; leftMargin: panel.leftRoom; rightMargin: panel.rightRoom }
       height: Math.min(implicitHeight, font.pixelSize * 4.5)
       verticalAlignment: Text.AlignBottom
@@ -377,21 +378,34 @@ Item {
 
   readonly property int termHeight: Agent.termHeight(areaHeight, rowHeight)
 
+  // As large as what the bar, the keyboard and the home strip leave free, so it is also the measure for the window;
+  // only the strip is drawn and takes touches.
   PanelWindow {
     id: stripWindow
     visible: panel.overlay
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
-    anchors { bottom: true; left: true; right: true }
-    // Until the window is there, the strip stands on a plain ground of the same size: nothing jumps.
-    implicitHeight: overlayStrip.implicitHeight + (panel.agentWindow ? 0 : panel.termHeight)
-    margins.bottom: panel.agentWindow ? panel.termHeight : 0
+    anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Normal
-    color: Commons.Color.background
+    color: "transparent"
+    mask: Region { item: overlayStrip }
     WlrLayershell.namespace: "omamobile-agent"
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    onWidthChanged: panel.areaWidth = width
+    onHeightChanged: panel.areaHeight = height
     IdleInhibitor { window: stripWindow; enabled: panel.phase !== "idle" }
-    Strip { id: overlayStrip; anchors { top: parent.top; left: parent.left; right: parent.right } height: implicitHeight }
+    // Until the window is there, a plain ground of its size: nothing jumps.
+    Rectangle {
+      visible: panel.agentWindow === null
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      height: panel.termHeight
+      color: Commons.Color.background
+    }
+    Strip {
+      id: overlayStrip
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: panel.termHeight }
+      height: implicitHeight
+    }
   }
 
   // In the full window: at its bottom, with room of its own, so it covers no line of the session.
@@ -401,10 +415,11 @@ Item {
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     anchors { bottom: true; left: true; right: true }
     implicitHeight: fullStrip.implicitHeight
-    exclusiveZone: panel.rowHeight + Style.space(8)
+    exclusiveZone: implicitHeight
     color: "transparent"
     WlrLayershell.namespace: "omamobile-agent-full"
-    WlrLayershell.layer: WlrLayer.Top
+    // Below the keyboard's layer: then it gets its room after the keyboard, and stands on top of it.
+    WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     IdleInhibitor { window: fullWindow; enabled: panel.phase !== "idle" }
     Strip { id: fullStrip; inWindow: true; anchors.fill: parent }

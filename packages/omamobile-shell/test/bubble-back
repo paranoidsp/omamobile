@@ -211,7 +211,7 @@ Item {
       tapTouch(8, y)
       compare(a.presses, 1); verify(a.recording)
       wait(400)
-      tapTouch(8, y)
+      tapTouch(3, y)
       compare(a.presses, 2); verify(!a.recording)
       compare(findPopup().taps, 0, "no list of targets")
       b.able = false

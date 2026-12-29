@@ -77,6 +77,12 @@ function swipe(dx, dy) {
   return dy < 0 ? "up" : "down"
 }
 
+// The last words, for a strip that doesn't grow.
+function tail(text, chars) {
+  var t = String(text || "")
+  return t.length <= chars ? t : "…" + t.slice(t.length - chars).replace(/^\S*\s/, "")
+}
+
 function readState(line) {
   try {
     var o = JSON.parse(line)
@@ -87,4 +93,4 @@ function readState(line) {
 if (typeof module !== "undefined")
   module.exports = { APP_ID: APP_ID, WINDOW_ARGV: WINDOW_ARGV, START_ARGV: START_ARGV, find: find, termHeight: termHeight,
     place: place, overlayRequests: overlayRequests, fullRequests: fullRequests, recording: recording, status: status,
-    dot: dot, ring: ring, swipe: swipe, readState: readState }
+    dot: dot, ring: ring, swipe: swipe, tail: tail, readState: readState }

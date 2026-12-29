@@ -127,7 +127,9 @@ Item {
 
   property real areaWidth: 0
   property real areaHeight: 0
-  readonly property real bubbleX: Model.restX(place.edge, tucked, size, tuckWidth, areaWidth, margin)
+  // While it listens it stands at the very edge, all of it touchable: the tap
+  // that sends may land where the pill was.
+  readonly property real bubbleX: Model.restX(place.edge, tucked, size, tuckWidth, areaWidth, agentPanel.recording ? 0 : margin)
   readonly property real bubbleY: Model.yFor(place.y, size, areaHeight, margin)
 
   // A screenshot that never says it is done doesn't hide the bubble for long.
@@ -229,8 +231,6 @@ Item {
 
   AgentPanel {
     id: agentPanel
-    areaWidth: root.areaWidth
-    areaHeight: root.areaHeight
     readonly property int room: Model.stripRoom(root.shown, root.bubbleY, root.size, stripTop, areaHeight - termHeight,
                                                 root.tucked ? root.tuckWidth : root.size + root.margin)
     leftRoom: Math.max(Style.space(12), root.place.edge === "left" ? room : 0)
@@ -270,7 +270,7 @@ Item {
       Item {
         id: hitArea
         objectName: "bubbleHitArea"
-        readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked, bubble.dragging, root.backEdge)
+        readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked || agentPanel.recording, bubble.dragging, root.backEdge)
         x: bounds.x
         y: bubble.y
         width: bounds.width

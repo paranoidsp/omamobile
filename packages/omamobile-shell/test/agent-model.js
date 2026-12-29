@@ -11,5 +11,6 @@ assert.equal(M.swipe(3, -80), "up"); assert.equal(M.swipe(3, 80), "down"); asser
 assert(M.recording("starting") && M.recording("listening") && !M.recording("transcribing"))
 assert.equal(M.status({ phase: "working" }, "listening", ""), "Listening")
 assert(M.dot({ unseen: true }) && M.dot({ phase: "waiting" }) && !M.dot({ phase: "idle" }))
+assert.equal(M.tail("one two three", 20), "one two three"); assert.equal(M.tail("one two three four", 10), "…four")
 assert.equal(M.readState("nonsense"), null)
 console.log("ok - agent panel model")
