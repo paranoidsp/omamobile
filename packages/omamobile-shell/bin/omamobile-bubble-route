@@ -41,7 +41,8 @@ Environment:
                                      "workDir", "classifyModel", "workModel")
 The computer that does "work" requests, and files feedback while the phone's own gh is signed out, is "workHost" in that
 file: an ssh name or user@host that the phone reaches without a password, e.g. {"workHost": "me@mycomputer"}. There
-is no default: without it both say so and nothing is sent.
+is no default: without it both say so and nothing is sent. "workDir" is the folder there that a work session starts
+in; without it, the home folder.
 Exit codes: 0 done, 2 bad input, 3 needs confirmation, 4 refused (ambiguous/unsafe), 1 failed.
 """
 import glob
@@ -1066,14 +1067,14 @@ def alarm_argv(when, label):
 def work_argv(text):
     cfg = config()
     host = work_host()
-    workdir = cfg.get("workDir") or "~/git/journals/repos/mobile-os"
+    workdir = str(cfg.get("workDir") or "~")
     model = cfg.get("workModel") or WORK_MODEL
     prompt = ("Request spoken into the screen agent bubble on the owner's phone (%s, omamobile). Work on it "
               "here on %s; use the repo's AGENTS.md and the skills under ~/.agents/skills (mobile-os-userspace for "
               "on-phone changes, omamobile-feedback-issue for issues). The request:\n\n%s") % (
                   device_name(), host, text)
     remote = "cd %s && exec claude --model %s %s" % (
-        workdir if workdir.startswith("~/") and re.fullmatch(r"[\w~/.\-]+", workdir) else shlex.quote(workdir),
+        workdir if (workdir == "~" or workdir.startswith("~/")) and re.fullmatch(r"[\w~/.\-]+", workdir) else shlex.quote(workdir),
         shlex.quote(model), shlex.quote(prompt))
     ssh = ["ssh", "-t", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)]
     return ["omamobile-bubble", "window", "--app-id", WORK_APP_ID, "--title", "Agent on " + host, "--", *ssh]
