@@ -273,14 +273,17 @@ def back(key, was):
     return True
 
 
-def put_back(state):
-    """The parts at once, the theme last (it takes a second or more). One that is back already is no trouble the next time, so
+def put_back(state, stop=None):
+    """The parts at once, with `stop`, which ends the service that freezes apps; the apps after that, the theme last (it takes a
+    second or more). One that is back already is no trouble the next time, so
     writing it down once at the end is enough."""
     before = state.setdefault("before", {})
-    for keys in ([k for k in before if k != "theme"], [k for k in before if k == "theme"]):
-        if not keys:
-            continue
-        done = together({key: lambda key=key: back(key, before[key]) for key in keys})
+    late = ("apps", "theme")
+    for keys in ([k for k in before if k not in late], *([k] for k in late if k in before)):
+        jobs = {key: lambda key=key: back(key, before[key]) for key in keys}
+        if stop:
+            jobs["service"], stop = stop, None
+        done = together(jobs)
         for key in keys:
             if done[key]:
                 del before[key]
@@ -294,11 +297,9 @@ def turn_off():
     if not state.get("on"):
         return
     boost()
-    # first: it freezes apps, and "apps" below thaws them
-    run("systemctl", "--user", "--no-ask-password", "stop", UNIT, timeout=70)
     state.setdefault("before", {})["apps"] = True
     # ended by a crash before "on" is false, the next "off" goes on here; a part that fails now is tried again by level()
-    put_back(state)
+    put_back(state, lambda: run("systemctl", "--user", "--no-ask-password", "stop", UNIT, timeout=70))
     save(STATE, {"on": False, "before": state["before"]})
 
 
