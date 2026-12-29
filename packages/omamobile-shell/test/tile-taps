@@ -88,7 +88,7 @@ printf '#!/bin/sh\n' >"$h/bin/omamobile-autorotate"
 chmod +x "$h"/bin/*
 status=0
 run() { # TILES WAITS [TAPS]
-  printf '{"version":1,"tiles":["%s"]}\n' "${1//,/\",\"}" >"$HOME/.config/omamobile/quicksettings.json"
+  printf '{"version":2,"tiles":["%s"]}\n' "${1//,/\",\"}" >"$HOME/.config/omamobile/quicksettings.json"
   TILES=$1 WAITS=$2 TAPS=${3:-1} PATH=$h/bin:$PATH XDG_RUNTIME_DIR=$h/run QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/none DBUS_SYSTEM_BUS_ADDRESS=unix:path=/none timeout 120 quickshell -p "$h/tile-taps.qml" >"$h/log" 2>&1 || true
   sed -i 's/\x1b\[[0-9;]*m//g' "$h/log"
