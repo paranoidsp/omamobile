@@ -2,7 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.18 (unreleased)
+## 0.2.189-1.19 (unreleased)
+
+- The volume keys answer at once: quick presses and a held key each count (with omamobile-volume 0.1.4).
+
+## 0.2.189-1.18
 
 - A swipe up on the small bar at the foot of the pull-down now closes it (it only took a tap).
 - In battery saver the text cursor stays solid: in the browser and many apps it redrew the screen several times a second for as long as a box was open.

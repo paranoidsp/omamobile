@@ -34,6 +34,8 @@ export PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" OMAMOBILE_KEYS_SYSFS="$t/sys
 keys() { bash "$here/bin/omamobile-keys" "$@"; }
 fail() { printf 'not ok - %s\n' "$1" >&2; cat "$log" >&2 2>/dev/null; exit 1; }
 reset() { : >"$log"; rm -rf "$t/run/omamobile-keys"; }
+# (the last part of this file covers omamobile-volume; a machine that has it installed must not be asked)
+printf '#!/bin/sh\nexit 2\n' >"$t/bin/omamobile-volume"; chmod +x "$t/bin/omamobile-volume"
 # Under qemu-user (arm64 builds on x86, where this shell's cmdline starts with
 # qemu-aarch64) every run of the key script is slow, so a few checks below look
 # at what happened instead of how long it took. Native runs keep the timings.
@@ -467,6 +469,7 @@ echo "ok - screenshot chord: captures when lit, skips when dpms off, bl_power of
 cat >"$t/bin/omamobile-volume" <<STUB
 #!/bin/bash
 case \$1 in
+  key) exit 2 ;;   # as 0.1.2: no such command, the old way is taken
   active) cat "$t/role" ;;
   up|down) echo "omamobile-volume \$1" >>"$log"
     if [[ \$(cat "$t/role") == media ]]; then printf '{"role": "media", "label": "Media", "level": 45, "muted": false}\n'
@@ -489,7 +492,7 @@ grep -qx "osd -i volume-high -p 45" "$log" || fail "media keeps Omarchy's level 
 # review F2: a failed role step must not fall through to Omarchy's (hardware sink) volume
 cat >"$t/bin/omamobile-volume" <<STUB
 #!/bin/bash
-case \$1 in active) cat "$t/role" ;; up|down) echo "omamobile-volume \$1" >>"$log"; exit 4 ;; esac
+case \$1 in key) exit 2 ;; active) cat "$t/role" ;; up|down) echo "omamobile-volume \$1" >>"$log"; exit 4 ;; esac
 STUB
 echo call >"$t/role"
 reset; keys volume-up
@@ -497,5 +500,23 @@ grep -qx "omamobile-volume up" "$log" && ! grep -q "^volume " "$log" && grep -qx
   fail "a failed role volume step does not change the hardware sink (shows an OSD instead)"
 echo default >"$t/role"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "without role sinks, Omarchy's volume as before"
-rm -f "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
 echo "ok - separate volumes: keys follow the active role, OSD names it; fallback unchanged"
+
+# a volume tool with `key`: a press beside the one at work only writes its step down
+cat >"$t/bin/omamobile-volume" <<STUB
+#!/bin/bash
+echo "omamobile-volume \$*" >>"$log"
+printf '{"role": "media", "label": "Media", "level": 35, "muted": false}\n{"role": "media", "label": "Media", "level": 50, "muted": false}\n'
+STUB
+queue=$t/run/omamobile-volume.keys
+reset; rm -f "$queue" "$queue.lock"; keys volume-up
+[[ $(cat "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and the bar shows the newest level only"
+[[ $(cat "$queue") == +1 ]] || fail "the step is written down for it"
+rm -f "$queue"; : >"$queue.lock"
+flock "$queue.lock" sleep 4 & busy=$!; sleep 0.3
+reset; start=$(date +%s%N); for i in 1 2 3 4 5 6 7 8 9 10; do keys volume-up; done; ms=$((($(date +%s%N) - start) / 1000000))
+[[ $(grep -c . "$queue") == 10 ]] && ! grep -q . "$log" || fail "ten presses while one is at work: ten steps written down, nothing else run"
+[[ $qemu ]] || ((ms < 2000)) || fail "and none waits for it (ten took ${ms} ms)"
+kill $busy 2>/dev/null; wait $busy 2>/dev/null || true
+rm -f "$queue" "$queue.lock" "$t/bin/omamobile-volume" "$t/bin/omarchy-osd"
+echo "ok - volume keys: a press beside the worker only writes its step down"

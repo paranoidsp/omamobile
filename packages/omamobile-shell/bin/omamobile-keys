@@ -70,9 +70,8 @@ locked() {
 # itself whether its "volume keys take photos" setting is on.
 camera_in_front() {
   command -v omacam >/dev/null || return 1
-  [[ $(hyprctl activewindow -j 2>/dev/null | python3 -c 'import json,sys
-try: print(json.load(sys.stdin).get("class", ""))
-except Exception: print("")') == omacam ]] && ! locked
+  # (matched in the shell: a Python start on every press of a volume key cost more than the rest of it)
+  [[ $(hyprctl activewindow -j 2>/dev/null) =~ \"class\":\ *\"omacam\" ]] && ! locked
 }
 
 # Power + Volume Up push-to-talk (docs/VOICE-PLAN.md): only when the user
@@ -153,9 +152,46 @@ screen_off() {
 # Volume up/down. With separate volumes (omamobile-volume and its WirePlumber role sinks), the keys change the
 # role that is playing (a call, the ringtone, an alarm, else media) and the OSD names it; without them, Omarchy's
 # own volume command as before.
+# The bar for one line of omamobile-volume's JSON. omarchy-osd shows either a message or the level bar, not both:
+# media (the usual case) gets Omarchy's own bar; the other roles name themselves with the level, so it is clear
+# which volume moved.
+volume_osd() {
+  local label level role icon
+  label=$(sed -n 's/.*"label": "\([^"]*\)".*/\1/p' <<<"$1")
+  level=$(sed -n 's/.*"level": \([0-9]*\).*/\1/p' <<<"$1")
+  role=$(sed -n 's/.*"role": "\([^"]*\)".*/\1/p' <<<"$1")
+  icon=$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)
+  if [[ $role == media ]]; then
+    omarchy-osd -i "$icon" -p "${level:-0}" >/dev/null 2>&1 || true
+  else
+    omarchy-osd -i "$icon" -m "${label:-Volume} · ${level:-0}%" >/dev/null 2>&1 || true
+  fi
+}
+
+# A press must cost next to nothing, or a held key and quick presses crawl: it is written down and, while an
+# omamobile-volume is at work, left to it. Otherwise this one does the work, and draws the newest level it prints.
+# False: this omamobile-volume has no `key` (before 0.1.4), or there are no role sinks.
+volume_key() { # up|down
+  local queue="${XDG_RUNTIME_DIR:-/tmp}/omamobile-volume.keys" j k rc
+  command -v omamobile-volume >/dev/null 2>&1 || return 1
+  [[ $1 == up ]] && echo +1 >>"$queue" || echo -1 >>"$queue"
+  if [[ -e $queue.lock ]] && ! flock -n "$queue.lock" true; then return 0; fi
+  omamobile-volume key drain 2>/dev/null | while read -r j; do
+    while read -r -t 0.005 k; do j=$k; done
+    volume_osd "$j"
+  done
+  rc=${PIPESTATUS[0]}
+  case $rc in
+    0) return 0 ;;
+    2 | 3) rm -f "$queue"; return 1 ;;
+  esac
+  omarchy-osd -i volume-muted -m "Volume not changed" >/dev/null 2>&1 || true
+}
+
 volume_step() { # raise|lower
-  local dir=up j label level
+  local dir=up j
   [[ $1 == lower ]] && dir=down
+  volume_key "$dir" && return 0
   # Review F2: Omarchy's command is the fallback only when there are no role sinks. If omamobile-volume owns the volume
   # and a step fails (e.g. the call-volume helper refused), show that and stop: running Omarchy's command here would
   # change the hardware sink under every role as well.
@@ -164,18 +200,7 @@ volume_step() { # raise|lower
       omarchy-osd -i volume-muted -m "Volume not changed" >/dev/null 2>&1 || true
       return 0
     fi
-    label=$(sed -n 's/.*"label": "\([^"]*\)".*/\1/p' <<<"$j")
-    level=$(sed -n 's/.*"level": \([0-9]*\).*/\1/p' <<<"$j")
-    local icon role
-    icon=$( ((${level:-0} == 0)) && echo volume-muted || echo volume-high)
-    role=$(sed -n 's/.*"role": "\([^"]*\)".*/\1/p' <<<"$j")
-    # omarchy-osd shows either a message or the level bar, not both: media (the usual case) gets Omarchy's own bar;
-    # the other roles name themselves with the level, so it is clear which volume moved.
-    if [[ $role == media ]]; then
-      omarchy-osd -i "$icon" -p "${level:-0}" >/dev/null 2>&1 || true
-    else
-      omarchy-osd -i "$icon" -m "${label:-Volume} · ${level:-0}%" >/dev/null 2>&1 || true
-    fi
+    volume_osd "$j"
   else
     omarchy-audio-output-volume "$1"
   fi
