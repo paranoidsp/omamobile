@@ -1964,10 +1964,12 @@ Item {
 
   // `shell call omamobile.quicksettings volumeBar up|down`: the bar for a volume key, at once, from the level the
   // shell has live; omamobile-volume sets it and draws the same value after.
+  // Not root.shell.summon("omarchy.osd"): the shell gives a plugin no say over another plugin's surface and refuses
+  // it without a word, so the bar is asked for the way omamobile-keys asks, with omarchy-osd.
   function volumeBar(direction) {
     var level = audio.keyLevel(direction)
-    if (level < 0 || !root.shell || typeof root.shell.summon !== "function") return "no"
-    root.shell.summon("omarchy.osd", JSON.stringify({ icon: level === 0 ? "volume-muted" : "volume-high", value: String(level) }))
+    if (level < 0) return "no"
+    Quickshell.execDetached(["omarchy-osd", "-i", level === 0 ? "volume-muted" : "volume-high", "-p", String(level)])
     return String(level)
   }
 
