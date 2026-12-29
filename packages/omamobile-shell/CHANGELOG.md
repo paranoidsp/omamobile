@@ -2,6 +2,15 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.26 (unreleased)
+
+- A volume key shows a box beside the keys: the volume it changes, the sound mode, and a button that opens the rest (media,
+  ringtone and notifications, alarms, calls, the sound mode and the way to Sound settings). In a call the call comes first.
+  It goes after 3 seconds or at a touch beside it, and works on the lock screen.
+- A phone without a slider for it has ring, vibrate and silent in the box at the first press.
+- Silent means the same everywhere: the Sound mode tile now turns Do not disturb on with silent and off with ring and
+  vibrate, as the alert slider always did.
+
 ## 0.2.189-1.24 (unreleased)
 
 - The screen agent has no built-in computer for work requests any more. Set "workHost" (the computer's ssh name) in

@@ -27,9 +27,10 @@ with tempfile.TemporaryDirectory() as t:
         with open(t + '/bin/' + name, 'w') as f:
             f.write('#!/bin/sh\n' + body + '\n')
         os.chmod(t + '/bin/' + name, 0o755)
+    os.symlink(PKG + '/omamobile-shell/bin/omamobile-ring-mode', t + '/bin/omamobile-ring-mode')
     env = {**os.environ, 'T': t, 'GDELAY': '', 'HOME': t, 'XDG_STATE_HOME': t + '/state', 'XDG_CONFIG_HOME': t + '/config',
            'PATH': t + '/bin:' + os.environ['PATH'], 'DND_FAKE': t, 'OMAMOBILE_TILE_ACTION': TILE, 'HAPTICS_FAKE': t + '/bin',
-           'OMARCHY_BIN': t + '/bin', 'SLIDER_BIN': t + '/bin', 'SLIDER_STATE': state, 'SLIDER_DEV': t + '/ev'}
+           'OMARCHY_BIN': t + '/bin', 'SLIDER_BIN': t + '/bin', 'SLIDER_DEV': t + '/ev'}
 
     def put(name, v):
         with open(t + '/' + name, 'w') as f:

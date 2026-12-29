@@ -101,6 +101,10 @@
     "title": "Keyboard",
     "rows": []
   },
+  "sound": {
+    "title": "Sound",
+    "rows": []
+  },
   "battery": {
     "title": "Battery",
     "rows": []

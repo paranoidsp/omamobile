@@ -321,6 +321,7 @@ Item {
     }
     SliderRow {
       objectName: "slider-" + row.role
+      opacity: 1   // what stands in for a slider is there to be read
       width: parent.width
       showValue: false
       showIcon: row.muteButton

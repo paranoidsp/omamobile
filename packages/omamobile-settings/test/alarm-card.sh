@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # The sound mode card may not promise an alarm that stays off. The alert slider's lowest position sets silent AND Do not disturb
-# (omamobile-device-sm8150-oneplus, alert-slider MODES), and Do not disturb can be on in ring mode (switched on in Settings).
+# (omamobile-device-sm8150-oneplus, set by omamobile-ring-mode), and Do not disturb can be on in ring mode (switched on in Settings).
 # So what the card says, and what the row for silent says, has to be what an alarm then does.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); shell=$here/../omamobile-shell

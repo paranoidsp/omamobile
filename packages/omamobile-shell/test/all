@@ -1197,6 +1197,13 @@ else
   pass "volume slider: the playing role on the speaker, earphones their own level"
 fi
 
+# The volume keys' box, drawn and touched offscreen
+ci_part volume-box bash test/volume-box || fail "the volume box (test/volume-box)"
+grep -cF 'namespace = "^omamobile-volume$" }, above_lock = 2, order = -2, no_anim = true' hypr/phone.lua >/dev/null || fail "the volume box works above the lock, over the other surfaces"
+grep -c 'WlrLayershell.keyboardFocus: WlrKeyboardFocus.None' plugins/omamobile.quicksettings/VolumeBox.qml >/dev/null || fail "the volume box never takes the keyboard"
+grep -c 'mask: Region { item: root.opened ? card : null }' plugins/omamobile.quicksettings/VolumeBox.qml >/dev/null || fail "the volume box takes touches only on itself, and none when closed"
+pass "volume box"
+
 # Open-time backend reads settle and spread out without delaying actions.
 rc=0
 out=$(python3 -B test/quicksettings-refresh.py \

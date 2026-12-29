@@ -12,7 +12,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fake=$tmp/bin; basic=$tmp/basic; log=$tmp/log
 mkdir -p "$fake" "$basic" "$tmp/home/.local/state/omarchy/current" "$tmp/state"
-for tool in sh awk sort cat head grep mkdir rm timeout printf tr cut sed; do
+for tool in sh awk sort cat head grep mkdir rm timeout printf tr cut sed sleep; do
   ln -s "$(command -v "$tool")" "$basic/$tool"
 done
 : >"$log"
@@ -402,20 +402,45 @@ pass "omamobile-sound-osd: Ring/Vibrate/Silent card through omarchy-osd, never f
 # Do not disturb silences the phone, and off restores the ringer it found.
 prof=$tmp/state/profile
 stub gsettings 'echo "gsettings $*" >>'"$log"'; case $1 in get) echo "'"'"'$(cat '"$prof"')'"'"'" ;; set) echo "$4" >'"$prof"' ;; esac'
+# the real omamobile-ring-mode, over the stand-in gsettings and shell
+ln -s "$PWD/bin/omamobile-ring-mode" "$fake/omamobile-ring-mode"
+stub qs 'for l; do :; done; echo "$l" >'"$tmp"'/state/dnd'
 sound_state() { run "$dir/tile-state.sh" | grep -E '^sound' | tr '\n' ' '; }
 echo full >"$prof"
 [[ $(sound_state) == "sound=off sound_mode=ring " ]] || fail "ring reads as sound=off ring (got: $(sound_state))"
 stub omamobile-sound-osd 'echo "sound-osd $*" >>'"$log"
 : >"$log"
 run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == quiet ]] || fail "cycle: ring -> vibrate"
-grep -qxF "sound-osd quiet" "$log" || fail "the Sound tile shows the sound-mode OSD (got: $(cat "$log"))"
+grep -qxF "sound-osd vibrate" "$log" || fail "the Sound tile shows the sound-mode OSD (got: $(cat "$log"))"
 [[ $(sound_state) == "sound=on sound_mode=vibrate " ]] || fail "vibrate reads as sound=on vibrate"
 run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == silent ]] || fail "cycle: vibrate -> silent"
 [[ $(sound_state) == "sound=on sound_mode=silent " ]] || fail "silent reads as sound=on silent"
-run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == full ]] || fail "cycle: silent -> ring"
+[[ $(cat "$tmp/state/dnd") == on ]] || fail "silent means the same as on the alert slider: Do not disturb on"
+run "$dir/tile-action.sh" sound cycle; [[ $(cat "$prof") == full && $(cat "$tmp/state/dnd") == off ]] || fail "cycle: silent -> ring, Do not disturb off"
 run "$dir/tile-action.sh" sound on; [[ $(cat "$prof") == silent ]] || fail "sound on is silent"
 run "$dir/tile-action.sh" sound off; [[ $(cat "$prof") == full ]] || fail "sound off is ring"
 pass "the Sound mode tile reads and cycles feedbackd's profile"
+
+# omamobile-ring-mode, the one place that sets it: the tile above, the alert slider and the volume box call it
+rm=bin/omamobile-ring-mode; dndprev=$tmp/home/.local/state/omamobile/dnd-prev-profile
+mkdir -p "${dndprev%/*}"
+for m in ring:full:off vibrate:quiet:off silent:silent:on; do
+  IFS=: read -r mode want dnd <<<"$m"
+  echo quiet >"$dndprev"; : >"$log"
+  run $rm set $mode
+  [[ $(cat "$prof") == "$want" && $(cat "$tmp/state/dnd") == "$dnd" && ! -e $dndprev && $(run $rm get) == "$mode" ]] || fail "ring-mode set $mode"
+  grep -qxF "sound-osd $mode" "$log" || fail "ring-mode set $mode shows its card"
+  : >"$log"; run $rm set $mode --quiet; ! grep -q sound-osd "$log" || fail "ring-mode --quiet shows none"
+done
+if run $rm set loud 2>/dev/null || run $rm 2>/dev/null; then fail "ring-mode refuses what it doesn't know"; fi
+mkdir -p "$tmp/sys/class/input/event0/device" "$tmp/sys/class/input/event3/device"; echo gpio-keys >"$tmp/sys/class/input/event0/device/name"
+has_slider() { env -i HOME="$tmp/home" PATH="$fake:$basic" OMAMOBILE_RING_MODE_SYSFS="$tmp/sys" sh $rm slider; }
+[[ $(has_slider) == no ]] || fail "no Alert slider among the input devices: no slider"
+echo "Alert slider" >"$tmp/sys/class/input/event3/device/name"; [[ $(has_slider) == yes ]] || fail "an input device named Alert slider: a slider"
+echo full >"$prof"
+stub gsettings 'echo "gsettings $*" >>'"$log"'; case $1 in get) echo "'"'"'$(cat '"$prof"')'"'"'" ;; set) echo "$4" >'"$prof"' ;; monitor) printf "profile: '"'"'quiet'"'"'\nprofile: '"'"'silent'"'"'\n" ;; esac'
+[[ $(env -i HOME="$tmp/home" PATH="$fake:$basic" OMAMOBILE_RING_MODE_SYSFS="$tmp/sys" sh $rm watch | tr '\n' ',') == "slider yes,mode ring,mode vibrate,mode silent," ]] || fail "ring-mode watch"
+pass "omamobile-ring-mode: each mode with its Do not disturb, the slider found among the input devices"
 
 echo quiet >"$prof"; rm -f "$tmp/home/.local/state/omamobile/dnd-prev-profile"
 run "$dir/tile-action.sh" dnd on; [[ $(cat "$prof") == silent ]] || fail "dnd on silences the phone"

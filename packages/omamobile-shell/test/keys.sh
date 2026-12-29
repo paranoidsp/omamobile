@@ -526,8 +526,20 @@ queue=$t/run/omamobile-volume.keys
 cp "$t/bin/omarchy-shell" "$t/omarchy-shell.real"
 printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
 reset; rm -f "$queue" "$queue.lock"; keys volume-up; sleep 0.3
-grep -qx "shell shell call omamobile.quicksettings volumeBar up" "$log" || fail "the first press asks the shell for the bar at once"
-[[ $(grep -v "^shell " "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and the bar shows the newest level only"
+grep -qx "shell shell call omamobile.quicksettings volumeBar up" "$log" || fail "the first press asks the shell for the box at once"
+[[ $(grep -v "^shell " "$log") == $'omamobile-volume key drain\nosd -i volume-high -p 50' ]] || fail "one worker, and a shell without the box: the bar, with the newest level only"
+printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; echo ok; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
+rm -f "$queue" "$queue.lock"; reset; keys volume-up; sleep 0.3
+grep -qx "shell shell call omamobile.quicksettings volumeShow media 50" "$log" && ! grep -q "^osd" "$log" || fail "the box gets omamobile-volume's level, and there is no bar beside it"
+rm -f "$queue" "$queue.lock"; reset; keys volume-down; sleep 0.6
+[[ $(grep -o "volumeBar.*" "$log" | tr '\n' ' ') == "volumeBar peek volumeBar down " ]] || fail "volume down: the box at once, the level after the wait for power"
+rm -f "$queue" "$queue.lock"; reset; keys volume-down; keys power-down; sleep 0.6
+grep -q "volumeBar hide" "$log" && ! grep -q "omamobile-volume" "$log" || fail "with power it is a screenshot: the box goes and no volume changes"
+keys power-up; sleep 0.3
+echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; rm -f "$queue" "$queue.lock"; reset; keys volume-up; sleep 0.3
+grep -q "omamobile-volume key drain" "$log" && ! grep -q "volumeBar\|volumeShow" "$log" || fail "a dark screen: the volume changes, no box to be touched in a pocket"
+echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
+printf '#!/bin/sh\n[ "$3" = omamobile.quicksettings ] && { echo "shell $*" >>"%s"; exit 0; }\ncat "%s"\n' "$log" "$t/locked" >"$t/bin/omarchy-shell"
 [[ $(cat "$queue") == +1 ]] || fail "the step is written down for it"
 rm -f "$queue"; : >"$queue.lock"
 flock "$queue.lock" sleep 4 & busy=$!; sleep 0.3

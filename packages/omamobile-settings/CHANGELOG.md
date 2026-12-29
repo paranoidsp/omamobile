@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-78 (unreleased)
+
+- Settings can be opened at Sound & Haptics (`omamobile-settings --page sound`), for the volume box.
+
 ## 0.2.0-77 (unreleased)
 
 - Sliders follow the finger in single steps and the phone changes while you drag. The value is saved once, a second
