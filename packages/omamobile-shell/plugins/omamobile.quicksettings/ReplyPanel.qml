@@ -166,6 +166,12 @@ Item {
             onTextChanged: if (root.copied) root.copied = false
             onAccepted: root.submit()
             readOnly: root.sending
+            // The keyboard's Hide key leaves the focus here, and Qt tells the keyboard
+            // nothing when a field in focus is tapped and its cursor stays in place
+            // (in an empty one, always). So the tap asks for it, as the Settings app does.
+            property real focusedAt: 0
+            onActiveFocusChanged: focusedAt = Date.now()
+            onReleased: if (activeFocus && !readOnly && Date.now() - focusedAt > 600) Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "SetVisible", "b", "true"])
             Keys.onEscapePressed: root.close()
           }
 

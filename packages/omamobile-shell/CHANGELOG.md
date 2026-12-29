@@ -5,6 +5,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 ## 0.2.189-1.15 (unreleased)
 
 - No read-ahead for an app where it does not help: Chromium, or any app that loads more than 256 MB.
+- After the keyboard's Hide key, a tap on the launcher's search, the Wi-Fi password or a reply field brings it back.
 
 ## 0.2.189-1.13 (unreleased)
 
