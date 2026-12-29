@@ -300,7 +300,7 @@ ok('"audio.volume"' not in git("show", "phone/op7:settings/common.toml") and val
 
 # --- confirm or revert
 # The question's timeout follows the machine: 1 s where a call takes a moment, longer where it takes seconds, or the
-# answer comes too late and three checks fail that have nothing wrong (daresso under load, 2026-12-23).
+# answer comes too late and three checks fail that have nothing wrong (the build machine under load, 2026-12-23).
 _t = time.monotonic()
 cli("pending")
 wait_s = max(1, round(6 * (time.monotonic() - _t)))

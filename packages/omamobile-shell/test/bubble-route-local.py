@@ -165,7 +165,7 @@ check("the camera goes through omamobile-bubble act open camera", "omamobile-bub
 # With the real backend selected and a recording fake `claude` on PATH: nothing but `ask` may run it.
 real = {"OMAMOBILE_BUBBLE_LLM": "claude"}
 with open(cfg, "w") as f:
-    json.dump({"llm": "claude", "workHost": "daresso"}, f)
+    json.dump({"llm": "claude", "workHost": "workbox"}, f)
 for text in [m[0] for m in MATCH] + NO_MATCH + ["What's the capital of Australia", "Feedback: the keyboard is too small"]:
     local(text, env=real)
     tool("plan", text, env=real)
@@ -193,7 +193,7 @@ rc, so, _ = tool("ask", "what is the capital of Australia", env=real)
 check("allowCloud:false in bubble.json switches Ask Claude off", rc == 1 and "switched off" in so
       and n_calls() == 1, so)
 with open(cfg, "w") as f:
-    json.dump({"llm": "mock", "workHost": "daresso"}, f)
+    json.dump({"llm": "mock", "workHost": "workbox"}, f)
 
 # Type into app: the words become keystrokes through omamobile-bubble act type; no model.
 reset_log()

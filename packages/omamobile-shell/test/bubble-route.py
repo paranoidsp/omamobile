@@ -35,7 +35,7 @@ log = os.path.join(t, "log")
 contacts = os.path.join(t, "contacts", "default"); os.makedirs(contacts)
 cfg = os.path.join(t, "bubble.json")
 with open(cfg, "w") as f:
-    json.dump({"llm": "mock", "workHost": "daresso"}, f)
+    json.dump({"llm": "mock", "workHost": "workbox"}, f)
 
 
 def fake(name, body):
@@ -195,7 +195,7 @@ rc, so, _ = tool("run", json.dumps(p), "--confirmed")
 check("dryRun in bubble.json: a confirmed call still dials nothing", rc == 0 and "dry_run" in so
       and "busctl" not in logged(), so)
 with open(cfg, "w") as f:
-    json.dump({"llm": "mock", "workHost": "daresso"}, f)
+    json.dump({"llm": "mock", "workHost": "workbox"}, f)
 
 # ---------------------------------------------------------------- work: the work host, Opus, silent window
 reset_log()
@@ -204,8 +204,8 @@ rc, so, _ = tool("run", json.dumps(p))
 check("work waits for a confirm step (it spends Claude usage)", rc == 3 and "window" not in logged(), so)
 rc, so, _ = tool("run", json.dumps(p), "--confirmed")
 l = logged()
-check("work opens a silent window running ssh to daresso", "omamobile-bubble window --app-id "
-      "org.omamobile.bubble-work" in l and " ssh -t " in l and " daresso " in l, l)
+check("work opens a silent window running ssh to workbox", "omamobile-bubble window --app-id "
+      "org.omamobile.bubble-work" in l and " ssh -t " in l and " workbox " in l, l)
 check("work runs Opus 5.5 there", "claude-opus-5-5" in l, l)
 
 # ---------------------------------------------------------------- other: the on-phone agent
@@ -246,17 +246,17 @@ for repo in ("paranoidsp/omamobile", "omamobile/omamobile", "", None):
 reset_log()
 rc, so, _ = tool("run", json.dumps(p), "--confirmed", env={"FAKE_GH_AUTH": "1"})
 l = logged()
-check("no gh sign-in: filed through ssh daresso, still -R paranoidsp/mobile-os",
-      l.count("ssh ") == 1 and "daresso" in l and "-R paranoidsp/mobile-os" in l and "gh issue create" in l, l)
+check("no gh sign-in: filed through ssh workbox, still -R paranoidsp/mobile-os",
+      l.count("ssh ") == 1 and "workbox" in l and "-R paranoidsp/mobile-os" in l and "gh issue create" in l, l)
 
 # ---------------------------------------------------------------- the scrubber on its own
 sample = ("call +91 98450 12345 or 9845012345 at 2026-12-20 17:26:49 from 100.101.2.3 op7.tail1234.ts.net "
           "aa:bb:cc:dd:ee:ff ssid=HomeNet omamobile-shell 0.2.182-1.15 7.0.0-r10 ghp_abcdefghijklmnopqrstuvwxyz12 "
-          "$6$saltsalt$hashhashhash /home/karvi/x fe80::1ff:fe23:4567:890a 12.97161,77.59456 me@example.com "
+          "$6$saltsalt$hashhashhash /home/alex/x fe80::1ff:fe23:4567:890a 48.85837,2.29448 me@example.com "
           "IMEI 8641234" "56789012 password: hunter2 sk-ant-api03-abcdefghijkl")
 rc, so, _ = tool("scrub", sample)
-for leak in ("98450", "9845012345", "100.101", "tail1234", "aa:bb", "HomeNet", "ghp_", "saltsalt", "karvi",
-             "fe80", "12.97161", "example.com", "864123456789012", "hunter2", "sk-ant"):
+for leak in ("98450", "9845012345", "100.101", "tail1234", "aa:bb", "HomeNet", "ghp_", "saltsalt", "alex",
+             "fe80", "48.85837", "example.com", "864123456789012", "hunter2", "sk-ant"):
     check("scrub removes %r" % leak, leak not in so, so)
 for keep in ("2026-12-20 17:26:49", "0.2.182-1.15", "7.0.0-r10", "omamobile-shell"):
     check("scrub keeps %r" % keep, keep in so, so)

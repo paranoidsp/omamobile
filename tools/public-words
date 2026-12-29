@@ -5,17 +5,40 @@
 Reads what our own commits in the range add, and their messages, and refuses
   - the owner's initials, in any new line of text or message;
   - a quotation next to the owner's name, or next to "owner", "human" or "user" saying something.
+The initials, names and author addresses come from the file OMAMOBILE_PRIVATE_WORDS names, kept outside this repository.
 Write the reason in your own words instead. Commits by others (upstream's) are not read.
 Exit: 0 nothing found, 1 refused (commit, file and line; the words themselves are not repeated), 2 cannot read the range.
 """
+import os
 import re
 import subprocess
 import sys
 
-OURS = re.compile(r"@wisefowl\.org$|\+paranoidsp@users\.noreply\.github\.com$|^noreply@(?:mobile-os\.invalid|anthropic\.com)$|^mobile-os@local$|^karvi@localhost$", re.I)
-INITIALS = re.compile(r"(?<![A-Za-z0-9_])K[V](?![A-Za-z0-9_])")
-SAID = re.compile(r"""\bkarthik\b[^"“\n]{0,80}["“][^"”\n]{8,}|\bkarvi\s*(?:said|wrote|asked|:|,)[^"“\n]{0,60}["“][^"”\n]{8,}"""
-                  r"""|\b(?:owner|human|user)\b(?:'s words)?\s*(?:\([^)\n]*\)|,\s*[\d-]{8,10})?\s*(?:said|says|wrote|asked|:)\s*[^"“\n]{0,20}["“][^"”\n]{8,}""", re.I)
+def private_words():
+    """(kind, pattern) rows of the list outside this repository, named by OMAMOBILE_PRIVATE_WORDS: names, initials and
+    author addresses are not written down here. Without the list only the generic part of the check runs."""
+    path = os.environ.get("OMAMOBILE_PRIVATE_WORDS", "")
+    if not path:
+        print("public-words: OMAMOBILE_PRIVATE_WORDS is not set: only the generic check ran (quotations; all authors)", file=sys.stderr)
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [(r[0], r[1]) for r in (line.rstrip("\n").split("\t") for line in f if not line.startswith("#")) if len(r) > 1]
+
+
+WORDS = private_words()
+
+
+def any_of(kind):
+    pats = [p for k, p in WORDS if k == kind]
+    return re.compile("|".join("(?:%s)" % p.replace("(?i)", "") for p in pats), re.I if any("(?i)" in p for p in pats) else 0) if pats else None
+
+
+OURS = any_of("ours")           # None: every commit in the range is read
+INITIALS = any_of("initials")
+NAME = any_of("name")
+QUOTE = r"""[^"“\n]{0,60}["“][^"”\n]{8,}"""
+SAID = re.compile(r"""\b(?:owner|human|user)\b(?:'s words)?\s*(?:\([^)\n]*\)|,\s*[\d-]{8,10})?\s*(?:said|says|wrote|asked|:)\s*[^"“\n]{0,20}["“][^"”\n]{8,}""", re.I)
+NAMED = re.compile(r"(?:%s)%s" % (NAME.pattern, QUOTE), re.I) if NAME else None
 
 
 def git(*a):
@@ -27,7 +50,9 @@ def git(*a):
 
 
 def why(text):
-    return "the owner's initials" if INITIALS.search(text) else "a quotation of someone" if SAID.search(text) else ""
+    if INITIALS and INITIALS.search(text):
+        return "the owner's initials"
+    return "a quotation of someone" if SAID.search(text) or (NAMED and NAMED.search(text)) else ""
 
 
 def findings(commit):
@@ -55,7 +80,7 @@ def main(argv):
     bad = 0
     for row in git("log", "--format=%H %ae", *argv).splitlines():
         commit, mail = row.split(" ", 1)
-        if not OURS.search(mail):
+        if OURS and not OURS.search(mail):
             continue
         for where, what in findings(commit):
             print(f"{commit[:8]} {where}: {what}", file=sys.stderr)
