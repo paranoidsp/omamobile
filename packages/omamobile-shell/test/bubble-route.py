@@ -249,6 +249,21 @@ l = logged()
 check("no gh sign-in: filed through ssh workbox, still -R paranoidsp/mobile-os",
       l.count("ssh ") == 1 and "workbox" in l and "-R paranoidsp/mobile-os" in l and "gh issue create" in l, l)
 
+# With no computer set, nothing is sent anywhere: there is no default.
+with open(cfg, "w") as f:
+    json.dump({"llm": "mock"}, f)
+reset_log()
+rc, so, _ = tool("file", json.dumps(dr), env={"FAKE_GH_AUTH": "1"})
+check("no workHost and no gh sign-in: not filed, says what to set", rc == 1 and "workHost" in so
+      and "ssh " not in logged(), so)
+rc, so, _ = tool("run", json.dumps({"ok": True, "category": "work", "text": "debug it"}), "--confirmed")
+check("no workHost: work starts no session, says what to set", rc == 1 and "workHost" in so
+      and "window" not in logged(), so)
+rc, so, _ = tool("ask", "debug the Wi-Fi driver")
+check("no workHost: a work request is refused in the popup", rc == 4 and "workHost" in so, so)
+with open(cfg, "w") as f:
+    json.dump({"llm": "mock", "workHost": "workbox"}, f)
+
 # ---------------------------------------------------------------- the scrubber on its own
 sample = ("call +91 98450 12345 or 9845012345 at 2026-12-20 17:26:49 from 100.101.2.3 op7.tail1234.ts.net "
           "aa:bb:cc:dd:ee:ff ssid=HomeNet omamobile-shell 0.2.182-1.15 7.0.0-r10 ghp_abcdefghijklmnopqrstuvwxyz12 "

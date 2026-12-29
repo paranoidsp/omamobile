@@ -15,6 +15,8 @@ source = (Path(__file__).parent.parent / "plugins/omamobile.quicksettings/QuickS
 start = source.index("    function node(name) {", source.index("id: audio\n"))
 end = source.index("    function firstSink() {", start)
 functions = source[start:end]
+start = source.index("  function volumeBar(direction) {")
+bar = source[start:source.index("\n  }\n", start) + 5]
 
 qml = """import QtQuick
 import QtTest
@@ -25,6 +27,12 @@ TestCase {
         property var nodes: ({ values: [] })
         property var linkGroups: ({ values: [] })
     }
+    QtObject {
+        id: quickshell
+        property var executed: []
+        function execDetached(argv) { executed = executed.concat([argv.join(" ")]) }
+    }
+    %s
     QtObject {
         id: audio
         property var output: null
@@ -37,8 +45,18 @@ TestCase {
         audio.output = speaker
         Pipewire.nodes = { values: [speaker, media, ring] }
         compare(audio.controlled().name, "omamobile.role.media")
+        media.audio = { volume: 0.3 }
+        compare(audio.keyLevel("up"), 35)
+        compare(audio.keyLevel("down"), 25)
+        media.audio = { volume: 0.02 }
+        compare(audio.keyLevel("down"), 0)
+        // the key's bar is really asked for (a plugin's shell.summon of the OSD is refused by the shell)
+        compare(volumeBar("up"), "7")
+        compare(volumeBar("down"), "0")
+        compare(quickshell.executed, ["omarchy-osd -i volume-high -p 7", "omarchy-osd -i volume-muted -p 0"])
         Pipewire.linkGroups = { values: [{ source: { isStream: true }, target: ring }] }
         compare(audio.controlled().name, "omamobile.role.ring")
+        compare(audio.keyLevel("up"), -1)
         var phones = sinkNamed("bluez_output.made-up")
         audio.output = phones
         compare(audio.controlled().name, "bluez_output.made-up")
@@ -47,7 +65,7 @@ TestCase {
         compare(audio.controlled().name, speaker.name)
     }
 }
-""" % functions.replace("Pipewire.", "Pipewire.")
+""" % (bar.replace("Quickshell.", "quickshell."), functions)
 
 with tempfile.TemporaryDirectory() as d:
     path = Path(d) / "tst_volume.qml"

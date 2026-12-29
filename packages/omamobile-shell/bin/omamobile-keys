@@ -176,6 +176,9 @@ volume_key() { # up|down
   command -v omamobile-volume >/dev/null 2>&1 || return 1
   [[ $1 == up ]] && echo +1 >>"$queue" || echo -1 >>"$queue"
   if [[ -e $queue.lock ]] && ! flock -n "$queue.lock" true; then return 0; fi
+  # Nobody at work yet: the first bar would wait for Python and the sound server's list. The shell has the level live
+  # and shows it at once. Not in a call, where the key moves the call's own level, which the shell does not know.
+  call_proximity_holds || omarchy-shell shell call omamobile.quicksettings volumeBar "$1" >/dev/null 2>&1 &
   omamobile-volume key drain 2>/dev/null | while read -r j; do
     while read -r -t 0.005 k; do j=$k; done
     volume_osd "$j"
