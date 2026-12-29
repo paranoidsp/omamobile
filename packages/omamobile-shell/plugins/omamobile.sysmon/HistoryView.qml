@@ -23,7 +23,7 @@ Item {
   property int slot: -1                   // the chosen bar; -1 is all of them
   property string appId: ""               // the app whose page is open
 
-  readonly property int touchSize: Math.max(48, Style.space(48))
+  readonly property int touchSize: Math.max(56, Style.space(56))
   readonly property color ink: Commons.Color.popups.text
   readonly property color faint: Util.alpha(ink, 0.62)
   readonly property color tint: Commons.Color.accent
