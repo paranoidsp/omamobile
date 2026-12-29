@@ -16,6 +16,10 @@ cmd powerprofilesctl <<'X'
 [ ! -e "$F/silent" ] || exit 1
 [ "$1" = get ] && cat "$F/profile"; [ "$1" = set ] && echo "$2" >"$F/profile"; exit 0
 X
+cmd gsettings <<'X'
+#!/bin/sh
+if [ "$1" = set ]; then echo "$4" >"$F/blink"; else cat "$F/blink"; fi
+X
 cmd brightnessctl <<'X'
 #!/bin/sh
 for a; do case $a in *%) echo "${a%\%}" >"$F/bright" ;; -m) echo "p,backlight,1,$(cat "$F/bright")%,9" ;; esac; done
@@ -96,6 +100,7 @@ settheme() { echo "$1" >"$HOME/.local/state/omarchy/current/theme.name"; }
 fresh() {
   echo balanced >"$F/profile"; echo 72 >"$F/bright"; echo off >"$F/auto"; settheme catppuccin-latte
   printf 'on=0\nbias=3\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
+  echo true >"$F/blink"
   rm -f "${F:?}/noanim" "${F:?}/die" "${F:?}/notes" "${F:?}/service" "${F:?}/answer"
   rm -f "${XDG_STATE_HOME:?}/omamobile/saver.json" "${XDG_CONFIG_HOME:?}/omamobile/saver.json"
 }
@@ -111,6 +116,10 @@ fresh; before=$(now); "$S" on; is true || fail "on"
 # what the user changed meanwhile stays
 "$S" on; echo 25 >"$F/bright"; echo performance >"$F/profile"; settheme nord; "$S" off
 [[ $(now) == "performance 25 moving nord on=0 bias=3" ]] || fail "the user's own changes stay: $(now)"
+# the cursor stops blinking with the animations and blinks again after; one the user had solid stays so
+fresh; "$S" on; [[ $(cat "$F/blink") == false ]] || fail "solid cursor while saving"; "$S" off; [[ $(cat "$F/blink") == true ]] || fail "it blinks again"
+fresh; echo false >"$F/blink"; "$S" on; "$S" off; [[ $(cat "$F/blink") == false ]] || fail "a solid cursor of the user's stays solid"
+fresh; "$S" setting set animations off; "$S" on; [[ $(cat "$F/blink") == true ]] || fail "animations kept: the cursor too"; "$S" off
 # the update comes while shell 1.64's saver is on: its note says animations were on, so the end brings them back
 old='{"on": true, "by": "level", "since": 1766602140, "before": {"profile": "balanced", "cap": true, "animations": true}, "seen": [true, "x"]}'
 fresh; settheme nord; before=$(now); mkdir -p "$XDG_STATE_HOME/omamobile"; echo "$old" >"$XDG_STATE_HOME/omamobile/saver.json"
