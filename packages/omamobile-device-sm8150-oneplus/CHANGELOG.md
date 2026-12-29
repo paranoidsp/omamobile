@@ -6,7 +6,7 @@ final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the
 ## 0.13.16
 
 - Apps open faster: for the two seconds of a start the processor, the storage and the graphics chip run at full speed
-  (with omamobile-shell 0.2.189-1.37). Not with a battery at 43 °C or more, and never faster than the heat guard allows.
+  (with omamobile-shell 0.2.189-1.38). Not with a battery at 43 °C or more, and never faster than the heat guard allows.
 
 ## 0.13.15
 
