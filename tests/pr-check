@@ -275,6 +275,19 @@ git add -A && git commit -q -m "a screenshot"
 check "a screenshot" 0
 echo "ok - a firmware blob fails, an image passes"
 
+case_branch sound-without-its-script
+mkdir -p packages/x/sounds/stereo && head -c 4096 /dev/zero > packages/x/sounds/stereo/note.oga
+git add packages && git commit -q -m "x: a sound from somewhere"
+check "a sound without the script that makes it" 1 "binaries or vendor files" "packages/x/sounds/stereo/note.oga"
+case_branch sound-with-its-script
+mkdir -p packages/x/sounds/stereo && head -c 4096 /dev/zero > packages/x/sounds/stereo/note.oga
+echo 'print(1)' > packages/x/sounds/make-sounds.py
+git add packages && git commit -q -m "x: a sound of our own"
+check "a sound next to its script" 0 "no vendor blobs"
+head -c 4096 /dev/zero > packages/x/sounds/stereo/fw.bin && git add packages && git commit -q -m "x: a blob beside it"
+check "a blob beside such a script" 1 "packages/x/sounds/stereo/fw.bin"
+echo "ok - a sound passes only next to the script that makes it, a blob beside it still fails"
+
 case_branch sob
 echo change > notes.md
 git add -A && git commit -q -m "notes" -m "Signed-off-by: Claude <noreply@anthropic.com>"
