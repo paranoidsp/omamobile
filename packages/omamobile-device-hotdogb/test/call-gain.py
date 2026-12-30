@@ -15,8 +15,8 @@ M.log = lambda *a: None
 class Amps:
     """Two TFA9874: registers, one pointer each. `trace_after`: the n-th two-part read is torn by a trace sample."""
     def __init__(self, case):
-        self.r = {0x34: {0x03: 0x0c74, 0x00: 0x0008, 0x11: 0x2000, 0x61: 0x037c, 0x6e: 0x0002},
-                  0x35: {0x03: 0x0c74, 0x00: 0x0018, 0x11: 0x2000, 0x61: 0x013c, 0x6e: 0x0002}}
+        self.r = {0x34: {0x03: 0x0c74, 0x00: 0x0008, 0x11: 0x2000, 0x52: 0x57dc, 0x61: 0x037c, 0x6e: 0x0002},
+                  0x35: {0x03: 0x0c74, 0x00: 0x0018, 0x11: 0x2000, 0x52: 0x57dc, 0x61: 0x013c, 0x6e: 0x0002}}
         self.ptr, self.now, self.reads, self.tear, self.low = {}, None, 0, None, 13
         for p in (mock.patch.object(M.ctypes, 'CDLL'),      # no sound library where packages are built
                   mock.patch.object(M, 'tfa_find_bus', return_value=1), mock.patch.object(M.os, 'open', return_value=99), mock.patch.object(M.os, 'close'),
@@ -54,6 +54,7 @@ class Review(unittest.TestCase):
                 self.assertGreaterEqual(a.low, 7, (env, step, speaker, start)); self.assertGreaterEqual(a.gain(0x35), 4)
                 audio.restore_gain()
             self.assertEqual((a.gain(0x34), a.gain(0x35)), (13, 4), (env, step, speaker, start))
+            self.assertEqual((a.r[0x34][0x52], a.r[0x35][0x52]), (0x57dc, 0x57dc))
 
     def test_trace_during_the_put_back(self):
         for n in range(1, 4):

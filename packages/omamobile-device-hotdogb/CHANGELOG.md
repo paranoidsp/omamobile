@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.13 (unreleased)
+
+- In a call each press of the volume keys changes the voice by about 4 dB, on the earpiece and on the loudspeaker. Before it
+  was about 2 dB, and the quietest was hardly quieter than the loudest. The loudest is as loud as before.
+- The level you had set keeps its loudness, so its number is higher now.
+
 ## 0.2.12 (unreleased)
 
 - With the louder speaker, media is set to 50 % at most, once. Ringtone and alarms stay as you set them.

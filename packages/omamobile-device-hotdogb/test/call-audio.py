@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Mocked-mmcli tests for the 7T call state machine (libexec/op7t-call-audio)."""
-import importlib.machinery, importlib.util, json, unittest
+import math, importlib.machinery, importlib.util, json, unittest
 from pathlib import Path
 
 P = Path(__file__).resolve().parents[1] / 'libexec/op7t-call-audio'
@@ -430,15 +430,27 @@ class CallAudioControl(unittest.TestCase):
         from unittest import mock
         a = self.audio()
         a.gain_saved = {}
-        self.amps = {0x34: 4, 0x35: 4}
-        self.gw = []
+        self.amps = {0x34: 13, 0x35: 4}
+        self.ampgain = {0x34: 190, 0x35: 190}
+        self.gw, self.loudest = [], {}
+
+        def loud(addr):                                   # dB above the container's own setting, after every single write
+            v = self.amps0[addr] - self.amps[addr] + 20 * math.log10(self.ampgain[addr] / 190)
+            self.loudest[addr] = max(self.loudest.get(addr, -99), v)
+        self.amps0 = {0x34: 13, 0x35: 4}
+
+        def ampgain(addr, value=None):
+            old = self.ampgain[addr]
+            if value is not None:
+                self.ampgain[addr] = value; self.gw.append((addr, 'ampgain', value)); loud(addr)
+            return old, self.ampgain[addr]
 
         def spkg(addr, value=None):
             old = self.amps[addr]
             if value is not None:
-                self.amps[addr] = value; self.gw.append((addr, value))
+                self.amps[addr] = value; self.gw.append((addr, value)); loud(addr)
             return old, self.amps[addr]
-        for x in (mock.patch.object(M, 'tfa_spkg', side_effect=spkg), mock.patch.object(M, 'EAR_GAIN', ear),
+        for x in (mock.patch.object(M, 'tfa_ampgain', side_effect=ampgain), mock.patch.object(M, 'tfa_spkg', side_effect=spkg), mock.patch.object(M, 'EAR_GAIN', ear),
                   mock.patch.object(M, 'SPK_GAIN', spk)):
             x.start(); self.addCleanup(x.stop)
         return a
@@ -452,32 +464,52 @@ class CallAudioControl(unittest.TestCase):
         M.control_line(a, 'speaker 0')
         self.assertEqual(self.amps, {0x34: 7, 0x35: 4})  # the bottom amp's own value is back
         a.restore_gain()
-        self.assertEqual(self.amps, {0x34: 4, 0x35: 4})
+        self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
         self.assertEqual(a.gain_saved, {})
 
-    def test_steps_are_relative_to_each_amps_own_value(self):
+    def test_every_press_is_heard_and_the_route_change_never_louder(self):
+        from unittest import mock
+        a, vol = self.gain_audio('', ''), {'earpiece': 10, 'speaker': 10}
+        x = mock.patch.object(M, 'volume_load', return_value=vol); x.start(); self.addCleanup(x.stop)
+        a.apply_gain()
+        self.assertEqual((self.amps, self.ampgain), ({0x34: 7, 0x35: 4}, {0x34: 190, 0x35: 190}))   # as loud as before the steps
+        for route, addrs in (('earpiece', (0x34,)), ('speaker', (0x34, 0x35))):
+            if route == 'speaker':
+                M.control_line(a, 'speaker 1')
+                self.assertEqual((self.amps, self.ampgain), ({0x34: 13, 0x35: 4}, {0x34: 190, 0x35: 190}))
+            for addr in addrs:
+                was = None
+                for step in range(10, -1, -2):            # what the keys do
+                    vol[route] = step
+                    M.control_line(a, 'volume 1')
+                    if not a.pcms:
+                        a.apply_gain()
+                    now = -self.amps[addr] + 20 * math.log10(self.ampgain[addr] / 190)
+                    if was is not None:
+                        self.assertTrue(3.5 < was - now < 4.5, (route, hex(addr), step, was - now))
+                    was = now
+                vol[route] = 10; a.apply_gain()
+        vol['earpiece'] = 2; self.loudest.clear()
+        M.control_line(a, 'speaker 0')                    # loudspeaker at the top, earpiece at a low step
+        self.assertLessEqual(self.loudest[0x34], 0.1)     # not even between the two writes
+        a.restore_gain()
+        self.assertEqual((self.amps, self.ampgain), ({0x34: 13, 0x35: 4}, {0x34: 190, 0x35: 190}))
+        self.assertLessEqual(self.loudest[0x34], 0.1)
+
+    def test_a_field_that_fails_never_leaves_it_louder(self):
         from unittest import mock
         a = self.gain_audio('', '')
-        self.amps = {0x34: 13, 0x35: 4}                   # measured 2026-12-20: receiver profile 13, speaker 4
-        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '-1'),
-                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 6, 'speaker': 4})):
-            x.start(); self.addCleanup(x.stop)
-        a.apply_gain()
-        self.assertEqual(self.amps, {0x34: 11, 0x35: 4})  # earpiece 2 louder than 13; bottom amp untouched
-        M.control_line(a, 'speaker 1')
-        self.assertEqual(self.amps, {0x34: 15, 0x35: 6})  # 2 quieter than each amp's own value, not than 11
-        a.restore_gain()
+        with mock.patch.object(M, 'tfa_ampgain', return_value=None), mock.patch.object(M, 'volume_load', return_value={'earpiece': 2, 'speaker': 10}):
+            a.apply_gain()
         self.assertEqual(self.amps, {0x34: 13, 0x35: 4})
 
     def test_a_raised_gain_left_by_a_dead_daemon_does_not_add_up(self):
         from unittest import mock
         a = self.gain_audio('', '')
-        self.amps = {0x34: 7, 0x35: 4}                    # the last daemon died in a call at the loudest step
-        for x in (mock.patch.object(M, 'GAIN_DIRECTION', '-1'),
-                  mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 6})):
-            x.start(); self.addCleanup(x.stop)
-        a.apply_gain()
-        self.assertEqual(self.amps, {0x34: 7, 0x35: 4})   # 13 - 6, not 7 - 6
+        self.amps, self.ampgain = {0x34: 7, 0x35: 4}, {0x34: 30, 0x35: 190}   # the last daemon died in a call
+        with mock.patch.object(M, 'volume_load', return_value={'earpiece': 10, 'speaker': 10}):
+            a.apply_gain()
+        self.assertEqual((self.amps, self.ampgain), ({0x34: 7, 0x35: 4}, {0x34: 190, 0x35: 190}))
         a.restore_gain()
         self.assertEqual(self.amps, {0x34: 13, 0x35: 4})  # and the container's value comes back
 
@@ -617,18 +649,18 @@ class CallVolume(unittest.TestCase):
     def test_get_set_json(self):
         rc, out = self.run_cmd('get', '--json')
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out), {'step': 4, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': True})
+        self.assertEqual(json.loads(out), {'step': 8, 'steps': 10, 'route': 'earpiece', 'in_call': False, 'applies': True})
         self.assertEqual(self.run_cmd('set', '9')[0], 0)
         M.audio_state_write(True, 'speaker')
         rc, out = self.run_cmd('get', '--json')
-        self.assertEqual((json.loads(out)['route'], json.loads(out)['step'], json.loads(out)['in_call']), ('speaker', 6, True))
-        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})
+        self.assertEqual((json.loads(out)['route'], json.loads(out)['step'], json.loads(out)['in_call']), ('speaker', 10, True))
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 10})
         self.assertEqual(self.run_cmd('set', '11')[0], 2)
         self.assertEqual(self.run_cmd('set', 'x')[0], 2)
         for bad in [('set', '5', 'extra'), ('set', '1_0'), ('set', '+5'), ('set', ' 5'), ('set', '\u0665'), ('set', '5', '--json', '--json'),
                     ('get', 'extra'), ('set', '-1'), ('set', '100')]:
             self.assertEqual(self.run_cmd(*bad)[0], 2, bad)
-        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 6})   # none of them changed anything
+        self.assertEqual(M.volume_load(), {'earpiece': 9, 'speaker': 10})   # none of them changed anything
         self.assertEqual(self.run_cmd('set', '7', '--json')[0], 0)
 
     def test_steps_stored_while_the_keys_did_nothing_do_not_count(self):
@@ -636,12 +668,12 @@ class CallVolume(unittest.TestCase):
         with mock.patch.object(M, 'GAIN_DIRECTION', ''):
             self.assertEqual(self.run_cmd('set', '10')[0], 0)           # direction unset: stored, not applied
         with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
-            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
+            self.assertEqual(M.volume_load(), {'earpiece': 8, 'speaker': 10})
             self.assertEqual(self.run_cmd('set', '7')[0], 0)
-            self.assertEqual(M.volume_load(), {'earpiece': 7, 'speaker': 6})
+            self.assertEqual(M.volume_load(), {'earpiece': 7, 'speaker': 10})
         open(M.CALL_VOLUME_FILE, 'w').write('{"earpiece": 10, "speaker": 6}')   # the file of older versions
         with mock.patch.object(M, 'GAIN_DIRECTION', '-1'):
-            self.assertEqual(M.volume_load(), {'earpiece': 4, 'speaker': 6})
+            self.assertEqual(M.volume_load(), {'earpiece': 8, 'speaker': 10})
 
     def test_no_call_path(self):
         import os
@@ -651,9 +683,14 @@ class CallVolume(unittest.TestCase):
     def test_nothing_writes_a_louder_gain_than_the_limit(self):
         import contextlib, io
         from unittest import mock
-        reg, wrote = {0x34: 13, 0x35: 4}, []
+        reg, wrote, own = {0x34: 13, 0x35: 4}, [], {0x34: 190, 0x35: 190}
 
         def field(addr, f, value=None, dev=None, name=''):
+            if f == M.TFA_AMPGAIN:
+                old = own[addr]
+                own[addr] = old if value is None else value
+                self.assertLessEqual(own[addr], 190)
+                return old, own[addr]
             old = reg[addr]
             if value is not None:
                 reg[addr] = value; wrote.append((addr, value))
@@ -671,27 +708,31 @@ class CallVolume(unittest.TestCase):
             self.assertGreater(len(wrote), 32)
             self.assertEqual(min(v for a, v in wrote if a == 0x34), 7)
             self.assertEqual(min(v for a, v in wrote if a == 0x35), 4)
-            reg.update({0x34: 7, 0x35: 4})                              # a daemon or a test was killed in a call
+            self.assertIsNone(M.tfa_ampgain(0x35, 191)); self.assertIsNone(M.tfa_ampgain(0x35, 0))
+            reg.update({0x34: 7, 0x35: 4}); own[0x35] = 25              # a daemon or a test was killed in a call
             M.amps_own_gain()
-            self.assertEqual(reg, {0x34: 13, 0x35: 4})
+            self.assertEqual((reg, own), ({0x34: 13, 0x35: 4}, {0x34: 190, 0x35: 190}))
             n = len(wrote); M.amps_own_gain()
             self.assertEqual(len(wrote), n)                             # nothing to put back: nothing written
 
-    def test_step_mapping_is_capped(self):
-        self.assertIsNone(M.step_spkg('earpiece', 10, 13, ''))          # direction not measured: leave the amp alone
-        self.assertEqual(M.GAIN_DIRECTION, '-1')                        # measured: a lower field is louder
-        self.assertEqual(min(M.step_spkg('earpiece', x, 13) for x in range(11)), 7)   # never more than 6 steps louder
-        self.assertEqual(M.step_spkg('earpiece', 4, 13, '1'), 13)        # zero step = the amp's own value (13 = receiver)
-        self.assertEqual(M.step_spkg('earpiece', 10, 13, '1'), 15)      # +6 asked, the 4-bit field caps it at 15
-        self.assertEqual(M.step_spkg('earpiece', 10, 13, '-1'), 7)      # louder = lower: 13 - 6
-        self.assertEqual(M.step_spkg('earpiece', 10, 4, '-1'), 0)       # the register floor caps it
-        self.assertEqual(M.step_spkg('earpiece', 0, 4, '-1'), 8)
-        self.assertEqual(M.step_spkg('speaker', 10, 4, '-1'), 4)       # the loudspeaker never gets louder than its own value
-        self.assertEqual(M.step_spkg('speaker', 0, 4, '1'), 0)         # quietest step clamps at the register floor
-        for r in ('earpiece', 'speaker'):
-            for d, b in [(d, b) for d in ('1', '-1') for b in (0, 4, 13, 15)]:
-                for st in range(11):
-                    self.assertIn(M.step_spkg(r, st, b, d), M.TFA_SPKG_RANGE)
+    def test_step_mapping(self):
+        from unittest import mock
+        self.assertEqual(M.GAIN_DIRECTION, '-1')
+        self.assertEqual(M.step_level('earpiece', 10, 0x34), (7, 190))
+        self.assertEqual(M.step_level('earpiece', 2, 0x34), (7, 30))
+        self.assertEqual(M.step_level('speaker', 10, 0x35), (4, 190))       # never louder than its own value
+        self.assertEqual(M.step_level('speaker', 0, 0x34), (13, 19))
+        self.assertEqual(M.step_level('speaker', 99, 0x35), (4, 190))
+        self.assertIsNone(M.step_level('earpiece', 10, 0x35))
+        with mock.patch.object(M, 'GAIN_DIRECTION', 'off'):
+            self.assertIsNone(M.step_level('earpiece', 10, 0x34))
+
+    def test_steps_of_older_versions_keep_their_loudness(self):
+        for old, ear, spk in ((10, 10, 10), (6, 8, 10), (4, 8, 10), (2, 6, 8), (0, 6, 8)):
+            open(M.CALL_VOLUME_FILE, 'w').write(json.dumps({'earpiece': old, 'speaker': old, 'direction': '-1'}))
+            self.assertEqual(M.volume_load(), {'earpiece': ear, 'speaker': spk}, old)
+        M.volume_save({'earpiece': 2, 'speaker': 4})
+        self.assertEqual(M.volume_load(), {'earpiece': 2, 'speaker': 4})    # once only
 
 class SettingsBackend(unittest.TestCase):
     """omamobile-set backend: op7t-call-audio setting KEY get | set VALUE on /etc/default/op7t-call"""
