@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.41 (unreleased)
+
+- The big clock on the home screen shows the right minute at once after the screen was dark.
+
 ## 0.2.189-1.40
 
 - The audio button is off until you switch it on: Settings > System > Screen agent > Audio button. Without it a tap on

@@ -17,6 +17,9 @@ Item {
   property bool editing: false
   // Someone can see it (set by Home.qml): its timers wait while not.
   property bool shown: true
+  // The screen is off (set by Home.qml). The clock goes on then, one tick a minute: Home notices a lit
+  // screen up to 2 s late, and the old minute stood there until it did.
+  property bool panelOff: false
   readonly property var config: entry && entry.config ? entry.config : ({})
 
   property string barFormat: ""
@@ -36,11 +39,11 @@ Item {
 
   readonly property string timeFormat: widget.config.timeFormat || HomeModel.systemTimeFormat(widget.barFormat)
 
-  // Stopped while hidden; it reads the time again when enabled.
+  // Stopped while something covers it; it reads the time again when enabled.
   SystemClock {
     id: clock
     objectName: "homeClockWidgetClock"
-    enabled: widget.shown
+    enabled: widget.shown || widget.panelOff
     precision: SystemClock.Minutes
   }
 

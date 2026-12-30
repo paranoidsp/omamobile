@@ -1815,6 +1815,7 @@ Item {
         // on logind wake so SystemClock re-reads wall time without dropping
         // Home's Back handler or pausing Owl.
         if ("shown" in item) item.shown = Qt.binding(function() { return cell.shown && !root.wakeWaking })
+        if ("panelOff" in item) item.panelOff = Qt.binding(function() { return root.owlPanelOff && !root.wakeWaking })
       }
     }
 

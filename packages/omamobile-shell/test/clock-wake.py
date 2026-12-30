@@ -46,6 +46,7 @@ home_block = extract_between(
     "  Loader {\n    id: wakeLink",
     "  // The app drawer (omamobile.launcher's root",
 ).replace("../omamobile.bar/", "omamobile.bar/")
+assert 'item.panelOff = Qt.binding(function() { return root.owlPanelOff && !root.wakeWaking })' in (plugins / "omamobile.home/Home.qml").read_text()
 widget_shown_line = '        if ("shown" in item) item.shown = Qt.binding(function() { return '
 widget_shown_expr = extract_between(home_src, widget_shown_line, " })").split(widget_shown_line, 1)[1]
 
@@ -283,12 +284,13 @@ TestCase {
 
   function test_darkScreenUnblankAndDestroyedClient() {
     var h = make(homeComp, { owlPanelOff: true })
-    var cw = make(clockWidgetComp, { shown: Qt.binding(function() { return h.widgetShown }) })
+    var cw = make(clockWidgetComp, { shown: Qt.binding(function() { return h.widgetShown }),
+                                     panelOff: Qt.binding(function() { return h.owlPanelOff && !h.wakeWaking }) })
     var clockCW = findChild(cw, "homeClockWidgetClock")
     verify(clockCW)
     compare(h.homeShown, false)
     compare(h.widgetShown, false)
-    compare(clockCW.enabled, false)
+    compare(clockCW.enabled, true, "the minute goes on in the dark: Home hears of a lit screen only at its next look")
 
     // Sleep + dark wake: panel still off -> widgetShown stays false.
     var t1 = Quickshell.clockMs + 35 * 60 * 1000
@@ -297,7 +299,8 @@ TestCase {
     wait(10)
     compare(h.homeShown, false)
     compare(h.widgetShown, false)
-    compare(clockCW.enabled, false)
+    tryCompare(clockCW, "enabled", true, 500)
+    compare(clockCW.date.getTime(), t1, "a wake in the dark is read at once, before anybody looks")
 
     // Power button lights screen -> owlPanelOff becomes false -> clock refreshes immediately.
     h.owlPanelOff = false
