@@ -417,14 +417,22 @@ PATH=$t/tz:$PATH lib/omamobile-waydroid-timezone later waydroid lxc start-host |
 
 # Android's start changes owner and mode in /proc, which counts for the whole phone: put back once it is up, or never came
 mkdir -p "$t/proc"; printf '#!/bin/bash\necho "chown $*" >>"$TZT/calls"\n' > "$t/tz/chown"; chmod +x "$t/tz/chown"
+mkdir -p "$t/tracing"
 for waited in "2 5" "9 3"; do
+  chmod 755 "$t/tracing"
   for f in cmdline kmsg slabinfo; do rm -f "$t/proc/$f"; : > "$t/proc/$f"; chmod 440 "$t/proc/$f"; done
   ln -sfn ../usr/share/zoneinfo/Asia/Kolkata "$t/tz/localtime"
   # shellcheck disable=SC2086
-  got=$(PROC=$t/proc tz $waited)
+  got=$(PROC=$t/proc TRACING=$t/tracing tz $waited)
   [[ $(stat -c %a "$t/proc/cmdline" "$t/proc/kmsg" "$t/proc/slabinfo" | tr '\n' ' ') == "444 400 400 " && $got == *"chown 0:0 $t/proc/cmdline"* ]] \
     || fail "/proc stays changed after Android's start: $got"
+  [[ $(stat -c %a "$t/tracing") == 700 && $got == *"chown 0:0 $t/tracing"* ]] || fail "kernel tracing stays open after Android's start: $got"
 done
+# Android has stopped; and a phone without the folder gets no error and no new folder
+chmod 755 "$t/tracing"; : > "$t/tz/calls"
+got=$(TZT=$t/tz PATH=$t/tz:$PATH PROC=$t/no-proc TRACING=$t/tracing lib/omamobile-waydroid-timezone proc 2>&1)
+[[ -z $got && $(stat -c %a "$t/tracing") == 700 && $(<"$t/tz/calls") == "chown 0:0 $t/tracing" ]] || fail "kernel tracing stays open after Android's end: $got"
+got=$(PROC=$t/no-proc TRACING=$t/no-tracing lib/omamobile-waydroid-timezone proc 2>&1) && [[ -z $got && ! -e $t/no-tracing ]] || fail "no tracing folder: $got"
 rm "$t/tz/chown"
 
 # After the container service ended: Android killed if it is still there, its mounts gone, last one first, a stuck one detached
@@ -433,7 +441,7 @@ printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; cat "$ST/state"\n' > "$t/
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"\n' > "$t/st/lxc-stop"
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; [[ $1 == -l || $1 != *rootfs/vendor ]] || sleep 30\n' > "$t/st/umount"; chmod +x "$t/st/"*
 printf '%s\n' '/dev/loop0 /var/lib/waydroid/rootfs ext4 ro 0 0' '/dev/loop1 /var/lib/waydroid/rootfs/vendor ext4 ro 0 0' '/dev/sda19 / btrfs rw 0 0' '/dev/sda19 /var/lib/waydroid2/x btrfs rw 0 0' > "$t/st/mounts"
-stopped() { echo "$1" > "$t/st/state"; : > "$t/st/calls"; PROC=$t/no-proc ST=$t/st MOUNTS=$t/st/mounts PATH=$t/st:$PATH lib/omamobile-waydroid-stopped >/dev/null 2>&1 || echo failed; cat "$t/st/calls"; }
+stopped() { echo "$1" > "$t/st/state"; : > "$t/st/calls"; PROC=$t/no-proc TRACING=${TRACING:-$t/no-tracing} ST=$t/st MOUNTS=$t/st/mounts PATH=$t/st:$PATH lib/omamobile-waydroid-stopped >/dev/null 2>&1 || echo failed; cat "$t/st/calls"; }
 s0=$SECONDS; got=$(stopped RUNNING); ((SECONDS - s0 < 12)) || fail "a stuck unmount holds up the restart"
 [[ $got == "lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH
 lxc-stop -P /var/lib/waydroid/lxc -n waydroid -k
@@ -441,6 +449,9 @@ umount /var/lib/waydroid/rootfs/vendor
 umount -l /var/lib/waydroid/rootfs/vendor
 umount /var/lib/waydroid/rootfs" ]] || fail "after the container service: $got"
 : > "$t/st/mounts"; [[ $(stopped STOPPED) == "lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH" ]] || fail "after a clean stop there is nothing to do"
+chmod 755 "$t/tracing"; printf '#!/bin/bash\nexit 0\n' > "$t/st/chown"; chmod +x "$t/st/chown"
+TRACING=$t/tracing stopped STOPPED >/dev/null; [[ $(stat -c %a "$t/tracing") == 700 ]] || fail "kernel tracing stays open when the container service ends"
+rm "$t/st/chown"
 # LXC doesn't answer: Android is killed before its mounts are taken away
 printf '#!/bin/bash\necho "${0##*/} $*" >>"$ST/calls"; exec sleep 30\n' > "$t/st/lxc-info"
 echo '/dev/loop0 /var/lib/waydroid/rootfs ext4 ro 0 0' > "$t/st/mounts"; got=$(stopped "")

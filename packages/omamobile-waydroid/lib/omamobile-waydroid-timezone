@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 # Android's clock shows GMT until someone sets its time zone: take the phone's. And once Android is up, undo what its
 # start changes in the phone's /proc: owner and mode there count for the whole phone ("chown root radio /proc/cmdline"
-# leaves the phone's own programs unable to read the kernel's start line).
+# leaves the phone's own programs unable to read the kernel's start line). The same for kernel tracing: Android opens its folder
+# and many files in it to every program on the phone.
 #   omamobile-waydroid-timezone later   from LXC's start (it adds words of its own); never holds up or fails the start
 #   omamobile-waydroid-timezone now     wait until Android is up, then set it (omamobile-waydroid-timezone.service)
-#   omamobile-waydroid-timezone proc    put /proc back (also when Android has stopped, for a start that never finished)
+#   omamobile-waydroid-timezone proc    put /proc and the tracing folder back (also when Android has stopped, for a start that never finished)
 set -uo pipefail
 if [[ ${1:-} == later ]]; then systemctl restart --no-block omamobile-waydroid-timezone.service || true; exit 0; fi
 put_proc_back() {
@@ -14,6 +15,9 @@ put_proc_back() {
     [[ -e ${PROC:-/proc}/${f%:*} ]] || continue
     chown 0:0 "${PROC:-/proc}/${f%:*}" && chmod "${f#*:}" "${PROC:-/proc}/${f%:*}" || echo "couldn't put /proc/${f%:*} back" >&2
   done
+  # closed as the kernel makes it; nobody gets past it to the opened files
+  f=${TRACING:-/sys/kernel/tracing}
+  [[ ! -d $f ]] || { chown 0:0 "$f" && chmod 700 "$f"; } || echo "couldn't close $f" >&2
 }
 if [[ ${1:-} == proc ]]; then put_proc_back; exit 0; fi
 [[ ${1:-} == now ]] || { sed -n '/^#   /p' "$0"; exit 2; }
