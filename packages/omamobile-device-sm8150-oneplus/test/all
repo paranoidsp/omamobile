@@ -572,6 +572,7 @@ pass "notification bridge"
 # A battery that gives out before its shown level: the rule, and end to end on a private bus with a made-up UPower
 [[ -L vendor/systemd/user/graphical-session.target.wants/omamobile-sm8150-battery-weak.service ]] || fail "the weak battery warning starts with the session"
 python3 test/battery-weak.py "$r/usr/lib/omamobile/sm8150-oneplus/battery-weak" || fail "battery-weak"
+sed -n '/^post_upgrade()/,/^}/p' omamobile-device-sm8150-oneplus.install | grep -c 'try-restart omamobile-sm8150-wifi-dead-aps.service' >/dev/null || fail "an update restarts the Wi-Fi watcher"
 sed -n '/^post_upgrade()/,/^}/p' omamobile-device-sm8150-oneplus.install | grep -cx '  start_battery_weak' >/dev/null || fail "an update starts the weak battery warning at once"
 pass "weak battery warning"
 
