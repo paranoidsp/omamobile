@@ -276,6 +276,70 @@ echo false >"$t/locked"
 press; grep -q "omarchy-system-lock" "$log" || fail "an unanswered screen state reads as lit: the press locks"
 echo "ok - power key: lock, screen off, and wake by lock and screen state"
 
+# OMAMOBILE_POWER_KEY_WAKE=press (OnePlus 7 and 7T): a dark screen lights as the key goes down, the display before any
+# question; the release then has nothing left to do. Everything else is the shared default. The connector says dark here.
+# (OMAMOBILE_POWER_KEY_ANDROID=1 has its own wake on the press and wins.)
+if [[ ${OMAMOBILE_POWER_KEY_ANDROID:-} != 1 ]]; then
+cp "$t/bin/hyprctl" "$t/bin/hyprctl.kept"; cp "$t/bin/omarchy-shell" "$t/bin/omarchy-shell.kept"; cp "$t/bin/pgrep" "$t/bin/pgrep.kept"
+cat >"$t/bin/hyprctl" <<STUB
+#!/bin/bash
+if [[ \$1 == monitors ]]; then printf '[{"dpmsStatus": %s}]\n' "\$(cat "$t/dpms")"; exit 0; fi
+if [[ "\$*" == *dpms*enable* ]]; then echo "display on" >>"$log"; echo true >"$t/dpms"; echo On >"$t/sys/class/drm/card0-DSI-1/dpms"; exit 0; fi
+printf '{"class": "%s"}\n' "\$(cat "$t/class")"
+STUB
+cat >"$t/bin/omarchy-shell" <<STUB
+#!/bin/bash
+[[ "\$*" == "lock isLocked" ]] && { echo "asked isLocked" >>"$log"; cat "$t/locked"; exit 0; }
+[[ "\$*" == "lock status" ]] && { printf '{"locked":true,"secure":%s}\n' "\$(cat "$t/secure")"; exit 0; }
+echo "omarchy-shell \$*" >>"$log"
+[[ "\$*" == "lock wake" ]] && { [[ \$(cat "$t/locked") == true ]] && echo ok || echo unlocked; }
+exit 0
+STUB
+chmod +x "$t"/bin/*
+pkeys() { OMAMOBILE_POWER_KEY_WAKE=press keys "$@"; }
+goes_dark() { echo false >"$t/dpms"; echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"; }
+is_lit() { echo true >"$t/dpms"; echo On >"$t/sys/class/drm/card0-DSI-1/dpms"; }
+echo true >"$t/secure"
+for locked in true false; do
+  echo $locked >"$t/locked"; goes_dark; reset; pkeys power-down; sleep 0.2
+  grep -q "^display on" "$log" || fail "press wakes: dark (locked $locked), the display goes on before the key is let go"
+  grep -q "asked isLocked" "$log" && fail "press wakes: no question comes before the display (locked $locked)"
+  pkeys power-up; sleep 0.6
+  [[ $(grep -c "^display on" "$log") == 1 ]] || fail "press wakes: once per press (locked $locked)"
+  grep -qE "brightness-display off|omarchy-system-lock|lock dark|sleepd now" "$log" && fail "press wakes: the release turns nothing off (locked $locked)"
+  [[ ! -e $t/run/omamobile-keys/woke-on-press ]] || fail "press wakes: the release takes the mark away (locked $locked)"
+done
+# a lit screen: the press alone does nothing, the release turns it off, as before
+echo true >"$t/locked"; is_lit; reset; pkeys power-down; sleep 0.2
+grep -qE "display on|brightness-display|lock wake" "$log" && fail "press wakes: a lit screen waits for the release"
+pkeys power-up; sleep 0.3; grep -q "omarchy-brightness-display off" "$log" || fail "press wakes: lit and locked, the release turns the screen off"
+echo false >"$t/locked"; is_lit; reset; pkeys power-down; pkeys power-up; sleep 0.3
+grep -q "omarchy-system-lock" "$log" || fail "press wakes: lit and unlocked, a press still locks"
+# a mark whose release never came (Hyprland drops it after a second key) doesn't eat the next press
+echo true >"$t/locked"; is_lit; reset; mkdir -p "$t/run/omamobile-keys"; echo 1 >"$t/run/omamobile-keys/woke-on-press"
+pkeys power-down; pkeys power-up; sleep 0.3; grep -q "omarchy-brightness-display off" "$log" || fail "press wakes: a mark left over doesn't eat a press"
+# the press before is still at work: this one decides on its release, behind it
+goes_dark; reset; mkdir -p "$t/run/omamobile-keys"
+flock "$t/run/omamobile-keys/short.lock" sleep 0.8 & sleep 0.1
+pkeys power-down; sleep 0.1; grep -q "display on" "$log" && fail "press wakes: not while the press before is still at work"
+pkeys power-up; wait; sleep 0.6; grep -q "display on" "$log" || fail "press wakes: behind the press before, the release wakes"
+# held: locked, one wake and no menu; the screenshot chord from a dark screen takes none, as before
+goes_dark; reset; pkeys power-down; sleep 1; pkeys power-up; sleep 0.2
+[[ $(grep -c "^display on" "$log") == 1 ]] || fail "press wakes: held, it wakes once"
+grep -qE "omarchy-menu|brightness-display off" "$log" && fail "press wakes: held on the lock, no menu and it stays lit"
+goes_dark; reset; pkeys power-down; pkeys volume-down; sleep 0.9
+grep -q "screenshot" "$log" && fail "press wakes: no screenshot from a dark screen"
+# dark with the screensaver up and no lock: the press locks
+printf '#!/bin/bash\nexit 0\n' >"$t/bin/pgrep"
+echo false >"$t/locked"; goes_dark; reset; pkeys power-down; pkeys power-up; sleep 0.5
+grep -q "omarchy-system-lock" "$log" || fail "press wakes: over the screensaver it locks"
+# without the switch nothing happens before the release
+echo true >"$t/locked"; goes_dark; reset; keys power-down; sleep 0.2
+grep -qE "display on|brightness-display on" "$log" && fail "without the switch the press alone wakes nothing"
+is_lit; for f in hyprctl omarchy-shell pgrep; do mv "$t/bin/$f.kept" "$t/bin/$f"; done
+echo "ok - power key, wake on the press: display first, once, and the release leaves it lit"
+fi
+
 # A double tap on the touchscreen (omamobile-doubletap): a dark screen wakes
 # as a short press wakes it, locked or not; a lit one is left alone.
 cat >"$t/bin/hyprctl" <<STUB

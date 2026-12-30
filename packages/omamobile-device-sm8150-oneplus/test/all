@@ -124,6 +124,7 @@ grep -c '^ExecStartPre=-/usr/lib/omamobile/sm8150-oneplus/sleep-data down$' "$sd
 grep -c '^ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/sleep-data up$' "$sd" >/dev/null || fail "sleep-data up drop-in present and non-blocking"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/sleep-data ]] || fail "sleep-data is where the drop-in looks for it"
 grep -c '^OMAMOBILE_SLEEP_CABLE=awake$' "$r/usr/lib/environment.d/50-omamobile-sm8150-sleep.conf" >/dev/null || fail "the cable keeps these phones awake"
+grep -c '^OMAMOBILE_POWER_KEY_WAKE=press$' "$r/usr/lib/environment.d/50-omamobile-sm8150-power-key.conf" >/dev/null || fail "a dark screen lights as the power key goes down"
 pass "every suspend has a wake armed, or doesn't happen; the cable keeps the phone awake"
 # heartbeat profiles write a drop-in and the hold
 hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"

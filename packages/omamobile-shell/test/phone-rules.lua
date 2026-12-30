@@ -199,16 +199,20 @@ local f9 = find("F9", true)
 check(#f9 == 1 and f9[1].dispatcher == "voxtype record stop", "F9 still stops Voxtype on release")
 
 -- Going home and app switches change workspaces: a short fade, the last
--- word on the workspaces leaf, and nothing else of Omarchy's animations.
+-- word on the workspaces leaf; a shorter one for the display; nothing else of Omarchy's animations.
 local ws = nil
 for _, a in ipairs(animations) do if a.leaf == "workspaces" then ws = a end end
 if os.getenv("FADE_CASE") == "refused" then
-  -- every check above and below ran on a phone.lua whose two fade calls raised an error
+  -- every check above and below ran on a phone.lua whose fade calls raised an error
   check(#animations == 0 and next(curves) == nil, "a refused fade leaves the cut, and phone.lua loads past it")
 else
   check(ws ~= nil and ws.enabled == true and ws.style == "fade" and ws.speed > 0 and ws.speed <= 3,
     "going home and switching apps fade in at most 300 ms")
-  check(#animations == 1, "phone.lua changes no other animation")
+  local on = nil
+  for _, a in ipairs(animations) do if a.leaf == "fadeDpms" then on = a end end
+  check(on ~= nil and on.enabled == true and on.speed > 0 and on.speed <= 1 and curves[on.bezier] ~= nil,
+    "the display comes on within 100 ms of its first frame, and still goes off through black")
+  check(#animations == 2, "phone.lua changes no other animation")
   -- Hyprland rejects an animation whose curve it doesn't know: the fade's is one phone.lua defines itself
   local curve = ws and curves[ws.bezier]
   check(curve ~= nil and curve.type == "bezier" and #curve.points == 2, "the fade's curve is defined in phone.lua")

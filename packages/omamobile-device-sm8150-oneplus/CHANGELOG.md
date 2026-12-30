@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.24
+
+- With omamobile-shell 0.2.189-1.42 a dark screen lights as soon as you press the power key, no longer when you let it go
+  (from the next start on).
+
 ## 0.13.23
 
 - A modem crash (it also takes Wi-Fi with it) now restarts only the modem. The phone restarts only if that does not help.
