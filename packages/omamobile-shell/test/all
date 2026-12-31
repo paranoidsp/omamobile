@@ -1669,6 +1669,7 @@ bash -n bin/omamobile-onboarding || fail "omamobile-onboarding parses"
 bash test/onboarding-fingerprint.sh || fail "omamobile-onboarding's fingerprint offer"
 bash test/onboarding-mobile.sh || fail "omamobile-onboarding's SIM line"
 bash test/onboarding-identity.sh || fail "omamobile-onboarding's name and email"
+bash test/onboarding-first-start.sh || fail "omamobile-onboarding after an encrypted first start"
 
 # The Mobile network page (omamobile.mobilenetwork): on for new and existing
 # users, Setup > Mobile network only where the modem stack is, the Mobile
