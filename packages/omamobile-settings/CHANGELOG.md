@@ -8,6 +8,11 @@ What changes for someone using the phone, newest first. A version is what `pacma
   made within five seconds are saved together. A ring at the top shows the seconds, a tick that they are saved.
 - Recent changes: of changes saved together, each can be undone alone.
 
+## 0.2.0-83 (unreleased)
+
+- The alarm has a louder sound of its own: short high beeps, soft at first and at full level after 10 seconds.
+  If it can't be played, the old alarm sound plays.
+
 ## 0.2.0-82 (unreleased)
 
 - Two new times: Display > "Turn the screen off after" (15 s to 10 min) and Lock & Security > "Lock after" (when the

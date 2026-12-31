@@ -239,3 +239,6 @@ apply = "live"                             # live, session (next login) or reboo
 `omamobile-set build --stream --all` shows what each `get` answers on a phone and how long it took (`ms`).
 
 Offline tests: `test/settings-cli.py` (71 checks: fake backends, a scratch repo, no hardware).
+
+The alarm sound is ours (`sounds/alarm.oga`, `sounds/alarm-rise.oga`, written by `sounds/make-alarm.py`, MIT).
+`test/alarm-sound.py` keeps its levels within what the freedesktop ringtone gives the speaker.

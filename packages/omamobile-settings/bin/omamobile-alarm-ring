@@ -6,6 +6,8 @@ Do not disturb never keeps it quiet.
 Runs until it is stopped (SIGTERM) or SECONDS are over (300). `--how [MODE]` only prints loud, vibrate or off.
 The sound goes out as an alarm, so it has the Alarms volume (feedbackd plays everything at the ringer's), and never
 below that volume's floor. The vibration is feedbackd's, past the sound mode (our entry in its allow-important list).
+The sound is our own (sounds/make-alarm.py), soft at first and at full level after 10 s. Without it, or if it can't be
+played, the freedesktop alarm sound plays instead.
 In doubt it rings: an answer we can't read, a missing sound file or player must not keep an alarm quiet, and what isn't
 up yet (an alarm that was due while the phone started) is tried again until the end. It lights the screen as a call does.
 ALARM_FAKE (tests): a directory with stand-ins for the programs.
@@ -20,7 +22,9 @@ import time
 FAKE = os.environ.get("ALARM_FAKE", "")
 HERE = os.path.dirname(os.path.realpath(__file__))
 HAPTICS = os.path.join(HERE, "../backends/haptics.py") if FAKE else "/usr/lib/omamobile-settings/backends/haptics.py"
-SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+SOUNDS = os.environ.get("ALARM_SOUNDS") or os.path.join(HERE, "../sounds") if FAKE else "/usr/share/omamobile-settings/sounds"
+RISE, FULL = os.path.join(SOUNDS, "alarm-rise.oga"), os.path.join(SOUNDS, "alarm.oga")
+FALLBACK = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 FLOOR = 10
 
 
@@ -60,9 +64,16 @@ def fbcli(profile, seconds):
         return None
 
 
-def play():
+def there(path):
     try:
-        return subprocess.Popen([tool("pw-play"), "--media-role", "Alarm", SOUND], stdin=subprocess.DEVNULL,
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def play(sound):
+    try:
+        return subprocess.Popen([tool("pw-play"), "--media-role", "Alarm", sound], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         return None
@@ -88,6 +99,7 @@ def ring(seconds):
     own = way == "loud"        # our own player; False: feedbackd plays the sound as well, until ours works
     again = {"buzz": 0, "sound": 0}                              # not before
     started = 0
+    playing, risen, strikes, fallback = None, False, 0, False    # strikes: plays of our sound that failed
 
     def buzz():
         kids["buzz"] = fbcli("quiet" if own or way == "vibrate" else "full", max(1, round(end - time.monotonic())))
@@ -103,12 +115,25 @@ def ring(seconds):
             s = kids.get("sound")
             done = s is not None and s.poll() is not None
             works = s is not None and (s.poll() == 0 or not done and now - started > 1)
+            if done and playing:                                 # what the play that ended says about the next one
+                if s.poll() == 0:
+                    risen = risen or playing == RISE
+                    if playing == FALLBACK:
+                        fallback = strikes >= 2                  # ours failed twice between plays that worked: it is broken
+                    else:
+                        strikes = 0
+                elif playing == FALLBACK:
+                    strikes, fallback = 0, False                 # neither plays: not the file's fault
+                else:
+                    strikes, fallback = strikes + 1, True
+                playing = None
             if way == "loud" and started and works != own and (works or s is None or done):
                 own = works                                      # ours failed (no player, file or sound server yet), or works now
                 stop({"buzz": kids["buzz"]})
                 buzz()
             if way == "loud" and (s is None or done) and now >= again["sound"]:
-                kids["sound"], started = play(), now
+                playing = FALLBACK if fallback or not (there(RISE) and there(FULL)) else FULL if risen else RISE
+                kids["sound"], started = play(playing), now
                 again["sound"] = now if works or not s else now + 2
             time.sleep(.2)
     finally:

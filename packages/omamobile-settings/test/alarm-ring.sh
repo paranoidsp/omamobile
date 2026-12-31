@@ -22,8 +22,9 @@ if select.select([0], [], [], 60)[0]: print("ENDED by its input", file=open("$t/
 F
 cat >"$t/fake/pw-play" <<F
 #!/bin/sh
-echo "sound \$2" >>"$t/log"
+echo "sound \$2 \${3##*/}" >>"$t/log"
 [ ! -e "$t/noplay" ] || exit 1
+case \$3 in "$t"/*|*/sounds/alarm*) [ ! -e "$t/badsound" ] || exit 1 ;; esac
 exec sleep .1
 F
 cat >"$t/fake/omamobile-volume" <<F
@@ -102,6 +103,15 @@ ok "an Alarms volume that is muted or at nothing is lifted, any other left alone
 grep -qx "light lock wake" "$t/log" || no "the screen"
 "$b" set profile silent; rings; [[ ! -s $t/log ]] || no "an alarm that stays off leaves the screen dark"
 "$b" set profile vibrate; ok "it lights the screen as a call does, and not when it stays off"
+sounds() { grep "^sound" "$t/log" | cut -d' ' -f3 | paste -sd' '; }
+rings 2; [[ $(sounds) == "alarm-rise.oga alarm.oga"* && $(grep -c alarm-rise "$t/log") == 1 ]] || no "soft once, then full: $(sounds)"
+ok "our own sound: the rising one first, once, then the full one"
+mkdir "$t/nosound"; ALARM_SOUNDS=$t/nosound rings; [[ $(sounds) == "alarm-clock-elapsed.oga"* && $(sounds) != *alarm.oga* ]] || no "no file of ours: $(sounds)"
+: >"$t/nosound/alarm-rise.oga"; : >"$t/nosound/alarm.oga"; ALARM_SOUNDS=$t/nosound rings; [[ $(sounds) == "alarm-clock-elapsed.oga"* ]] || no "empty files of ours: $(sounds)"
+ok "without our files the freedesktop alarm sound plays"
+touch "$t/badsound"; : >"$t/log"; "$ring" 7 </dev/null; rm "$t/badsound"
+[[ $(sounds) == "alarm-rise.oga alarm-clock-elapsed.oga alarm-rise.oga alarm-clock-elapsed.oga alarm-clock-elapsed.oga"* ]] || no "our files can't be played: $(sounds)"
+ok "a file of ours that can't be played: the freedesktop one plays, and stays after the second failure"
 touch "$t/noplay"; rings; grep -q "^buzz full important" "$t/log" || no "no sound from the player: feedbackd plays it"
 : >"$t/log"; "$ring" 9 & p=$!; sleep 2; rm "$t/noplay"; wait $p; tail -4 "$t/log" | grep -c "^sound Alarm" >/dev/null || no "the player is tried again"
 tail -n +2 "$t/log" | grep "^buzz" | tail -1 | grep -c "^buzz quiet" >/dev/null || no "feedbackd's sound goes when ours plays"
