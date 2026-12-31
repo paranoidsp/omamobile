@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # The real Bubble.qml offscreen over a drawing of Settings' rows (cards from 20 px in): in full at first, then
-# tucked clear of the cards on either edge.
+# tucked as a pill on either edge.
 #   bash test/bubble-tuck OUTDIR     (exit 77: no quickshell or Omarchy shell here)
 set -euo pipefail
 out=${1:?Usage: bubble-tuck OUTDIR}
@@ -50,7 +50,7 @@ ShellRoot {
   function note(n) { var i = find(b, "bubble"); console.log("geo " + n + " " + JSON.stringify({ x: i.x, w: i.width, y: i.y, tucked: b.tucked }))
     view.grabToImage(function(r) { r.saveToFile(Quickshell.env("OUT") + "/bubble-" + n + ".png") }) }
   property var steps: [
-    [600, () => note("out")], [2800, () => note("tucked-right")],
+    [600, () => note("out")], [2800, () => { note("tucked-right"); var a = find(b, "bubbleHitArea"); console.log("hit " + a.x + " " + a.width) }],
     [50, () => { b.place = { edge: "left", y: 0.5 } }], [500, () => note("tucked-left")],
     [50, () => { b.comeOut() }], [500, () => note("out-left")],
     [50, () => { b.tuck = false }], [3000, () => note("tuck-off")], [600, () => Qt.quit()]]
@@ -71,8 +71,9 @@ def ok(c, m):
 r = [ok(len(g) == 5 and not bad, "Bubble.qml runs: %s %s" % (sorted(g), bad[:3]))]
 if len(g) == 5:
     r += [ok(not g["out"]["tucked"] and g["out"]["w"] > 50, "in full at first"),
-          ok(g["tucked-right"]["x"] >= 460 and g["tucked-right"]["x"] + g["tucked-right"]["w"] == 480, "right edge: clear of the cards (%s)" % g["tucked-right"]),
-          ok(g["tucked-left"]["x"] == 0 and g["tucked-left"]["w"] <= 20, "left edge: clear of the cards (%s)" % g["tucked-left"]),
+          ok(g["tucked-right"]["x"] == 452 and g["tucked-right"]["x"] + g["tucked-right"]["w"] == 480, "right edge: a pill wide enough to hit (%s)" % g["tucked-right"]),
+          ok(g["tucked-left"]["x"] == 0 and g["tucked-left"]["w"] == 28, "left edge: a pill wide enough to hit (%s)" % g["tucked-left"]),
+          ok("hit 440 40" in text, "a finger beside the pill still hits it"),
           ok(g["out-left"]["w"] > 50 and g["out-left"]["x"] == 6, "comes out in full"),
           ok(g["tuck-off"]["w"] > 50 and not g["tuck-off"]["tucked"], "tuck off: stays in full")]
 sys.exit(0 if all(r) else 1)

@@ -126,8 +126,10 @@ Item {
   readonly property int size: Math.max(52, Style.space(56))
   readonly property int margin: Style.space(6)
 
-  // Under the 20 px side margin of the phone's apps (Settings' pageMargin).
-  readonly property int tuckWidth: Model.tuckedWidth(18, size)
+  // A little over the 20 px side margin of the phone's apps (Settings' pageMargin): 18 was too narrow to hit. A finger
+  // may also land beside it, tuckReach further in.
+  readonly property int tuckWidth: Model.tuckedWidth(28, size)
+  readonly property int tuckReach: 12
 
   property real areaWidth: 0
   property real areaHeight: 0
@@ -287,7 +289,7 @@ Item {
       Item {
         id: hitArea
         objectName: "bubbleHitArea"
-        readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked || agentPanel.recording, bubble.dragging, root.backEdge)
+        readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked || agentPanel.recording, bubble.dragging, root.backEdge, root.tucked ? root.tuckReach : 0)
         x: bounds.x
         y: bubble.y
         width: root.inPanel ? 0 : bounds.width
@@ -380,6 +382,7 @@ Item {
         DragHandler {
           id: drag
           target: null
+          margin: root.tucked ? root.tuckReach : 0
           property bool backMode: false
           property string backEdgeSide: ""
           property bool backArmed: false
@@ -462,6 +465,7 @@ Item {
 
         TapHandler {
           id: tapper
+          margin: root.tucked ? root.tuckReach : 0
           gesturePolicy: TapHandler.DragThreshold
           // A tap starts, the next one sends. A hold talks until the finger lifts. Neither hides the button.
           property bool held: false

@@ -144,11 +144,14 @@ function isVerticalEdgeDrag(translationX, translationY, minVertical) {
 // The bubble's Wayland input hit rect: full width while tucked (so the whole
 // thin pill stays tappable) or dragging, and clipped clear of the back-gesture
 // edge strips while out in full so edge swipes pass straight to omamobile-back.
-function hitBounds(bubbleX, bubbleWidth, windowWidth, tucked, dragging, backEdge) {
+// reach: how far a tucked pill can be hit beyond what is drawn, towards the middle of the screen.
+function hitBounds(bubbleX, bubbleWidth, windowWidth, tucked, dragging, backEdge, reach) {
   var x = Number(bubbleX) || 0
   var w = Math.max(0, Number(bubbleWidth) || 0)
   var winW = Number(windowWidth) || 0
   var e = backEdge > 0 ? backEdge : BACK_EDGE
+  var r = tucked && !dragging && winW > 0 ? Math.max(0, Number(reach) || 0) : 0
+  if (r > 0) return x + w / 2 > winW / 2 ? { x: Math.max(0, x - r), width: w + r } : { x: x, width: w + r }
   if (tucked || dragging || winW <= 0) return { x: x, width: w }
   var left = Math.max(x, e)
   var right = Math.min(x + w, Math.max(left, winW - e))
