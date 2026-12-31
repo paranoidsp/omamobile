@@ -399,9 +399,9 @@ pass "bt-guard: reboot once on a boot-time WCN3998 wedge, never during a call, n
 [[ -L vendor/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "log-level unit is enabled by a vendor wants link"
 [[ -f $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service && -L $r/usr/lib/systemd/system/sysinit.target.wants/omamobile-sm8150-log-level.service ]] || fail "install stages the log-level unit and its link"
 grep -qx 'ExecStart=/usr/bin/systemctl log-level info' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit sets PID 1 to info"
-grep -qx 'ConditionPathExists=/etc/systemd/system.conf.d/99-omamobile-info.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs only with the carry switch"
-grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at debug by default"
-grep -qx 'SystemMaxUse=2G' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "journal capped at 2G"
+grep -qx 'ConditionPathExists=!/etc/systemd/system.conf.d/99-omamobile-debug.conf' $r/usr/lib/systemd/system/omamobile-sm8150-log-level.service || fail "log-level unit runs unless debug logging is on"
+grep -qx 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' $r/usr/lib/systemd/system.conf.d/20-omamobile-sm8150-log-level.conf || fail "services log at info by default"
+grep -qx 'SystemMaxUse=300M' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "journal capped at 300M"
 grep -qx 'SystemMaxFiles=1000' $r/usr/lib/systemd/journald.conf.d/30-omamobile-sm8150.conf || fail "the journal's size is its limit, not 100 files"
 # restart-note: a header once, a line a call, nothing that stops the caller
 rn=$(mktemp -d); note=$r/usr/lib/omamobile/sm8150-oneplus/restart-note; echo aaaa-bbbb-cccc >"$rn/boot"
@@ -615,12 +615,16 @@ test/gpu-autosuspend || fail "Adreno 640 autosuspend rule and version guard"
 
 # Settings > Debug logging: the switch writes the files the log-level unit and journald read, and removes them again
 t=$(mktemp -d); dl=bin/omamobile-sm8150-debug-log; export DEBUG_LOG_ROOT=$t
-[[ $("$dl" get) == on ]] || fail "debug logging is on by default"
-"$dl" set off; [[ $("$dl" get) == off ]] || fail "debug logging off"
-marker=$(sed -n 's/^ConditionPathExists=//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
-grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=info' "$t$marker" >/dev/null || fail "off writes the file the log-level unit waits for ($marker)"
-grep -x 'SystemMaxUse=300M' "$t/etc/systemd/journald.conf.d/99-omamobile-info.conf" >/dev/null || fail "off lowers the journal's cap"
-"$dl" set on; [[ $("$dl" get) == on && -z $(find "$t" -type f) ]] || fail "on removes both files"
+[[ $("$dl" get) == off ]] || fail "debug logging is off by default"
+old="$t/etc/systemd/system.conf.d/99-omamobile-info.conf $t/etc/systemd/journald.conf.d/99-omamobile-info.conf"   # "off" up to 0.13.26
+mkdir -p "$t"/etc/systemd/{system,journald}.conf.d; touch $old
+[[ $("$dl" get) == off ]] || fail "a phone that had it off keeps it off"
+"$dl" set on; [[ $("$dl" get) == on ]] || fail "debug logging on"
+for f in $old; do [[ ! -e $f ]] || fail "on takes the old off files away, they would win"; done
+marker=$(sed -n 's/^ConditionPathExists=!//p' vendor/systemd/system/omamobile-sm8150-log-level.service)
+grep -x 'DefaultEnvironment=SYSTEMD_LOG_LEVEL=debug' "$t$marker" >/dev/null || fail "on writes the file that stops the log-level unit ($marker)"
+grep -x 'SystemMaxUse=2G' "$t/etc/systemd/journald.conf.d/99-omamobile-debug.conf" >/dev/null || fail "on raises the journal's cap"
+"$dl" set off; [[ $("$dl" get) == off && -z $(find "$t" -type f) ]] || fail "off removes both files"
 "$dl" set maybe 2>/dev/null && fail "debug logging takes on or off only"
 unset DEBUG_LOG_ROOT; rm -rf "$t"
 # ... and what already runs is told too: every running systemd daemon, udev and the users' managers; logind is never restarted

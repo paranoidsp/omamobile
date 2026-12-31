@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.29
+
+- Detailed system logs are off unless you switch them on: Settings > System > Debug logging. The journal keeps up to 300 MB
+  instead of 2 GB. A phone whose logs were detailed needs the switch once after this update, before its next restart.
+
 ## 0.13.28
 
 - The notice about an install that was cut off no longer comes back once that install has run through. It begins with the
