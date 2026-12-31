@@ -7,6 +7,9 @@
 # and the sensor is ready (the fingerprint screen, omamobile.fingerprint).
 # Then Omarchy's own invitation to pick a default AI agent (Setup > Default
 # Agent): Omarchy shows it after the first update, a phone at first login.
+# After the first start of a phone installed encrypted (mobile-os #231: the
+# start image asked for the PIN), it also asks the time zone (Omarchy's menu)
+# and the Wi-Fi network, and opens by itself once.
 # With a SIM and the modem stack running, setup names the carrier and says
 # mobile data is set up automatically (nothing to type).
 #
@@ -25,6 +28,9 @@ fp_runner=${OMAMOBILE_FP_RUNNER:-/usr/lib/omamobile-fp/omamobile-fp-chroot}
 fp_image=${OMAMOBILE_FP_IMAGE:-/usr/lib/omamobile-fp/root}
 # the runner says here why it refused (off-reason: data-check recurs every boot)
 fp_uidir=${OMAMOBILE_FP_UIDIR:-/run/omamobile-fp-ui}
+# written by the start image's first start (header_copy=yes|no)
+first_start=${OMAMOBILE_FIRST_START:-/var/lib/omamobile/first-start}
+first_opened=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/first-start-opened
 fp_offered=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/fingerprint-offered
 
 has_identity() {
@@ -124,6 +130,37 @@ offer_fingerprint() {
   fp_mark_offered
 }
 
+# Omarchy's own time zone menu; nothing to ask without it.
+ask_timezone() {
+  command -v omarchy-menu-timezone >/dev/null || return 0
+  echo
+  echo "Your time zone:"
+  omarchy-menu-timezone || echo "Skipped. Set it later in the settings."
+}
+
+# A network from the list, connected by Omarchy's command; the password goes
+# on standard input, never on a command line. Skipped when Wi-Fi is already on
+# a network, or there is none to see.
+ask_wifi() {
+  command -v nmcli >/dev/null || return 0
+  nmcli -t -f TYPE,STATE device 2>/dev/null | grep -qx 'wifi:connected' && return 0
+  local list ssid password
+  list=$(nmcli --escape no -t -f SSID device wifi list --rescan yes 2>/dev/null | awk 'NF && !seen[$0]++')
+  [[ -n $list ]] || return 0
+  echo
+  while :; do
+    ssid=$(printf '%s\nSkip\n' "$list" | gum choose --header "Wi-Fi network") || return 0
+    [[ -n $ssid && $ssid != Skip ]] || return 0
+    password=$(gum input --password --header "Password for $ssid (empty for an open network)") || return 0
+    if [[ -z $password ]]; then
+      omarchy-network-wifi connect "$ssid" && return 0
+    else
+      printf '%s\n' "$password" | omarchy-network-wifi connect "$ssid" --password-stdin && return 0
+    fi
+    echo "That did not connect. Try again, or Skip."
+  done
+}
+
 # The SIM, when the modem stack runs: the carrier, and that mobile data is
 # set up on its own (sitd picks the APN from the SIM). Nothing to type; the
 # rare SIM without an APN is pointed at Setup > Mobile network. Silent with
@@ -159,6 +196,11 @@ elif sim == "ready":
 
 case "${1:-}" in
   --nudge)
+    # right after the first start: open by itself, once
+    if [[ -e $first_start && ! -e $first_opened ]]; then
+      mkdir -p "${first_opened%/*}" && : > "$first_opened"
+      exec "$0"
+    fi
     # one nudge at a time: the agent waits until the phone itself is set up
     if has_identity && has_pin; then
       if fp_wanted; then
@@ -195,6 +237,14 @@ case "${1:-}" in
       echo "Your phone already has a $(omamobile-set-pin --type) (change it, or switch between a PIN and a password, in System > PIN)."
     else
       omamobile-set-pin --inner
+    fi
+    if [[ -e $first_start ]]; then
+      ask_timezone
+      ask_wifi
+      if grep -qx 'header_copy=no' "$first_start" 2>/dev/null; then
+        echo
+        echo "No computer took a copy of the disk's key header. Keep backups."
+      fi
     fi
     line=$(mobile_network_line)
     if [[ -n $line ]]; then
