@@ -106,6 +106,13 @@ grep -qx "light lock wake" "$t/log" || no "the screen"
 sounds() { grep "^sound" "$t/log" | cut -d' ' -f3 | paste -sd' '; }
 rings 2; [[ $(sounds) == "alarm-rise.oga alarm.oga"* && $(grep -c alarm-rise "$t/log") == 1 ]] || no "soft once, then full: $(sounds)"
 ok "our own sound: the rising one first, once, then the full one"
+for c in full bell soft; do
+  "$b" set alarm-sound $c; rings 2; [[ $(sounds) == "$c-rise.oga $c.oga"* && $(sounds) != *alarm* ]] || no "the chosen sound $c: $(sounds)"
+done
+mkdir "$t/some"; cp "$here"/sounds/alarm*.oga "$t/some/"; ALARM_SOUNDS=$t/some rings; [[ $(sounds) == "alarm-rise.oga"* ]] || no "the chosen sound is gone: $(sounds)"
+"$b" set alarm-sound nonsense 2>/dev/null && no "only sounds there are"
+"$b" set alarm-sound beeps; rings; [[ $(sounds) == "alarm-rise.oga"* ]] || no "back to the beeps: $(sounds)"
+ok "the alarm sound chosen in Settings plays; one that is gone gives way to the beeps"
 mkdir "$t/nosound"; ALARM_SOUNDS=$t/nosound rings; [[ $(sounds) == "alarm-clock-elapsed.oga"* && $(sounds) != *alarm.oga* ]] || no "no file of ours: $(sounds)"
 : >"$t/nosound/alarm-rise.oga"; : >"$t/nosound/alarm.oga"; ALARM_SOUNDS=$t/nosound rings; [[ $(sounds) == "alarm-clock-elapsed.oga"* ]] || no "empty files of ours: $(sounds)"
 ok "without our files the freedesktop alarm sound plays"

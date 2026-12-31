@@ -43,3 +43,9 @@ echo 80 >"$tmp/vol"; level "${c}_speaker"; [[ $(<"$tmp/vol") == 80 ]] || fail "s
 rm -rf "$tmp/state"; echo 30 >"$tmp/vol"; level "${c}_speaker"
 [[ $(<"$tmp/vol") == 30 && -e $tmp/state/omamobile/speaker-full-level ]] || fail "a lower media level stays"
 pass "media once at 50 % at most"
+
+# The vibration motor's frequency, the same at load and for a driver that runs
+hz=$(sed -n 's/^options qcom_spmi_haptics play_rate_us=//p' "$r/usr/lib/modprobe.d/omamobile-guacamoleb-haptics.conf")
+((1000000 / hz >= 230 && 1000000 / hz <= 240)) || fail "the vibration motor runs at its resonance, 235 Hz: $hz us"
+grep -cx "w /sys/module/qcom_spmi_haptics/parameters/play_rate_us - - - - $hz" "$r/usr/lib/tmpfiles.d/omamobile-guacamoleb-haptics.conf" >/dev/null || fail "tmpfiles sets the same frequency"
+pass "vibration at the motor's resonance"

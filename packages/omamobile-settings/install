@@ -25,6 +25,7 @@ install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settin
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
 install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
+install -Dm755 "$source_dir/backends/haptics.sh" "$dest/usr/lib/omamobile-settings/backends/haptics.sh"
 install -Dm755 "$source_dir/backends/netinfo.sh" "$dest/usr/lib/omamobile-settings/backends/netinfo.sh"
 install -Dm755 "$source_dir/backends/netinfo.py" "$dest/usr/lib/omamobile-settings/backends/netinfo.py"
 install -Dm755 "$source_dir/backends/alarms.sh" "$dest/usr/lib/omamobile-settings/backends/alarms.sh"
@@ -84,7 +85,7 @@ install -Dm755 "$source_dir/bin/omamobile-report" "$dest/usr/bin/omamobile-repor
 install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
 install -Dm755 "$source_dir/bin/mobile-os" "$dest/usr/bin/mobile-os"
 install -Dm755 "$source_dir/bin/omamobile-alarm-ring" "$dest/usr/bin/omamobile-alarm-ring"
-for f in alarm-rise.oga alarm.oga; do install -Dm644 "$source_dir/sounds/$f" "$dest/usr/share/omamobile-settings/sounds/$f"; done
+for f in "$source_dir"/sounds/*.oga; do install -Dm644 "$f" "$dest/usr/share/omamobile-settings/sounds/${f##*/}"; done
 install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-alarm.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-alarm.gschema.override"
 for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
 for u in omamobile-settings-restore.service omamobile-settings-tick.service omamobile-settings-tick.timer omamobile-autobrightness.service omamobile-dnd-schedule.service omamobile-dnd-schedule.timer omamobile-nightlight.service omamobile-nightlight.timer; do

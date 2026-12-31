@@ -2,6 +2,16 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-87 (unreleased)
+
+- Sound & Haptics has a page Vibration: for the alarm, a call, a notification and a key press you set how strong and how
+  long it buzzes, the pause, and whether it starts softly. "Try" plays that one alone, "Back to our values" undoes your
+  changes to it.
+- The alarm and calls no longer buzz with a slow swell, which could grate: each buzz starts at once.
+- Messages, email and notifications all buzz the same way: twice, 0.1 s each.
+- Four alarm sounds to choose from (Sound & Haptics > Alarm sound), a tap plays each: the beeps, a warmer one, a bell and a
+  soft one. The beeps stay until you choose another.
+
 ## 0.2.0-86 (unreleased)
 
 - A power cut right after a change no longer damages the history of changes, and a history damaged earlier repairs

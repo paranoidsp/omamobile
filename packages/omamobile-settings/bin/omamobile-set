@@ -142,7 +142,7 @@ def now_iso():
 
 BACKEND_KEYS = ("set", "get", "get_path", "note_path", "map", "requires", "toggle", "toggle_inverted", "after", "try", "verify", "scope",
                 "choices_from", "enforce", "user_data", "confirm")
-PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "keywords", "order", "advanced", "widget", "unit", "glance", "labels", "preview", "needs")
+PRESENTATION_KEYS = ("title", "short", "page", "section", "summary", "keywords", "order", "advanced", "widget", "unit", "glance", "labels", "preview", "needs", "group")
 SCHEMA_ERRORS = []
 
 
@@ -233,7 +233,7 @@ def load_schema(repo_fragments=()):
 # The keyboard has a page of its own. Its package and the shell's say page System, section Keyboard (that also works with
 # an older Settings), so they are moved here, and put in groups; an id not listed goes to the last group.
 KEYBOARD_GROUPS = (
-    ("Vibration", ("haptics.keypress.enabled", "haptics.keypress.strength")),
+    ("Vibration", ("haptics.keypress.enabled", "haptics.keypress.strength", "haptics.keypress.length")),
     ("Size and language", ("keyboard.key-height", "keyboard.one-handed", "keyboard.number-row", "keyboard.layout")),
     ("Typing", ("keyboard.swipe-typing", "keyboard.key-popups", "keyboard.hold-symbols", "keyboard.space-moves-cursor",
                 "keyboard.backspace-words", "keyboard.likely-keys")),
@@ -2105,6 +2105,10 @@ def _q_notification(pr):
     return str(int(_haptics(pr)["notification"]))
 
 
+def _q_buzz(key):
+    return lambda pr: str(int(_haptics(pr)[key]))
+
+
 def _q_layout(pr):
     m = re.match(r"\[\('xkb', '([\w+-]+)'\)", _gsettings(pr, "get", "org.gnome.desktop.input-sources", "sources"))
     return m[1] if m else None
@@ -2168,6 +2172,8 @@ QUICK = {
     (_BACKENDS + "haptics.py", "get", "profile"): _q_sound_mode,
     (_BACKENDS + "haptics.py", "get", "keys"): _q_keys,
     (_BACKENDS + "haptics.py", "get", "notification"): _q_notification,
+    **{(_BACKENDS + "haptics.py", "get", k): _q_buzz(k) for k in (
+        "keypress", "keypress-length", "alarm", "alarm-length", "alarm-pause", "call", "call-length", "call-pause", "notification-length", "notification-pause")},
     (_BACKENDS + "input.sh", "get", "layout"): _q_layout,
     (_BACKENDS + "autobrightness.sh", "get", "on"): _q_autobrightness,
     ("/usr/lib/omamobile-settings/autobrightness", "--probe"): _q_light_sensor,
@@ -2244,7 +2250,7 @@ def build_stream(ctx, a):
     for i, s in sorted(ctx.schema.items(), key=lambda x: (x[1].get("page", "~"), x[1].get("order", 1000), x[0])):
         d = build_row(w, i, s)
         d["wants_live"], d["wants_check"] = wants_live(s, d["layer"]), "requires" in s
-        if a.get("all") or a.get("id") == i or a.get("page") and app_page(s) == a["page"] or a.get("glance") and s.get("glance"):
+        if a.get("all") or a.get("id") == i or a.get("page") and a["page"] in (app_page(s), s.get("group")) or a.get("glance") and s.get("glance"):
             d["probing"] = True
             asked.append((s, d["layer"]))
         rows.append(d)

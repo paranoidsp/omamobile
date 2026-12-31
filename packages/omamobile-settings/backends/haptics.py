@@ -12,11 +12,22 @@
                 `keys` is, which was for both before; the first change of either writes both down
   touch-strength  0-100  as keypress, for these
   notification  0-100  the buzz for notifications and messages; 0 = none
+  alarm, call   10-100 the same for a ringing alarm and an incoming call
+  alarm-length, call-length, notification-length   how long one buzz is, in ms
+  alarm-pause, call-pause, notification-pause      the pause after it; 0 for a notification: one buzz instead of two
+  alarm-soft, call-soft, notification-soft         on: the buzz starts weak. get answers in JSON, with a note where the
+                motor doesn't do that well
+  keypress-length  ms; 0 = by the strength (a weaker one is also shorter)
   max           0-100  feedbackd's max-haptic-strength, a cap over every vibration
   profile       ring | vibrate | silent   feedbackd's profile (full, quiet, silent): what the alert slider moves
   alarms-vibrate, alarms-silent   loud | vibrate | off   what alarms do in those two modes; get answers in JSON with a note
                 for "off". In ring mode they always ring. Do not disturb never counts. omamobile-alarm-ring asks
                 `haptics.py alarm`, which prints the one that counts now
+  alarm-sound   beeps | full | bell | soft   what an alarm plays
+
+  haptics.py try alarm|call|notification|keypress   plays that vibration as it is set, in every sound mode, also when
+                key presses are off. Another try, or `haptics.py quiet`, ends it.
+  haptics.py hear SOUND   plays an alarm sound for a few seconds, at the Alarms volume
 
 keypress, touch-strength and notification are a custom feedbackd theme, "omamobile-settings", in
 $XDG_CONFIG_HOME/feedbackd/themes, with the device's own theme (the DT's first compatible, e.g. oneplus,hotdogb) as its
@@ -25,8 +36,10 @@ the strengths are kept in $XDG_STATE_HOME/omamobile/haptics.json to write it fro
 the gsettings key org.sigxcpu.feedbackd theme, and feedbackd is told to reload (SIGHUP) after a change.
 HAPTICS_FAKE (tests): a directory whose gsettings stand-in is used and in which nothing is signalled.
 """
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 
@@ -34,23 +47,30 @@ SCHEMA = "org.sigxcpu.feedbackd"
 THEME = "omamobile-settings"
 DEFAULTS = {"keypress": 40, "touch-strength": 40, "notification": 70}
 SWITCHES = {"keys": "keypress", "touch": "touch-strength"}      # a switch and the strength it keeps while it is off
+# What a buzz is made of: (from, to, as shipped). Measured on the OnePlus 7 with its accelerometer (mobile-os
+# tools/haptics-measure.py): the motor needs 0.1 s to its full strength and 0.1 s to come to rest, so a shorter buzz stays
+# weaker than it is set and buzzes less than 0.1 s apart run together; it moves most evenly from 60 to 80 %.
+BUZZ = {"alarm": (10, 100, 60), "alarm-length": (100, 2000, 500), "alarm-pause": (100, 2000, 500),
+        "call": (10, 100, 60), "call-length": (100, 2000, 800), "call-pause": (100, 2000, 700),
+        "notification-length": (20, 500, 100), "notification-pause": (0, 500, 120), "keypress-length": (0, 60, 0)}
+SOFT = {"alarm-soft": False, "call-soft": False, "notification-soft": False}
+TAIL = 400      # ms of nothing at the end of a pattern: a late last step must not come after the pattern's end (see NOTE_EVENTS)
 ALARMS = {"alarms-vibrate": "loud", "alarms-silent": "off"}
+SOUNDS = ("beeps", "full", "bell", "soft")
 ALARM_CHOICES = ("loud", "vibrate", "off")
 PROFILES = {"ring": "full", "vibrate": "quiet", "silent": "silent"}
 TAP_EVENTS = {"key-pressed": "keys", "button-pressed": "touch"}
 # The default theme's full (ring) profile only has sounds for incoming calls and message-new-instant, so a plain
 # notification, an SMS or an email made none (found 2026-12-20): ring them with the freedesktop sound theme.
 RING_EVENTS = {"notification-new-generic": "message", "message-new-sms": "message-new-instant", "message-new-email": "message"}
-# event -> how the default theme buzzes it (feedbackd 0.8.9's default.json, quiet profile), at full strength.
-# The exception is the plain notification, there a pattern of 50, 250 and 50 ms: when feedbackd is held up for more than
-# 50 ms, the last step starts after the pattern's end and the motor counts as busy for good. From then on it drops
-# every vibration, calls too, until it restarts (OP7, 2026-12-23). Two rumbles (50 ms, 125 ms apart) can't do that.
-NOTE_EVENTS = {
-    "notification-new-generic": {"type": "VibraRumble", "duration": 350, "count": 2, "pause": 125},
-    "message-new-instant": {"type": "VibraRumble", "duration": 150},
-    "message-new-sms": {"type": "VibraRumble", "duration": 500, "count": 2, "pause": 100},
-    "message-new-email": {"type": "VibraRumble", "duration": 750, "count": 3, "pause": 100},
-}
+# All of these buzz the same way, as `notification` is set. A plain notification was a pattern of 50, 250 and 50 ms in the
+# default theme (feedbackd 0.8.9): when feedbackd is held up for more than 50 ms, the last step starts after the pattern's
+# end and the motor counts as busy for good. From then on it drops every vibration, calls too, until it restarts (OP7,
+# 2026-12-23). Rumbles can't do that; a pattern of ours ends with a long step of nothing.
+NOTE_EVENTS = ("notification-new-generic", "message-new-instant", "message-new-sms", "message-new-email")
+LOOP_EVENTS = {"alarm-clock-elapsed": "alarm", "phone-incoming-call": "call"}      # feedbackd repeats these
+TRY_EVENTS = {"alarm": "alarm-clock-elapsed", "call": "phone-incoming-call", "notification": "notification-new-generic",
+              "keypress": "omamobile-try-key"}      # the last one is in our theme only
 
 FAKE = os.environ.get("HAPTICS_FAKE", "")
 HOME = os.path.expanduser("~")
@@ -62,6 +82,7 @@ SYSTEM_THEMES = os.environ.get("HAPTICS_SYSTEM_THEMES", "/usr/share/feedbackd/th
 STATE_FILE = os.path.join(STATE, "omamobile", "haptics.json")
 DND_TILE = os.path.join(STATE, "omamobile", "dnd-prev-profile")        # omamobile-shell's tile-action.sh
 ALARMS_FILE = os.path.join(STATE, "omamobile", "alarms.json")
+RUN = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
 
 
 class Fail(Exception):
@@ -87,18 +108,23 @@ def strengths():
         s["touch"] = d["touch"] is True if "touch" in d else s["keys"]
         if "touch-strength" not in d:
             s["touch-strength"] = s["keypress"]
+        for k, (low, high, shipped) in BUZZ.items():
+            s[k] = min(high, max(low, int(d.get(k, shipped))))
+        for k, shipped in SOFT.items():
+            s[k] = d[k] is True if k in d else shipped
         return s
     except (OSError, ValueError, AttributeError, TypeError):
-        return dict(DEFAULTS, **{k: True for k in SWITCHES})
+        return dict(DEFAULTS, **{k: True for k in SWITCHES}, **{k: v[2] for k, v in BUZZ.items()}, **SOFT)
 
 
 def alarms():
     try:
         with open(ALARMS_FILE) as f:
             d = json.load(f)
-        return {k: d[k] if d.get(k) in ALARM_CHOICES else v for k, v in ALARMS.items()}
-    except (OSError, ValueError, AttributeError):
-        return dict(ALARMS)
+        return dict({k: d[k] if d.get(k) in ALARM_CHOICES else v for k, v in ALARMS.items()},
+                    **{"alarm-sound": d["alarm-sound"] if d.get("alarm-sound") in SOUNDS else SOUNDS[0]})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return dict(ALARMS, **{"alarm-sound": SOUNDS[0]})
 
 
 def alarm_mode():
@@ -154,6 +180,39 @@ def device_tap(parent):
     return None
 
 
+def restarts():
+    """The OnePlus 7T's driver stops the motor and starts it again, with a kick, for every change of strength while it
+    runs. feedbackd's own alarm and call fade in, ten changes in the first half second of every buzz: that grates."""
+    try:
+        with open(COMPAT_FILE, "rb") as f:
+            return f.read().split(b"\0")[0] == b"oneplus,hotdogb"
+    except OSError:
+        return False
+
+
+def climb(strength, length):
+    """The steps of one buzz that starts softly: [(magnitude, ms), ...]"""
+    if restarts():
+        n, step = 2, min(80, length // 2)
+    else:
+        n = max(2, min(4, length // 40))
+        step = min(60, length // n)
+    return [(round(strength * i / n, 2), step) for i in range(1, n)] + [(round(strength, 2), length - step * (n - 1))]
+
+
+def buzz(event, strength, length, pause, soft, count=1):
+    """One feedback: `count` buzzes with a pause after each. feedbackd starts it anew as long as an alarm or a call rings."""
+    if not strength:
+        return {"event-name": event, "type": "VibraRumble", "duration": 1, "magnitude": 0.0}
+    if not soft:
+        return {"event-name": event, "type": "VibraRumble", "duration": count * (length + pause), "count": count, "pause": pause,
+                "magnitude": round(strength, 2)}
+    steps = (climb(strength, length) + [(0.0, pause)]) * count
+    if event not in LOOP_EVENTS:
+        steps[-1] = (0.0, TAIL)
+    return {"event-name": event, "type": "VibraPattern", "magnitudes": [m for m, _ in steps], "durations": [d for _, d in steps]}
+
+
 def theme_text(s):
     return json.dumps(theme(s), indent=2) + "\n"
 
@@ -162,8 +221,8 @@ def theme(s):
     feedbacks = []
     parent = parent_theme()
     tap = device_tap(parent)
-    for e, switch in TAP_EVENTS.items():
-        k = s[SWITCHES[switch]] / 100 if s[switch] else 0
+    for e, switch in dict(TAP_EVENTS, **{TRY_EVENTS["keypress"]: "keys"}).items():
+        k = s[SWITCHES[switch]] / 100 if s[switch] or e not in TAP_EVENTS else 0
         if tap and k:
             # The device's tuned tap at the default of 40, scaled by the setting. Its length too: the AW8697 starts every
             # buzz with the same overdrive, which is most of an 18 ms tap, and the magnitude is at its top from 50 on.
@@ -174,13 +233,14 @@ def theme(s):
             # a short tap; stronger is also a little longer, since small motors barely move in 7 ms
             mag = [round(k, 2)]
             dur = [max(1, round(5 + 10 * k)) if k else 1]
+        if switch == "keys" and k and s["keypress-length"]:
+            dur = [s["keypress-length"]]
         feedbacks.append({"event-name": e, "type": "VibraPattern", "magnitudes": mag, "durations": dur})
-    n = s["notification"] / 100
-    for e, fb in NOTE_EVENTS.items():
-        fb = dict(fb, **{"event-name": e, "magnitude": round(n, 2)})
-        if not n:
-            fb["duration"] = 1
-        feedbacks.append(fb)
+    pause = s["notification-pause"]
+    for e in NOTE_EVENTS:
+        feedbacks.append(buzz(e, s["notification"] / 100, s["notification-length"], pause, s["notification-soft"], 2 if pause else 1))
+    for e, k in LOOP_EVENTS.items():
+        feedbacks.append(buzz(e, s[k] / 100, s[k + "-length"], s[k + "-pause"], s[k + "-soft"]))
     ring = [{"event-name": e, "type": "Sound", "effect": eff} for e, eff in RING_EVENTS.items()]
     return {"name": THEME, "parent-name": parent,
             "profiles": [{"name": "quiet", "feedbacks": feedbacks}, {"name": "full", "feedbacks": ring}]}
@@ -200,24 +260,129 @@ def reload_feedbackd():
     subprocess.run(["/usr/bin/pkill", "-HUP", "-u", str(os.getuid()), "-x", "feedbackd"], capture_output=True)
 
 
-def pct(value):
+def pct(value, low=0, high=100):
     try:
         v = int(value)
     except ValueError:
-        raise Fail("a whole number from 0 to 100")
-    if not 0 <= v <= 100:
-        raise Fail("a whole number from 0 to 100")
+        v = None
+    if v is None or not low <= v <= high:
+        raise Fail("a whole number from %d to %d" % (low, high))
     return v
+
+
+def tool(name):
+    return os.path.join(FAKE or "/usr/bin", name)
+
+
+def quiet():
+    """Ends what `try` or `hear` plays. Its own process group, and only while it is still that program."""
+    try:
+        with open(os.path.join(RUN, "omamobile-try.pid")) as f:
+            pid = int(f.read())
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            if b"haptics.py" in f.read():
+                os.killpg(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+
+
+def play(argv, seconds):
+    """Runs it for that long at most, in place of what an earlier one still plays."""
+    quiet()
+    if os.getpid() != os.getpgrp():
+        os.setpgid(0, 0)
+    write_atomic(os.path.join(RUN, "omamobile-try.pid"), "%d\n" % os.getpid())
+    try:
+        # its input stays open: fbcli ends the feedback as soon as its input can be read
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise Fail("can't play it: %s is missing" % os.path.basename(argv[0]))
+    try:
+        if p.wait(seconds):
+            raise Fail("it could not be played")
+    except subprocess.TimeoutExpired:
+        p.terminate()
+        p.wait()
+
+
+def try_(what):
+    if what not in TRY_EVENTS:
+        raise Fail("alarm, call, notification or keypress")
+    with locked():
+        s = strengths()
+        if not ours():
+            taps_on(s)
+            use_ours(s)
+        else:
+            refresh()       # one from before an update plays what that version had
+    argv = [tool("fbcli"), "-A", "org.omamobile.alarm", "-I", "-P", "quiet", "-E", TRY_EVENTS[what]]
+    if what in LOOP_EVENTS.values():      # three times, or 3 s
+        t = min(8, max(3, round(3 * (s[what + "-length"] + s[what + "-pause"]) / 1000)))
+        play(argv + ["-t", str(t), "-w", str(t + 2)], t + 3)
+    else:
+        play(argv + ["-w", "3"], 4)
+    return json.dumps({"ok": True})
+
+
+def hear(sound):
+    if sound not in SOUNDS:
+        raise Fail("one of " + ", ".join(SOUNDS))
+    where = os.environ.get("ALARM_SOUNDS") if FAKE else None
+    path = os.path.join(where or "/usr/share/omamobile-settings/sounds", sound_file(sound))
+    if not os.path.isfile(path):
+        raise Fail("this sound isn't there")
+    play([tool("pw-play"), "--media-role", "Alarm", path], 6)
+    return json.dumps({"ok": True})
+
+
+def sound_file(sound):
+    return ("alarm" if sound == SOUNDS[0] else sound) + ".oga"
+
+
+class locked:
+    """One change at a time: the app sets a slider's value while the finger moves and saves it afterwards."""
+    def __enter__(self):
+        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+        self.f = open(STATE_FILE + ".lock", "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+
+    def __exit__(self, *_):
+        self.f.close()
+
+
+def ours():
+    return gsettings("get", SCHEMA, "theme").strip("'") == THEME
+
+
+def taps_on(s):     # what `get` says while feedbackd's own theme plays, whatever an old file of ours has
+    for k, strength in SWITCHES.items():
+        s[k], s[strength] = True, s[strength] or DEFAULTS[strength]
+
+
+def use_ours(s):
+    write_atomic(THEME_FILE, theme_text(s))
+    write_atomic(STATE_FILE, json.dumps(s) + "\n")
+    if not ours():
+        gsettings("set", SCHEMA, "theme", THEME)
+    reload_feedbackd()
 
 
 def get(key):
     if key in SWITCHES:
-        return "off" if gsettings("get", SCHEMA, "theme").strip("'") == THEME and not strengths()[key] else "on"
+        return "off" if ours() and not strengths()[key] else "on"
     if key in DEFAULTS:
-        if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
+        if not ours():
             # feedbackd's own theme: taps at 0.2, buzzes at full strength
             return {"keypress": 20, "touch-strength": 20, "notification": 100}[key]
         return strengths()[key]
+    if key in BUZZ:
+        return strengths()[key]
+    if key in SOFT:
+        on = strengths()[key]
+        note = "On this phone a soft start is two starts of the motor. At once feels smoother." if on and restarts() else ""
+        return json.dumps({"value": "on" if on else "off", "note": note})
+    if key == "alarm-sound":
+        return alarms()[key]
     if key == "max":
         return round(float(gsettings("get", SCHEMA, "max-haptic-strength")) * 100)
     if key == "profile":
@@ -230,27 +395,24 @@ def get(key):
 
 
 def set_(key, value):
-    if key in DEFAULTS or key in SWITCHES:
+    if key in DEFAULTS or key in SWITCHES or key in BUZZ or key in SOFT:
         s = strengths()
-        if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
-            for k, strength in SWITCHES.items():    # what `get` says while feedbackd's own theme plays, whatever an old file of ours has
-                s[k], s[strength] = True, s[strength] or DEFAULTS[strength]
-        if key in SWITCHES:
+        if not ours():
+            taps_on(s)
+        if key in BUZZ:
+            s[key] = pct(value, *BUZZ[key][:2])
+        elif key in SWITCHES or key in SOFT:
             if value not in ("on", "off"):
                 raise Fail("on or off")
             s[key] = value == "on"
-            if s[key]:
+            if s[key] and key in SWITCHES:
                 s[SWITCHES[key]] = s[SWITCHES[key]] or DEFAULTS[SWITCHES[key]]
         else:
             s[key] = pct(value)
             for k, strength in SWITCHES.items():
                 if key == strength and not s[key]:
                     s[k] = False
-        write_atomic(THEME_FILE, theme_text(s))
-        write_atomic(STATE_FILE, json.dumps(s) + "\n")
-        if gsettings("get", SCHEMA, "theme").strip("'") != THEME:
-            gsettings("set", SCHEMA, "theme", THEME)
-        reload_feedbackd()
+        use_ours(s)
     elif key == "max":
         gsettings("set", SCHEMA, "max-haptic-strength", "%.2f" % (pct(value) / 100))
     elif key == "profile":
@@ -259,9 +421,10 @@ def set_(key, value):
         gsettings("set", SCHEMA, "profile", PROFILES[value])
         if value == "silent" and os.path.exists(DND_TILE):          # chosen by hand while Do not disturb is on
             write_atomic(DND_TILE, "silent\n")
-    elif key in ALARMS:
-        if value not in ALARM_CHOICES:
-            raise Fail("loud, vibrate or off")
+    elif key in ALARMS or key == "alarm-sound":
+        choices = ALARM_CHOICES if key in ALARMS else SOUNDS
+        if value not in choices:
+            raise Fail("one of " + ", ".join(choices))
         write_atomic(ALARMS_FILE, json.dumps(dict(alarms(), **{key: value})) + "\n")
     else:
         raise Fail("no setting " + key)
@@ -293,9 +456,15 @@ def main(argv):
         elif argv == ["refresh"]:
             print("refreshed" if refresh() else "current")
         elif len(argv) == 3 and argv[0] == "set":
-            set_(argv[1], argv[2])
+            with locked():
+                set_(argv[1], argv[2])
+        elif len(argv) == 2 and argv[0] in ("try", "hear"):
+            print({"try": try_, "hear": hear}[argv[0]](argv[1]))
+        elif argv == ["quiet"]:
+            quiet()
+            print(json.dumps({"ok": True}))
         else:
-            raise Fail("usage: haptics.py get KEY | set KEY VALUE | alarm [MODE] | refresh")
+            raise Fail("usage: haptics.py get KEY | set KEY VALUE | alarm [MODE] | refresh | try WHAT | hear SOUND | quiet")
     except (Fail, OSError, subprocess.TimeoutExpired) as e:
         print(json.dumps({"error": str(e)}))
         return 2

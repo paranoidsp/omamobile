@@ -11,6 +11,7 @@ Omamobile support for the OnePlus 7 (`guacamoleb`, SM8150). The modem, Wi-Fi, ce
 | Amplifier driver | `modules-load.d/omamobile-guacamoleb-audio.conf` | `snd-soc-tfa98xx` has no OF modalias, so udev never loads it |
 | Sound nodes | `90-omamobile-guacamoleb-audio.rules` | `0666`, as on the phone's previous root |
 | Haptics | `feedbackd/oneplus,guacamoleb.json` | The PM8150B `spmi_haptics` is covered by feedbackd's own rules; this theme makes key and button presses 18 ms at 0.8 (stock 7 ms at 0.2) and the releases silent |
+| Vibration frequency | `modprobe.d/omamobile-guacamoleb-haptics.conf`, `tmpfiles.d/omamobile-guacamoleb-haptics.conf` | The motor resonates at 235 Hz (measured with the accelerometer), the device tree says 150 Hz: there it is ten times weaker and rattles |
 | Alert slider | `72-omamobile-guacamoleb-alert-slider.rules` | feedbackd switches Silent, Vibrate and Ring from it |
 | USB networking | `20-usb-gadget.network`, `10-omamobile-usb.conf` | `usb0` at 172.16.42.1/24, as the phone's initramfs sets it; NetworkManager leaves it to systemd-networkd |
 | Power key | `logind.conf.d/10-omamobile-power-key.conf` | As every Omamobile phone: Omarchy's menu, not a power-off |

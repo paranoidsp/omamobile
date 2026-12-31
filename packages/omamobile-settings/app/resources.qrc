@@ -9,6 +9,7 @@
     <file>AppsPage.qml</file>
     <file>AlarmsPage.qml</file>
     <file>NetworkPage.qml</file>
+    <file>BuzzCard.qml</file>
     <file>HotspotPage.qml</file>
     <file>KeyboardVersionPage.qml</file>
     <file>KeyboardWordsPage.qml</file>

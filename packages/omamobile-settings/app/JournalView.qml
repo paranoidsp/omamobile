@@ -55,6 +55,7 @@ Item {
     function openKeyboardVersion() { stack.push(keyboardVersionPage) }
     function openHotspot() { stack.push(hotspotPage) }
     function openKeyboardWords() { stack.push(keyboardWordsPage) }
+    function openVibration() { stack.push(vibrationPage) }
     function openDeleteHistory() { stack.push(deleteHistoryPage) }
     function openRecent() { stack.push(recentPage) }
     function openAdvanced() { stack.push(advancedPage) }
@@ -524,10 +525,12 @@ Item {
             readonly property bool lockPage: category === "Lock & Security" && store.patternState !== ""
             readonly property bool patternSet: store.patternState !== "" && store.patternState !== "unset"
             // with no pattern enrolled the toggle has nothing to turn on: the page offers "Set up pattern…" instead
-            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet))
+            readonly property var rows: (store.revision, store.settingsIn(category)).filter(s => !(s.id === "lock.pattern" && lockPage && !patternSet) && !(vibration && s.group === "Vibration"))
+            readonly property bool vibration: category === "Sound & Haptics"      // those have a page of their own, behind one row here
             readonly property var sections: {
                 const out = []
                 for (const s of rows) { const n = s.section || ""; if (!out.includes(n)) out.push(n) }
+                if (vibration && !out.includes("Vibration") && (store.revision, store.setting("haptics.alarm.strength")).id !== undefined) out.push("Vibration")
                 return out
             }
             readonly property string sectionKey: sections.join("\n")
@@ -577,6 +580,23 @@ Item {
                     readonly property bool last: modelData === cp.sections[cp.sections.length - 1]
                     Layout.fillWidth: true; spacing: 8
                     Caption { visible: modelData !== ""; text: modelData }
+                    SettingsItemDelegate {
+                        objectName: "vibrationPage"
+                        visible: cp.vibration && section.modelData === "Vibration" && (store.revision, store.setting("haptics.alarm.strength")).id !== undefined
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(64, vibrationBody.implicitHeight + 24)
+                        onClicked: root.openVibration()
+                        contentItem: RowLayout {
+                            id: vibrationBody
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                SettingsLabel { text: qsTr("Vibration"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                SettingsLabel { text: qsTr("Alarm, call, notification, key press: set and try"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
+                        }
+                    }
                     Repeater {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
@@ -667,6 +687,54 @@ Item {
     }
 
     Component { id: hotspotPage; HotspotPage {} }
+    // ---- Sound & Haptics > Vibration ------------------------------------------------------------------------------------
+    Component {
+        id: vibrationPage
+        PageScroll {
+            id: vp
+            readonly property string scope: "category:Vibration"      // `build --stream --page` takes a setting's group too
+            property string playing: ""
+            property int job: -1
+            property string failed: ""
+            function play(what) {
+                const stop = playing === what
+                playing = stop ? "" : what; failed = ""
+                job = actions.run("haptics", stop ? ["quiet"] : ["try", what])
+            }
+            Component.onDestruction: if (playing !== "") actions.run("haptics", ["quiet"])
+            Connections {
+                target: actions
+                function onFinished(tool, r, id) {
+                    if (tool !== "haptics" || id !== vp.job) return
+                    vp.playing = ""; vp.failed = r.error || ""
+                }
+            }
+            PageHeader { title: qsTr("Vibration"); subtitle: qsTr("What you change counts at once. Try plays one alone, also when the phone is on silent.") }
+            SettingsLabel { visible: vp.failed !== ""; text: vp.failed; color: SettingsStyle.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            BuzzCard {
+                title: qsTr("Alarm"); what: "alarm"; playing: vp.playing === what; onTried: w => vp.play(w)
+                sliders: [{ id: "haptics.alarm.strength", name: qsTr("Strength") }, { id: "haptics.alarm.length", name: qsTr("Length") }, { id: "haptics.alarm.pause", name: qsTr("Pause") }]
+                softId: "haptics.alarm.soft"
+            }
+            BuzzCard {
+                title: qsTr("Call"); what: "call"; playing: vp.playing === what; onTried: w => vp.play(w)
+                sliders: [{ id: "haptics.call.strength", name: qsTr("Strength") }, { id: "haptics.call.length", name: qsTr("Length") }, { id: "haptics.call.pause", name: qsTr("Pause") }]
+                softId: "haptics.call.soft"
+            }
+            BuzzCard {
+                title: qsTr("Notification"); what: "notification"; playing: vp.playing === what; onTried: w => vp.play(w)
+                sliders: [{ id: "haptics.notification.strength", name: qsTr("Strength") }, { id: "haptics.notification.length", name: qsTr("Length") }, { id: "haptics.notification.pause", name: qsTr("Pause") }]
+                softId: "haptics.notification.soft"
+            }
+            BuzzCard {
+                title: qsTr("Key press"); what: "keypress"; playing: vp.playing === what; onTried: w => vp.play(w)
+                enabledId: "haptics.keypress.enabled"
+                sliders: [{ id: "haptics.keypress.strength", name: qsTr("Strength") }, { id: "haptics.keypress.length", name: qsTr("Length") }]
+            }
+            SettingRow { visible: s.id !== undefined; settingId: "haptics.max" }
+        }
+    }
+
     Component { id: keyboardWordsPage; KeyboardWordsPage {} }
     Component { id: keyboardVersionPage; KeyboardVersionPage { changes: store.keyboardChanges; installed: store.keyboardVersion } }
 
@@ -683,6 +751,23 @@ Item {
             readonly property var hist: (store.history, store.historyOf(settingId))
             readonly property bool locked: s.locked === true
             readonly property bool off: s.offBecause !== undefined   // does nothing while another setting is off
+            property string hearing: ""      // the sound that plays now
+            property string unheard: ""
+            property int hearJob: -1
+            function hear(name) {
+                const stop = hearing === name
+                hearing = stop ? "" : name; unheard = ""
+                hearJob = actions.run("haptics", stop ? ["quiet"] : ["hear", name])
+            }
+            Component.onDestruction: if (hearing !== "") actions.run("haptics", ["quiet"])
+            Connections {
+                target: actions
+                enabled: dp.s.preview === "sound"
+                function onFinished(tool, r, id) {
+                    if (tool !== "haptics" || id !== dp.hearJob) return
+                    dp.hearing = ""; dp.unheard = r.error || ""
+                }
+            }
             PageHeader { title: dp.s.title || dp.settingId; subtitle: [dp.s.note, dp.s.summary].filter(x => x).join("\n") }
 
             Card {
@@ -760,8 +845,28 @@ Item {
                         }
                     }
                 }
+                // sounds: a row each; a tap plays it and takes it
+                Repeater {
+                    model: dp.s.preview === "sound" ? root.split((dp.s.choices || []).join("\n")) : []
+                    delegate: SettingsItemDelegate {
+                        id: soundRow
+                        required property var modelData
+                        readonly property bool current: String(dp.s.value) === modelData
+                        objectName: "sound-" + modelData
+                        Layout.fillWidth: true; implicitHeight: 64
+                        highlighted: current
+                        enabled: !dp.checking && !dp.locked && !dp.off
+                        onClicked: { dp.hear(modelData); if (!current) store.set(dp.settingId, modelData) }
+                        contentItem: RowLayout {
+                            spacing: 12
+                            SettingsLabel { text: store.display(soundRow.modelData, dp.settingId); color: soundRow.current ? root.accent : root.fg; font.pixelSize: SettingsStyle.fontPx(16); Layout.fillWidth: true }
+                            SettingsLabel { text: dp.hearing === soundRow.modelData ? qsTr("Stop") : qsTr("Play"); color: root.muted; font.pixelSize: SettingsStyle.fontPx(14) }
+                        }
+                    }
+                }
+                SettingsLabel { visible: dp.unheard !== ""; text: dp.unheard; color: SettingsStyle.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Flow {
-                    visible: dp.s.widget === "choice" && dp.s.preview !== "font"; Layout.fillWidth: true; spacing: 8
+                    visible: dp.s.widget === "choice" && dp.s.preview !== "font" && dp.s.preview !== "sound"; Layout.fillWidth: true; spacing: 8
                     Repeater {
                         model: dp.s.choices || []
                         delegate: SettingsButton {
@@ -1380,6 +1485,7 @@ Item {
             else if (r === "alarms") root.alarmsRequested()
             else if (r === "network") root.networkRequested()
             else if (r === "hotspot") { root.openCategory("Connectivity"); root.openHotspot() }
+            else if (r === "vibration") { root.openCategory("Sound & Haptics"); root.openVibration() }
             else if (r === "keyboardwords") { root.openCategory("Keyboard"); root.openKeyboardWords() }
             else if (r === "keyboardversion") { root.openCategory("Keyboard"); root.openKeyboardVersion() }
             else if (r === "advanced") root.openAdvanced()

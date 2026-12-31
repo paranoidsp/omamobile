@@ -6,8 +6,9 @@ Do not disturb never keeps it quiet.
 Runs until it is stopped (SIGTERM) or SECONDS are over (300). `--how [MODE]` only prints loud, vibrate or off.
 The sound goes out as an alarm, so it has the Alarms volume (feedbackd plays everything at the ringer's), and never
 below that volume's floor. The vibration is feedbackd's, past the sound mode (our entry in its allow-important list).
-The sound is our own (sounds/make-alarm.py), soft at first and at full level after 10 s. Without it, or if it can't be
-played, the freedesktop alarm sound plays instead.
+The sound is our own (sounds/make-alarm.py), the one chosen in Settings, soft at first and at full level after 10 s. Without
+it, or if it can't be played, the freedesktop alarm sound plays instead. How it vibrates is in feedbackd's theme, as
+Settings > Sound & Haptics > Vibration writes it (backends/haptics.py).
 In doubt it rings: an answer we can't read, a missing sound file or player must not keep an alarm quiet, and what isn't
 up yet (an alarm that was due while the phone started) is tried again until the end. It lights the screen as a call does.
 ALARM_FAKE (tests): a directory with stand-ins for the programs.
@@ -23,7 +24,6 @@ FAKE = os.environ.get("ALARM_FAKE", "")
 HERE = os.path.dirname(os.path.realpath(__file__))
 HAPTICS = os.path.join(HERE, "../backends/haptics.py") if FAKE else "/usr/lib/omamobile-settings/backends/haptics.py"
 SOUNDS = os.environ.get("ALARM_SOUNDS") or os.path.join(HERE, "../sounds") if FAKE else "/usr/share/omamobile-settings/sounds"
-RISE, FULL = os.path.join(SOUNDS, "alarm-rise.oga"), os.path.join(SOUNDS, "alarm.oga")
 FALLBACK = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 FLOOR = 10
 
@@ -71,6 +71,22 @@ def there(path):
         return False
 
 
+def chosen():
+    """(rise, full) of the alarm sound set in Settings; the first one, "beeps", when that can't be told or isn't there."""
+    name = "beeps"
+    try:
+        r = subprocess.run([HAPTICS, "get", "alarm-sound"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.strip().isalpha():
+            name = r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for n in (name, "alarm"):
+        files = tuple(os.path.join(SOUNDS, n + end) for end in ("-rise.oga", ".oga"))
+        if all(map(there, files)):
+            break
+    return files
+
+
 def play(sound):
     try:
         return subprocess.Popen([tool("pw-play"), "--media-role", "Alarm", sound], stdin=subprocess.DEVNULL,
@@ -94,6 +110,7 @@ def ring(seconds):
     way = how()
     if way == "off":
         return
+    rise, full = chosen() if way == "loud" else ("", "")
     kids = {"screen": light()}
     end = time.monotonic() + seconds
     own = way == "loud"        # our own player; False: feedbackd plays the sound as well, until ours works
@@ -117,7 +134,7 @@ def ring(seconds):
             works = s is not None and (s.poll() == 0 or not done and now - started > 1)
             if done and playing:                                 # what the play that ended says about the next one
                 if s.poll() == 0:
-                    risen = risen or playing == RISE
+                    risen = risen or playing == rise
                     if playing == FALLBACK:
                         fallback = strikes >= 2                  # ours failed twice between plays that worked: it is broken
                     else:
@@ -132,7 +149,7 @@ def ring(seconds):
                 stop({"buzz": kids["buzz"]})
                 buzz()
             if way == "loud" and (s is None or done) and now >= again["sound"]:
-                playing = FALLBACK if fallback or not (there(RISE) and there(FULL)) else FULL if risen else RISE
+                playing = FALLBACK if fallback or not (there(rise) and there(full)) else full if risen else rise
                 kids["sound"], started = play(playing), now
                 again["sound"] = now if works or not s else now + 2
             time.sleep(.2)

@@ -36,10 +36,26 @@
         {
           "event-name": "notification-new-generic",
           "type": "VibraRumble",
-          "duration": 350,
+          "duration": 440,
           "count": 2,
-          "pause": 125,
-          "magnitude": 0.25
+          "pause": 120,
+          "magnitude": 0.7
+        },
+        {
+          "event-name": "alarm-clock-elapsed",
+          "type": "VibraRumble",
+          "duration": 1000,
+          "count": 1,
+          "pause": 500,
+          "magnitude": 0.6
+        },
+        {
+          "event-name": "phone-incoming-call",
+          "type": "VibraRumble",
+          "duration": 1500,
+          "count": 1,
+          "pause": 700,
+          "magnitude": 0.6
         }
       ]
     },

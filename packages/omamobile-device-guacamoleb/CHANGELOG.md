@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.4 (unreleased)
+
+- Vibration is smooth and much stronger: the motor ran at 150 Hz and now runs at 235 Hz, where it swings best. If it is too
+  strong for you now, set it lower in Settings (Sound & Haptics > Vibration).
+- The alarm and calls buzz evenly from the start, without a slow swell.
+
 ## 0.3.3 (unreleased)
 
 - Ringtone, alarms and media play about 24 dB louder: they came out 48 dB too quietly. Half of that is held back as a

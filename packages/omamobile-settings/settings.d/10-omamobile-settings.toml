@@ -173,6 +173,7 @@ requires = ["omarchy", "hyprland", "window", "transparency"]
 # ---- Haptics ----
 ["haptics.keypress.enabled"]
 title = "Vibrate on key press"
+group = "Vibration"
 short = "vibrate"
 glance = true
 page = "Keyboard"
@@ -190,6 +191,7 @@ requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feed
 
 ["haptics.keypress.strength"]
 title = "Key press strength"
+group = "Vibration"
 page = "Keyboard"
 section = "Vibration"
 order = 1
@@ -214,6 +216,7 @@ short = "buzz"
 glance = true
 page = "Sound & Haptics"
 section = "Vibration"
+group = "Vibration"   # has its place on the page Sound & Haptics > Vibration (VibrationPage.qml), where it can be tried
 type = "int"
 min = 0
 max = 100
@@ -224,6 +227,221 @@ per_device = true
 summary = "How hard notifications and messages buzz. 0: no buzz, the sound and banner still come."
 set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+# The page Sound & Haptics > Vibration: every buzz by its strength, length, pause and start. As shipped: what the motor of the
+# OnePlus 7 moves evenly with (backends/haptics.py, BUZZ, has the same numbers).
+["haptics.alarm.strength"]
+title = "Alarm vibration strength"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 10
+max = 100
+step = 5
+unit = "%"
+default = 60
+per_device = true
+summary = "How hard a ringing alarm buzzes."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarm", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarm"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.alarm.length"]
+title = "Alarm vibration length"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 100
+max = 2000
+step = 50
+unit = "ms"
+default = 500
+per_device = true
+summary = "How long each buzz of an alarm is."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarm-length", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarm-length"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.alarm.pause"]
+title = "Alarm vibration pause"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 100
+max = 2000
+step = 50
+unit = "ms"
+default = 500
+per_device = true
+summary = "The rest between two buzzes of an alarm."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarm-pause", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarm-pause"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.alarm.soft"]
+title = "Alarm vibration starts softly"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "bool"
+default = false
+per_device = true
+summary = "Each buzz starts weak and grows. Off: at full strength at once; the motor itself needs a tenth of a second."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarm-soft", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarm-soft"]
+get_path = "value"
+note_path = "note"
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.call.strength"]
+title = "Call vibration strength"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 10
+max = 100
+step = 5
+unit = "%"
+default = 60
+per_device = true
+summary = "How hard an incoming call buzzes."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "call", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "call"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.call.length"]
+title = "Call vibration length"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 100
+max = 2000
+step = 50
+unit = "ms"
+default = 800
+per_device = true
+summary = "How long each buzz of a call is."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "call-length", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "call-length"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.call.pause"]
+title = "Call vibration pause"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 100
+max = 2000
+step = 50
+unit = "ms"
+default = 700
+per_device = true
+summary = "The rest between two buzzes of a call."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "call-pause", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "call-pause"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.call.soft"]
+title = "Call vibration starts softly"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "bool"
+default = false
+per_device = true
+summary = "Each buzz starts weak and grows. Off: at full strength at once; the motor itself needs a tenth of a second."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "call-soft", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "call-soft"]
+get_path = "value"
+note_path = "note"
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.notification.length"]
+title = "Notification buzz length"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 20
+max = 500
+step = 10
+unit = "ms"
+default = 100
+per_device = true
+summary = "How long each buzz of a notification or message is."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification-length", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification-length"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.notification.pause"]
+title = "Notification buzz pause"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 0
+max = 500
+step = 10
+unit = "ms"
+default = 120
+labels = { "0" = "one buzz" }
+per_device = true
+summary = "The rest between the two buzzes. 0: only one buzz."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification-pause", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification-pause"]
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.notification.soft"]
+title = "Notification buzz starts softly"
+page = "Sound & Haptics"
+section = "Vibration"
+group = "Vibration"
+type = "bool"
+default = false
+per_device = true
+summary = "Each buzz starts weak and grows. Off: at full strength at once; the motor itself needs a tenth of a second."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "notification-soft", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "notification-soft"]
+get_path = "value"
+note_path = "note"
+requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["haptics.keypress.length"]
+title = "Key press length"
+page = "Keyboard"
+section = "Vibration"
+group = "Vibration"
+type = "int"
+min = 0
+max = 60
+step = 1
+unit = "ms"
+default = 0
+labels = { "0" = "by strength" }
+needs = "haptics.keypress.enabled"
+per_device = true
+summary = "How long a key press buzzes. 0: by its strength, a weaker one is shorter."
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "keypress-length", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "keypress-length"]
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
 apply = "live"
 
@@ -355,6 +573,7 @@ risk = "safe"
 
 ["haptics.max"]
 title = "Vibration limit"
+group = "Vibration"
 summary = "A cap over every vibration, whatever an app or event asks for."
 page = "Sound & Haptics"
 section = "Vibration"
@@ -384,6 +603,23 @@ choices = ["ring", "vibrate", "silent"]
 set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "profile", "{value}"]
 get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "profile"]
 requires = ["/usr/bin/test", "-f", "/usr/share/glib-2.0/schemas/org.sigxcpu.feedbackd.gschema.xml"]
+apply = "live"
+
+["sound.alarms.sound"]
+title = "Alarm sound"
+summary = "Each starts softly and is at full level after 10 seconds. A tap plays one, at the Alarms volume."
+keywords = "ringtone tone bell"
+page = "Sound & Haptics"
+section = "Alarms"
+order = 1
+type = "enum"
+choices = ["beeps", "full", "bell", "soft"]
+labels = { beeps = "Beeps", full = "Warm", bell = "Bell", soft = "Soft" }
+default = "beeps"
+preview = "sound"
+set = ["/usr/lib/omamobile-settings/backends/haptics.py", "set", "alarm-sound", "{value}"]
+get = ["/usr/lib/omamobile-settings/backends/haptics.py", "get", "alarm-sound"]
+requires = ["/usr/bin/test", "-f", "/usr/share/omamobile-settings/sounds/bell.oga"]
 apply = "live"
 
 ["sound.alarms.vibrate"]

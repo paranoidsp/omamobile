@@ -137,6 +137,68 @@ for files in (sys.argv[1:], sys.argv[1:3]):      # with our theme, and before a 
 P
 done
 ok "ring, vibrate and silent have their feedback for calls, messages, notifications and alarms; none can block the motor"
+# The Vibration page: strength, length, pause and start of an alarm, a call and a notification
+fb() { python3 -c 'import json,sys; f={x["event-name"]:x for x in json.load(open(sys.argv[1]))["profiles"][0]["feedbacks"]}[sys.argv[2]]; f.pop("event-name"); print(json.dumps(f, sort_keys=True))' "$tf" "$1"; }
+is() { [[ $(fb "$1") == "$2" ]] || no "$1 is $(fb "$1"), not $2"; }
+rm -f "$t/compat" "$state"; "$b" set notification 70
+is alarm-clock-elapsed '{"count": 1, "duration": 1000, "magnitude": 0.6, "pause": 500, "type": "VibraRumble"}'
+is phone-incoming-call '{"count": 1, "duration": 1500, "magnitude": 0.6, "pause": 700, "type": "VibraRumble"}'
+for e in notification-new-generic message-new-instant message-new-sms message-new-email; do
+  is $e '{"count": 2, "duration": 440, "magnitude": 0.7, "pause": 120, "type": "VibraRumble"}'
+done
+python3 - "$here/settings.d/10-omamobile-settings.toml" "$b" <<'P' || no "Settings and the backend start from the same values"
+import json, subprocess, sys, tomllib
+n = 0
+for k, v in tomllib.load(open(sys.argv[1], "rb")).items():
+    if not k.startswith(("haptics.alarm.", "haptics.call.", "haptics.notification.", "haptics.keypress.length")): continue
+    got = subprocess.run([sys.argv[2], *v["get"][1:]], capture_output=True, text=True).stdout.strip()
+    want = v["default"]
+    if v["type"] == "bool": got, want = json.loads(got)["value"], "on" if want else "off"
+    assert got == str(want), (k, got, want)
+    for x in ("min", "max") if v["type"] == "int" and not k.endswith("n.strength") else ():
+        assert "error" not in subprocess.run([sys.argv[2], "set", v["set"][2], str(v[x])], capture_output=True, text=True).stdout, (k, x)
+        assert "error" in subprocess.run([sys.argv[2], "set", v["set"][2], str(v[x] + (1 if x == "max" else -1))], capture_output=True, text=True).stdout, (k, x)
+    if v["type"] == "int": subprocess.run([sys.argv[2], "set", v["set"][2], str(v["default"])], check=True)
+    n += 1
+assert n == 13, n
+P
+"$b" set alarm 80; "$b" set alarm-length 300; "$b" set alarm-pause 900
+is alarm-clock-elapsed '{"count": 1, "duration": 1200, "magnitude": 0.8, "pause": 900, "type": "VibraRumble"}'
+is phone-incoming-call '{"count": 1, "duration": 1500, "magnitude": 0.6, "pause": 700, "type": "VibraRumble"}'
+"$b" set alarm-soft on; [[ $("$b" get alarm-soft) == '{"value": "on", "note": ""}' ]] || no "soft"
+is alarm-clock-elapsed '{"durations": [60, 60, 60, 120, 900], "magnitudes": [0.2, 0.4, 0.6, 0.8, 0.0], "type": "VibraPattern"}'
+"$b" set notification-soft on; is message-new-sms '{"durations": [50, 50, 120, 50, 50, 400], "magnitudes": [0.35, 0.7, 0.0, 0.35, 0.7, 0.0], "type": "VibraPattern"}'
+"$b" set notification-pause 0; is message-new-sms '{"durations": [50, 50, 400], "magnitudes": [0.35, 0.7, 0.0], "type": "VibraPattern"}'
+"$b" set notification-soft off; is message-new-sms '{"count": 1, "duration": 100, "magnitude": 0.7, "pause": 0, "type": "VibraRumble"}'
+"$b" set keypress 40; is key-pressed "$(fb button-pressed)"; "$b" set keypress-length 30
+[[ $(fb key-pressed) == *'"durations": [30]'* && $(fb button-pressed) != *30* ]] || no "the length is the keys' alone: $(fb key-pressed)"
+printf 'oneplus,hotdogb\0qcom,sm8150\0' >"$t/compat"; "$b" refresh >/dev/null
+[[ $("$b" get alarm-soft) == *"two starts"* ]] || no "a note where a soft start is two"
+is alarm-clock-elapsed '{"durations": [80, 220, 900], "magnitudes": [0.4, 0.8, 0.0], "type": "VibraPattern"}'
+ok "alarm, call, notification and key press each have their own strength, length, pause and start"
+# Try plays one alone: past the sound mode, with its input left open (else fbcli ends at once), also a key press that is off
+cat >"$t/fake/fbcli" <<F
+#!/usr/bin/python3
+import select, sys
+print(*sys.argv[1:], file=open("$t/tried", "a"), flush=True)
+print("ended by its input" if select.select([0], [], [], .3)[0] else "ran", file=open("$t/tried", "a"), flush=True)
+F
+cat >"$t/fake/pw-play" <<F
+#!/bin/sh
+echo "\$1 \$2 \${3##*/}" >>"$t/tried"; exec sleep 5
+F
+chmod 755 "$t"/fake/*; mkdir "$t/run"; export XDG_RUNTIME_DIR=$t/run
+rm "$t/g/theme"; "$b" set keys off
+tries() { : >"$t/tried"; [[ $("$b" try $1) == '{"ok": true}' ]] || no "try $1"; [[ $(paste -sd'|' "$t/tried") == "-A org.omamobile.alarm -I -P quiet -E $2|ran" ]] || no "try $1: $(cat "$t/tried")"; }
+"$b" set alarm-length 500; "$b" set alarm-pause 500
+tries alarm "alarm-clock-elapsed -t 3 -w 5"; tries call "phone-incoming-call -t 4 -w 6"; tries notification "notification-new-generic -w 3"; tries keypress "omamobile-try-key -w 3"
+[[ $(fb key-pressed) == *'"magnitudes": [0]'* && $(fb omamobile-try-key) == *'"durations": [30]'* && $(fb omamobile-try-key) == *'[0.8]'* ]] || no "Try buzzes with the key press off: $(fb omamobile-try-key)"
+sed -i 's/"duration": 1000/"duration": 1234/' "$tf"; "$b" try alarm >/dev/null; grep -c 1234 "$tf" >/dev/null && no "Try plays an older version's theme"
+"$b" try nothing >/dev/null && no "only what there is to try"
+: >"$t/tried"; s=$SECONDS; ALARM_SOUNDS=$here/sounds "$b" hear bell >/dev/null & p=$!; sleep 1; "$b" quiet >/dev/null; wait $p && no "quiet stops it"
+((SECONDS - s < 4)) && [[ $(<"$t/tried") == "--media-role Alarm bell.oga" ]] || no "hear and quiet: $(cat "$t/tried")"
+ALARM_SOUNDS=$t "$b" hear bell >/dev/null && no "a sound that isn't there"
+ok "Try plays one vibration alone, an alarm sound plays until it is stopped"
 if command -v fbd-theme-validate >/dev/null; then
   fbd-theme-validate "$t/conf/feedbackd/themes/omamobile-settings.json" >/dev/null || no "fbd-theme-validate"
   ok "fbd-theme-validate accepts the theme"

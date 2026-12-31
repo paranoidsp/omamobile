@@ -7,6 +7,7 @@ Rectangle {
     id: root
     width: 480; height: 975
     readonly property string knob: "test.size"
+    property QtObject actions: QtObject { signal finished(string tool, var result, int id); function run(tool, args) { return 0 } }
     property QtObject backend: QtObject { property string shown: ""; property real radius: 0; property var themeTokens: ({}); function icon(n) { return "" } function showKeyboard() {} }
     property QtObject store: QtObject {
         property int revision: 0
