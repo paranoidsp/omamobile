@@ -303,6 +303,45 @@ get = ["/usr/bin/omamobile-sleepd", "offer"]
 requires = ["test", "-e", "/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf"]
 
 # ---- Lock: Omarchy's lock-on-start flag (omamobile-shell's phone.lua honours it) ----
+# ---- Screen off and lock: Omarchy's idle.screensaver and idle.lock in shell.json (screentime.py) ----
+["display.screen_off"]
+title = "Turn the screen off after"
+short = "screen off"
+page = "Display"
+section = "Screen"
+order = 5
+summary = "Without a touch or a key. A tap wakes it while the phone is not locked yet. Stay awake, and apps that keep the screen on, stop this."
+keywords = "timeout screen off lock sleep dim time idle display"
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/screentime.py", "choices", "screen_off"]
+labels = { "15" = "15 s", "30" = "30 s", "60" = "1 min", "120" = "2 min", "150" = "2 min 30 s", "300" = "5 min", "600" = "10 min" }
+default = "60"
+get = ["/usr/lib/omamobile-settings/backends/screentime.py", "get", "screen_off"]
+set = ["/usr/lib/omamobile-settings/backends/screentime.py", "set", "screen_off", "{value}"]
+# Only where the idle service turns the screen off (omamobile-omarchy patch 0075)
+requires = ["/usr/bin/grep", "-q", "darkScreensaver", "/usr/share/omarchy/shell/plugins/services/idle/Service.qml"]
+enforce = false   # shell.json is the value; nothing puts an old one back at session start
+apply = "live"
+
+["lock.after"]
+title = "Lock after"
+short = "lock after"
+page = "Lock & Security"
+section = "Lock screen"
+order = 1
+summary = "How long after the screen has turned off by itself the phone locks. The power button locks at once."
+keywords = "timeout screen lock time idle security password pin"
+type = "enum"
+choices_from = ["/usr/lib/omamobile-settings/backends/screentime.py", "choices", "lock_after"]
+labels = { "0" = "When the screen turns off", "30" = "30 s later", "60" = "1 min later", "150" = "2 min 30 s later", "300" = "5 min later", "900" = "15 min later" }
+default = "0"
+get = ["/usr/lib/omamobile-settings/backends/screentime.py", "get", "lock_after"]
+set = ["/usr/lib/omamobile-settings/backends/screentime.py", "set", "lock_after", "{value}"]
+# Only where the idle service turns the screen off (omamobile-omarchy patch 0075)
+requires = ["/usr/bin/grep", "-q", "darkScreensaver", "/usr/share/omarchy/shell/plugins/services/idle/Service.qml"]
+enforce = false   # shell.json is the value; nothing puts an old one back at session start
+apply = "live"
+
 ["lock.lock_on_start"]
 title = "Lock when the phone starts"
 short = "lock at start"

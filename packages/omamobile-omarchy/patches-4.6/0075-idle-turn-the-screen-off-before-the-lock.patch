@@ -1,0 +1,141 @@
+# Idle: on a phone the screen can turn off before the phone locks. Upstream has
+# no key for "screen off": it has idle.screensaver (something covers the idle
+# screen) and idle.lock. Where the screensaver is switched off (the
+# screensaver-off toggle, the phones), idle.screensaver is when the screen turns
+# off and idle.lock when the phone locks; 0, or not before the lock, is with the
+# lock, and the screen then turns off as soon as the lock holds (before, the
+# lock stayed lit until its own blank timer). A dark unlocked screen has a black
+# surface over it, so the tap that wakes it reaches no app, and coming back
+# doesn't lock (patch 0007 is for a screensaver that ran). The marker file and
+# `idle status` screenOff tell omamobile-keys (omamobile-shell) not to lock a
+# phone that is dark for this reason. Stay awake and apps that keep the screen
+# on stop it as they stop the lock.
+
+--- i/shell/plugins/services/idle/Service.qml
++++ w/shell/plugins/services/idle/Service.qml
+@@ -56,6 +56,28 @@
+   property var appInhibitors: []
+   readonly property bool appInhibited: appInhibitors.length > 0
+ 
++  // Phones (the screensaver-off toggle): no screensaver, a dark screen.
++  // idle.screensaver is then when the screen turns off and idle.lock when it
++  // locks, which may be later; 0, or not before the lock, is with the lock.
++  property bool darkScreensaver: false
++  // Dark and not locked yet: the cover below takes the touch that wakes it.
++  property bool screenOff: false
++  readonly property string darkMarker: Quickshell.env("XDG_RUNTIME_DIR") + "/omamobile-idle-dark"
++
++  FileView {
++    path: root.home + "/.local/state/omarchy/toggles/screensaver-off"
++    printErrors: false
++    watchChanges: true
++    onLoaded: root.darkScreensaver = true
++    onLoadFailed: root.darkScreensaver = false
++    onFileChanged: reload()
++  }
++
++  function darkenUnlocked() {
++    if (root.lockEnabled && root.screensaverTimeoutSeconds >= root.lockTimeoutSeconds) return
++    runProcess(screenProcess, "screen-off", "[[ $(omarchy-shell lock isLocked) == true ]] || { touch \"$XDG_RUNTIME_DIR/omamobile-idle-dark\"; omarchy-shell idle cover; omarchy-brightness-display off; }")
++  }
++
+   function secondsFromConfig(value, fallback) {
+     return IdleModel.secondsFromConfig(value, fallback)
+   }
+@@ -83,6 +105,7 @@
+   }
+ 
+   function launchScreensaver() {
++    if (root.darkScreensaver) return darkenUnlocked()
+     root.screensaverStartedThisCycle = true
+     screensaverLaunchGraceTimer.restart()
+     runProcess(screensaverProcess, "screensaver", "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
+@@ -95,7 +118,15 @@
+     screensaverLaunchGraceTimer.stop()
+     root.idledThisCycle = false
+     root.screensaverStartedThisCycle = false
+-    runProcess(lockProcess, "lock", "omarchy-system-lock")
++    // On a phone the screen is off once the lock holds; a lock that doesn't
++    // take is left lit, never a dark screen nobody can type on.
++    var command = "omarchy-system-lock"
++    if (root.darkScreensaver && String(reason).indexOf("lock-timeout") === 0) {
++      command += "; for _ in $(seq 30); do omarchy-shell lock status | grep -q '\"secure\":true' && break; sleep 0.1; done; "
++        + "if omarchy-shell lock status | grep -q '\"secure\":true'; then omarchy-shell lock dark >/dev/null; omarchy-brightness-display off; else omarchy-system-wake; fi; "
++        + "omarchy-shell idle uncover"
++    }
++    runProcess(lockProcess, "lock", command)
+   }
+ 
+   function startIdleCycle() {
+@@ -133,6 +164,10 @@
+     lockTimer.stop()
+     screensaverLaunchGraceTimer.stop()
+ 
++    // The marker stays a moment: a Power press that woke the screen must not
++    // then lock it (omamobile-keys).
++    if (root.screenOff) uncoverTimer.restart()
++
+     // A locked display is lit through the lock, which re-arms its blank timer;
+     // lit here alone, it stayed on behind the lock until the next unlock.
+     if (root.idledThisCycle) runProcess(wakeProcess, "wake", "[[ $(omarchy-shell lock wake 2>/dev/null) == ok ]] || omarchy-system-wake")
+@@ -194,6 +229,7 @@
+       idle: idleMonitor.isIdle,
+       inIdleCycle: root.idledThisCycle,
+       screensaverStarted: root.screensaverStartedThisCycle,
++      screenOff: root.screenOff,
+       screensaver: root.screensaverTimeoutSeconds,
+       lock: root.lockTimeoutSeconds,
+       screensaverDelay: root.screensaverDelaySeconds,
+@@ -323,6 +359,36 @@
+     }
+   }
+ 
++  Timer {
++    id: uncoverTimer
++    interval: 1500
++    repeat: false
++    onTriggered: root.uncover()
++  }
++
++  function uncover() {
++    uncoverTimer.stop()
++    root.screenOff = false
++    Quickshell.execDetached(["rm", "-f", root.darkMarker])
++  }
++
++  // A tap on a dark unlocked screen wakes it and reaches no app.
++  Variants {
++    model: root.screenOff && !uncoverTimer.running ? Quickshell.screens : []
++    PanelWindow {
++      required property var modelData
++      screen: modelData
++      color: "black"
++      anchors { top: true; bottom: true; left: true; right: true }
++      exclusionMode: ExclusionMode.Ignore
++      WlrLayershell.namespace: "omarchy-screen-off"
++      WlrLayershell.layer: WlrLayer.Overlay
++      MouseArea { anchors.fill: parent }
++    }
++  }
++
++  Process { id: screenProcess }
++
+   Process {
+     id: screensaverProcess
+     onExited: function(exitCode, exitStatus) {
+@@ -414,6 +480,15 @@
+       return root.statusJson()
+     }
+ 
++    function cover(): void {
++      uncoverTimer.stop()
++      root.screenOff = true
++    }
++
++    function uncover(): void {
++      root.uncover()
++    }
++
+     function enable(): string {
+       return root.setIdleEnabled(true)
+     }

@@ -317,6 +317,15 @@ call_proximity_holds() {
   { ! flock -n -s 9; } 2>/dev/null 9<"$marker"
 }
 
+# Dark because the idle service turned the screen off and the lock isn't due
+# yet (omamobile-omarchy patch 0075). Its marker says so without asking; the
+# shell's own word decides, so that a marker left by a shell that died counts
+# for nothing.
+idle_dark() {
+  [[ -e ${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-idle-dark ]] &&
+    [[ $(omarchy-shell idle status 2>/dev/null) == *'"screenOff":true'* ]]
+}
+
 # The locked screen is going dark: the lock goes back to its glance view, so
 # whatever wakes it next finds the glance, and the touch that wakes it only
 # wakes it (patches/omarchy/0023). An older lock without the call ignores it.
@@ -431,6 +440,10 @@ short_press() {
       omarchy-brightness-display off
       sleep_now
     fi
+  elif idle_dark; then
+    # The screen is off before the lock is due (Settings, "Lock after"): a
+    # press wakes it, also when the press itself has already lit it.
+    wake_unlocked
   elif screen_off; then
     # Unlocked but dark (the lock didn't engage, or the panel was powered
     # off by hand): a press wakes it instead of locking into the dark again.
@@ -564,6 +577,10 @@ short_press() {
       omarchy-brightness-display off
       sleep_now
     fi
+  elif idle_dark; then
+    # The screen is off before the lock is due (Settings, "Lock after"): a
+    # press wakes it, also when the press itself has already lit it.
+    wake_unlocked
   elif screen_off; then
     # Unlocked but dark (the lock didn't engage, or the panel was powered
     # off by hand): a press wakes it instead of locking into the dark again.
@@ -809,6 +826,8 @@ case "${1:-}" in
     # Dark for the ear in a call (omamobile-call-proximity): stays unlocked,
     # as on Android; that tool keeps the touchscreen to itself meanwhile.
     call_proximity_holds && exit 0
+    # Off by the idle time with the lock due later: the idle service locks.
+    idle_dark && exit 0
     omarchy-system-lock
     lock_dark
     ;;

@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.48 (unreleased)
+
+- With "Lock after" set later than the screen turning off, the power button or a double tap wakes the phone without a
+  password until it locks.
+
 ## 0.2.189-1.46 (unreleased)
 
 - Audio button: a long speech is sent by itself. It stayed in the agent's line, and everything said after it waited for good.

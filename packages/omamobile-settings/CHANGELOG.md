@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-82 (unreleased)
+
+- Two new times: Display > "Turn the screen off after" (15 s to 10 min) and Lock & Security > "Lock after" (when the
+  screen turns off, or 30 s to 15 min later). Search for timeout, screen or lock.
+
 ## 0.2.0-81 (unreleased)
 
 - New command `omamobile-report`: `collect` shows what a fault report would say, `clean` takes private things out of

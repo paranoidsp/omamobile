@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.10 (unreleased)
+
+- The screen turns off after the time you set, and the phone can lock later. A tap wakes it until then and reaches no
+  app. Before, the lock screen stayed lit for 10 seconds after the phone locked itself.
+
 ## 0.1.68-1.9 (unreleased)
 
 - The audio panel's volume slider on the phone's speaker moves the Media volume, so it stays where you put it.

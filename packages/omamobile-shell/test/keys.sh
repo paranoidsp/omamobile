@@ -392,6 +392,32 @@ darku; before "omarchy-system-lock" "omarchy-shell lock dark" || fail "no marker
 [[ ! -e $marker ]] || fail "dark-unlocked never creates the marker"
 echo "ok - a screen gone dark while unlocked locks, as on Android, except at the ear in a call (a held marker only)"
 
+# Off by the idle time with the lock due later (omamobile-omarchy patch 0075):
+# the idle service's marker and its own word together. Neither going dark nor a
+# press then locks; a marker the shell doesn't confirm counts for nothing.
+cp "$t/bin/omarchy-shell" "$t/bin/omarchy-shell.kept"
+cat >"$t/bin/omarchy-shell" <<STUB
+#!/bin/bash
+[[ \$1 == idle ]] && { cat "$t/idle"; exit 0; }
+echo "omarchy-shell \$*" >>"$log"
+cat "$t/locked"
+STUB
+echo '{"screenOff":true}' >"$t/idle"; : >"$t/run/omamobile-idle-dark"
+echo false >"$t/locked"; echo false >"$t/dpms"
+darku; grep -q "omarchy-system-lock" "$log" && fail "screen off before the lock is due: dark-unlocked leaves it unlocked"
+echo false >"$t/dpms"; reset; keys power-down; keys power-up; sleep 0.5
+grep -q "brightness-display on" "$log" || fail "screen off before the lock is due: a press wakes it"
+grep -q "omarchy-system-lock" "$log" && fail "screen off before the lock is due: a press doesn't lock"
+# the press itself lit it already
+echo true >"$t/dpms"; reset; keys power-down; keys power-up; sleep 0.5
+grep -q "omarchy-system-lock" "$log" && fail "just woken from the idle dark: the same press doesn't lock"
+echo '{"screenOff":false}' >"$t/idle"; reset; sleep 0.4; keys power-down; keys power-up; sleep 0.5
+grep -q "omarchy-system-lock" "$log" || fail "a marker the shell doesn't confirm: a press locks as before"
+rm -f "$t/run/omamobile-idle-dark"; echo '{"screenOff":true}' >"$t/idle"; echo false >"$t/dpms"
+darku; grep -q "omarchy-system-lock" "$log" || fail "no marker: dark-unlocked locks as before"
+mv "$t/bin/omarchy-shell.kept" "$t/bin/omarchy-shell"
+echo "ok - a screen off before the lock is due: neither the dark nor a press locks"
+
 # A lock slower than the long-press timer (it takes about a second on the
 # phone) must not turn the short press into a long one that wakes the lock.
 cat >"$t/bin/hyprctl" <<STUB
