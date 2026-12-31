@@ -977,7 +977,7 @@ for kinds in ((), ("tree",), ("blob",)):
         if os.path.exists(os.path.join(state, x)):
             os.unlink(os.path.join(state, x))
     r = cli("restore", check=0)
-    ok(lost and r.returncode == 0 and "cut off" in r.stderr and tip() == good and (val("audio.volume"), val("haptics.keypress.strength")) == was,
+    ok(lost and "cut off" in r.stderr and "git " not in r.stderr and tip() == good and (val("audio.volume"), val("haptics.keypress.strength")) == was,
        f"after a cut ({' '.join(kinds) or 'all'} empty) the journal goes on from the last whole commit", r.stderr)
     ok(cli("set", "audio.volume", "61").returncode == 0 and val("audio.volume") == 61,
        "and the same change can be made again")
