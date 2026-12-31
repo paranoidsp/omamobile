@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.189-1.49 (unreleased)
+## 0.2.189-1.50 (unreleased)
 
 - Audio button: the pill at the edge is wider and easier to hit: 28 instead of 18, and a finger just beside it counts too.
 - Audio button: the conversation lasts an hour after the last use, as meant. It ended after ten minutes, since even a new

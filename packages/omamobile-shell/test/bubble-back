@@ -66,6 +66,7 @@ Item {
   property real stripTop
   property int termHeight
   property bool inFull: false
+  property bool holding: false
   property bool overlay: false
   property bool recording: false
   property bool working: false
@@ -159,7 +160,7 @@ Item {
       verify(b.tucked)
       compare(bubble.x, 0)
       compare(hit.x, 0)
-      compare(hit.width, bubble.width)
+      compare(hit.width, bubble.width + 12)  // a finger beside the pill counts too
       var y = bubble.y + bubble.height / 2
       dragTouch(4, y, 100, y)
       compare(backs(), 1, "left edge swipe over tucked bubble fires Back")
