@@ -35,10 +35,10 @@ owner_action() {
 }
 case $want in on | off) ;;
   none | 100.*) [ "$tile" = tailscale-exit ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
-  more | due) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
+  always | more | due | watch) [ "$tile" = stay-awake ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   offline) [ "$tile" = reading ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
   cycle) [ "$tile" = sound ] || { echo "usage: tile-action.sh TILE on|off" >&2; exit 2; } ;;
-  *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more; sound: cycle)" >&2; exit 2 ;; esac
+  *) echo "usage: tile-action.sh TILE on|off (stay-awake: also more, always; sound: cycle)" >&2; exit 2 ;; esac
 
 case $tile in
   airplane)
@@ -195,43 +195,92 @@ case $tile in
     exit 0
     ;;
   stay-awake)
-    # on and off as Omarchy's idle toggle; "more" (the tile's long press)
-    # keeps the screen on for 30 more minutes, then lets it sleep: from now,
-    # or from the end already set, up to 4 hours ahead. The end, in seconds
-    # since the epoch, is written into Omarchy's own "on" file, so whatever
-    # switches it off takes the end along. A plain on or off has none.
-    # "due" switches it off once the end has passed: a transient user timer
-    # (omamobile-stay-awake-end) runs it, and the status bar, at its start and
-    # when it sees an end go by. The timer is gone after a restart of the
-    # phone; before the end, "due" sets it again.
+    # "on" (a tap) ends by itself, after what Settings says
+    # (omamobile-stay-awake length; 1 hour). "more" (the tile's long press)
+    # adds 30 minutes, from now or from the end already set, up to 4 hours
+    # ahead. "always" is on until switched off. The end, in seconds since the
+    # epoch, is written into Omarchy's own "on" file, so whatever switches it
+    # off takes the end along, and the file's time is set to the same: a later
+    # touch by another program (omarchy-toggle-idle stay-awake, a test, a long
+    # job) shows, and then it is on without an end. On the cable the clock
+    # stands still. "watch" does that and switches it off at the end, as a
+    # transient user service (omamobile-stay-awake-end). It is gone after a
+    # restart of the phone: "due", which the status bar runs at its start and
+    # when it sees an end go by, starts it again.
     on_file="$HOME/.local/state/omarchy/indicators/stay-awake"
+    # a name of its own for each watcher: systemd may still hold a stopped one's for a moment
     unit=omamobile-stay-awake-end
     now=$(date +%s)
-    end=$(cat "$on_file" 2>/dev/null)
-    case $end in '' | *[!0-9]*) end=0 ;; esac
-    ends_at() {
-      systemd-run --user --quiet --collect --unit="$unit" --on-active=$(($1 - now)) --timer-property=AccuracySec=5s \
-        sh "$(CDPATH= cd -- "${0%/*}" && pwd)/tile-action.sh" stay-awake due
+    read_end() {
+      end=$(cat "$on_file" 2>/dev/null)
+      case $end in '' | *[!0-9]*) end=0 ;; esac
+      # switched on anew by someone else since the end was written: no end
+      # (looked at twice: set_end writes, then sets the time)
+      if [ "$end" -gt 0 ] && [ "$(stat -c %Y "$on_file")" != "$end" ]; then
+        sleep 1
+        if [ "$(cat "$on_file" 2>/dev/null)" = "$end" ] && [ "$(stat -c %Y "$on_file")" != "$end" ]; then : >"$on_file"; end=0; fi
+      fi
     }
+    set_end() { echo "$1" >"$on_file"; touch -d "@$1" "$on_file"; }
+    # as omamobile-sleepd: a supply that gives power, unless a test says to ignore it
+    on_cable() {
+      [ ! -e "${XDG_RUNTIME_DIR:-/nonexistent}/omamobile-sleep-on-cable" ] || return 1
+      for d in "${OMAMOBILE_SLEEP_SYSFS:-/sys}"/class/power_supply/*; do
+        [ "$(cat "$d/type" 2>/dev/null)" != Battery ] && [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0
+      done
+      return 1
+    }
+    watch_end() {
+      systemd-run --user --quiet --collect --unit="$unit-$$" \
+        sh "$(CDPATH= cd -- "${0%/*}" && pwd)/tile-action.sh" stay-awake watch
+    }
+    if [ "$want" = watch ]; then
+      last=$now
+      read_end
+      mine=$end
+      while :; do
+        read_end
+        [ "$end" -gt 0 ] || exit 0
+        # moved by somebody else (a second watcher) since the last look: that time is counted already
+        if [ "$end" = "$mine" ] && on_cable; then end=$((end + now - last)); set_end "$end"; fi
+        mine=$end
+        [ "$end" -gt "$now" ] || exec omarchy-toggle-idle allow-idle
+        last=$now
+        left=$((end - now)); [ "$left" -le 60 ] || left=60
+        sleep "$left"
+        now=$(date +%s)
+      done
+    fi
     if [ "$want" = due ]; then
+      read_end
       [ "$end" -gt 0 ] || exit 0
+      systemctl --user is-active --quiet "$unit*.service" && exit 0
       [ "$end" -gt "$now" ] || exec omarchy-toggle-idle allow-idle
-      systemctl --user is-active --quiet "$unit.timer" "$unit.service" || ends_at "$end"
+      watch_end
       exit
     fi
-    systemctl --user stop "$unit.timer" "$unit.service" >/dev/null 2>&1
+    systemctl --user stop "$unit*.timer" "$unit*.service" >/dev/null 2>&1   # .timer: before 0.2.189-1.55
     rm -f "$state_dir/stay-awake-until"    # where the end was before 0.2.185-1.71
-    if [ "$want" = more ]; then
-      [ "$end" -gt "$now" ] || end=$now
-      end=$((end + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
-      [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
-      [ -e "$on_file" ] || omarchy-toggle-idle stay-awake
-      echo "$end" >"$on_file"
-      ends_at "$end"
-      exit
-    fi
-    [ "$want" = off ] || { omarchy-toggle-idle stay-awake; : >"$on_file"; exit; }
-    exec omarchy-toggle-idle allow-idle
+    case $want in
+      off) exec omarchy-toggle-idle allow-idle ;;
+      always) omarchy-toggle-idle stay-awake; : >"$on_file"; exit ;;
+      more)
+        read_end
+        [ "$end" -gt "$now" ] || end=$now
+        end=$((end + ${OMAMOBILE_STAY_AWAKE_STEP:-1800}))
+        [ "$end" -le $((now + 14400)) ] || end=$((now + 14400))
+        ;;
+      on)
+        minutes=$(cat "$state_dir/stay-awake-minutes" 2>/dev/null)
+        case $minutes in '' | *[!0-9]*) minutes=60 ;; esac
+        if [ "$minutes" -eq 0 ]; then omarchy-toggle-idle stay-awake; : >"$on_file"; exit; fi
+        end=$((now + minutes * 60))
+        ;;
+    esac
+    [ -e "$on_file" ] || omarchy-toggle-idle stay-awake
+    set_end "$end"
+    watch_end
+    exit
     ;;
   sleep-power)
     # An off by hand is written down, for whatever switches it on at login

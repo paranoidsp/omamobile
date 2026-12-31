@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.56 (unreleased)
+
+- Stay awake ends by itself: a tap on its tile is on for 1 hour (Settings > Power & Battery > "Stay awake ends after":
+  30 min, 1 hour, 4 hours, or until you turn it off). The tile and the status bar show the time left. On the cable the time
+  stands still.
+- The battery history can say why the phone did not sleep also while the screen is off and not yet locked.
+
 ## 0.2.189-1.54 (unreleased)
 
 - Battery: choose 6 h, 12 h, 24 h, 3 days or 7 days; a month and a year are gone. The phone remembers your choice.

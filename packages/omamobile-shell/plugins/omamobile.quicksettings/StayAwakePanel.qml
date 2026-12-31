@@ -128,7 +128,7 @@ Item {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: !root.awake ? "The screen turns off and the phone sleeps as usual."
-              : root.remaining !== "" ? "The screen stays on until then. After that it turns off as usual."
+              : root.remaining !== "" ? "The screen stays on for that long, then turns off as usual. On the cable the time stands still."
               : "The screen stays on until you switch this off."
             color: root.foreground
             opacity: 0.7

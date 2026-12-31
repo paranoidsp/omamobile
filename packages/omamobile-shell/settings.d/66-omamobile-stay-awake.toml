@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# How long "Stay awake" lasts after a tap on its quick-settings tile (omamobile-stay-awake, tile-action.sh).
+
+["power.stay_awake_for"]
+title = "Stay awake ends after"
+short = "stay awake ends"
+page = "Power & Battery"
+section = "Sleep"
+summary = "For the quick-settings tile. The time stands still on the cable."
+keywords = "stay awake screen on timeout sleep battery"
+type = "enum"
+choices = ["30", "60", "240", "0"]
+labels = { "30" = "30 min", "60" = "1 hour", "240" = "4 hours", "0" = "Until I turn it off" }
+default = "60"
+get = ["/usr/bin/omamobile-stay-awake", "length"]
+set = ["/usr/bin/omamobile-stay-awake", "length", "{value}"]
+requires = ["/usr/bin/omamobile-stay-awake", "length"]
+apply = "live"

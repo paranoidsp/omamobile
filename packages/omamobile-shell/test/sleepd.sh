@@ -136,6 +136,7 @@ rm -f "$t/custom-toggle"
 fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 refused "the screen is on" 'echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"'
 refused "the lock isn't secure" 'echo false >"$t/secure"'
+[[ $(grep -c "not sleeping: the lock isn't secure" "$t/out") == 1 ]] || fail "dark but not locked: logged once"
 refused "an SSH session is open" 'echo "0 0 172.16.42.1:22 172.16.42.2:51234" >"$t/ssh"'
 [[ $(grep -c 'not sleeping: an SSH session is open' "$t/out") == 1 ]] || fail "a refusal is logged once, not at every poll"
 refused "ss can't answer" 'fake ss "exit 1"'

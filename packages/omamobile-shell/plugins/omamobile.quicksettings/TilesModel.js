@@ -310,17 +310,16 @@ function pickTorch(text) {
   }
 }
 
-// The Stay awake tile's status: with an end from its long press (seconds
-// since the epoch, tile-state.sh's stayawake_until) "On · until 19:30",
-// else "Screen stays on" or "Off". now is a Date, for the tests.
+// The Stay awake tile's status: with an end (seconds since the epoch,
+// tile-state.sh's stayawake_until) the time left, "On · 42m left", else
+// "Screen stays on" or "Off". now is a Date, for the tests.
 function stayAwakeStatus(enabled, until, now) {
   if (!enabled) return "Off"
   var t = Number(until) || 0
   var n = now instanceof Date ? now.getTime() : Date.now()
   if (t * 1000 <= n) return "Screen stays on"
-  var d = new Date(t * 1000)
-  function two(v) { return (v < 10 ? "0" : "") + v }
-  return "On · until " + two(d.getHours()) + ":" + two(d.getMinutes())
+  var m = Math.ceil((t * 1000 - n) / 60000)
+  return "On · " + (m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60 < 10 ? "0" : "") + m % 60 + "m") + " left"
 }
 
 if (typeof module !== "undefined") {

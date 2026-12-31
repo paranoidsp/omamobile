@@ -725,15 +725,20 @@ Item {
     readonly property bool available: root.probedHas("stayawake")
     readonly property bool enabled: available && root.probedOn("stay-awake", "stayawake")
     readonly property string icon: "󰅶"
-    // A long press keeps the screen on for 30 more minutes (from the end
-    // already set, up to 4 hours), then lets it sleep; a tap is on until
-    // switched off.
+    // A tap is on for as long as Settings says (1 hour; the clock stands
+    // still on the cable), a long press for 30 more minutes (from the end
+    // already set, up to 4 hours). Then the phone may sleep.
     readonly property real until: enabled ? Number(root.probed.stayawake_until || 0) : 0
     readonly property string status: TilesModel.stayAwakeStatus(enabled, until, root.probeClock)
     readonly property bool longPress: available
     function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
     property double now: Date.now()
     onUntilChanged: now = Date.now()   // an older clock would say 31 minutes
+    function always() {
+      root.setOptimistic("stay-awake", true)
+      root.actionQueue = root.actionQueue.concat([["stay-awake", "always"]])
+      if (!actionProc.running) root.nextTileAction()
+    }
     // Also before the first read of the state: its page is a tap away then.
     function openDetails() {
       root.setOptimistic("stay-awake", true)
@@ -750,7 +755,7 @@ Item {
     canSleep: sleepNow.available
     onBackRequested: root.backToSheet(awakePage)
     onMoreRequested: stayAwake.openDetails()
-    onAlwaysRequested: root.runTileAction("stay-awake", true)
+    onAlwaysRequested: stayAwake.always()
     onOffRequested: { root.runTileAction("stay-awake", false); awakePage.close() }
     onSleepRequested: { root.runTileAction("stay-awake", false); awakePage.close(); sleepNow.toggle() }
   }

@@ -456,7 +456,7 @@ want_now=0
 evt=0
 watch() {
   local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at= off_said=
-  local tries=0
+  local tries=0 why= open_said=
   local last_pmic_keys pmic_keys pmic_key_woke last_radio radio
   local inhibitors refused_inh= last_ssh= audio= quiet_since=
   read_radio; last_radio=$radio
@@ -544,8 +544,11 @@ watch() {
     [[ -e $asked ]] || tries=0
     local is_enabled=0
     if enabled; then is_enabled=1; fi
-    if ((!is_enabled)) || ! screen_off || ! secure; then
+    if ((!is_enabled)); then why=off; elif ! screen_off; then why=lit; open_said=; elif ! secure; then why=open; else why=; fi
+    if [[ -n $why ]]; then
       off_since= said= requested=-1 audio= last_ssh=
+      # Dark but not locked (the time before "Lock after" has passed, or no lock): the battery history counts it.
+      if [[ $why == open && -z $open_said ]]; then log "not sleeping: the lock isn't secure"; open_said=1; fi
       # The one silent refusal that costs a battery: the toggle is off while
       # the phone sits dark and locked (the 7T spent 4.4 h that way on
       # 2026-12-20 with no line in the journal). Say so once per dark spell.

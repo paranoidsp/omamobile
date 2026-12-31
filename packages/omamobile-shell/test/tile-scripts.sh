@@ -12,7 +12,7 @@ pass() { printf 'ok - %s\n' "$1"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fake=$tmp/bin; basic=$tmp/basic; log=$tmp/log
 mkdir -p "$fake" "$basic" "$tmp/home/.local/state/omarchy/current" "$tmp/state"
-for tool in sh awk sort cat head grep mkdir rm timeout printf tr cut sed sleep; do
+for tool in sh awk sort cat head grep mkdir mv rm stat touch date timeout printf tr cut sed sleep; do
   ln -s "$(command -v "$tool")" "$basic/$tool"
 done
 : >"$log"
@@ -160,43 +160,75 @@ pass "the hotspot tile takes the saved hotspot, not a network of that name"
 rm "$fake/sleep"
 mv "$tmp/nmcli.was" "$fake/nmcli"
 
-# Stay awake for a while: "more" sets an end 30 minutes on (from the end
-# already set while it is on), caps it at 4 hours, starts a transient user
-# timer that lets the phone sleep then, and a plain on or off clears both.
-stub date '[ "$1" = +%s ] && echo 1000000'
+# Stay awake ends by itself: a tap ("on") after the time Settings has (1 hour),
+# "more" 30 minutes on (from the end already set, capped at 4 hours), "always"
+# none. A transient user service watches the end; on the cable it moves on.
+stub date '[ "$1" = +%s ] && cat '"$tmp"'/state/now'
+echo 1000000 >"$tmp/state/now"
 stub systemctl 'echo "systemctl $*" >>'"$log"
 stub systemd-run 'echo "systemd-run $*" >>'"$log"
-stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"'; case $1 in stay-awake) mkdir -p '"$tmp"'/home/.local/state/omarchy/indicators; : >'"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; allow-idle) rm -f '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; esac'
+# as Omarchy's: "on" when already on only touches the file
+stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"'; case $1 in stay-awake) mkdir -p '"$tmp"'/home/.local/state/omarchy/indicators; touch '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; allow-idle) rm -f '"$tmp"'/home/.local/state/omarchy/indicators/stay-awake ;; esac'
 until_file=$tmp/home/.local/state/omarchy/indicators/stay-awake   # Omarchy's "on", with the end in it
+awake() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" OMAMOBILE_SLEEP_SYSFS="$tmp/sys" sh "$dir/tile-action.sh" stay-awake "$@"; }
+mkdir -p "$tmp/sys/class/power_supply/usb" "$tmp/sys/class/power_supply/battery" "$tmp/run"
+echo USB >"$tmp/sys/class/power_supply/usb/type"; echo 0 >"$tmp/sys/class/power_supply/usb/online"
+echo Battery >"$tmp/sys/class/power_supply/battery/type"; echo 1 >"$tmp/sys/class/power_supply/battery/online"
 rm -f "$until_file"; : >"$log"
-run "$dir/tile-action.sh" stay-awake more
+awake on
+[[ $(cat "$until_file") == 1003600 ]] || fail "a tap: an hour from now"
+grep -cx "idle stay-awake" "$log" >/dev/null || fail "a tap turns Stay awake on"
+grep -c -- "systemd-run --user --quiet --collect --unit=omamobile-stay-awake-end-[0-9]* sh .*tile-action.sh stay-awake watch" "$log" >/dev/null || fail "a tap starts the watcher (got: $(tr '\n' ' ' <"$log"))"
+out=$(run "$dir/tile-state.sh"); grep -cx "stayawake_until=1003600" <<<"$out" >/dev/null || fail "tile-state.sh reports the end while on (got: $(tr '\n' ' ' <<<"$out"))"
+awake off; [[ ! -e $until_file ]] || fail "off"
+grep -cF "systemctl --user stop omamobile-stay-awake-end*.timer omamobile-stay-awake-end*.service" "$log" >/dev/null || fail "off stops the watcher"
+: >"$log"; awake more
 [[ $(cat "$until_file") == 1001800 ]] || fail "more from off: 30 minutes from now"
-grep -cx "idle stay-awake" "$log" >/dev/null || fail "more from off turns Stay awake on"
-grep -c -- "systemd-run --user --quiet --collect --unit=omamobile-stay-awake-end --on-active=1800 " "$log" >/dev/null || fail "more starts the end timer (got: $(tr '\n' ' ' <"$log"))"
-out=$(run "$dir/tile-state.sh"); grep -cx "stayawake_until=1001800" <<<"$out" >/dev/null || fail "tile-state.sh reports the end while on (got: $(tr '\n' ' ' <<<"$out"))"
-run "$dir/tile-action.sh" stay-awake more
+awake more
 [[ $(cat "$until_file") == 1003600 ]] || fail "more again: 30 more minutes from the end"
 [[ $(grep -c "^idle stay-awake" "$log") == 1 ]] || fail "more while on doesn't toggle again"
-for i in 1 2 3 4 5 6 7 8 9; do run "$dir/tile-action.sh" stay-awake more; done
+for i in 1 2 3 4 5 6 7 8 9; do awake more; done
 [[ $(cat "$until_file") == 1014400 ]] || fail "the end is capped at 4 hours ahead"
-run "$dir/tile-action.sh" stay-awake on
-[[ -e $until_file && ! -s $until_file ]] || fail "a plain on is until switched off"
-grep -c "systemctl --user stop omamobile-stay-awake-end.timer" "$log" >/dev/null || fail "on or off stops the end timer"
+awake always
+[[ -e $until_file && ! -s $until_file ]] || fail "always: until switched off"
 [[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "no end, no stayawake_until"
-# the end after a restart of the phone (no timer), and once it has passed
+# what Settings says
+len() { env -i HOME="$tmp/home" PATH="$basic" sh bin/omamobile-stay-awake length "$@"; }
+[[ $(len) == 60 ]] || fail "1 hour unless chosen"
+len 30; rm -f "$until_file"; awake on; [[ $(cat "$until_file") == 1001800 ]] || fail "a tap after 'Settings: 30 min'"
+len 0; awake off; awake on; [[ -e $until_file && ! -s $until_file ]] || fail "a tap after 'until I turn it off'"
+if len 1h 2>/dev/null; then fail "a length that isn't minutes"; fi
+len 60
+# the watcher: a sleep moves the clock on
+stub sleep 'echo "slept $1" >>'"$log"'; echo $(($(cat '"$tmp"'/state/now) + $1)) >'"$tmp"'/state/now'
+awake off; awake on; : >"$log"; awake watch
+[[ ! -e $until_file && $(cat "$tmp/state/now") == 1003600 ]] || fail "off after an hour (now $(cat "$tmp/state/now"))"
+grep -cx "idle allow-idle" "$log" >/dev/null || fail "the watcher switches it off through Omarchy"
+# on the cable the clock stands still: ten minutes plugged in, the end is ten minutes later
+echo 1000000 >"$tmp/state/now"; awake on; echo 1 >"$tmp/sys/class/power_supply/usb/online"; : >"$log"
+stub sleep 'n=$(($(cat '"$tmp"'/state/now) + $1)); echo $n >'"$tmp"'/state/now; [ $n -le 1000600 ] || echo 0 >'"$tmp"'/sys/class/power_supply/usb/online'
+awake watch
+[[ ! -e $until_file && $(cat "$tmp/state/now") == 1004200 ]] || fail "the cable's ten minutes don't count (now $(cat "$tmp/state/now"))"
+# switched on anew by another program (a touch): no end any more, and it stays on
+echo 1000000 >"$tmp/state/now"; awake on
+stub sleep 'echo $(($(cat '"$tmp"'/state/now) + $1)) >'"$tmp"'/state/now; touch '"$until_file"
+awake watch
+[[ -e $until_file && ! -s $until_file ]] || fail "a later 'on' from elsewhere takes the end away"
+rm -f "$fake/sleep"; ln -sf "$(command -v sleep)" "$basic/sleep"
+# the end after a restart of the phone (no watcher), and once it has passed
+echo 1000000 >"$tmp/state/now"
 stub systemctl 'echo "systemctl $*" >>'"$log"'; case "$*" in *is-active*) exit 3 ;; esac'
-: >"$log"; run "$dir/tile-action.sh" stay-awake due; [[ -e $until_file && ! -s $log ]] || fail "due leaves one without an end alone"
-echo 1000600 >"$until_file"; run "$dir/tile-action.sh" stay-awake due
-grep -c -- "--on-active=600 .*tile-action.sh stay-awake due" "$log" >/dev/null && [[ $(cat "$until_file") == 1000600 ]] || fail "due sets the timer again before the end (got: $(tr '\n' ' ' <"$log"))"
+: >"$until_file"; : >"$log"; awake due; [[ -e $until_file && ! -s $log ]] || fail "due leaves one without an end alone"
+echo 1000600 >"$until_file"; touch -d @1000600 "$until_file"; awake due
+grep -c -- "systemd-run .*tile-action.sh stay-awake watch" "$log" >/dev/null && [[ $(cat "$until_file") == 1000600 ]] || fail "due starts the watcher again (got: $(tr '\n' ' ' <"$log"))"
 stub systemctl 'echo "systemctl $*" >>'"$log"
-: >"$log"; run "$dir/tile-action.sh" stay-awake due; ! grep -c systemd-run "$log" >/dev/null || fail "due leaves a running timer alone"
-echo 999999 >"$until_file"; run "$dir/tile-action.sh" stay-awake due; [[ ! -e $until_file ]] || fail "due switches off once the end has passed"
-run "$dir/tile-action.sh" stay-awake more; omarchy_off() { rm -f "$until_file"; : >"$until_file"; }; omarchy_off
-[[ $(grep -c "^stayawake_until" <<<"$(run "$dir/tile-state.sh")") == 0 ]] || fail "off and on by Omarchy's switch: no end"
+: >"$log"; awake due; ! grep -c systemd-run "$log" >/dev/null || fail "due leaves a running watcher alone"
+stub systemctl 'echo "systemctl $*" >>'"$log"'; case "$*" in *is-active*) exit 3 ;; esac'
+echo 999999 >"$until_file"; touch -d @999999 "$until_file"; awake due; [[ ! -e $until_file ]] || fail "due switches off once the end has passed"
 if run "$dir/tile-action.sh" dnd more 2>/dev/null; then fail "more is only for stay-awake"; fi
 rm -f "$fake/date" "$fake/systemctl" "$fake/systemd-run" "$tmp/home/.local/state/omarchy/indicators/stay-awake"
 stub omarchy-toggle-idle 'echo "idle $*" >>'"$log"
-pass "Stay awake for 30 more minutes: an end, a timer, a cap, and a tap clears it"
+pass "Stay awake ends by itself: a tap's time from Settings, 30 more, a cap, the cable, another program's on"
 
 if run "$dir/tile-action.sh" wifi on 2>/dev/null; then fail "unknown tiles are refused"; fi
 if run "$dir/tile-action.sh" airplane maybe 2>/dev/null; then fail "only on and off are accepted"; fi
