@@ -124,6 +124,7 @@ grep -c '^ExecStartPre=-/usr/lib/omamobile/sm8150-oneplus/sleep-data down$' "$sd
 grep -c '^ExecStopPost=-/usr/lib/omamobile/sm8150-oneplus/sleep-data up$' "$sd" >/dev/null || fail "sleep-data up drop-in present and non-blocking"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/sleep-data ]] || fail "sleep-data is where the drop-in looks for it"
 grep -c '^OMAMOBILE_SLEEP_CABLE=awake$' "$r/usr/lib/environment.d/50-omamobile-sm8150-sleep.conf" >/dev/null || fail "the cable keeps these phones awake"
+grep -c '^OMAMOBILE_POWER_KEY_WAKE=press$' "$r/usr/lib/environment.d/50-omamobile-sm8150-power-key.conf" >/dev/null || fail "a dark screen lights as the power key goes down"
 pass "every suspend has a wake armed, or doesn't happen; the cable keeps the phone awake"
 # heartbeat profiles write a drop-in and the hold
 hb=$tmp/hb; OMAMOBILE_ETC=$hb "$r/usr/bin/omamobile-sm8150-heartbeat" lab >/dev/null || fail "heartbeat lab"
@@ -386,8 +387,8 @@ grep -c 'ENV{REMOTEPROC_EVENT}=="crash".*start omamobile-sm8150-modem-guard.serv
 [[ -f $r/usr/lib/systemd/system/omamobile-sm8150-modem-guard.service && -L $r/usr/lib/systemd/system/timers.target.wants/omamobile-sm8150-modem-guard-ok.timer ]] || fail "install stages the modem guard units"
 grep -c '^echo disabled > "$RP/recovery"$' libexec/modem-start >/dev/null || fail "modem-start keeps kernel recovery off (the guard restarts once instead)"
 grep -E 'echo enabled *>.*recovery' libexec/* && fail "nothing turns automatic modem recovery on"
-grep -c '^RESTART=${MG_RESTART:-0}' libexec/modem-guard >/dev/null || fail "modem restarts are off by default"
-pass "modem-guard: one guarded reboot per crash, modem restarts off by default; kernel recovery stays off"
+grep -c '^RESTART=${MG_RESTART:-1}' libexec/modem-guard >/dev/null || fail "one modem restart is the default"
+pass "modem-guard: one modem restart or guarded reboot per crash, restart on by default; kernel recovery stays off"
 bash test/bt-guard || fail "bt-guard host tests"
 [[ -L vendor/systemd/system/multi-user.target.wants/omamobile-sm8150-bt-guard.service ]] || fail "bt-guard is enabled by a vendor wants link"
 [[ -x $r/usr/lib/omamobile/sm8150-oneplus/bt-guard && -f $r/usr/lib/systemd/system/omamobile-sm8150-bt-guard.service ]] || fail "install stages bt-guard and its unit"

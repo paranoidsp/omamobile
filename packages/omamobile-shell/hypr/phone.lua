@@ -120,6 +120,12 @@ end
 pcall(hl.curve, "omamobileWorkspaceFade", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
 pcall(hl.animation, { leaf = "workspaces", enabled = true, speed = 2, bezier = "omamobileWorkspaceFade", style = "fade" })
 
+-- When the display goes on, Hyprland shows five black frames and then fades in over Omarchy's "fade", 242 ms: the panel
+-- was lit, and for a quarter of a second there was little to see on it. 100 ms here. It goes off through the same fade, and
+-- that one stays: the last thing the panel is sent is black, so nothing old is left in it for the next wake.
+pcall(hl.curve, "omamobileDisplayFade", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
+pcall(hl.animation, { leaf = "fadeDpms", enabled = true, speed = 1, bezier = "omamobileDisplayFade" })
+
 -- Lock after boot, like a phone: the session logs in automatically, then
 -- Omarchy's lock comes up with its PIN pad. Only once a PIN is set (the
 -- lock-on-start toggle), since a lock with no password can't be opened.

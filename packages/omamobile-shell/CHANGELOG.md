@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.42 (unreleased)
+
+- The picture is there about twice as fast after the power key. The display is switched on as the key goes down (with
+  omamobile-device-sm8150-oneplus 0.13.24), and it fades in over 0.1 s instead of 0.24 s. Double tap to wake and the wake
+  from sleep switch the display on first too.
+
 ## 0.2.189-1.40
 
 - The audio button is off until you switch it on: Settings > System > Screen agent > Audio button. Without it a tap on
