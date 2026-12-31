@@ -209,7 +209,8 @@ grep -c "^chown -R root:root $R/root/.ssh\$" "$CALLS" >/dev/null && grep -c "^ch
 grep -qF "${KEY:12:30}" "$R/var/log/omamobile/firstboot.log" "$t/run.out" && fail "the log never has the SSH key"
 grep -q '^ufw allow in on usb0 to any port 22 proto tcp$' "$CALLS" || fail "ufw allows SSH on usb0"
 grep -qx 'ENABLED=yes' "$R/etc/ufw/ufw.conf" || fail "ufw is on from the next boot"
-for unit in sshd.service systemd-networkd.service NetworkManager.service sddm.service ufw.service; do
+grep -q '^systemctl enable .*sshd' "$CALLS" && fail "SSH is not switched on unless the answers say so"
+for unit in systemd-networkd.service NetworkManager.service sddm.service ufw.service; do
   grep -q "^systemctl enable $unit\$" "$CALLS" || fail "enables $unit"
 done
 grep -qx alice-phone "$R/etc/hostname" || fail "the host name"
@@ -225,6 +226,13 @@ grep -qF "$HASH" "$R/var/log/omamobile/firstboot.log" "$t/run.out" && fail "the 
 grep -c ' git config --global user.name Alice Example$' "$CALLS" >/dev/null || fail "git gets the owner's name, whatever Omarchy's user setup does"
 grep -c ' git config --global user.email alice@example.org$' "$CALLS" >/dev/null || fail "git gets the owner's email"
 pass "a run sets everything up and deletes the conf"
+
+# SSH=on is the owner switching it on
+: > "$CALLS"
+{ good | sed '/^WIFI_/d'; echo "SSH=on"; } > "$R/etc/omamobile/firstboot.conf"
+run || { cat "$t/run.out"; fail "a run with SSH=on succeeds"; }
+grep -q '^systemctl enable sshd.service$' "$CALLS" || fail "SSH=on enables sshd"
+pass "SSH is on only when the answers say so"
 
 [[ -e $R/ran-other-leaf ]] || fail "Omarchy's setup leaves run"
 [[ ! -e $R/ran-omarchy-apply-lock ]] || fail "Omarchy's lock PAM leaf (omarchy-apply-lock) is skipped"

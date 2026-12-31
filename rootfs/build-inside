@@ -218,8 +218,9 @@ else
 fi
 
 say "Services"
+# not sshd: SSH is off until the owner switches it on (omamobile-firstboot, SSH=on)
 systemctl --root="$T" enable NetworkManager.service systemd-networkd.service systemd-resolved.service \
-  sshd.service sddm.service >/dev/null 2>&1
+  sddm.service >/dev/null 2>&1
 systemctl --root="$T" mask systemd-networkd-wait-online.service NetworkManager-wait-online.service >/dev/null 2>&1
 ln -sfn /run/systemd/resolve/stub-resolv.conf "$T/etc/resolv.conf"
 echo omamobile > "$T/etc/hostname"

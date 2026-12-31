@@ -67,6 +67,8 @@
 #                            from the same bundle or checkout): "bash install
 #                            --guided" in a bundle. Every other option is
 #                            handed to it; its own --help lists them
+#     --ssh                  switch SSH on at the first start (off otherwise; the
+#                            firewall opens it on the USB cable only)
 #     --dry-run              read the phone's variables (read-only) and prepare
 #                            the image copy, then print every flash command
 #                            instead of running it
@@ -161,7 +163,7 @@ for a in "$@"; do
   exec bash "$guided_tool" "${rest[@]}"
 done
 
-dry=0 device="" images="" rootfs="" work="" slots_match="" unsigned=0 reinstall=0 verify_only=0 want_serial="" measure_ok=0
+dry=0 device="" images="" rootfs="" work="" slots_match="" unsigned=0 reinstall=0 verify_only=0 want_serial="" measure_ok=0 ssh_on=0
 guided=${OMAMOBILE_INSTALL_GUIDED:-}
 while (($#)); do
   case $1 in
@@ -174,6 +176,7 @@ while (($#)); do
     --reinstall) reinstall=1 ;;
     --measure-other-slot) measure_ok=1 ;;
     --unsigned) unsigned=1 ;;
+    --ssh) ssh_on=1 ;;
     --verify-only) verify_only=1 ;;
     --serial) want_serial=${2:?}; [[ $want_serial =~ ^[!-~]+$ ]] || die "--serial takes a serial as 'fastboot devices' prints it"; shift ;;
     # Not tools/lib/usage.sh: the bundle ships this file alone, as install
@@ -1181,6 +1184,7 @@ trap cleanup EXIT
     echo "HOSTNAME=$hostname"
     echo "TIMEZONE=$timezone"
     echo "SSH_KEY=$ssh_key"
+    ((!ssh_on)) || echo "SSH=on"
     echo "CREDENTIAL=$credential"
     [[ -n $full_name ]] && echo "FULL_NAME=$full_name"
     [[ -n $email ]] && echo "EMAIL=$email"
@@ -1334,6 +1338,11 @@ note "phone:     ${D[NAME]:-$CODENAME} ($CODENAME), serial $serial"
 note "user:      $username ($credential), host $hostname, time zone $timezone"
 note "Wi-Fi:     ${wifi_ssid:-none}"
 note "SSH key:   ${ssh_key:0:40}... (root and $username)"
+if ((ssh_on)); then
+  note "SSH:       on, over the USB cable"
+else
+  note "SSH:       off (--ssh switches it on; later on the phone: sudo systemctl enable --now sshd)"
+fi
 note "root image: $(basename "$rootfs")"
 echo
 echo "These commands, and only these, will run:"
@@ -1399,6 +1408,7 @@ else
     say "Done. The phone boots slot B; the first boot sets up $username (a few minutes)."
   fi
   if [[ -z $guided ]]; then
+    ((ssh_on)) || echo "    The next commands need SSH, which is off: run the installer with --ssh, or switch it on on the phone."
     echo "    Watch it:  tools/phone-ssh 'journalctl -fu omamobile-firstboot'"
     echo "    Then:      tools/nv-backup DIR, then tools/phone-provision --first-install --nv-backup DIR FACTORY.zip"
     echo "               (firmware, per-phone data; a reinstall with a phone-config.tar: --restore DIR)"

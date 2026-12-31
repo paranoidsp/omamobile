@@ -1770,10 +1770,12 @@ feed() {
   [[ -z $wifi_ssid ]] || printf '%s\n' "$wifi_psk"
   printf '%s\n' "$key_file" "$1"
 }
+# With --ssh: the backup and the firmware below go over USB SSH (the phone's
+# firewall opens it on the cable only).
 # Always with --serial: tools/install-phone then refuses every phone but the
 # one step 3 looked at, whatever is connected by the time it looks
 install_phone() {
-  feed "$1" 2>/dev/null | OMAMOBILE_INSTALL_GUIDED=1 bash "$INSTALL_PHONE" "${@:2}" --serial "$serial" "${pass[@]}"
+  feed "$1" 2>/dev/null | OMAMOBILE_INSTALL_GUIDED=1 bash "$INSTALL_PHONE" "${@:2}" --ssh --serial "$serial" "${pass[@]}"
 }
 # Once the phone is written, the rest of the install talks to whatever
 # answers at the phone's USB address. The phone being installed is in

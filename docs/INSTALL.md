@@ -130,8 +130,10 @@ Stock Android must be running from slot A, because Omamobile goes on slot B and 
 
    ```sh
    cd omamobile-cheetah-<version>
-   bash install --dry-run
+   bash install --ssh --dry-run
    ```
+
+   `--ssh` switches SSH on at the first start, over the USB cable only: the steps after the install (sections 5 to 7) reach the phone that way. Without it SSH is off until you switch it on, on the phone (`sudo systemctl enable --now sshd`).
 
    (`bash install` works even when the download lost the file's execute permission; `./install` does the same when it hasn't.)
 
@@ -148,12 +150,12 @@ Stock Android must be running from slot A, because Omamobile goes on slot B and 
 4. Install for real:
 
    ```sh
-   bash install
+   bash install --ssh
    ```
 
    Answer the same questions, read the plan, and type `cheetah`. Each image is written in a few seconds. The system (`userdata`) takes several minutes over USB. Then the phone restarts by itself.
 
-If a step fails, the installer stops and says why. The phone stays in Fastboot Mode, and Android on slot A is untouched. Read the message, fix the cause and run `bash install` again. Don't run it over and over in a loop; if you're unsure, ask in an issue.
+If a step fails, the installer stops and says why. The phone stays in Fastboot Mode, and Android on slot A is untouched. Read the message, fix the cause and run `bash install --ssh` again. Don't run it over and over in a loop; if you're unsure, ask in an issue.
 
 ## 4. The first start
 
