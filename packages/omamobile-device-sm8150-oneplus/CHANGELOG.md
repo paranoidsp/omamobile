@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.26
+
+- After a power cut just after an install, later updates no longer fail with "unable to lock database" (from the next
+  start on).
+- An install that was cut off in the middle is reported after the start, with the command to run again.
+
 ## 0.13.24
 
 - With omamobile-shell 0.2.189-1.42 a dark screen lights as soon as you press the power key, no longer when you let it go

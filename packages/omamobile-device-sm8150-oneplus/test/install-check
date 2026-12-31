@@ -1,0 +1,30 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A lock left by a power cut goes at the start; a cut-off install is told from a finished one (libexec/install-check).
+set -u
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail() { echo "FAIL install-check: $*" >&2; exit 1; }
+mkdir -p "$t/bin" "$t/root/var/lib/pacman"
+printf '#!/bin/sh\n[ "$1" = -Qkq ] && cat "%s/missing" 2>/dev/null\nexit 0\n' "$t" >"$t/bin/pacman"; chmod +x "$t/bin/pacman"
+run() { PATH=$t/bin:$PATH IC_LOG=$t/log IC_OUT=$t/out IC_LOCK=$t/db.lck IC_PENDING=$t/pending libexec/install-check 2>/dev/null; }
+line() { printf '[2027-01-01T00:0%s+0530] %s\n' "$1" "$2" >>"$t/log"; }
+
+line 1:00 "[PACMAN] Running 'pacman -U a.pkg.tar.zst'"; line 1:01 "[ALPM] transaction started"; line 1:02 "[ALPM] transaction completed"
+run && [[ ! -e $t/out ]] || fail "a finished install"
+line 2:00 "[PACMAN] Running 'pacman -U b.pkg.tar.zst'"; line 2:01 "[ALPM] transaction started"
+echo "b /usr/bin/b" >"$t/missing"
+! run || fail "a cut-off install exits 1"
+grep -q "Run it again: pacman -U b.pkg.tar.zst" "$t/out" && grep -q "missing from: b$" "$t/out" || fail "says what to run again: $(cat "$t/out")"
+touch "$t/db.lck"; run && [[ ! -e $t/out ]] || fail "somebody is installing"; rm "$t/db.lck"
+echo state=upgrading >"$t/pending"; run || fail "the updater rolls its own back"; rm "$t/pending"
+line 3:00 "[ALPM] transaction interrupted"; run || fail "interrupted by hand was told at the time"
+
+# the lock: removed by systemd-tmpfiles at a start, left alone at any other run
+touch "$t/root/var/lib/pacman/db.lck"; conf=$PWD/vendor/tmpfiles.d/omamobile-sm8150-pacman-lock.conf
+if command -v systemd-tmpfiles >/dev/null; then
+  systemd-tmpfiles --root="$t/root" --remove "$conf" || fail "tmpfiles"
+  [[ -e $t/root/var/lib/pacman/db.lck ]] || fail "lock removed while the system runs"
+  systemd-tmpfiles --root="$t/root" --remove --boot "$conf" || fail "tmpfiles --boot"
+  [[ ! -e $t/root/var/lib/pacman/db.lck ]] || fail "lock kept at a start"
+fi

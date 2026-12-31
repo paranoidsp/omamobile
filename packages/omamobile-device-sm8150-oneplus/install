@@ -64,6 +64,9 @@ install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 for file in sounds/stereo/*.oga; do
   install -Dm644 "$file" "$destination/usr/local/share/sounds/freedesktop/stereo/${file##*/}"
 done
+# What the start found of a cut-off install, on the desktop (libexec/install-check).
+install -Dm644 user/omamobile-sm8150-half-install.service "$destination/usr/lib/systemd/user/omamobile-sm8150-half-install.service"
+ln -sfn ../omamobile-sm8150-half-install.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-sm8150-half-install.service"
 # No auto-sleep-default here: each phone's own package decides (the OnePlus 7's has it).
 for file in share/camera/simple/*.yaml; do install -Dm644 "$file" "$destination/etc/libcamera/ipa/simple/${file##*/}"; done
 install -Dm644 share/autobrightness.default "$destination/usr/share/omamobile/autobrightness.default"

@@ -178,6 +178,7 @@ SIM_WATCH_BL=$sw/bl PATH=$sw:$PATH timeout 20 sh "$r/usr/lib/omamobile/sm8150-on
 pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are dropped"
 [[ -f $r/usr/lib/udev/rules.d/61-omamobile-sm8150-storage.rules && -x $r/usr/bin/omamobile-sm8150-storage-guard ]] || fail "install stages the storage guard"
 test/storage-guard || fail "storage guard (test/storage-guard)"
+test/install-check || fail "a pacman lock left by a power cut and a cut-off install (test/install-check)"
 pass "storage guard: only userdata and boot_b are writable"
 # charge limit: never a phone that doesn't charge (simulated charger and battery, then the program killed in every way)
 python3 test/charge-limit.py >/dev/null 2>"$tmp/cl" || { cat "$tmp/cl" >&2; fail "charge limit (test/charge-limit.py)"; }

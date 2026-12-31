@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# install-check: did a power cut stop an install in the middle? Run once at each start. pacman writes
+# "transaction started" before the first file and "completed" (or "failed", "interrupted", which it told whoever ran it)
+# after the last; a start without an end in its log is a cut. Nothing is changed: it says what to run again, in the
+# journal and in OUT (shown on the desktop), and exits 1, so the unit is listed as failed. Said again at each start
+# until an install has run through.
+# A cut in the first half minute may take the log line with it: then the files are not on the disk either.
+# IC_* variables override the paths (tests).
+set -u
+LOG=${IC_LOG:-/var/log/pacman.log}
+OUT=${IC_OUT:-/run/omamobile-half-install}
+LCK=${IC_LOCK:-/var/lib/pacman/db.lck}
+PENDING=${IC_PENDING:-/.snapshots/omamobile-update/pending}
+
+rm -f "$OUT"
+[[ -r $LOG ]] || exit 0
+[[ -e $LCK ]] && exit 0                                   # somebody is installing right now
+grep -qx state=upgrading "$PENDING" 2>/dev/null && exit 0 # omamobile-sm8150-update rolls this one back by itself
+# the last transaction's start, end and the command before it
+found=$(awk '/\[PACMAN\] Running / { cmd = $0 }
+  /\[ALPM\] transaction started$/ { at = $1; run = cmd; open = 1 }
+  /\[ALPM\] transaction (completed|failed|interrupted)$/ { open = 0 }
+  END { if (open) print at "\n" run }' "$LOG")
+[[ -n $found ]] || exit 0
+when=$(sed -n '1s/[][]//gp' <<<"$found")
+cmd=$(sed -n "2s/.*\[PACMAN\] Running '\(.*\)'\$/\1/p" <<<"$found")
+missing=$(pacman -Qkq 2>/dev/null | awk '{print $1}' | sort -u | paste -sd' ')
+broken=$(pacman -Dk 2>&1 >/dev/null | head -n5)
+{
+  echo "An install was cut off by a power loss or a crash (begun $when)."
+  echo "Run it again: ${cmd:-the last install or update}"
+  [[ -z $missing ]] || echo "Files are missing from: $missing"
+  [[ -z $broken ]] || echo "$broken"
+} | tee "$OUT" >&2
+chmod 644 "$OUT"
+exit 1

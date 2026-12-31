@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Report an install that a power cut stopped in the middle
+# after a cut small update was put right, and before the desktop, which shows what was found
+After=local-fs.target systemd-tmpfiles-setup.service omamobile-sm8150-small-updates-recover.service
+Before=display-manager.service
+RequiresMountsFor=/.snapshots /var/log
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile/sm8150-oneplus/install-check
+TimeoutStartSec=60
