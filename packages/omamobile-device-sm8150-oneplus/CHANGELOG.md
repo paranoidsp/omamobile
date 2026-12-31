@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.28
+
+- The notice about an install that was cut off no longer comes back once that install has run through. It begins with the
+  command to run.
+
 ## 0.13.26
 
 - After a power cut just after an install, later updates no longer fail with "unable to lock database" (from the next

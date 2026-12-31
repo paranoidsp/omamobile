@@ -4,6 +4,8 @@ Description=Show that an install was cut off
 ConditionPathExists=/run/omamobile-half-install
 After=graphical-session.target
 
+# transient: the shell doesn't bring the card back after a restart. This unit sends it again as long as it is true.
+# The file's first line says what the headline says, so the command comes first and isn't cut off.
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do notify-send -u critical "An install was cut off" "$(head -c 400 /run/omamobile-half-install)" && exit 0; sleep 5; done; exit 1'
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do notify-send -u critical -h boolean:transient:true "An install was cut off" "$(sed 1d /run/omamobile-half-install | head -c 400)" && exit 0; sleep 5; done; exit 1'

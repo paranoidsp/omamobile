@@ -16,6 +16,8 @@ line 2:00 "[PACMAN] Running 'pacman -U b.pkg.tar.zst'"; line 2:01 "[ALPM] transa
 echo "b /usr/bin/b" >"$t/missing"
 ! run || fail "a cut-off install exits 1"
 grep -q "Run it again: pacman -U b.pkg.tar.zst" "$t/out" && grep -q "missing from: b$" "$t/out" || fail "says what to run again: $(cat "$t/out")"
+[[ $(sed 1d "$t/out" | head -n1) == "Run it again: "* ]] || fail "the card starts with what to do"
+grep -q 'transient:true.*sed 1d /run/omamobile-half-install' user/omamobile-sm8150-half-install.service || fail "the card comes back after it is over"
 touch "$t/db.lck"; run && [[ ! -e $t/out ]] || fail "somebody is installing"; rm "$t/db.lck"
 echo state=upgrading >"$t/pending"; run || fail "the updater rolls its own back"; rm "$t/pending"
 line 3:00 "[ALPM] transaction interrupted"; run || fail "interrupted by hand was told at the time"
