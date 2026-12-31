@@ -486,7 +486,8 @@ class Repo:
         e.pop("GIT_INDEX_FILE", None)
         if env:
             e.update(env)
-        r = subprocess.run(["git", "-C", self.path, *a], input=inp, capture_output=True, text=True, env=e)
+        # core.fsync: git leaves single objects to the file system, and a power cut then leaves empty files under their names
+        r = subprocess.run(["git", "-C", self.path, "-c", "core.fsync=all", *a], input=inp, capture_output=True, text=True, env=e)
         if check and r.returncode:
             raise Fail(f"git {' '.join(a[:2])}: {r.stderr.strip()}")
         return r
@@ -504,6 +505,55 @@ class Repo:
 
     def tip(self):
         return self.rev(self.ref)
+
+    def whole(self, rev):
+        """Can everything this commit needs be read: its history, its folders and its files?"""
+        if self.git("rev-list", "--count", rev, check=False).returncode:
+            return False
+        r = self.git("rev-list", "--objects", "--no-walk", rev, check=False)
+        names = "\n".join(l.split()[0] for l in r.stdout.splitlines())
+        return r.returncode == 0 and " missing" not in self.git("cat-file", "--batch-check", inp=names + "\n").stdout
+
+    def heal(self):
+        """After a power cut, objects of the last commits can be empty files. git never writes an object again whose name is
+        there, so they go; then this phone's branch goes back to its newest commit that is whole. Returns that commit when
+        the branch moved."""
+        self.known.clear()
+        objects = os.path.join(self.path, ".git", "objects")
+        empty = []
+        for d in os.scandir(objects):
+            if len(d.name) == 2 and d.is_dir():
+                empty += [f.path for f in os.scandir(d.path) if len(f.name) == 38 and f.stat().st_size == 0]
+        ref = os.path.join(self.path, ".git", self.ref)
+        try:
+            was = open(ref).read().strip()
+        except OSError:
+            was = None          # no commit yet, or packed: then it is old and was written whole
+        if not empty and (was is None or self.tip()):
+            return None
+        for p in empty:
+            os.unlink(p)
+        if was and self.tip() and self.whole(was):
+            return None         # what was empty belonged to nothing
+        try:
+            with open(os.path.join(self.path, ".git", "logs", self.ref), errors="replace") as f:
+                older = [l.split()[1] for l in f if len(l.split()) > 1][::-1]
+        except OSError:
+            older = []
+        good = next((c for c in dict.fromkeys(older) if re.fullmatch("[0-9a-f]{40}", c) and self.rev(c) and self.whole(c)), None)
+        good = good or self.rev("refs/heads/main")
+        if was is None or not good:
+            return None
+        # not update-ref: it reads the broken commit first
+        fd, tmp = tempfile.mkstemp(dir=os.path.join(self.path, ".git"), prefix="heal.")   # not beside the branches
+        with os.fdopen(fd, "w") as f:
+            f.write(good + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ref)
+        self.known.clear()
+        print(f"omamobile-set: the last changes were cut off; the journal goes on from {good[:12]} (was {was[:12]})", file=sys.stderr)
+        return good
 
     def show(self, rev, path):
         if not rev:
@@ -876,6 +926,12 @@ class Ctx:
             p = self.profile
             self.repo.preload([x for x in [layer_path(sc, self.repo.phone, p) for sc in SCOPES] if x]
                               + ([f"settings/profiles/{p}.locks"] if p else []))
+        if has_git and not self.rev and (args.get("cmd") == "restore" or not self.repo.tip()):
+            import fcntl
+            os.makedirs(STATE, exist_ok=True)
+            with open(os.path.join(STATE, "lock"), "w") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                self.repo.heal()
         base = self.rev or (has_git and (self.repo.tip() or self.repo.rev("refs/heads/main"))) or None
         frags = [(p, self.repo.show(base, p)) for p in self.repo.ls(base, "settings/schema/")
                  if p.endswith(".toml")] if base else []

@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-86 (unreleased)
+
+- A power cut right after a change no longer damages the history of changes, and a history damaged earlier repairs
+  itself at the next start.
+
 ## 0.2.0-85 (unreleased)
 
 - Each change takes about a tenth of a second less. Comes together with the alarm sound of 0.2.0-83.

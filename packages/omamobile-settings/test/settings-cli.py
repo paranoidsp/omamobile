@@ -954,6 +954,41 @@ open(W, "w").write('{"changes": [')
 ok(val("audio.volume") == 51 and cli("set", "audio.volume", "53").returncode == 0 and val("audio.volume") == 53 and not os.path.exists(W), "a broken file is put aside")
 ok(cli("reset", "audio.volume", "--later").returncode == 2, "--later is for set only")
 
+# --- a power cut leaves the last commits' objects as empty files (seen on a phone, 2026-12-31)
+repo_dir = git("rev-parse", "--absolute-git-dir").strip()
+
+
+def cut(*kinds):
+    """Two changes, then the objects they brought are empty; only these kinds of the last commit, or all of both."""
+    good = tip()
+    cli("set", "audio.volume", "61"); cli("set", "haptics.keypress.strength", "62")
+    new = [l.split()[0] for l in git("rev-list", "--objects", f"{good}..phone/op7").splitlines()]
+    new = [o for o in new if not kinds or git("cat-file", "-t", o).strip() in kinds]
+    for o in new:
+        f = os.path.join(repo_dir, "objects", o[:2], o[2:])
+        os.chmod(f, 0o644); open(f, "w").close()
+    return good, len(new)
+
+
+for kinds in ((), ("tree",), ("blob",)):
+    was = val("audio.volume"), val("haptics.keypress.strength")
+    good, lost = cut(*kinds)
+    for x in ("session-starts", "session-started", "session-id"):   # three starts in a row would be a rollback
+        if os.path.exists(os.path.join(state, x)):
+            os.unlink(os.path.join(state, x))
+    r = cli("restore", check=0)
+    ok(lost and r.returncode == 0 and "cut off" in r.stderr and tip() == good and (val("audio.volume"), val("haptics.keypress.strength")) == was,
+       f"after a cut ({' '.join(kinds) or 'all'} empty) the journal goes on from the last whole commit", r.stderr)
+    ok(cli("set", "audio.volume", "61").returncode == 0 and val("audio.volume") == 61,
+       "and the same change can be made again")
+    cli("undo", "audio.volume", check=0)
+good, _ = cut()
+cli("set", "audio.volume", "63", "--later", check=0)
+ok(json.loads(cli("save", check=0).stdout)["commit"] == tip() and git("rev-parse", "phone/op7^").strip() == good and val("audio.volume") == 63,
+   "a change heals it too, not only a start")
+t3 = tip()
+ok("cut off" not in cli("restore", check=0).stderr and tip() == t3, "a whole journal is left alone")
+
 # --- as installed: a small command and a module with its bytecode, the same tool
 stage = os.path.join(tmp, "stage")
 subprocess.run([os.path.join(HERE, "..", "install"), stage, "core"], check=True)
