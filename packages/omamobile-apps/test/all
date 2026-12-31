@@ -61,3 +61,4 @@ grep -q 'install -Dm755 omamobile-claude-fit "$pkgdir/usr/bin/omamobile-claude-f
 ok "omamobile-claude-fit and its pacman hook are installed"
 "$here/test/claude-fit"
 "$here/test/claude-ime"
+"$here/test/web-fit"

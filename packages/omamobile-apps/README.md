@@ -35,3 +35,10 @@ If the code no longer matches exactly once it writes nothing and logs why in
 `/var/log/omamobile-claude-fit.log`. A pacman hook re-applies it after every
 `claude-desktop` install or upgrade. `omamobile-claude-fit check` reports
 the state; `revert` undoes it (as does reinstalling `claude-desktop`).
+
+`omamobile-web-fit` loads our own Chromium extensions for web apps: it adds
+them to the `--load-extension` line of the user's `chromium-flags.conf` at each
+session start. `chromium/kindle-fit` (only `https://read.amazon.com/*`) takes
+the room away from Kindle's scroll bars: a page that draws its own scroll bars
+gets ones that take room even with Chromium's `OverlayScrollbar`, and in an open
+book the vertical one then brought a second one at the bottom.

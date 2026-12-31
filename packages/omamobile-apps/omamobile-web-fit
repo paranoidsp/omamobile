@@ -1,0 +1,49 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""omamobile-web-fit: adds our own Chromium extensions, which fit web apps to a phone, to the --load-extension line of
+~/.config/chromium-flags.conf (Chromium takes only the last such line or option, so they can't have one of their own).
+Everything else in the file stays. Without the file there is nothing to do: the next login looks again."""
+import os
+import pathlib
+import re
+import sys
+
+BASE = pathlib.Path(os.environ.get("OMAMOBILE_WEB_FIT_DIR") or "/usr/share/omamobile-apps/chromium")
+LINE = re.compile(r"^([ \t]*--load-extension=)(\S*)[ \t]*$", re.M)
+
+
+def added(text, extensions):
+    """The flags with these extensions loaded, or the text itself when nothing has to change."""
+    lines = list(LINE.finditer(text))
+    if not lines:
+        if "--load-extension" in text.split("#")[0]:
+            return text                       # written in a way we don't understand: leave it alone
+        return text + ("\n" if text and not text.endswith("\n") else "") + "--load-extension=" + ",".join(extensions) + "\n"
+    last = lines[-1]                          # the one Chromium takes
+    value = last[2]
+    if '"' in value or "'" in value:
+        return text
+    have = [p for p in value.split(",") if p]
+    new = [p for p in extensions if p not in have]
+    if not new:
+        return text
+    return text[:last.start(2)] + ",".join(have + new) + text[last.end(2):]
+
+
+def main():
+    flags = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "chromium-flags.conf"
+    extensions = sorted(str(p.parent) for p in BASE.glob("*/manifest.json"))
+    if not extensions or not flags.is_file():
+        return 0
+    before = flags.read_text()
+    after = added(before, extensions)
+    if after != before:
+        tmp = flags.with_name(flags.name + ".omamobile-new")
+        tmp.write_text(after)
+        tmp.chmod(flags.stat().st_mode & 0o7777)
+        os.replace(tmp, flags.resolve())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

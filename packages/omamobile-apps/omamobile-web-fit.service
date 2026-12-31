@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Our Chromium extensions for web apps (omamobile-web-fit): checked at every session start, so a new user or a reset
+# config gets them without a pacman hook writing into home directories. Takes effect when Chromium next starts.
+[Unit]
+Description=Web apps fit the phone's screen (Chromium extensions of omamobile)
+ConditionPathExists=/usr/bin/chromium
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-web-fit
+
+[Install]
+WantedBy=graphical-session.target

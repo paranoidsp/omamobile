@@ -9,7 +9,7 @@
 # and bridge) never go in `depends`: they belong to the device's image.
 pkgname=omamobile-apps
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=2.2
+pkgrel=1
 pkgdesc="Omamobile's default mobile apps (camera, phone, messages, contacts, images, maps and location, NFC tags), and fixes that fit other apps to a phone screen"
 arch=(any)
 url="https://github.com/omamobile/omamobile"
@@ -35,8 +35,9 @@ optdepends=(
 backup=(etc/xdg/mimeapps.list)
 install=omamobile-apps.install
 source=(omamobile-snapshot-name omamobile-snapshot-name.hook mimeapps.list omamobile-claude-fit omamobile-claude-fit.hook
-        omamobile-claude-ime omamobile-claude-ime.service)
-sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+        omamobile-claude-ime omamobile-claude-ime.service
+        omamobile-web-fit omamobile-web-fit.service)
+sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 package() {
   install -Dm755 omamobile-snapshot-name "$pkgdir/usr/lib/omamobile/omamobile-snapshot-name"
@@ -48,4 +49,11 @@ package() {
   install -Dm644 omamobile-claude-ime.service "$pkgdir/usr/lib/systemd/user/omamobile-claude-ime.service"
   install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
   ln -s ../omamobile-claude-ime.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-claude-ime.service"
+  # Web apps fit the screen: an extension of our own, added to Chromium's list at each session start. From $startdir,
+  # since sources can't be folders.
+  install -Dm644 "$startdir/chromium/kindle-fit/manifest.json" "$pkgdir/usr/share/omamobile-apps/chromium/kindle-fit/manifest.json"
+  install -Dm644 "$startdir/chromium/kindle-fit/fit.css" "$pkgdir/usr/share/omamobile-apps/chromium/kindle-fit/fit.css"
+  install -Dm755 omamobile-web-fit "$pkgdir/usr/bin/omamobile-web-fit"
+  install -Dm644 omamobile-web-fit.service "$pkgdir/usr/lib/systemd/user/omamobile-web-fit.service"
+  ln -s ../omamobile-web-fit.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-web-fit.service"
 }

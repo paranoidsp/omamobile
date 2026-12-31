@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Kindle Fit",
+  "version": "1.0",
+  "description": "In Kindle's web reader no scroll bar takes room from the page, this extension is installed by omamobile",
+  "content_scripts": [
+    {
+      "matches": ["https://read.amazon.com/*"],
+      "css": ["fit.css"],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_start"
+    }
+  ]
+}

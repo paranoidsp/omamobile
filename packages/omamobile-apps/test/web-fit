@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-web-fit against a scratch config: our extensions are added to Chromium's one --load-extension line, once,
+# and nothing else in the file changes.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+ok() { echo "ok - $1"; }
+fail() { echo "not ok - $1" >&2; cat "$t/c/chromium-flags.conf" >&2 || true; exit 1; }
+export XDG_CONFIG_HOME=$t/c OMAMOBILE_WEB_FIT_DIR=$here/chromium
+mkdir -p "$t/c"; f=$t/c/chromium-flags.conf; ours=$here/chromium/kindle-fit
+"$here/omamobile-web-fit"; [[ ! -e $f ]] || fail "no file is made"
+ok "without a flags file nothing is written"
+printf '%s\n' '# mine' '--load-extension=/a/copy-url,/a/whatsapp-slim' "'--user-agent=A B'" >"$f"; chmod 600 "$f"
+"$here/omamobile-web-fit"
+diff "$f" <(printf '%s\n' '# mine' "--load-extension=/a/copy-url,/a/whatsapp-slim,$ours" "'--user-agent=A B'") || fail "added to the line"
+[[ $(stat -c %a "$f") == 600 ]] || fail "the file's mode stays"
+cp "$f" "$t/once"; "$here/omamobile-web-fit"; cmp -s "$f" "$t/once" || fail "a second run changes nothing"
+ok "added to the list of extensions once, everything else kept"
+printf -- '--no-first-run' >"$f"; "$here/omamobile-web-fit"
+diff "$f" <(printf '%s\n' --no-first-run "--load-extension=$ours") || fail "no line yet"
+ok "without a line of extensions it gets one"
+printf '%s\n' '"--load-extension=/a b"' >"$f"; cp "$f" "$t/once"; "$here/omamobile-web-fit"; cmp -s "$f" "$t/once" || fail "a quoted line"
+ok "a line it doesn't understand is left alone"
+python3 - "$here/chromium/kindle-fit/manifest.json" <<'P' || fail "the manifest"
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1]); m = json.loads(p.read_text())
+(c,) = m["content_scripts"]
+assert m["manifest_version"] == 3 and c["matches"] == ["https://read.amazon.com/*"] and all((p.parent / f).is_file() for f in c["css"])
+P
+ok "the extension is for read.amazon.com only and its files are there"
+grep -q 'install -Dm755 omamobile-web-fit "$pkgdir/usr/bin/omamobile-web-fit"' "$here/PKGBUILD" &&
+  grep -q 'graphical-session.target.wants/omamobile-web-fit.service' "$here/PKGBUILD" &&
+  grep -q 'chromium/kindle-fit/' "$here/PKGBUILD" || fail "installed and started with the session"
+ok "installed, and run at every session start"
