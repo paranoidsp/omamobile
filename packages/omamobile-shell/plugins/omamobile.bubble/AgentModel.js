@@ -60,11 +60,16 @@ function status(desk, phase, message) {
   if (message) return message
   if (desk.note) return desk.note
   if (desk.phase === "waiting") return "Asks for your permission"
-  if (desk.queued > 0) return desk.phase === "starting" ? "Starting, your words are kept" : "Your words are in line"
+  if (desk.queued > 0) return desk.phase === "starting" ? "Starting, your words are kept" : desk.phase === "working" ? "Working. Goes in next:" : "Sending your words"
   if (desk.phase === "starting") return "Starting"
   if (desk.phase === "working") return "Working"
   if (desk.phase === "missing") return "Claude Code isn't set up"
   return desk.question ? "Waits for your answer" : "Agent"
+}
+
+// Above the strip's row: the words as they are spoken, then those that wait for the agent.
+function above(desk, phase, partial) {
+  return phase !== "idle" ? String(partial || "") : String((desk && desk.waiting) || "")
 }
 
 // The button: a dot for an answer nobody has seen or a question, a ring while it works.
@@ -92,5 +97,5 @@ function readState(line) {
 
 if (typeof module !== "undefined")
   module.exports = { APP_ID: APP_ID, WINDOW_ARGV: WINDOW_ARGV, START_ARGV: START_ARGV, find: find, termHeight: termHeight,
-    place: place, overlayRequests: overlayRequests, fullRequests: fullRequests, recording: recording, status: status,
+    place: place, overlayRequests: overlayRequests, fullRequests: fullRequests, recording: recording, status: status, above: above,
     dot: dot, ring: ring, swipe: swipe, tail: tail, readState: readState }

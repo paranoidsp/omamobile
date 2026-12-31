@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.46 (unreleased)
+
+- Audio button: a long speech is sent by itself. It stayed in the agent's line, and everything said after it waited for good.
+- Audio button: what is said while the agent works is shown in the panel and goes in as one message, not one by one.
+- Audio button: one button to talk. The round one at the edge goes away while the panel is open.
+
 ## 0.2.189-1.44 (unreleased)
 
 - Spoken feedback is filed to the repository the phone is set up for (`/etc/omamobile/feedback.conf`). A phone with none

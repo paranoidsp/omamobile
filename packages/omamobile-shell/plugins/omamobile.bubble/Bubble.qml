@@ -82,7 +82,7 @@ Item {
   function hideForShot() { shooting = true; shotGuard.restart(); return "ok" }
   function showAfterShot() { shooting = false; return "ok" }
   function state() {
-    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown, tucked: tucked, agent: agentOpen, session: sessionMode,
+    return JSON.stringify({ enabled: enabled, sessionHidden: sessionHidden, shown: shown && !inPanel, tucked: tucked, agent: agentOpen, session: sessionMode,
                             busy: toggleProc.running, place: place, x: bubbleX, y: bubbleY,
                             area: [areaWidth, areaHeight], fullscreen: fullscreenOnScreen })
   }
@@ -114,6 +114,9 @@ Item {
   }
   property var place: ({ edge: "right", y: 0.62 })
   readonly property bool agentOpen: Model.agentOpen(ToplevelManager.toplevels.values)
+  // One button to talk, never two: while the agent's panel is open the panel has it, unless a finger holds this one.
+  property bool holding: false
+  readonly property bool inPanel: agentPanel.overlay && !holding
   readonly property bool shown: enabled && !sessionHidden && !fullscreenOnScreen && !shooting && !agentPanel.inFull
 
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omamobile/bubble.json"
@@ -232,10 +235,11 @@ Item {
 
   AgentPanel {
     id: agentPanel
-    readonly property int room: Model.stripRoom(root.shown, root.bubbleY, root.size, stripTop, areaHeight - termHeight,
+    readonly property int room: Model.stripRoom(root.shown && !root.inPanel, root.bubbleY, root.size, stripTop, areaHeight - termHeight,
                                                 root.tucked ? root.tuckWidth : root.size + root.margin)
     leftRoom: Math.max(Style.space(12), root.place.edge === "left" ? room : 0)
     rightRoom: Math.max(Style.space(4), root.place.edge === "right" ? room : 0)
+    holding: root.holding
     onHaptic: root.haptic()
   }
 
@@ -286,8 +290,8 @@ Item {
         readonly property var bounds: Model.hitBounds(bubble.x, bubble.width, bubbleWindow.width, root.tucked || agentPanel.recording, bubble.dragging, root.backEdge)
         x: bounds.x
         y: bubble.y
-        width: bounds.width
-        height: bubble.height
+        width: root.inPanel ? 0 : bounds.width
+        height: root.inPanel ? 0 : bubble.height
       }
 
       // The dismiss zone: an X near the bottom edge, only while dragging.
@@ -319,6 +323,7 @@ Item {
       Rectangle {
         id: bubble
         objectName: "bubble"
+        visible: !root.inPanel
         readonly property bool dragging: drag.active && !drag.backMode
         onXChanged: root.updateOver(bubble, bubbleWindow)
         onYChanged: root.updateOver(bubble, bubbleWindow)
@@ -462,8 +467,8 @@ Item {
           property bool held: false
           longPressThreshold: 0.3
           onTapped: if (!held) root.tapBubble()
-          onLongPressed: if (root.enabled && root.sessionMode && !agentPanel.recording) { held = true; root.tapBubble() }
-          onPressedChanged: if (!pressed && held) { agentPanel.finish(); Qt.callLater(function() { tapper.held = false }) }
+          onLongPressed: if (root.enabled && root.sessionMode && !agentPanel.recording) { held = root.holding = true; root.tapBubble() }
+          onPressedChanged: if (!pressed && held) { agentPanel.finish(); Qt.callLater(function() { tapper.held = root.holding = false }) }
         }
       }
     }

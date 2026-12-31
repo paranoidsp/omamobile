@@ -46,6 +46,7 @@ Item {
   readonly property string transcriptPath: Voice.transcriptPath(Quickshell.env("XDG_RUNTIME_DIR") || "/tmp")
   readonly property int rowHeight: Math.max(48, Style.space(52))
   // What the button takes of the strip at either side: it stays where the finger found it.
+  property bool holding: false       // a finger holds the round button at the edge, which then is the one button
   property int leftRoom: Style.space(12)
   property int rightRoom: Style.space(4)
   readonly property real stripTop: areaHeight - termHeight - overlayStrip.implicitHeight
@@ -341,7 +342,8 @@ Item {
           label: panel.recording ? "Send" : "Talk"
           strong: true
           glyph: String.fromCodePoint(panel.recording ? 0xF048A : 0xF036C)   // send, microphone
-          opacity: panel.phase === "transcribing" ? 0.4 : 1
+          enabled: strip.inWindow || !panel.holding
+          opacity: !enabled ? 0 : panel.phase === "transcribing" ? 0.4 : 1
           onTapped: panel.press()
         }
         RoundButton {
@@ -362,13 +364,14 @@ Item {
     }
     Text {
       id: words
-      visible: !strip.inWindow && panel.partial !== "" && panel.phase !== "idle"
+      visible: !strip.inWindow && text !== ""
+      opacity: panel.phase === "idle" ? 0.7 : 1
       anchors { left: parent.left; right: parent.right; bottom: row.top; leftMargin: panel.leftRoom; rightMargin: panel.rightRoom }
       height: Math.min(implicitHeight, font.pixelSize * 4.5)
       verticalAlignment: Text.AlignBottom
       clip: true
       textFormat: Text.PlainText
-      text: panel.partial
+      text: Agent.above(panel.desk, panel.phase, panel.partial)
       color: Commons.Color.popups.text
       font.family: Style.font.family
       font.pixelSize: Style.font.subtitle

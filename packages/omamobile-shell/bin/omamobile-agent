@@ -125,24 +125,33 @@ def undim(line):
     return ESC.sub("", out)
 
 
+def rule(line):
+    """A border of the input line. It can carry a name or, for a long text, how much of it is out of sight."""
+    return re.match(r"^\s*[─━╭╰]{2,}", line) is not None and len(re.findall("[─━]", line)) >= 8
+
+
 def input_line(screen):
-    """What stands in the input line, None when there is none (a menu, a prompt, still starting)."""
+    """What stands in the input line, None when there is none (a menu, a prompt, still starting). Of a text too long
+    for it only the end is on the screen; then it begins with "…"."""
     lines = screen.split("\n")
     plain = [ESC.sub("", l) for l in lines]
-    rules = [i for i, l in enumerate(plain) if re.match(r"^\s*[─━╭╰]{8,}", l)]
+    rules = [i for i, l in enumerate(plain) if rule(l)]
     if len(rules) < 2:
         return None
     top, bottom = rules[-2], rules[-1]
     body = [undim(l) for l in lines[top + 1:bottom]]
-    if not body or not re.match(r"^\s*[│|]?\s*[❯>]", ESC.sub("", lines[top + 1])):
+    above = re.search(r"↑ \d+ more", plain[top]) is not None
+    if not body or not (above or re.match(r"^\s*[│|]?\s*[❯>]", plain[top + 1])):
         return None
     body[0] = re.sub(r"^\s*[│|]?\s*[❯>]", "", body[0])
     text = " ".join(l.replace("│", " ") for l in body).replace("\xa0", " ")
-    return " ".join(text.split())
+    return ("… " if above else "") + " ".join(text.split())
 
 
 def same_words(shown, words):
     squeeze = lambda t: re.sub(r"\s+", "", t)
+    if shown.startswith("… ") and len(squeeze(shown)) > 20:
+        return squeeze(words).endswith(squeeze(shown[2:]))
     return squeeze(shown) == squeeze(words) or re.fullmatch(r"\[Pasted text[^\]]*\]", shown.strip()) is not None
 
 
@@ -338,6 +347,9 @@ class Desk:
             return self.flush()
         if self.phase != "idle":
             return              # its next hook brings us back
+        # What was added while it was busy is one message, not a turn for each.
+        n = next((i for i, (k, _) in enumerate(self.queue) if k != "say"), len(self.queue))
+        words = " ".join(w for _, w in self.queue[:n])
         if locked():
             self.note = "Waits until the phone is unlocked."
             self.retry = time.monotonic() + 5
@@ -355,10 +367,10 @@ class Desk:
             if there is not None and same_words(there, words):
                 break
         else:
-            self.queue.pop(0)
+            del self.queue[:n]
             self.note = "Your words stand in the agent's line. Check them and send them there."
             return
-        self.queue.pop(0)
+        del self.queue[:n]
         self.note = ""
         self.pending = words
         self.watch = time.monotonic() + 8
@@ -433,7 +445,8 @@ class Desk:
     def save(self):
         state = {"phase": self.phase, "queued": len(self.queue) + bool(self.pending), "unseen": self.unseen,
                  "question": self.question, "answer": self.answer, "note": self.note,
-                 "tokens": self.tokens, "session": self.session}
+                 "tokens": self.tokens, "session": self.session,
+                 "waiting": " ".join([w for w in [self.pending] if w] + [w for k, w in self.queue if k == "say"])}
         if state != self.saved:
             self.saved = state
             write_json(STATE, state)

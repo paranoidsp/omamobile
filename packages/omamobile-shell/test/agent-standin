@@ -19,6 +19,10 @@ def draw():
     w = os.get_terminal_size().columns
     s = "\x1b[H\x1b[2J" + sid + "\r\n"
     if menu: s += "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
+    elif len(draft) > 5 * (w - 4):     # too long for the input line: its end, and how much is above it
+        rows = [draft[i:i + w - 4] for i in range(0, len(draft), w - 4)]
+        top = "── ↑ %d more " % (len(rows) - 3)
+        s += top + "─" * (w - len(top)) + "\r\n" + "".join("  " + l + "\r\n" for l in rows[-3:]) + "─" * w + "\r\n  ? for help"
     else: s += "─" * w + "\r\n❯\xa0" + (draft or "\x1b[7mT\x1b[27m\x1b[2mry \"something\"\x1b[22m") + "\r\n" + "─" * w + "\r\n  ? for help"
     sys.stdout.write(s); sys.stdout.flush()
 tty.setraw(0); sys.stdout.write("\x1b[?2004h")
