@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-81 (unreleased)
+
+- New command `omamobile-report`: `collect` shows what a fault report would say, `clean` takes private things out of
+  any text. It only prints: nothing is saved or sent. It can miss a name it has never heard of, so read it before you share it.
+
 ## 0.2.0-80 (unreleased)
 
 - Night light switches at once, from the tile and from Settings.

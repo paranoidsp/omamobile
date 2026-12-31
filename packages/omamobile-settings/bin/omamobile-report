@@ -1,0 +1,492 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""omamobile-report: text about a fault that its owner can read before passing it on.
+
+  omamobile-report collect   print version, model, last update, failed services and the last lines of their logs
+  omamobile-report clean     read text on stdin, print it with private things replaced by [removed]
+
+It only reads and prints: it writes no file, sends nothing and has no address to send to. `collect` always goes
+through `clean`. Cleaning is by shape and by the names this phone knows, so it removes too much rather than too
+little, and still cannot know every private word: the owner reads the text before sharing it.
+Test hooks (env): OMR_ROOT (prefix of /etc and the device tree), OMR_PASSWD ("login:Full Name"), OMR_VERSION.
+
+The bubble's `scrub` (omamobile-shell) is not shared: neither package depends on the other, and it lets through
+IMEIs with dashes, file names below home and Bluetooth names."""
+import glob
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+
+ROOT = os.environ.get("OMR_ROOT", "")
+LIMIT, WIDTH, PER_UNIT = 200, 400, 30
+# stand-ins while cleaning (private use area), so that no later rule reads what an earlier one wrote
+GONE, OPEN, SHUT = "\ue000", "\ue001", "\ue002"
+
+
+def run(*argv, timeout=5):
+    """(ok, stdout). Nothing here may hang a report: bluetoothctl waits for ever without its daemon."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL="C.UTF-8"))
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+    return p.returncode == 0, p.stdout
+
+
+def read(path):
+    try:
+        with open(ROOT + path, encoding="utf-8", errors="replace") as f:
+            return f.read(65536).replace("\0", "")
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- the names this phone knows
+
+def known_names():
+    """(names, missed): everything here that is somebody's name, and what couldn't be asked."""
+    names, missed = set(), []
+
+    def whole(value):
+        value = (value or "").strip()
+        if len(value) >= 2:
+            names.add(value)
+
+    def person(value):
+        whole(value)
+        for part in (value or "").split():
+            if len(part) >= 3:
+                names.add(part)
+
+    # the user
+    if "OMR_PASSWD" in os.environ:
+        login, _, full = os.environ["OMR_PASSWD"].partition(":")
+    else:
+        try:
+            import pwd
+            entry = pwd.getpwuid(os.getuid())
+            login, full = entry.pw_name, entry.pw_gecos.split(",")[0]
+        except (ImportError, KeyError):
+            login, full = "", ""
+    if login != "root":
+        whole(login)
+        person(full)
+    # the phone
+    whole(read("/etc/hostname"))
+    whole(read("/proc/sys/kernel/hostname"))
+    for line in read("/etc/machine-info").splitlines():
+        key, _, value = line.partition("=")
+        if key == "PRETTY_HOSTNAME":
+            whole(value.strip().strip("\"'"))
+    # contacts
+    for card in glob.glob(os.path.expanduser("~/.local/share/contacts/**/*.vcf"), recursive=True):
+        try:
+            with open(card, encoding="utf-8", errors="replace") as f:
+                for name in re.findall(r"(?mi)^(?:FN|NICKNAME)[^:\n]*:(.*)$", f.read()):
+                    person(name.strip())
+        except OSError:
+            pass
+    # Wi-Fi and every other saved connection: its own name, the network's name, and the networks in the air
+    ok, out = run("nmcli", "-t", "--escape", "no", "-f", "UUID,TYPE,NAME", "connection", "show")
+    if not ok:
+        missed.append("Wi-Fi")
+    for line in out.splitlines():
+        uuid, _, rest = line.partition(":")
+        kind, _, name = rest.partition(":")
+        if kind == "loopback":
+            continue
+        whole(name)
+        if "wireless" in kind:
+            whole(run("nmcli", "-t", "--escape", "no", "-g", "802-11-wireless.ssid", "connection", "show", uuid)[1])
+    for name in run("nmcli", "-t", "--escape", "no", "-f", "SSID", "device", "wifi", "list", "--rescan", "no")[1].splitlines():
+        whole(name)
+    # Bluetooth
+    ok, out = run("bluetoothctl", "devices")
+    if not ok:
+        missed.append("Bluetooth")
+    for line in out.splitlines():
+        m = re.match(r"Device [0-9A-Fa-f:]{17} (.+)", line)
+        if m:
+            whole(m.group(1))
+    # the other machines of a Tailscale network
+    try:
+        status = json.loads(run("tailscale", "status", "--json")[1])
+        for peer in [status.get("Self") or {}] + list((status.get("Peer") or {}).values()):
+            whole(peer.get("HostName"))
+            whole((peer.get("DNSName") or "").split(".")[0])
+    except (ValueError, AttributeError):
+        pass
+    names -= {"localhost", "lo"}
+    return names, missed
+
+
+def model_names():
+    """What the phone is, not what somebody called it: stays in the text even when the host name says the same."""
+    out = []
+    for path in ("/sys/firmware/devicetree/base/model", "/proc/device-tree/model", "/sys/devices/virtual/dmi/id/product_name"):
+        if read(path).strip():
+            out.append(read(path).strip())
+            break
+    return out
+
+
+def fold(text):
+    """(plain, at): the text without accents, capitals and apostrophes, and where each character came from."""
+    plain, at = [], []
+    for i, ch in enumerate(text):
+        if ch in "'\u2019\u02bc":
+            continue
+        for c in unicodedata.normalize("NFD", ch):
+            if not unicodedata.combining(c):
+                for d in c.casefold():
+                    plain.append(d)
+                    at.append(i)
+    return "".join(plain), at
+
+
+def name_rules(names):
+    rules = []
+    for name in sorted(names, key=len, reverse=True):
+        tokens = [t for t in re.split(r"[\s_\-.]+", fold(name)[0]) if t]
+        if not tokens or len("".join(tokens)) < 2:
+            continue
+        forms = [r"[\s_\-.]*".join(map(re.escape, tokens)) + "s?"]
+        if not name.isascii():     # as wpa_supplicant and systemd write it: \xc3\xab
+            raw = "".join(chr(b) if 32 <= b < 127 else "\\x%02x" % b for b in name.encode())
+            forms.append(re.escape(fold(raw)[0]))
+        spelled = name.lower().translate(str.maketrans({"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00df": "ss",
+                                                        "\u00e5": "aa", "\u00f8": "oe", "\u00e6": "ae"}))
+        if spelled != name.lower():
+            forms.append(r"[\s_\-.]*".join(re.escape(t) for t in re.split(r"[\s_\-.]+", fold(spelled)[0]) if t))
+        rules.append(re.compile(r"(?<![^\W_])(?:%s)(?![^\W_])" % "|".join(forms)))
+    return rules
+
+
+def remove_names(text, rules):
+    plain, at = fold(text)
+    spans = sorted((at[m.start()], at[m.end() - 1] + 1) for rx in rules for m in rx.finditer(plain) if m.end() > m.start())
+    out, done = [], 0
+    for a, b in spans:
+        if a >= done:
+            out += [text[done:a], GONE]
+        done = max(done, b)
+    return "".join(out) + text[done:]
+
+
+# ---------------------------------------------------------------- shapes
+
+def rx(pattern, flags=re.I):
+    return re.compile(pattern.replace("GONE", GONE), flags)
+
+
+PEM = rx(r"-----BEGIN [^-\n]*-----.*?(?:-----END [^-\n]*-----|\Z)", re.S)
+SSH_KEY = rx(r"\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-\S+|sk-ssh-\S+) +[A-Za-z0-9+/=]{16,}(?: +[^\n\"']*)?")
+FINGERPRINT = rx(r"\b(?:SHA256|SHA1|MD5):[A-Za-z0-9+/=:]{16,}")
+# the whole address: its host, path and query can each say who somebody is
+URL = rx(r"\b([a-z][a-z0-9+.\-]*://)[^\s\"'<>]+")
+URI = rx(r"\b(sips?|tel|mailto|geo|xmpp|sms|smsto|magnet|WIFI):(?=[^\s:])[^\s\"'<>]+")
+# file names below a home folder. A quoted path ends at its quote; a bare one may hold spaces, so the line goes.
+HOMEDIR = r"(?:/var/home/|/home/|/run/media/|/media/|/root/|(?<![\w.])~[\w\-]*/|\$\{?HOME\}?/|%h/|%2Fhome%2F)"
+QUOTED_HOME = rx(r"(?<=([\"'`]))(" + HOMEDIR + r")(?:(?!\1)[^\n])*")
+BARE_HOME = rx(r"(?<![\"'`])(" + HOMEDIR + r")[^\n]*")
+USER_FOLDER = rx(r"(?<![\w/])(?:Documents|Downloads|Pictures|Photos|Music|Videos|Movies|DCIM|Recordings|Desktop|vault|notes)/[^\n\"']*", 0)
+HOME_UNIT = rx(r"\bhome-[^\s\"']+\.(mount|automount|swap)\b")
+USER_FILE = rx(r"[^\s/\"'=:(\[]+\.(?:jpe?g|png|heic|gif|webp|pdf|docx?|xlsx?|pptx?|odt|ods|txt|md|org|csv|mp3|m4a|ogg|opus|flac|wav|mp4|"
+               r"mkv|mov|webm|zip|7z|tar\.gz|vcf|ics|eml|kdbx|gpg|nmconnection|psk|ovpn)\b(?![.\-]\w)")
+CONN_DIR = rx(r"(?<=/)(system-connections|iwd|wireguard|openvpn(?:/client)?)/[^\n\"']+?(?=\.(?:nmconnection|psk|8021x|open|conf|ovpn)\b|[\"'\n]|$)")
+
+MAIL = rx(r"[\w.!#$%&*+\-/=?^{|}~]+(?:@|%40)\[?[\w\-]+(?:\.[\w\-]+)*\]?(?::[^\s\"':]+)?")
+UNIT_END = re.compile(r"\.(?:service|socket|timer|target|mount|scope|slice|path|device)(?::\d*)?$")
+
+BEARER = rx(r"\b(Bearer|Basic|Digest)\s+[A-Za-z0-9._~+/=\-]{6,}")
+TOKEN = rx(r"(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|pk_live_|xox[abprs]-|tskey-|AKIA|AIza|ya29\.|hf_|"
+           r"nodekey:|discokey:|mkey:|privkey:|nlpub:)[A-Za-z0-9._\-]{6,}", 0)
+JWT = rx(r"\beyJ[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]*){1,4}", 0)
+TS_SHORT = rx(r"\[(?=[A-Za-z0-9+/]*[A-Z0-9+/])[A-Za-z0-9+/]{5}\](?=[\s:,]|$)(?<!\[ERROR\])(?<!\[DEBUG\])", 0)
+SECRET_WORD = (r"(?:password|passwd|passphrase|passcode|pass|pwd|psk|pin|puk|secret|token|api[_\-]?key|access[_\-]?key|"
+               r"private[_\-]?key|preshared[_\-]?key|key|authorization|auth|cookie|session(?:[_\-]?id)?|sid|otp|serial(?:no|number)?|"
+               r"machine[_\-]?id|credential|signature|sig)")
+VALUE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;&\"'}\]]+)"
+SECRET = rx(r"((?<![A-Za-z])" + SECRET_WORD + r"s?[\"']?\s*(?:[:=]|=>)\s*)(?!GONE)" + VALUE)
+SECRET_ARG = rx(r"((?:--?|\.)(?:password|passwd|psk|token|secret|pin|key|wep-key0)[ =]+)" + VALUE)
+SECRET_SAID = rx(r"\b((?:password|passphrase|passcode|psk|pin|puk|otp|verification code|unlock code)(?:\s+(?:is|was|code))?\s+)"
+                 r"(\"[^\"\n]*\"|'[^'\n]*'|(?=[^\s]*\d)\S+)")
+
+MAC = rx(r"(?<![0-9a-f])(?:[0-9a-f]{2}([:\-_])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|"
+         r"(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2})(?![0-9a-f])")
+IP6 = rx(r"(?<![0-9a-z])(?:[0-9a-f]{0,4}:){2,}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4})(?:%[\w.\-]+)?(?![0-9a-z])")
+IP4 = rx(r"(?<![\d.])(?<!version )(?<!ersion: )(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d]|\.\d)")
+IP4_DASH = rx(r"\bip-(?:\d{1,3}-){3}\d{1,3}\b")
+
+# names that the phone doesn't know yet (a neighbour's network, a new headset): by the words around them
+SAFE = re.compile(
+    r"(?:[\w@.\\:\-]+\.(?:service|socket|timer|target|mount|scope|slice|path|device|py|so|qml|sh|desktop)"
+    r"|(?:wlan|wwan|usb|hci|eth|rmnet|rmnet_data|rmnet_ipa|qmapmux[\d.]*|cdc-wdm|p2p-dev-wlan|tailscale|wg|tun)\d*|lo"
+    r"|(?:org|net)\.(?:freedesktop|bluez|omamobile|gnome)(?:\.[\w]+)*"
+    r"|/(?:usr|etc|sys|proc|dev|run|var/lib|var/log|org)/[\w@.+\-/\\:]*"
+    r"|exit-code|signal|timeout|core-dump|success|resources|start-limit-hit|oom-kill|activated|activating|deactivating|deactivated|failed|connected|connecting|disconnected|unavailable|unmanaged|prepare|config"
+    r"|need-auth|ip-config|ip-check|secondaries|enabled|disabled|registered|registering|idle|searching|denied|unknown|none|null|true|"
+    r"false|yes|no|on|off|ssid|psk|value|type|NoneType|str|int|dict|list|bytes|float|bool|utf-8|r|w|rb|wb|\d{0,3}|[\W\d_]{0,3})", re.I)
+FIELD = rx(r"((?<![A-Za-z])(?:e?ssid|bssid)[\"']?(?:\s*[:=]\s*|\s+)|"
+           r"(?<![A-Za-z])(?:name|alias|friendly ?name|device ?name|remote ?name|user(?: ?name)?|host ?name|host|peer|network|"
+           r"printer|operator(?: ?name| ?code| ?id)?|provider|carrier|apn|mcc|mnc|imsi|imei(?:sv)?|meid|iccid|eid|msisdn|own[ \-]numbers?|caller|city|town|village|address|street|place|locality|region|country|"
+           r"recipient|contact)[\"']?\s*[:=]\s*|(?<![A-Za-z\-])printer\s+)"
+           r"(?![\"'GONE])([^\n,;\"')\]}]+?)(?=$|[\n,;\"')\]}]|\s+[\w.\-]+=|\s+\()")
+CELL = rx(r"\b((?:cell[ _\-]?id(?:entity)?|cellid|cid|ci|lac|tac|pci|location area code|tracking area code|area code)"
+          r"[\"']?\s*(?:[:=]\s*|\s+))['\"]?(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)[0-9a-f]+)\b['\"]?")
+QUOTE = re.compile(r"(?<![^\s=(\[{:,<>/\-])(?:\"([^\"\n]*)\"|'((?:[^'\n]|'(?=\w))*)'|`([^`'\n]*)['`]|"
+                   r"\u2018([^\u2019\n]*)\u2019|\u201c([^\u201d\n]*)\u201d|\u00ab([^\u00bb\n]*)\u00bb)(?![^\W_])")
+
+# phrases after which a log names a network, a machine or a device that nobody has saved
+NAMED = rx(r"\b((?:activated for|connected to|connecting to|connection to|disconnected from|associated with|joined|retrying with|secrets for|starting connection)"
+           r"(?: (?:wireless )?network| access point| device)? +)(?!GONE|the |a |an )((?:[^\n,;:'\"()\[\]]|'(?=\w))+?)(?=\.?$|[,;:()\[\]]|\.\s)", re.I | re.M)
+# what a modem answers (cells, numbers, SIM, message texts) and dumps of bytes (keys)
+AT = rx(r"(\+(?:CPSI|C5GREG|CEREG|CGREG|CREG|QENG|CIMI|CCID|QCCID|ICCID|CGSN|GSN|COPS|CNUM|CLIP|CLCC|CMGL|CMGR|CMGS|CMT|CDS|CUSD|CGPADDR|"
+        r"CGDCONT|QGPSLOC)\b *[:=] ?)[^\n'\"<]+")
+HEXDUMP = rx(r"(hexdump(?:_ascii)?\(len=\d+\):)[^\n]+")
+BYTES = rx(r"(?<![\w])(?:[0-9a-f]{2} ){7,}[0-9a-f]{2}(?!\w)")
+GROUPS = rx(r"(?<![\w\-])(?:[A-Z0-9]{5,7}-){3,}[A-Z0-9]{5,7}(?![\w\-])", 0)
+SPELLED_MAIL = rx(r"[\w.+\-GONE]+(?: *[(\[]?\bdot\b[)\]]? *[\w\-]+)* *(?:\(at\)|\[at\]| at ) *[\w\-]+(?: *[(\[]?\bdot\b[)\]]? *[\w\-]+)+")
+POSTCODE = rx(r"\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b", 0)
+STREET = rx(r"\b\d{1,4}[a-z]? (?:[A-Z][\w'\-]* ){1,3}(?:Street|Road|Avenue|Lane|Drive|Close|Way|Court|Square|Terrace|Boulevard)\b", 0)
+HOST_PORT = rx(r"(?<![\w.\-])(?:[\w\-]+\.)+[A-Za-z][\w\-]*(?= port \d)")
+
+# a name said once in quotes, or in a unit, is taken out wherever else it stands
+LEARN = rx(r"(?:(?:e?ssid|connection|access point|network)[\"']?\s*[:=]?\s*(?:value\s+)?(?:\"([^\"\n]{3,40})\"|'((?:[^'\n]|'(?=\w)){3,40})')|"
+           r"(?:wg-quick|openvpn(?:-client|-server)?)@([^.\s'\"]{3,40}))")
+LEASE = rx(r"\b(DHCP(?:ACK|REQUEST|OFFER|DISCOVER|NAK|RELEASE|INFORM)\b)[^\n]*")
+LOGIN = rx(r"(\bactive login:|\blogged in as\b)[^\n]*")
+USERPASS = rx(r"(\s(?:-u|--user)[ =]+)[\"']?[^\s\"':]+:[^\s\"']+[\"']?")
+TIMEZONE = rx(r"\b(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Z][\w+\-/]*", 0)
+
+LAT = rx(r"(?<![A-Za-z])((?:lat(?:itude)?|lon(?:g|gitude)?|lng|alt(?:itude)?|coords?|coordinates|position|location|gps)[\"']?"
+         r"\s*(?:[:=]\s*|\s+)[\[(]?)[+\-]?\d+\.\d+(?:\s*[,; /]\s*[+\-]?\d+\.\d+)*")
+PAIR = rx(r"(?<![\d.])[+\-]?\d{1,3}\.\d{3,}\s*(?:\u00b0\s*)?[NS]?\s*[,;/ ]\s*[+\-]?\d{1,3}\.\d{3,}(?!\d|\.\d)(?:\s*\u00b0?\s*[EW]\b)?", 0)
+DMS = rx(r"\d{1,3}\s*\u00b0\s*(?:\d{1,2}(?:\.\d+)?\s*['\u2032]\s*)?(?:\d{1,2}(?:\.\d+)?\s*(?:\"|\u2033)\s*)?[NSEW]?")
+ONE_COORD = rx(r"(?<![\d.,])[+\-]?\d{1,3}[.,]\d{3,}\s*\u00b0?\s?[NSEW]\b", 0)
+PLUSCODE = rx(r"\b[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}\b", 0)
+NMEA = rx(r"\$G[NPLAB][A-Z]{3},[^\n]*", 0)
+
+DOMAIN = rx(r"(?<![\w.\-])(?:[\w\-]+\.)+(?:com|net|org|io|dev|app|co|uk|de|fr|in|nl|se|no|dk|fi|ch|at|es|it|pt|pl|ie|be|cz|ru|cn|jp|kr|au|nz|ca|br|za|"
+            r"family|house|network|systems|solutions|digital|page|blog|live|world|life|space|pro|ai|club|shop|group|eu|us|info|biz|xyz|me|tv|cc|cloud|online|tech|site|email|lan|local|internal|home|arpa|localdomain|box)(?::\d+)?(?![\w\-]|\.\w)")
+UUID = rx(r"(?<![0-9a-f])[0-9a-f]{8}([\-_])[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}(?![0-9a-f])")
+HEX = rx(r"(?<![0-9a-z])(?=[a-f]*\d)[0-9a-f]{12,}(?![0-9a-z])")
+HEX_PAIRS = rx(r"(?<![0-9a-z:])(?:[0-9a-f]{2}:){7,}[0-9a-f]{2}(?![0-9a-z:])")
+LONG = rx(r"(?<![A-Za-z0-9+/_\-])[A-Za-z0-9+/_\-]{16,}={0,2}(?![A-Za-z0-9+/_\-])", 0)
+
+# what stays, set aside before the numbers go
+MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
+CLOCK = r"(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?:\s?(?:Z\b|[+\-](?:[01]\d):?[0-5]\d(?!\d)|UTC\b))?"
+DATE = r"(?:19|20)\d\d([\-/])(?:0[1-9]|1[0-2])\%d(?:0[1-9]|[12]\d|3[01])"
+KEEP = [re.compile(p) for p in (
+    # the kernel's own numbers: a value in hex, the address of a part of the chip (4080000.remoteproc:)
+    r"(?<![\w])0x[0-9a-fA-F]+",
+    r"(?<![\w.+\-])[0-9a-f]{6,8}(?=\.[a-z][a-z0-9_\-]*:)",
+    r"(?<![\d.+])\d{1,4}(?:\.\d{1,5}){1,3}\.r\d{1,4}(?:-\d{1,3})?(?![\d])",
+    r"(?<![\d\-/.])" + DATE % 1 + r"(?:[T ]" + CLOCK + r"|(?!\d|[\-/]\d))",
+    r"(?<![\d\-/.])(?:0?[1-9]|[12]\d|3[01])([./\-])(?:0?[1-9]|1[0-2])\1(?:19|20)\d\d(?![\d]|[\-/.]\d)",
+    r"(?<![A-Za-z])" + MONTH + r" +(?:0?[1-9]|[12]\d|3[01])(?: +20\d\d)?(?: +" + CLOCK + r")?(?!\d)",
+    r"(?<![\d.])(?:0?[1-9]|[12]\d|3[01]) " + MONTH + r" 20\d\d(?!\d)",
+    r"(?<![\d:])" + CLOCK + r"(?![\d:])",
+    r"(?m)^\[ *\d{1,7}\.\d{6}\]",
+    r"audit\(\d{10}\.\d{3}:\d+\)",
+    r"\[1[6-9]\d{8}\.\d{3,6}\]",
+    # versions: with a release behind them, or said to be one
+    r"(?<![\d.+])(?:\d+:)?\d{1,4}(?:\.\d{1,5}){1,3}(?:-(?:rc)?\d{1,3}(?:\.\d{1,3})?(?![\d\-])|-[A-Za-z][\w.+]*(?:-[\w.+]+)*)",
+    r"(?i)(?<![A-Za-z])(?:version|ver\.?|v|kernel|linux|firmware)[ :=]{0,2}\d{1,4}(?:\.\d{1,5}){1,4}(?!\d)",
+)]
+# 7 digits or more, however they are spelled: phone, IMEI, IMSI, SIM card
+NUMBER = re.compile(r"(?<!\d)(?:\+\s?|\(\s?\+?)?\d(?:(?:[ \t\u00a0\-\u2010-\u2015./]|\) ?| ?\(|\)[ \-.]?)?\d)+(?:F\b)?")
+
+
+def private_ip6(m):
+    word = m.group(0)
+    for candidate in (word, word.rstrip(":"), word.lstrip(":"), word.strip(":")):
+        try:
+            ipaddress.IPv6Address(candidate.split("%")[0])
+        except ValueError:
+            continue
+        return word.replace(candidate, GONE)
+    return word
+
+
+def mail(m):
+    word = m.group(0)
+    return word if UNIT_END.search(word) else GONE
+
+
+def quoted(m):
+    value = next(g for g in m.groups() if g is not None)
+    if SAFE.fullmatch(value) or not value.replace(GONE, "").strip():
+        return m.group(0)
+    whole = m.group(0)
+    return whole[0] + GONE + whole[-1]
+
+
+def field(m):
+    value = m.group(2).strip()
+    return m.group(0) if SAFE.fullmatch(value) and not value.isdigit() else m.group(1) + GONE
+
+
+def random_looking(word):
+    """A key or a hash, not a word, a unit or a path: letters and digits, or capitals, mixed as nobody writes them."""
+    path = word.startswith("/")
+    for part in re.split(r"[\-_/+=]+", word):
+        if len(part) >= 10 and len(re.findall(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", part)) >= 3:
+            return True
+        if len(part) >= 16 and len(re.findall(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[a-z])", part)) >= len(part) / 3:
+            return True
+    return not path and len(word) >= 24 and all(re.search(c, word) for c in ("[a-z]", "[A-Z]", r"\d"))
+
+
+def number(m):
+    word = m.group(0)
+    if sum(c.isdigit() for c in word) < 7:
+        return word
+    # "555.010.0199" is a number; "0.2.189.1" has too few digits to be one
+    if re.fullmatch(r"\d{1,4}(?:\.\d{1,5}){2,4}", word) and sum(c.isdigit() for c in word) < 9:
+        return word
+    return GONE
+
+
+def clean(text, names=None, models=None):
+    """The text with everything private replaced by [removed]."""
+    names = known_names()[0] if names is None else names
+    models = model_names() if models is None else models
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u2060\ufeff\ue000-\uf8ff]", "",
+                  unicodedata.normalize("NFC", text))
+    text = re.sub(r"\S{300,}", GONE, text)
+    kept = []
+
+    def keep(m):
+        kept.append(m.group(0))
+        return OPEN + chr(0xE100 + len(kept) - 1) + SHUT
+
+    learned = {v for m in LEARN.finditer(text) for v in m.groups() if v and not SAFE.fullmatch(v) and not v.isdigit()}
+    for pattern in (PEM, SSH_KEY, FINGERPRINT):
+        text = pattern.sub(GONE, text)
+    text = AT.sub(lambda m: m.group(1) + GONE, text)
+    text = HEXDUMP.sub(lambda m: m.group(1) + " " + GONE, text)
+    text = URL.sub(lambda m: m.group(1) + GONE, text)
+    text = URI.sub(lambda m: m.group(1) + ":" + GONE, text)
+    text = QUOTED_HOME.sub(lambda m: m.group(2) + GONE, text)
+    text = BARE_HOME.sub(lambda m: m.group(1) + GONE, text)
+    text = USER_FOLDER.sub(GONE, text)
+    text = HOME_UNIT.sub(lambda m: "home-" + GONE + "." + m.group(1), text)
+    text = CONN_DIR.sub(lambda m: m.group(1) + "/" + GONE, text)
+    for model in models:
+        text = re.sub(re.escape(model), keep, text)
+    text = remove_names(text, name_rules(set(names) | learned))
+    text = USERPASS.sub(lambda m: m.group(1) + GONE, text)
+    text = LEASE.sub(lambda m: m.group(1) + " " + GONE, text)
+    text = LOGIN.sub(lambda m: m.group(1) + " " + GONE, text)
+    text = TIMEZONE.sub(GONE, text)
+    text = MAIL.sub(mail, text)
+    text = SPELLED_MAIL.sub(GONE, text)
+    for pattern in (BEARER, TOKEN, JWT, TS_SHORT):
+        text = pattern.sub(GONE, text)
+    for pattern in (SECRET_ARG, SECRET, SECRET_SAID):
+        text = pattern.sub(lambda m: m.group(1) + GONE, text)
+    text = USER_FILE.sub(GONE, text)
+    text = UUID.sub(GONE, text)
+    text = GROUPS.sub(GONE, text)
+    text = HEX_PAIRS.sub(GONE, text)
+    text = BYTES.sub(GONE, text)
+    text = IP6.sub(private_ip6, text)
+    text = MAC.sub(GONE, text)
+    text = IP4.sub(GONE, text)
+    text = IP4_DASH.sub(GONE, text)
+    text = CELL.sub(lambda m: m.group(1) + GONE, text)
+    text = QUOTE.sub(quoted, text)
+    text = FIELD.sub(field, text)
+    text = NAMED.sub(field, text)
+    for pattern in (HOST_PORT, POSTCODE, STREET):
+        text = pattern.sub(GONE, text)
+    text = NMEA.sub(GONE, text)
+    text = LAT.sub(lambda m: m.group(1) + GONE, text)
+    for pattern in (PAIR, DMS, ONE_COORD, PLUSCODE, DOMAIN, HEX):
+        text = pattern.sub(GONE, text)
+    text = LONG.sub(lambda m: GONE if random_looking(m.group(0)) else m.group(0), text)
+    for pattern in KEEP:
+        text = pattern.sub(keep, text)
+    text = NUMBER.sub(number, text)
+    while OPEN in text:     # a later "keep" may hold an earlier one
+        text = re.sub(OPEN + "(.)" + SHUT, lambda m: kept[ord(m.group(1)) - 0xE100], text)
+    return re.sub(GONE + "+", "[removed]", text)
+
+
+# ---------------------------------------------------------------- collect
+
+def version_lines():
+    tool = os.environ.get("OMR_VERSION") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "omamobile-version")
+    try:
+        v = json.loads(run(tool, "--json", timeout=40)[1])
+        rows = [("Model", v.get("model")), ("Device", v.get("device")), ("Shell", v.get("shell")),
+                ("Settings", v.get("settings")), ("Omarchy", v.get("omarchy")), ("Kernel", v.get("kernel")),
+                ("Channel", v.get("channel")), ("Updated", v.get("last_update"))]
+    except (ValueError, AttributeError):
+        return ["The version couldn't be read."]
+    return ["%-9s %s" % (k, val or "unknown") for k, val in rows]
+
+
+def failed_units(scope):
+    ok, out = run("systemctl", scope, "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+    return ok, [line.split()[0] for line in out.splitlines() if line.split()]
+
+
+def log_of(scope, unit, lines):
+    unit_arg = "--user-unit" if scope == "--user" else "--unit"
+    ok, out = run("journalctl", "--no-pager", "--quiet", "--no-hostname", "--output=short-iso", "--lines=%d" % lines,
+                  "%s=%s" % (unit_arg, unit), timeout=20)
+    got = out.splitlines()[-lines:]
+    return got if ok and got else ["(no log lines that this user may read)"]
+
+
+def collect():
+    names, missed = known_names()
+    head = ["omamobile report", ""] + version_lines() + [""]
+    units, unread = [], []
+    for scope, label in (("--system", "system"), ("--user", "user")):
+        ok, found = failed_units(scope)
+        if not ok:
+            unread.append(label)
+        units += [(scope, label, u) for u in found]
+    head.append("Failed services: %d" % len(units) if not unread else
+                "Failed services: %d (the %s services couldn't be asked)" % (len(units), " and ".join(unread)))
+    head += ["  %s (%s)" % (u, label) for _, label, u in units[:40]]
+    if len(units) > 40:
+        head.append("  and %d more" % (len(units) - 40))
+    if missed:
+        head.append("Note: the %s names couldn't be read. Look for them before you share this." % " and ".join(missed))
+    body = []
+    shown = units[:(LIMIT - len(head)) // 5]
+    for scope, label, unit in shown:
+        each = max(2, min(PER_UNIT, (LIMIT - len(head)) // len(shown) - 2))
+        body += ["", "== %s (%s)" % (unit, label)] + log_of(scope, unit, each)
+    text = clean("\n".join(head + body), names)
+    lines = [line if len(line) <= WIDTH else line[:WIDTH] + " ..." for line in text.splitlines()]
+    return "\n".join(lines[:LIMIT])
+
+
+def main(argv):
+    if argv == ["collect"]:
+        text = collect() + "\n"
+    elif argv == ["clean"]:
+        names, missed = known_names()
+        if missed:
+            print("omamobile-report: the %s names couldn't be read: look for them yourself" % " and ".join(missed), file=sys.stderr)
+        text = clean(sys.stdin.buffer.read().decode("utf-8", "replace"), names)
+    else:
+        ask = argv in (["-h"], ["--help"])
+        print("usage: omamobile-report collect | clean", file=sys.stdout if ask else sys.stderr)
+        return 0 if ask else 2
+    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
