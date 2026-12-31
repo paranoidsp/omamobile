@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Window
 import "."
 
@@ -94,6 +95,7 @@ Item {
     function patternCleared(entry) {
         return (entry.changes || []).some(c => c.id === "lock.pattern" && ["off", "false", false].includes(c.new))
     }
+    function revertPart(commit, change) { if (patternCleared({ changes: [change] })) enrol.open(); else store.revert(commit, change.id) }
     function revertEntry(entry) { if (patternCleared(entry)) enrol.open(); else store.revert(entry.commit) }
     function patternWords(state) {
         const w = (state || "").split(/\s+/)
@@ -151,6 +153,38 @@ Item {
         ColumnLayout { id: body; width: parent.width; spacing: 12 }
     }
 
+    // Changes wait for their common commit: a ring that fills in the seconds until then, and a tick when it is done.
+    // Twelve steps, not an animation: that would draw the whole window in every frame.
+    component SaveRing: Item {
+        id: ring
+        property int step: 0
+        readonly property int steps: 12
+        readonly property int turn: store.saveTurn
+        visible: store.saveState !== 0
+        Accessible.role: Accessible.Indicator
+        Accessible.name: store.saveState === 2 ? qsTr("Saved") : qsTr("Saving soon")
+        onTurnChanged: { step = 0; if (tick.running) tick.restart() }
+        Timer {
+            id: tick
+            interval: store.saveDelay / ring.steps; repeat: true
+            running: store.saveState === 1 && ring.visible && Qt.application.state === Qt.ApplicationActive
+            onTriggered: ring.step = Math.min(ring.steps, ring.step + 1)
+        }
+        Shape {
+            anchors.fill: parent; visible: store.saveState === 1
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: SettingsStyle.separator; strokeWidth: 3; fillColor: "transparent"
+                PathAngleArc { centerX: ring.width / 2; centerY: ring.height / 2; radiusX: ring.width / 2 - 4; radiusY: radiusX; startAngle: 0; sweepAngle: 360 }
+            }
+            ShapePath {
+                strokeColor: root.accent; strokeWidth: 3; fillColor: "transparent"; capStyle: ShapePath.RoundCap
+                PathAngleArc { centerX: ring.width / 2; centerY: ring.height / 2; radiusX: ring.width / 2 - 4; radiusY: radiusX; startAngle: -90; sweepAngle: 360 * ring.step / ring.steps }
+            }
+        }
+        SettingsLabel { anchors.centerIn: parent; visible: store.saveState === 2; text: "✓"; color: root.accent; font.pixelSize: SettingsStyle.fontPx(20); font.weight: Font.DemiBold; Accessible.ignored: true }
+    }
+
     // A row in a category, a search result or Advanced: title, a one-line summary, badges, the value (or an inline
     // switch for a toggle), and a tap opens the detail page.
     component SettingRow: SettingsItemDelegate {
@@ -183,9 +217,8 @@ Item {
                     color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; maximumLineCount: 1; Layout.fillWidth: true
                 }
                 Flow {
-                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout" || row.s.pending === true || row.s.saving === true)
+                    visible: !row.raw && (row.changed || row.s.locked || row.s.risk === "lockout" || row.s.pending === true)
                     Layout.fillWidth: true; spacing: 6
-                    Chip { visible: row.s.saving === true; text: qsTr("saving…"); tone: root.accent }
                     Chip { visible: row.s.pending === true; text: qsTr("pending: keep?"); tone: SettingsStyle.warning; solid: true }
                     Chip { visible: row.changed; text: root.layerLabel(row.s.layer); tone: root.accent; solid: true }
                     Chip { visible: row.s.locked; text: qsTr("pinned by profile") }
@@ -208,7 +241,7 @@ Item {
             SettingsSwitch {
                 visible: row.toggle && !row.words
                 checked: row.s.value === true
-                enabled: row.known && !row.s.locked && row.s.saving !== true
+                enabled: row.known && !row.s.locked
                 onToggled: store.set(row.s.id, checked)
             }
             SettingsLabel { visible: !row.toggle; text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
@@ -232,7 +265,8 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            SettingsBusy { running: store.busy && !store.quiet; visible: running; implicitWidth: 28; implicitHeight: 28 }
+            SaveRing { implicitWidth: 28; implicitHeight: 28 }
+            SettingsBusy { running: store.busy && !store.quiet && store.saveState === 0; visible: running; implicitWidth: 28; implicitHeight: 28 }
         }
         // a risky change waits to be kept
         Repeater {
@@ -656,18 +690,17 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     SettingsLabel { text: qsTr("Now"); color: root.muted; Layout.fillWidth: true }
-                    SettingsBusy { running: dp.s.saving === true; visible: running; implicitWidth: 24; implicitHeight: 24 }
                     SettingsLabel {
                         // follows the bar while it moves; the value being saved after that
                         text: slider.visible && (slider.pressed || slider.held !== null) ? store.display(slider.value, dp.settingId) : root.valueText(dp.s)
                         color: root.accent; font.pixelSize: SettingsStyle.fontPx(24); font.weight: Font.DemiBold
-                        opacity: dp.s.saving === true || !dp.known ? .5 : 1
+                        opacity: dp.known ? 1 : .5
                     }
                 }
                 SettingsSwitch {
                     visible: dp.s.widget === "toggle" && dp.s.value !== undefined && dp.s.value !== null; Layout.fillWidth: true
                     text: dp.s.value === true ? qsTr("On") : qsTr("Off")
-                    checked: dp.s.value === true; enabled: dp.known && !dp.locked && !dp.off && dp.s.saving !== true
+                    checked: dp.s.value === true; enabled: dp.known && !dp.locked && !dp.off
                     onToggled: store.set(dp.settingId, checked)
                 }
                 ColumnLayout {
@@ -717,7 +750,7 @@ Item {
                         readonly property bool current: String(dp.s.value) === modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(64, fontCol.implicitHeight + 20)
                         highlighted: current
-                        enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
+                        enabled: !dp.checking && !dp.locked && !dp.off
                         onClicked: if (!current) store.set(dp.settingId, modelData)
                         contentItem: ColumnLayout {
                             id: fontCol
@@ -735,7 +768,7 @@ Item {
                             required property var modelData
                             text: store.display(modelData, dp.settingId)
                             highlighted: String(dp.s.value) === String(modelData)
-                            enabled: !dp.checking && !dp.locked && !dp.off && dp.s.saving !== true
+                            enabled: !dp.checking && !dp.locked && !dp.off
                             onClicked: if (!highlighted) store.set(dp.settingId, String(modelData))
                         }
                     }
@@ -868,7 +901,7 @@ Item {
                             color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true; elide: Text.ElideRight
                         }
                     }
-                    SettingsButton { text: qsTr("Revert"); flat: true; enabled: !dp.locked; onClicked: root.revertEntry(modelData) }
+                    SettingsButton { text: qsTr("Revert"); flat: true; enabled: !dp.locked; onClicked: parent.ch ? root.revertPart(modelData.commit, parent.ch) : root.revertEntry(modelData) }
                 }
             }
         }
@@ -907,14 +940,28 @@ Item {
                             }
                         }
                         Repeater {
-                            model: modelData.changes.slice(0, 4)
-                            delegate: SettingsLabel {
+                            id: parts
+                            readonly property string commit: modelData.commit
+                            readonly property bool several: modelData.changes.length > 1
+                            model: modelData.changes.slice(0, all.open ? modelData.changes.length : 4)
+                            delegate: RowLayout {
+                                id: part
                                 required property var modelData
                                 readonly property var info: store.setting(modelData.id)
-                                text: (info.title || modelData.id) + ":  " + root.describeChange(modelData)
+                                Layout.fillWidth: true; spacing: 8
+                                SettingsLabel {
+                                text: (part.info.title || modelData.id) + ":  " + root.describeChange(modelData)
                                       + (modelData.scope !== "phone" ? "   (" + root.layerLabel(modelData.scope) + ")" : "")
                                 color: root.fg; font.pixelSize: SettingsStyle.fontPx(14); Layout.fillWidth: true; wrapMode: Text.Wrap
+                                }
+                                SettingsButton { visible: parts.several; text: qsTr("Undo"); flat: true; onClicked: root.revertPart(parts.commit, part.modelData) }
                             }
+                        }
+                        SettingsButton {
+                            id: all
+                            property bool open: false
+                            visible: modelData.changes.length > 4 && !open; flat: true
+                            text: qsTr("%1 more").arg(modelData.changes.length - 4); onClicked: open = true
                         }
                         SettingsLabel {
                             visible: modelData.reason && modelData.reason !== "(none)"
@@ -922,7 +969,7 @@ Item {
                         }
                         Flow {
                             Layout.fillWidth: true; spacing: 8
-                            SettingsButton { text: qsTr("Undo"); flat: true; onClicked: root.revertEntry(modelData) }
+                            SettingsButton { text: parts.several ? qsTr("Undo all") : qsTr("Undo"); flat: true; onClicked: root.revertEntry(modelData) }
                             SettingsButton { visible: index > 0; text: qsTr("Roll back to here"); flat: true; onClicked: store.rollbackTo(modelData.commit) }
                         }
                     }

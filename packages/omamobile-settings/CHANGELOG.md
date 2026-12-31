@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-84 (unreleased)
+
+- Changing settings is quick: a switch moves and works at once, and you can go on to the next one while it is set. Changes
+  made within five seconds are saved together. A ring at the top shows the seconds, a tick that they are saved.
+- Recent changes: of changes saved together, each can be undone alone.
+
 ## 0.2.0-82 (unreleased)
 
 - Two new times: Display > "Turn the screen off after" (15 s to 10 min) and Lock & Security > "Lock after" (when the

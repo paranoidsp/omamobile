@@ -25,6 +25,11 @@ class SettingsStore : public QObject {
     // loading state, not the classic page
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // changes that are applied and wait for their common commit: 0 none, 1 waiting (saveTurn goes up when the seconds
+    // start again), 2 just saved
+    Q_PROPERTY(int saveState READ saveState NOTIFY saveStateChanged)
+    Q_PROPERTY(int saveTurn READ saveTurn NOTIFY saveStateChanged)
+    Q_PROPERTY(int saveDelay READ saveDelay CONSTANT)
     Q_PROPERTY(bool quiet READ quiet NOTIFY busyChanged)   // busy with a look on return: no busy sign for that
     // some of the shown page's values are not known to be the phone's current ones yet (their rows say `checking`)
     Q_PROPERTY(bool checking READ checking NOTIFY changed)
@@ -63,6 +68,9 @@ public:
     bool loading() const { return m_loading; }
     bool busy() const { return m_busy > 0; }
     bool quiet() const { return m_quiet; }
+    int saveState() const { return m_saveState; }
+    int saveTurn() const { return m_saveTurn; }
+    int saveDelay() const { return m_saveTimer.interval(); }
     bool checking() const { return m_checking; }
     int revision() const { return m_revision; }
     QVariantList settings() const { return m_settings; }
@@ -108,7 +116,7 @@ public:
     Q_INVOKABLE void preview(const QString &id, const QVariant &value);
     Q_INVOKABLE void reset(const QString &id);
     Q_INVOKABLE void undo(const QString &id);
-    Q_INVOKABLE void revert(const QString &commit);
+    Q_INVOKABLE void revert(const QString &commit, const QString &id = {});   // id: only this setting of the commit
     Q_INVOKABLE void rollbackTo(const QString &commit);
     Q_INVOKABLE void confirm(const QString &id);
     Q_INVOKABLE void clearMessage() { say({}, false); }
@@ -121,6 +129,7 @@ public:
 signals:
     void changed();
     void busyChanged();
+    void saveStateChanged();
     void historyChanged();
     void messageChanged();
     void patternSaved(bool ok, const QString &why);
@@ -141,7 +150,18 @@ private:
     bool derive();
     void loadCache();
     void saveCache() const;
+    // One change at a time and in the order of the taps: two at once would reach the phone in either order. Of several
+    // waiting values for one setting only the newest is set.
+    struct Change { QStringList args; QString okText; };
+    QList<Change> m_changes;    // the first one is running
+    bool m_changing = false;
     void change(const QStringList &args, const QString &okText);
+    void nextChange();
+    bool willSet(const QString &id) const;
+    void setSaveState(int state);
+    void save();
+    QTimer m_saveTimer;         // from the last change to the commit
+    int m_saveState = 0, m_saveTurn = 0, m_unsaved = 0;
     void loadBuild(const QJsonObject &doc);
     void loadLive(const QJsonObject &line);
     void rebuildCategories();
@@ -149,7 +169,7 @@ private:
     QString m_program, m_patternCli, m_passwordCli, m_passwordSock, m_pkexec, m_rootAction, m_rootActions, m_patternState, m_profileTool, m_switchingTo;
     QStringList m_profiles;
     bool m_profilesKnown = false;
-    QString m_justSet;
+    QSet<QString> m_justSet;    // ids set by us whose live value has not been read since
     QProcess *m_preview = nullptr;
     QStringList m_previewNext;
     void runPreview(const QStringList &argv);
@@ -159,7 +179,8 @@ private:
     // fails it is `unread`.
     QVariantList m_all;
     QSet<QString> m_verified, m_unread, m_asked;   // ids: answered; asked and failed; asked by the running stream
-    QVariantMap m_saving;                          // id -> the value a running change sets
+    QVariantMap m_saving;                          // id -> the value a change sets, until a build has it too
+    QSet<QString> m_settled, m_streamSettled;      // of those: set; set before the running stream began
     bool m_stale = false;       // the rows are the last run's: not even the journal's values are read yet
     bool m_begun = false;
     bool m_full = true;         // the next build line is followed by history, pending changes, profiles and pattern

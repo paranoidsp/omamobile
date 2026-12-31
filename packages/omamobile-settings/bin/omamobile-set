@@ -8,10 +8,13 @@ are forward commits; history is never rewritten.
   omamobile-set describe ID                            schema entry plus the value in each layer
   omamobile-set get ID [--live] [--json]               effective value (--live: ask the backend)
   omamobile-set set ID VALUE [--scope phone|profile|common] [--actor A] [--reason TEXT] [--no-confirm]
+                                                       [--later]: applied at once, and kept over a restart, but the
+                                                       commit waits for `save`: Settings puts quick changes in one
+  omamobile-set save                                   the commit for what waits. Every other change makes it first
   omamobile-set reset ID [--scope ...]                 drop the value from a layer (back to the layered default)
   omamobile-set history [ID] [--since T] [-n N] [--json]
   omamobile-set undo [ID]                              the last change, or the last change of one setting
-  omamobile-set revert COMMIT                          undo one earlier change
+  omamobile-set revert COMMIT [ID]                     undo one earlier commit, or one setting of it
   omamobile-set rollback --to TIME|TAG|COMMIT [--scope phone|profile|common|all]
   omamobile-set diff [--to TIME|TAG|COMMIT]            effective values now vs then
   omamobile-set confirm [ID] | pending                 keep a risky change (else it reverts after the timeout)
@@ -299,7 +302,7 @@ def schema_error(s):
         return 'enforce must be true, false or "once"'
     if s.get("scope", "user") not in ("user", "system"):
         return "scope must be user or system"
-    if "default" in s:
+    if "default" in s and "choices_from" not in s:   # not by a command: every call would wait for all of them
         try:
             coerce(s, s["default"])
         except Fail as e:
@@ -530,6 +533,7 @@ class Repo:
             return False
         if not tip:
             self.git("update-ref", self.ref, main, "")
+            self.known.clear()
             return True
         if self.git("merge-base", "--is-ancestor", main, tip, check=False).returncode == 0:
             return False
@@ -542,10 +546,12 @@ class Repo:
         c = self.git("commit-tree", tree, "-p", tip, "-p", main, "-m",
                      f"settings: take main {main[:12]}\n\nActor: sync\n", env=self.ident("sync")).stdout.strip()
         self.git("update-ref", self.ref, c, tip)
+        self.known.clear()
         return True
 
     def commit(self, files, message, actor):
         """files: {path: text or None (delete)}. One commit on phone/<id>; returns sha or None if nothing changed."""
+        self.known.clear()
         tip = self.tip()
         if not tip and self.rev("refs/heads/main"):
             self.git("update-ref", self.ref, self.rev("refs/heads/main"), "")  # the branch starts from main
@@ -597,6 +603,13 @@ class World:
         self.layers = {sc: parse_values(repo.show(rev, p)) if p else {} for sc, p in self.paths.items()}
         lk = repo.show(rev, f"settings/profiles/{profile}.locks") if profile else None
         self.locks = {l.strip() for l in (lk or "").splitlines() if l.strip() and not l.startswith("#")}
+
+    def lay(self, waiting):
+        """What is applied but not in a commit yet (`set --later`), on top of the commit."""
+        for c in waiting.get("changes", []):
+            if self.paths.get(c["scope"]) and (c["scope"] != "profile" or waiting.get("profile") == self.profile):
+                self.layers[c["scope"]][c["id"]] = c["new"]
+        return self
 
     def source(self, sid):
         if sid in self.locks and sid in self.layers["profile"]:
@@ -859,7 +872,7 @@ class Ctx:
         if args.get("rev") and not self.rev:
             raise Fail(f"no revision {args['rev']}", 2)
         self.profile = active_profile()
-        if args.get("stream") and has_git and not self.rev:
+        if (args.get("stream") or args.get("later")) and has_git and not self.rev:
             p = self.profile
             self.repo.preload([x for x in [layer_path(sc, self.repo.phone, p) for sc in SCOPES] if x]
                               + ([f"settings/profiles/{p}.locks"] if p else []))
@@ -872,13 +885,95 @@ class Ctx:
     def world(self, rev="tip"):
         if rev == "tip":
             rev = self.rev or self.repo.tip() or self.repo.rev("refs/heads/main")
+            if not self.rev:
+                return World(self.repo, rev, self.profile, self.schema).lay(waiting_load())
         return World(self.repo, rev, self.profile, self.schema)
 
     def lock(self):
         import fcntl
         f = open(os.path.join(STATE, "lock"), "w")
         fcntl.flock(f, fcntl.LOCK_EX)
+        if not self.args.get("later"):
+            save_waiting(self)
         return f
+
+
+# ---------- changes that are applied and not in a commit yet ----------
+
+def waiting_path():
+    return os.path.join(STATE, "waiting.json")
+
+
+def waiting_load():
+    """{"profile": NAME, "changes": [{scope, id, new, actor, reason}]}: `set --later` leaves it, save_waiting() empties it."""
+    try:
+        with open(waiting_path()) as f:
+            d = json.load(f)
+        if isinstance(d, dict) and all(isinstance(c, dict) and c["scope"] in SCOPES and isinstance(c["id"], str) and "new" in c
+                                       for c in d["changes"]):
+            return d
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def waiting_add(ctx, sc, sid, new, actor, reason):
+    d = waiting_load() or {"profile": ctx.profile, "changes": []}
+    # the newest value of a setting only: there and back within the seconds is no change
+    d["changes"] = [c for c in d["changes"] if (c["scope"], c["id"]) != (sc, sid)]
+    d["changes"].append({"scope": sc, "id": sid, "new": new, "actor": actor, "reason": reason})
+    fd, tmp = tempfile.mkstemp(dir=STATE, prefix="waiting.")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+        f.flush()
+        os.fsync(f.fileno())   # a power cut a moment later keeps it; whole or not at all
+    os.replace(tmp, waiting_path())
+    d = os.open(STATE, os.O_RDONLY)
+    try:
+        os.fsync(d)            # the new name too
+    finally:
+        os.close(d)
+
+
+def save_waiting(ctx):
+    """One commit for all that waits. Under the lock, before anything else writes: a later change builds on it."""
+    d = waiting_load()
+    if not d:
+        try:   # a file that can't be read would be in the way for good
+            os.replace(waiting_path(), waiting_path() + ".bad")
+        except FileNotFoundError:
+            pass
+        return None
+    r = ctx.repo
+    r.known.clear()
+    w = World(r, r.tip() or r.rev("refs/heads/main"), d.get("profile"), ctx.schema)
+    n = clone_world(w).lay(d)
+    changed = [c for c in d["changes"] if w.layers[c["scope"]].get(c["id"], DEFAULT) != n.layers[c["scope"]].get(c["id"], DEFAULT)]
+    sha = None
+    if changed:
+        lines = [f"{c['id']} {fmt(w.layers[c['scope']].get(c['id'], DEFAULT))} -> {fmt(c['new'])}" for c in changed]
+        actors = {c["actor"] for c in changed}
+        reasons = {c["reason"] for c in changed if c.get("reason")}
+        actor = actors.pop() if len(actors) == 1 else "ui"
+        msg = "\n".join([f"settings: set {lines[0]}" if len(lines) == 1 else f"settings: set {len(lines)} settings", ""]
+                        + [f"Change: {c['scope']} {l}" for c, l in zip(changed, lines)]
+                        + [f"Actor: {actor}", f"Phone: {r.phone}", f"Profile: {d.get('profile') or '(none)'}",
+                           f"Reason: {'; '.join(sorted(reasons)) or '(none)'}"]) + "\n"
+        sha = r.commit(n.texts(), msg, actor)
+    os.unlink(waiting_path())
+    if sha:
+        run_hooks([(c["id"], None, n.effective(c["id"])) for c in changed if w.effective(c["id"]) != n.effective(c["id"])], actor)
+    return sha
+
+
+def cmd_save(ctx, a):
+    ctx.repo.ensure()
+    with open(os.path.join(STATE, "lock"), "w") as f:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX)
+        n = len(waiting_load().get("changes", []))
+        print(json.dumps({"saved": n, "commit": save_waiting(ctx)}))
+    return 0
 
 
 def target_scope(w, s, sid, scope):
@@ -1010,6 +1105,13 @@ def cmd_set(ctx, a, reset=False):
         if w.effective(sid) == v and live_elsewhere(s, v) != v:
             apply_one(s, v)   # the default, chosen for the first time or by a reset, over what was set outside Settings: no change in the
             once_note(ctx.schema, {sid: v})   # journal's values, so commit_world wouldn't apply it
+        if a.get("later") and not reset:
+            before = {i: w.effective(i) for i in (sid,)}
+            apply_changes(ctx.schema, before, {sid: v})
+            waiting_add(ctx, sc, sid, n.layers[sc][sid], actor, a.get("reason"))
+            drop_question(sid)
+            print(json.dumps({"id": sid, "value": v, "scope": sc, "waiting": True}))
+            return 0
         verb = "reset" if reset else "set"
         sha, _ = commit_world(ctx, w, n, f"settings: {verb} {sid} {fmt(w.effective(sid))} -> {fmt(n.effective(sid))}",
                               actor, a.get("reason"))
@@ -1261,6 +1363,8 @@ def revert_commit(ctx, sha, only=None, subject=None, actor=None, reason=None):
 
 def cmd_undo(ctx, a):
     sid = a["pos"][0] if a["pos"] else None
+    with ctx.lock():
+        pass   # what waits is committed first: it may be what is to be undone
     h = [t for t in history(ctx, sid) if t["changes"]][:1]
     if not h:
         raise Fail("nothing to undo", 2)
@@ -1271,8 +1375,8 @@ def cmd_undo(ctx, a):
 
 def cmd_revert(ctx, a):
     if not a["pos"]:
-        raise Fail("usage: omamobile-set revert COMMIT", 2)
-    return revert_commit(ctx, a["pos"][0])
+        raise Fail("usage: omamobile-set revert COMMIT [ID]", 2)
+    return revert_commit(ctx, *a["pos"][:2])
 
 
 def resolve_point(ctx, to):
@@ -1498,6 +1602,9 @@ def cmd_session_end(ctx, a):
 
 def cmd_tick(ctx, a):
     """Run by a timer. Healthy = this session has run HEALTHY_S and the last change is HEALTHY_S old."""
+    if waiting_load():
+        with ctx.lock():
+            pass   # Settings died before it saved
     expire_overdue(ctx)
     tip = ctx.repo.tip() if os.path.isdir(os.path.join(ctx.repo.path, ".git")) else None
     try:
@@ -2133,7 +2240,7 @@ def build_stream(ctx, a):
 # ---------- cli ----------
 
 FLAGS = {"--check": "check", "--json": "json", "--live": "live", "--probe": "probe", "--stream": "stream", "--glance": "glance", "--all": "all",
-         "--no-confirm": "no_confirm"}
+         "--no-confirm": "no_confirm", "--later": "later"}
 OPTS = {"--scope": "scope", "--actor": "actor", "--reason": "reason", "--since": "since", "-n": "n", "--to": "to",
         "--page": "page", "--id": "id", "--repo": "repo", "--phone": "phone", "--rev": "rev", "--out": "out"}
 
@@ -2170,7 +2277,7 @@ def main(argv):
                 "revert": cmd_revert, "rollback": cmd_rollback, "_session-end": cmd_session_end, "diff": cmd_diff, "confirm": cmd_confirm,
                 "pending": cmd_pending,
                 "reapply": cmd_reapply, "restore": cmd_restore, "tick": cmd_tick, "good": cmd_good, "build": cmd_build,
-                "_expire": cmd_expire}
+                "_expire": cmd_expire, "save": cmd_save}
         if a.get("help"):
             a["cmd"] = "help"
         if a["cmd"] in ("help", "-h", "--help") or a["cmd"] not in cmds:
@@ -2178,6 +2285,8 @@ def main(argv):
             return 0 if a["cmd"] in ("help", "-h", "--help") else 2
         if a["cmd"] in ("describe", "get", "set", "reset") and not a["pos"]:
             raise Fail(f"usage: omamobile-set {a['cmd']} ID ...", 2)
+        if a.get("later") and a["cmd"] != "set":
+            raise Fail("--later is for set only", 2)
         if a.get("actor") and not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", a["actor"]):
             raise Fail("--actor: letters, digits, . _ - only", 2)
         if a.get("reason") and ("\n" in a["reason"] or len(a["reason"]) > 200):

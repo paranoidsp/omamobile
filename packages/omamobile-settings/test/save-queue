@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The Settings app's changes, without its pages: SettingsStore against a stand-in omamobile-set that writes down what it
+# is asked. Quick changes are set one after the other and in order, only the newest of several values for one setting,
+# and end in one `save` after the seconds; an undo goes behind them; closing the app saves at once.
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+command -v qmake6 >/dev/null || { echo "ok - save queue # SKIP no qmake6"; exit 0; }
+w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
+cat >"$w/cli" <<'P'
+#!/usr/bin/python3
+import json, os, sys, time
+D = os.environ["FAKE"]; a = sys.argv[1:]
+def log(s): open(D + "/log", "a").write(s + "\n")
+f = D + "/values"; v = json.load(open(f)) if os.path.exists(f) else {"a.one": False, "a.two": False, "a.num": 1}
+if a[0] == "build":
+    row = lambda i, x: {"id": i, "type": "bool" if isinstance(x, bool) else "int", "widget": "toggle" if isinstance(x, bool) else "slider", "page": "Display", "value": x, "layer": "phone", "available": True}
+    print(json.dumps({"type": "build", "rev": "r", "profile": "", "phone": "p", "settings": [row(i, x) for i, x in v.items()]})); print('{"type":"done"}')
+elif a[0] == "set":
+    log("begin " + a[1] + " " + a[2]); time.sleep(.15)
+    if a[2] == "13": log("refused"); print("omamobile-set: no", file=sys.stderr); sys.exit(1)
+    v[a[1]] = a[2] == "on" if a[2] in ("on", "off") else int(a[2]); json.dump(v, open(f + ".n", "w")); os.replace(f + ".n", f)
+    log("end " + a[1] + " " + a[2]); print(json.dumps({"id": a[1], "waiting": "--later" in a}))
+elif a[0] in ("history", "pending", "list"): print("[]" if a[0] == "history" else "")
+else: log(" ".join(a)); print('{"commit": "c"}')
+P
+chmod +x "$w/cli"
+cat >"$w/t.pro" <<P
+QT += testlib gui quick qml
+CONFIG += testcase c++20
+INCLUDEPATH += $here/app
+HEADERS += $here/app/settingsstore.h
+SOURCES += $here/app/settingsstore.cpp t.cpp
+DEFINES += OMAMOBILE_SETTINGS_VERSION=\\\\\\"0\\\\\\" OMAMOBILE_SETTINGS_BUILD_ID=\\\\\\"\\\\\\"
+P
+cat >"$w/t.cpp" <<'P'
+#include <QtTest>
+#include <memory>
+#include "settingsstore.h"
+class T : public QObject {
+    Q_OBJECT
+    QString d = qEnvironmentVariable("FAKE");
+    std::unique_ptr<SettingsStore> s;
+    QStringList log() { QFile f(d + "/log"); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); }
+    QVariant value(const char *id) { return s->setting(id).value("value"); }
+private slots:
+    void init() { QFile::remove(d + "/log"); QFile::remove(d + "/values"); s = std::make_unique<SettingsStore>(); QTRY_VERIFY(s->ready() && !s->checking()); }
+    void quickChangesOneSave() {
+        QElapsedTimer t; t.start();
+        s->set("a.one", true); s->set("a.two", true); s->set("a.num", 7);
+        QVERIFY(value("a.one") == true && value("a.two") == true && value("a.num") == 7);
+        QVERIFY2(t.elapsed() < 50, "shown at once");
+        bool wrong = false;   // never an old value on the way, whatever is read meanwhile
+        connect(s.get(), &SettingsStore::changed, this, [&] { wrong |= value("a.one") != true || value("a.two") != true || value("a.num") != 7; });
+        QTRY_COMPARE(s->saveState(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(s->saveState(), 2, 5000);
+        QCOMPARE(log(), QStringList({"begin a.one on", "end a.one on", "begin a.two on", "end a.two on", "begin a.num 7", "end a.num 7", "save --actor ui"}));
+        QTRY_COMPARE_WITH_TIMEOUT(s->saveState(), 0, 5000);
+        QVERIFY(!wrong);
+        QVERIFY(s->setting("a.one").value("saving") != true);
+    }
+    void newestValueWins() {
+        s->set("a.one", true);   // running
+        for (int i = 2; i < 9; ++i) s->set("a.num", i);
+        s->set("a.one", false);
+        QVERIFY(value("a.one") == false && value("a.num") == 8);
+        QTRY_COMPARE_WITH_TIMEOUT(s->saveState(), 2, 5000);
+        QCOMPARE(log(), QStringList({"begin a.one on", "end a.one on", "begin a.num 8", "end a.num 8", "begin a.one off", "end a.one off", "save --actor ui"}));
+        QVERIFY(value("a.one") == false);
+    }
+    void undoGoesBehind() {
+        s->set("a.one", true); s->undo("a.one"); s->set("a.one", true);
+        QTRY_COMPARE_WITH_TIMEOUT(s->saveState(), 2, 5000);
+        QCOMPARE(log().filter("begin").size(), 2);
+        QCOMPARE(log().indexOf("undo a.one --actor ui"), 2);
+    }
+    void refusedGoesBack() {
+        s->set("a.num", 13); s->set("a.one", true);
+        QTRY_VERIFY(value("a.num") == 1);
+        QVERIFY(value("a.one") == true && s->messageIsError());
+        QTRY_COMPARE_WITH_TIMEOUT(s->saveState(), 2, 5000);
+        QCOMPARE(log().last(), QString("save --actor ui"));
+    }
+    void closingSavesAtOnce() {
+        s->set("a.one", true); s->set("a.two", true);
+        QMetaObject::invokeMethod(qApp, "aboutToQuit", Qt::DirectConnection);
+        s.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(log().size(), 5, 5000);
+        QCOMPARE(log().last(), QString("save"));
+        QCOMPARE(log().filter("end").size(), 2);
+    }
+};
+QTEST_MAIN(T)
+#include "t.moc"
+P
+cd "$w"
+qmake6 t.pro >/dev/null && make -j4 >make.log 2>&1 || { grep -m5 "error" make.log; exit 1; }
+mkdir home state
+HOME=$w/home XDG_STATE_HOME=$w/state FAKE=$w OMAMOBILE_SETTINGS_CLI=$w/cli OMAMOBILE_SETTINGS_SAVE_MS=700 QT_QPA_PLATFORM=offscreen timeout 60 ./t 2>&1 | grep -vE "^Config|^\*+"

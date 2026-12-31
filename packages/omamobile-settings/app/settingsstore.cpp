@@ -94,7 +94,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
     // and when the window comes back after being away (a change made while we were in the background)
     if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
         connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
-            if (st != Qt::ApplicationActive) { m_wasInactive = true; return; }
+            if (st != Qt::ApplicationActive) { m_wasInactive = true; if (m_unsaved > 0) save(); return; }
             if (!m_wasInactive) return;
             m_wasInactive = false;
             if (m_stale || m_full) return;   // still starting: the first read is on its way
@@ -116,7 +116,10 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
             });
         });
     // before the pages hear of it: what they still save then goes through set() below
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_closing = true; });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_closing = true; nextChange(); });
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(env.value("OMAMOBILE_SETTINGS_SAVE_MS", "5000").toInt());
+    connect(&m_saveTimer, &QTimer::timeout, this, &SettingsStore::save);
     m_flush.setSingleShot(true);
     m_flush.setInterval(40);   // answers that come together are drawn together
     connect(&m_flush, &QTimer::timeout, this, &SettingsStore::changedNow);
@@ -127,6 +130,7 @@ SettingsStore::SettingsStore(QObject *parent) : QObject(parent) {
 }
 
 SettingsStore::~SettingsStore() {
+    if (m_unsaved > 0) { m_closing = true; run({"save"}, [](int, const QByteArray &, const QByteArray &) {}); }   // after the changes still running
     Outlive::release(this);
     // let the reader stop its probes: killed outright (what QProcess does), it would leave a hung one behind
     if (m_stream) { m_stream->disconnect(this); m_stream->terminate(); m_stream->waitForFinished(500); }
@@ -220,6 +224,7 @@ void SettingsStore::startStream() {
     stopStream();
     m_quiet = false;
     m_streamScope = m_scope;
+    m_streamSettled = m_settled;
     m_unread.clear();
     m_asked.clear();
     QStringList args{"build", "--stream"};
@@ -356,7 +361,7 @@ void SettingsStore::fetchPending() {
             const auto id = o.toMap().value("id").toString();
             if (id.isEmpty() || std::any_of(m_pending.cbegin(), m_pending.cend(), [&id](const QVariant &n) { return n.toMap().value("id").toString() == id; }))
                 continue;
-            if (m_justSet == id) m_justSet.clear();   // the journal may have nothing for it: keep the live value below
+            m_justSet.remove(id);   // the journal may have nothing for it: keep the live value below
             run({"get", id, "--live", "--json"}, [this, id](int c, const QByteArray &out, const QByteArray &) {
                 if (c != 0) return;
                 const auto live = QJsonDocument::fromJson(out).object().value("value").toVariant();
@@ -472,7 +477,7 @@ void SettingsStore::loadBuild(const QJsonObject &doc) {
         const auto b = before.value(id);
         if (b.contains("available")) s["available"] = b.value("available");
         if (b.contains("choices") && !s.contains("choices")) s["choices"] = b.value("choices");
-        if (b.contains("live") && id != m_justSet) s["live"] = b.value("live");
+        if (b.contains("live") && !m_justSet.contains(id)) s["live"] = b.value("live");
         if (s.take("probing").toBool()) m_asked.insert(id);
         m_all.append(s);
     }
@@ -482,6 +487,9 @@ void SettingsStore::loadBuild(const QJsonObject &doc) {
     m_phone = doc.value("phone").toString();
     m_profile = profile;
     m_head = rev;
+    for (const auto &id : std::as_const(m_streamSettled))
+        if (m_settled.remove(id) && !willSet(id)) m_saving.remove(id);   // this build has it
+    m_streamSettled.clear();
     m_ready = !m_all.isEmpty();
     m_loading = false;
     derive();
@@ -500,7 +508,7 @@ void SettingsStore::loadLive(const QJsonObject &line) {
         if (s.value("id").toString() != id) continue;
         if (known.isBool()) s["available"] = known.toBool();
         if (line.contains("note")) s["note"] = line.value("note").toString();
-        if (line.contains("live")) { s["live"] = line.value("live").toVariant(); if (m_justSet == id) m_justSet.clear(); }
+        if (line.contains("live")) { s["live"] = line.value("live").toVariant(); m_justSet.remove(id); }
         v = s;
     }
     if (failed) { m_unread.insert(id); m_verified.remove(id); }
@@ -532,7 +540,7 @@ bool SettingsStore::derive() {
         // the phone's real state where the journal has no say (nothing chosen, or a state the quick settings change).
         // Until the probe answers it is the last value seen, and without one none: never the default as if it were real
         const bool live = s.value("wants_live").toBool();
-        if (live && (s.contains("live") || id != m_justSet)) s["value"] = s.value("live");
+        if (live && (s.contains("live") || !m_justSet.contains(id))) s["value"] = s.value("live");
         if (live && m_unread.contains(id)) { s["unread"] = true; s["value"] = QVariant(); }
         else if (m_stale || (live && !m_verified.contains(id))) s["checking"] = true;
         // short page names from other packages' fragments ("Lock", "Power") land in their category
@@ -698,26 +706,81 @@ void SettingsStore::say(const QString &text, bool error) {
 }
 
 void SettingsStore::change(const QStringList &args, const QString &okText) {
+    if (args.value(0) == "set")   // a value that is still in the queue is overtaken, unless an undo stands behind it
+        for (auto i = m_changes.size() - 1; i >= (m_changing ? 1 : 0) && m_changes[i].args.value(0) == "set"; --i)
+            if (m_changes[i].args.value(1) == args.value(1)) { m_changes.removeAt(i); break; }
+    m_changes.append({args, okText});
+    nextChange();
+}
+
+bool SettingsStore::willSet(const QString &id) const {
+    return std::any_of(m_changes.cbegin(), m_changes.cend(), [&](const Change &c) { return c.args.value(0) == "set" && c.args.value(1) == id; });
+}
+
+void SettingsStore::setSaveState(int state) {
+    if (state == 1) ++m_saveTurn;
+    else if (state == m_saveState) return;
+    m_saveState = state;
+    emit saveStateChanged();
+}
+
+// Everything that is applied becomes one commit.
+void SettingsStore::save() {
+    m_saveTimer.stop();
+    if (m_changing) { m_saveTimer.start(); return; }
+    const int n = m_unsaved;
+    if (n > 0) change({"save"}, n == 1 ? tr("Saved. Undo it from its history or Recent changes.") : tr("%1 changes saved together.").arg(n));
+}
+
+void SettingsStore::nextChange() {
+    if (m_changes.isEmpty() || (m_changing && !m_closing)) return;
+    if (m_closing) {   // nobody waits for an answer any more; run() lets each wait for those before it
+        for (const auto &c : std::as_const(m_changes)) if (c.args.value(0) == "set") ++m_unsaved;   // the destructor saves them
+        if (m_changing) m_changes.removeFirst();
+        m_changing = false;
+        for (const auto &c : std::exchange(m_changes, {})) run(c.args + QStringList{"--actor", "ui"}, [](int, const QByteArray &, const QByteArray &) {});
+        return;
+    }
+    m_changing = true;
+    const auto args = m_changes.first().args;
+    const auto okText = m_changes.first().okText;
     run(args + QStringList{"--actor", "ui"}, [this, args, okText](int code, const QByteArray &out, const QByteArray &err) {
+        if (m_closing) return;
+        m_changing = false;
+        m_changes.removeFirst();
+        const auto verb = args.value(0), id = args.value(1);
         if (code == 0) {
             const auto lines = out.trimmed().split('\n');
             const auto o = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
-            // a pending change has its own banner with a live countdown
-            say(o.value("pending").toBool() ? QString() : okText, false);
+            const bool waiting = o.value("waiting").toBool();
+            // a pending change has its own banner with a live countdown, a waiting one the ring at the top
+            if (!waiting) say(o.value("pending").toBool() ? QString() : okText, false);
             m_ownChange = true;
-            if (args.value(0) == "set" && !o.value("pending").toBool()) m_verified.insert(args.value(1));   // the CLI read it back
-            else m_verified.clear();   // back to a value we have not seen: every row is read again
+            if (verb == "set" && !o.value("pending").toBool()) m_verified.insert(id);   // the CLI read it back
+            else if (verb != "save") m_verified.clear();   // back to a value we have not seen: every row is read again
             if (o.value("pending").toBool()) fetchPending();   // its value and keep banner now, not after the probe
+            if (waiting) { ++m_unsaved; m_saveTimer.start(); setSaveState(1); }
+            else if (verb != "set" || o.contains("commit")) {   // it saved what waited, too
+                m_unsaved = 0; m_saveTimer.stop();
+                setSaveState(verb == "save" ? 2 : 0);
+                if (verb == "save") QTimer::singleShot(2000, this, [this] { if (m_saveState == 2) setSaveState(0); });
+            }
         } else {
             QString why = QString::fromUtf8(err).trimmed().section('\n', -1);
             why.remove(QRegularExpression("^omamobile-set: "));
             if (code == 4) why = tr("Set by the %1 profile. Switch profile to change it.").arg(m_profile);
             say(why.isEmpty() ? tr("That did not work (exit %1).").arg(code) : why, true);
-            m_verified.remove(args.value(1));   // it may have got half way: look before showing it as real
-            if (m_justSet == args.value(1)) m_justSet.clear();
+            m_verified.remove(id);   // it may have got half way: look before showing it as real
+            m_justSet.remove(id);
+            // still applied and kept in its file: the health timer or the next change commits it
+            if (verb == "save") { m_unsaved = 0; setSaveState(0); }
         }
-        if (args.value(0) == "set") m_saving.remove(args.value(1));
-        refresh();   // the journal's values at once (a failed change snaps back), the live ones after them
+        if (verb == "set") {
+            if (code == 0) m_settled.insert(id);
+            else if (!willSet(id)) { m_saving.remove(id); m_settled.remove(id); }
+        }
+        if (m_changes.isEmpty()) refresh();   // the journal's values at once (a failed change snaps back), the live ones after them
+        else nextChange();
     });
 }
 
@@ -760,16 +823,19 @@ void SettingsStore::set(const QString &id, const QVariant &value) {
     // show the new value now, marked saving, until the backend has applied (or refused) it
     const auto type = now.value("type").toString();
     m_saving[id] = type == "bool" ? QVariant(v == "on") : (type == "int" || type == "float") ? QVariant(v.toDouble()) : QVariant(v);
-    m_justSet = id;
+    m_justSet.insert(id);
+    m_settled.remove(id);
     changedNow();
-    change({"set", id, v}, tr("Saved. Undo it from its history or Recent changes."));
+    change({"set", id, v, "--later"}, tr("Saved. Undo it from its history or Recent changes."));
 }
 void SettingsStore::reset(const QString &id) { if (kId.match(id).hasMatch()) change({"reset", id}, tr("Back to the default.")); }
 void SettingsStore::undo(const QString &id) {
     if (id.isEmpty()) change({"undo"}, tr("Undone."));
     else if (kId.match(id).hasMatch()) change({"undo", id}, tr("Undone."));
 }
-void SettingsStore::revert(const QString &c) { if (kCommit.match(c).hasMatch()) change({"revert", c}, tr("That change is undone.")); }
+void SettingsStore::revert(const QString &c, const QString &id) {
+    if (kCommit.match(c).hasMatch() && (id.isEmpty() || kId.match(id).hasMatch())) change(QStringList{"revert", c} + (id.isEmpty() ? QStringList() : QStringList{id}), tr("That change is undone."));
+}
 void SettingsStore::rollbackTo(const QString &c) { if (kCommit.match(c).hasMatch()) change({"rollback", "--to", c}, tr("Everything is back as it was then.")); }
 void SettingsStore::confirm(const QString &id) { if (kId.match(id).hasMatch()) change({"confirm", id}, tr("Kept.")); }
 

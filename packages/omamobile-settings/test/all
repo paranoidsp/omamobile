@@ -44,6 +44,7 @@ fi
 "$source_dir/test/charge-backend.sh"
 ci_part settings-cli python3 "$source_dir/test/settings-cli.py"
 ci_part slider-save python3 -B "$source_dir/test/slider-save.py"
+"$source_dir/test/save-queue"
 python3 "$source_dir/test/quick-values.py"
 ci_part keep-review python3 "$source_dir/test/keep-review.py"
 python3 "$source_dir/test/settings-backends.py"
