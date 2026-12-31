@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-85 (unreleased)
+
+- Each change takes about a tenth of a second less. Comes together with the alarm sound of 0.2.0-83.
+
 ## 0.2.0-84 (unreleased)
 
 - Changing settings is quick: a switch moves and works at once, and you can go on to the next one while it is set. Changes
