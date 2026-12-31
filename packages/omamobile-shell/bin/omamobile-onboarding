@@ -199,7 +199,7 @@ case "${1:-}" in
     # right after the first start: open by itself, once
     if [[ -e $first_start && ! -e $first_opened ]]; then
       mkdir -p "${first_opened%/*}" && : > "$first_opened"
-      exec "$0"
+      exec bash "$0"
     fi
     # one nudge at a time: the agent waits until the phone itself is set up
     if has_identity && has_pin; then
