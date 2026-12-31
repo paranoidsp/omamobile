@@ -96,5 +96,5 @@ def both(name, loop):
 
 both("alarm", second() * FULL)
 both("full", level(warm(), 2.1, 0.66))
-both("bell", level(bell(), 2.4, 0.64))
+both("bell", level(bell(), 3.5, 0.59))
 both("soft", level(soft(), 1.0, 0.50))

@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.0-87 (unreleased)
+## 0.2.0-88 (unreleased)
 
 - Sound & Haptics has a page Vibration: for the alarm, a call, a notification and a key press you set how strong and how
   long it buzzes, the pause, and whether it starts softly. "Try" plays that one alone, "Back to our values" undoes your

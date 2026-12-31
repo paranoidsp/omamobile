@@ -44,7 +44,7 @@ for name in sorted(p.name for p in SOUNDS.glob("*.oga")):
     assert number(r"I:\s+(-?[\d.]+) LUFS", summary) <= LOUDNESS, (name, summary)
     assert number(r"mean_volume: (-?[\d.]+) dB", ffmpeg(path, "highpass=f=700,volumedetect")) <= AVERAGE + 0.1, name
 # name: the band in Hz that most of it lies in, its least loudness, the longest gap in it in s
-WANT = {"alarm": (1000, 4000, -8, 0.25), "full": (500, 900, -8, 0.25), "bell": (500, 1000, -11, 0.25), "soft": (500, 900, -14, 0.25)}
+WANT = {"alarm": (1000, 4000, -8, 0.25), "full": (500, 900, -8, 0.25), "bell": (500, 1000, -7.8, 0.25), "soft": (500, 900, -14, 0.25)}
 assert {p.stem for p in SOUNDS.glob("*.oga")} == {n + e for n in WANT for e in ("", "-rise")}
 for name, (low, high, least, gap) in WANT.items():
     full = samples(SOUNDS / (name + ".oga"))
