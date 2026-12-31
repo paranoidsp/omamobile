@@ -141,6 +141,14 @@ finally:
     d.end()
 check("the end takes the session with it", subprocess.run(["tmux", "-S", W + "/omamobile-agent/tmux", "has-session"], capture_output=True, env=ENV).returncode != 0)
 
+# only the desk was stopped (an update): the same conversation; it ended by itself: a new one
+d = Shell(); d.say("remember this"); d.until(lambda s: s["answer"] != "" and s["phase"] == "idle"); kept = d.state()["session"]; d.end()
+d = Shell(); check("after an update the conversation goes on", kept and d.until(lambda s: s["phase"] == "idle" and s["session"] == kept), (kept, d.state()))
+d.send(stop=True); d.p.wait(10)
+d = Shell(); check("one that was ended is not taken up again", d.until(lambda s: s["phase"] == "idle" and s["session"]) and d.state()["session"] != kept, d.state()); d.end()
+last = json.load(open(W + "/state/omamobile/agent.json")); put("state/omamobile/agent.json", json.dumps(dict(last, at=int(time.time()) - 3700, over=False)))
+d = Shell(); check("nor one from more than an hour ago", d.until(lambda s: s["phase"] == "idle" and s["session"]) and d.state()["session"] != last["session"], d.state()); d.end()
+
 # the hour, shortened: 60 s is the least the config takes, so the desk is asked directly
 class T(A.Desk):
     def start(self, resume=""): self.phase = "idle"; self.fresh = True; self.touch()

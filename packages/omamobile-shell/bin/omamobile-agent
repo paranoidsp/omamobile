@@ -51,7 +51,7 @@ SHARE = os.environ.get("OMAMOBILE_AGENT_SHARE", "/usr/share/omamobile/agent")
 SPEAKERS = {"quickshell", "qs", ".quickshell-wrapped"}
 
 KEEP = 3600          # seconds after the last use
-LONG = 60000         # tokens in the conversation
+LONG = 160000        # tokens in the conversation; a new one already holds about 55000 (Claude Code's own instructions)
 KEEP_LONG = 600
 MODEL = "sonnet"
 MAX_WORDS = 4000
@@ -286,6 +286,22 @@ class Desk:
             self.ended = True
         self.touch()
 
+    def carry_on(self):
+        """What to begin with: the last conversation when only this desk was stopped (an update, a new sign-in) and its
+        hour isn't over, else a new one."""
+        last = read_json(LAST)
+        try:
+            fresh = 0 <= time.time() - float(last.get("at", 0)) < self.keep()
+        except (TypeError, ValueError):
+            fresh = False
+        return str(last.get("session") or "") if fresh and not last.get("over") else ""
+
+    def finished(self):
+        """The conversation ended by itself or by the owner's word: the next one is new. "Go on" still finds it."""
+        last = read_json(LAST)
+        if last.get("session"):
+            write_json(LAST, dict(last, over=True))
+
     def touch(self):
         self.last_use = time.clock_gettime(time.CLOCK_BOOTTIME)
 
@@ -517,7 +533,7 @@ class Desk:
         server.bind(SOCK)
         os.chmod(SOCK, 0o600)
         server.listen(16)
-        self.start()
+        self.start(resume=self.carry_on())
         self.save()
         clients = self.clients
         while not self.over:
@@ -568,6 +584,7 @@ class Desk:
                             self.shown, self.viewer = False, None
             self.tick()
             self.save()
+        self.finished()
         self.close()
 
     def close(self):
