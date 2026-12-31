@@ -17,6 +17,9 @@ echo '{"bar":{"id":"omamobile.bar","statusIcons":{"wifi":false}},"plugins":[{"id
 [[ $("$b" get battery) == icon-percent && $("$b" get clock) == 24 && $("$b" get ring-bolt) == on && $("$b" get ring-direction) == empties ]] || fail "today's look without a choice"
 for c in "battery ring" "battery icon" "ring-number off" "ring-bolt off" "ring-direction fills" "clock 12" "wifi on"; do "$b" set $c; [[ $("$b" get ${c% *}) == "${c#* }" ]] || fail "$c"; done
 [[ $(jq -c '[.bar.batteryStyle, .bar.ring, .bar.clockFormat, .bar.statusIcons.power]' "$t/dots/shell.json") == '["icon",{"number":false,"bolt":false,"direction":"fills"},"h:mm AP",true]' ]] || fail "what the bar reads"
+[[ $("$b" get one-sign) == off ]] || fail "two connection signs without a choice"
+"$b" set one-sign on; [[ $("$b" get one-sign) == on && $(jq -r .bar.connectionSign "$t/dots/shell.json") == true ]] || fail "one connection sign"
+"$b" set one-sign off; [[ $("$b" get one-sign) == off ]] || fail "back to two"
 jq '.bar.clockFormat = "ddd HH:mm"' "$t/dots/shell.json" >"$t/j"; cat "$t/j" >"$t/dots/shell.json"; "$b" set clock 24; [[ $(jq -r .bar.clockFormat "$t/dots/shell.json") == "ddd HH:mm" ]] || fail "an own format with the same hours stays"
 ! "$b" set battery round 2>/dev/null && ! "$b" set clock on 2>/dev/null || fail "only the choices"
 ! "$b" set nonsense on 2>/dev/null && ! "$b" set power maybe 2>/dev/null || fail "unknown words are refused"

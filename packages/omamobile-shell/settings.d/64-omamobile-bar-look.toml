@@ -76,6 +76,20 @@ set = ["/usr/bin/omamobile-bar-item", "set", "clock", "{value}"]
 requires = ["/usr/bin/omamobile-bar-item", "get", "clock"]
 apply = "live"
 
+["bar.one_sign"]
+title = "One sign for Wi-Fi and mobile"
+short = "one connection sign"
+summary = "The Wi-Fi sign with the mobile signal as four dots under it, in place of two signs. A tap on it shows both, each with its switch."
+page = "Display"
+section = "Status bar"
+order = 76
+type = "bool"
+default = false
+get = ["/usr/bin/omamobile-bar-item", "get", "one-sign"]
+set = ["/usr/bin/omamobile-bar-item", "set", "one-sign", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "one-sign"]
+apply = "live"
+
 ["bar.wifi"]
 title = "Wi-Fi sign"
 short = "wi-fi sign"

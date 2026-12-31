@@ -37,6 +37,15 @@ for theme in tokyo-night catppuccin-latte; do
   python3 - "$out" "$theme" > "$h/job-$theme.json" <<'PY'
 import json, sys
 out, theme = sys.argv[1:]
+# name, what carries (StatusModel), Wi-Fi level, trouble, the modem (state, strength, data, roaming)
+STATES = [("both", "wifi", 4, "", ("registered", 95)), ("weak", "wifi", 1, "", ("registered", 10)),
+          ("no-network", "wifi", 4, "", ("searching",)), ("no-internet", "wifi", 4, "none", ("registered", 70)),
+          ("data-for-dead-wifi", "wifi", 4, "none", ("connected", 70, True)), ("mobile-data", "disconnected", -1, "", ("connected", 70, True)),
+          ("offline", "disconnected", -1, "", ("registered", 70)), ("nothing", "disconnected", -1, "", ("searching",)),
+          ("wifi-off", "off", -1, "", ("registered", 70)), ("no-sim", "wifi", 4, "", ("no-sim",)), ("locked", "wifi", 4, "", ("locked",)),
+          ("airplane", "off", -1, "", ("off",)), ("airplane-wifi", "wifi", 4, "", ("off",)),
+          ("roaming-data", "disconnected", -1, "", ("connected", 70, True, True)), ("roaming", "wifi", 4, "", ("registered", 70, False, True)),
+          ("cable", "ethernet", -1, "", ("registered", 70)), ("searching", "wifi", 4, "", ("searching",))]
 shots = []
 for style in ["icon", "percent", "icon-percent", "horizontal", "horizontal-percent"]:
     for pct, chg in [(100, False), (50, False), (50, True), (8, False), (8, True)]:
@@ -52,18 +61,45 @@ shots.append({"name": "legacy-no-percent", "png": "%s/bar-legacy-no-percent-%s.p
 for style in ["icon", "icon-percent", "horizontal-percent"]:
     shots.append({"name": "watts-" + style + ("-charging" if style == "icon" else ""), "png": "%s/bar-watts-%s-%s.png" % (out, style, theme), "percent": 87, "charging": style == "icon",
                   "watts": "+7.4W" if style == "icon" else "\u22121.9W", "config": {"batteryStyle": style}})
+# Every state of the one connection sign (#261), and its card
+def cell(state, strength=-1, data=False, roaming=False):
+    return {"modem": True, "state": state, "strength": strength, "tech": "LTE", "data": data, "roaming": roaming}
+for name, kind, level, trouble, c in STATES:
+    link = {"kind": kind, "level": level, "trouble": trouble, "cell": cell(*c), "wifiEnabled": kind != "off", "name": "Example network"}
+    shots.append({"name": "connection-" + name, "png": "%s/bar-connection-%s-%s.png" % (out, name, theme), "percent": 87, "charging": False,
+                  "config": {"batteryStyle": "icon-percent"}, "connection": link})
+    if name == "searching":
+        link["searching"] = True
+    if name in ("both", "no-network", "mobile-data", "airplane", "no-sim"):
+        shots.append({"name": "card-" + name, "png": "%s/card-%s-%s.png" % (out, name, theme), "percent": 87, "charging": False,
+                      "config": {}, "connection": link, "card": True})
 print(json.dumps({"shots": shots}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 BAR_JOB="$h/job-$theme.json" timeout 120 quickshell -p "$h/bar-render.qml" > "$h/log-$theme" 2>&1 || true
-  grep -E "battery |shot |Error" "$h/log-$theme" | sed -E 's/^.*(battery |shot |Error)/\1/' | tee -a "$out/bar-render.txt" >/dev/null || true
+  grep -E "battery |connection |shot |Error" "$h/log-$theme" | sed -E 's/^.*(battery |connection |shot |Error)/\1/' | tee -a "$out/bar-render.txt" >/dev/null || true
   python3 - "$h/log-$theme" "$theme" <<'PY' || status=1
 import re, sys
 log, theme = sys.argv[1:]
 text = open(log).read()
 bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l)]
 rows = re.findall(r"battery (\S+) style (\S+) (\d+)x(\d+) bolt (\w+) low (\w+) strip (\d+)", text)
-ok = len(rows) == 28 and not bad
-if len(rows) != 28: print("not ok - %s: %d of 28 shots" % (theme, len(rows)))
+# 31 battery shots, 17 states of the connection sign and 5 cards
+ok = len(rows) == 53 and not bad
+if len(rows) != 53: print("not ok - %s: %d of 53 shots" % (theme, len(rows)))
+# what each state must show
+want = {"both": "Fan,Low,Dot", "weak": "Fan,Low,Dot", "no-network": "Fan,Low,Cross", "no-internet": "Fan,Warn,Low,Dot",
+        "data-for-dead-wifi": "Side,Fan,Warn,Low,Dot", "mobile-data": "Top,Low,Dot", "offline": "Fan,Off,Low,Dot",
+        "nothing": "Fan,Off,Low,Cross", "wifi-off": "Fan,Off,Low,Dot", "no-sim": "Fan,Low,Sim", "locked": "Fan,Low,Lock",
+        "airplane": "Top", "airplane-wifi": "Fan,Low,Plane", "roaming-data": "Side,Top,Low,Dot", "roaming": "Side,Fan,Low,Dot",
+        "cable": "Top,Low,Dot", "searching": "Fan,Low,Dot"}
+links = re.findall(r"connection connection-(\S+) top \S+ bottom \S+ dots \d+ parts (\S*) tap (\d+)x(\d+)", text)
+seen = set()
+for name, parts, w, h in links:
+    seen.add(name)
+    good = set(parts.split(",")) == set(want[name].split(",")) and int(w) >= 44 and int(h) >= 44
+    print("%s - %s connection %s: %s tap %sx%s" % ("ok" if good else "not ok", theme, name, parts, w, h))
+    ok = ok and good
+if seen != set(want): print("not ok - %s: connection states missing %s" % (theme, sorted(set(want) - seen))); ok = False
 for name, style, w, h, bolt, low, strip in rows:
     charging = name.endswith("-charging")
     good = (bolt == "true") == charging and int(h) <= int(strip) and 0 < int(w) <= 120

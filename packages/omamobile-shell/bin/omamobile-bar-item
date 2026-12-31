@@ -4,6 +4,7 @@
 
   bluetooth wifi cell dnd unread power speed    on|off      an item (bar.statusIcons)
   ring-number ring-bolt                         on|off      in the battery's ring (bar.ring)
+  one-sign                                      on|off      Wi-Fi and the mobile network as one sign (bar.connectionSign)
   ring-direction                                fills|empties   what grows clockwise from the top: the charge, or what is used up
   battery    icon-percent|icon|percent|horizontal|horizontal-percent|ring     (bar.batteryStyle)
   clock      24|12                              (bar.clockFormat; get: whether the format has an hour of 24)
@@ -15,7 +16,7 @@ import sys
 
 ICONS = ("bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed")
 ONOFF = ("on", "off")
-CHOICES = dict({n: ONOFF for n in ICONS + ("ring-number", "ring-bolt")}, **{
+CHOICES = dict({n: ONOFF for n in ICONS + ("ring-number", "ring-bolt", "one-sign")}, **{
     "ring-direction": ("fills", "empties"),
     "battery": ("icon-percent", "icon", "percent", "horizontal", "horizontal-percent", "ring"),
     "clock": ("24", "12"),
@@ -30,6 +31,8 @@ def part(bar, name):
 def get(bar, name):
     if name in ICONS:
         return "off" if part(bar, "statusIcons").get(name) is False else "on"
+    if name == "one-sign":
+        return "on" if bar.get("connectionSign") is True else "off"
     if name in ("ring-number", "ring-bolt"):
         return "off" if part(bar, "ring").get(name[5:]) is False else "on"
     if name == "ring-direction":
@@ -44,6 +47,8 @@ def get(bar, name):
 def put(bar, name, value):
     if name in ICONS:
         bar["statusIcons"] = dict(part(bar, "statusIcons"), **{name: value == "on"})
+    elif name == "one-sign":
+        bar["connectionSign"] = value == "on"
     elif name.startswith("ring-"):
         bar["ring"] = dict(part(bar, "ring"), **{name[5:]: value if name == "ring-direction" else value == "on"})
     elif name == "battery":

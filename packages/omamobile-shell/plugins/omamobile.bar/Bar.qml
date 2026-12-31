@@ -68,6 +68,10 @@ Item {
   readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
   readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
   readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
+  // bar.connectionSign (off by default): Wi-Fi and the mobile network as one
+  // sign (ConnectionSign.qml) in place of their two icons; a tap opens one
+  // card with both (ConnectionPanel.qml), a pull quick settings.
+  readonly property bool oneSign: setting("connectionSign", false) === true
   // bar.cardsOnTap (off by default): a tap on an item opens its card, as a
   // click does in Omarchy's bar, and only a pull opens quick settings. Off,
   // the whole strip toggles quick settings on a tap, as before.
@@ -190,6 +194,22 @@ Item {
     connected: root.networkKind === "wifi"
     networkName: root.wifiNetwork ? String(root.wifiNetwork.name || "") : ""
   }
+
+  readonly property var connection: StatusModel.connectionSign({ kind: networkKind, level: wifiLevel, trouble: wifiInternet.trouble,
+                                                             cell: cell, showWifi: showWifi, showCell: showCell, searching: searching })
+  // A search that has just begun (StatusModel.freshSearch) gets 30 s before
+  // the sign's cross and the card's "no calls" say that there is no network.
+  property bool searching: false
+  property string cellState: ""
+  onCellChanged: {
+    var now = cell ? String(cell.state) : ""
+    if (now === cellState) return
+    searching = StatusModel.freshSearch(cellState, now)
+    cellState = now
+    if (searching) searchEnd.restart()
+    else searchEnd.stop()
+  }
+  Timer { id: searchEnd; interval: 30000; onTriggered: root.searching = false }
 
   // The mobile network, from ModemManager's API through
   // bin/omamobile-cell-watch (omamobile-mmd serves it on the Pixel 7 Pro).
@@ -953,7 +973,7 @@ Item {
           }
 
           Item {
-            visible: root.showCell && root.cellGlyph !== ""
+            visible: root.showCell && !root.oneSign && root.cellGlyph !== ""
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: cellRow.implicitWidth
             implicitHeight: barWindow.height
@@ -981,7 +1001,7 @@ Item {
             Loader {
               id: cellCard
               anchors.fill: parent
-              active: root.cardsOnTap
+              active: root.cardsOnTap && !root.oneSign
               sourceComponent: CellularPanel { bar: root; glyph: root.cellGlyph; opacity: 0 }
             }
 
@@ -1005,7 +1025,7 @@ Item {
           }
 
           Item {
-            visible: root.showWifi && root.networkIcon !== ""
+            visible: root.showWifi && !root.oneSign && root.networkIcon !== ""
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: networkGlyph.implicitWidth
             implicitHeight: barWindow.height
@@ -1020,7 +1040,7 @@ Item {
             Loader {
               id: networkPanel
               anchors.fill: parent
-              active: root.cardsOnTap
+              active: root.cardsOnTap && !root.oneSign
               source: "file://" + root.omarchyPath + "/shell/plugins/panels/network/Panel.qml"
               onLoaded: { item.bar = root; item.opacity = 0 }
             }
@@ -1041,6 +1061,39 @@ Item {
               function triggerPress(button) { if (networkPanel.item) networkPanel.item.toggle() }
               Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
               Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
+            }
+          }
+
+          // Wi-Fi and the mobile network in one (bar.connectionSign). Above its
+          // neighbours, so that its tap area keeps its 44 px beside the battery's.
+          ConnectionItem {
+            id: connectionItem
+            objectName: "connectionItem"
+            visible: root.oneSign && (root.connection.top !== "" || root.connection.bottom !== "")
+            z: 1
+            anchors.verticalCenter: parent.verticalCenter
+            height: barWindow.height
+            sign: root.connection
+            foreground: root.foreground
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            onPulled: root.openQuickSettings()
+            onTapped: if (connectionCard.item) connectionCard.item.toggle()
+            Component.onCompleted: root.clickTargets = root.clickTargets.concat([connectionItem.area])
+            Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== connectionItem.area })
+
+            Loader {
+              id: connectionCard
+              anchors.fill: parent
+              active: root.oneSign
+              sourceComponent: ConnectionPanel {
+                bar: root
+                opacity: 0
+                card: StatusModel.connectionCard({ kind: root.networkKind, trouble: wifiInternet.trouble, wifiEnabled: Networking.wifiEnabled,
+                                                   name: root.wifiNetwork ? root.wifiNetwork.name : "", cell: root.cell, searching: root.searching })
+                wifiGlyph: root.networkIcon
+                mobileGlyph: root.cellGlyph
+              }
             }
           }
 

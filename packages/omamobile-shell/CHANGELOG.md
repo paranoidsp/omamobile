@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.52 (unreleased)
+
+- Settings > Display > Status bar > "One sign for Wi-Fi and mobile" (off by default): the Wi-Fi sign with the mobile signal as
+  four dots under it, in place of the two signs. A cross says there is no mobile network, also while Wi-Fi is fine; "4G" shows
+  only while mobile data carries the internet. A tap opens one card with both, each with its switch.
+
 ## 0.2.189-1.50 (unreleased)
 
 - Audio button: the pill at the edge is wider and easier to hit: 28 instead of 18, and a finger just beside it counts too.

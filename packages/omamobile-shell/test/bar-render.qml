@@ -20,11 +20,31 @@ ShellRoot {
   property int index: -1
   readonly property var shot: index >= 0 && index < job.shots.length ? job.shots[index] : null
   readonly property var cfg: shot ? shot.config : ({})
+  // A state of the one connection sign (bar.connectionSign), or null: the two icons.
+  readonly property var link: shot && shot.connection ? shot.connection : null
 
   FloatingWindow {
     implicitWidth: 412
-    implicitHeight: 44
+    implicitHeight: 400
     color: "black"
+
+    // The connection sign's card, for the shots that name one.
+    Rectangle {
+      id: cardBox
+      y: 48
+      width: 380
+      height: cardView.implicitHeight + 28
+      color: Commons.Color.bar.background
+      Bar.ConnectionCard {
+        id: cardView
+        x: 14; y: 14; width: parent.width - 28
+        card: StatusModel.connectionCard(shell.link || {})
+        wifiGlyph: shell.link ? StatusModel.networkIcon(shell.link.kind, 90, shell.link.trouble, 4) : ""
+        mobileGlyph: shell.link ? StatusModel.cellGlyph(shell.link.cell) : ""
+        foreground: Commons.Color.bar.text
+        fontFamily: Style.font.family
+      }
+    }
 
     Rectangle {
       id: strip
@@ -50,8 +70,19 @@ ShellRoot {
         }
         Glyph { visible: StatusModel.iconShown(shell.cfg, "dnd"); text: "󰂛" }
         Glyph { visible: StatusModel.iconShown(shell.cfg, "bluetooth"); text: "󰂱" }
-        Glyph { visible: StatusModel.iconShown(shell.cfg, "cell"); text: StatusModel.cellularIcon(80) }
-        Glyph { visible: StatusModel.iconShown(shell.cfg, "wifi"); text: StatusModel.wifiIcon(90) }
+        Glyph { visible: !shell.link && StatusModel.iconShown(shell.cfg, "cell"); text: StatusModel.cellularIcon(80) }
+        Glyph { visible: !shell.link && StatusModel.iconShown(shell.cfg, "wifi"); text: StatusModel.wifiIcon(90) }
+        Bar.ConnectionItem {
+          id: connection
+          visible: !!shell.link
+          z: 1
+          anchors.verticalCenter: parent.verticalCenter
+          height: strip.height
+          sign: StatusModel.connectionSign(shell.link || {})
+          foreground: Commons.Color.bar.text
+          urgent: Commons.Color.bar.active
+          fontFamily: Style.font.family
+        }
         Bar.BatteryIndicator {
           id: battery
           anchors.verticalCenter: parent.verticalCenter
@@ -93,11 +124,29 @@ ShellRoot {
     }
     console.log("battery " + s.name + " style " + battery.style + " " + Math.round(battery.width) + "x" + Math.round(battery.height)
       + " bolt " + bolt + " low " + battery.low + " strip " + strip.height)
-    strip.grabToImage(function(result) {
+    if (s.connection) {
+      var t = connection.sign
+      console.log("connection " + s.name + " top " + (t.top || "-") + " bottom " + (t.bottom || "-") + " dots " + t.dots
+        + " parts " + parts(connection).join(",") + " tap " + Math.round(connection.area.width) + "x" + Math.round(connection.area.height))
+    }
+    var target = s.card ? cardBox : strip
+    target.grabToImage(function(result) {
       result.saveToFile(s.png)
       console.log("shot " + s.png)
       Qt.callLater(shell.next)
     })
+  }
+  // What of the sign is drawn: the visible named parts.
+  function parts(item) {
+    var found = []
+    function walk(i) {
+      if (!i.visible) return
+      if (i.objectName && i.objectName.indexOf("connection") === 0 && i.objectName !== "connectionTouch"
+          && found.indexOf(i.objectName.slice(10)) < 0) found.push(i.objectName.slice(10))
+      for (var n = 0; n < i.children.length; n++) walk(i.children[n])
+    }
+    walk(item)
+    return found.sort()
   }
   Timer { interval: 300; running: true; onTriggered: shell.next() }
 }

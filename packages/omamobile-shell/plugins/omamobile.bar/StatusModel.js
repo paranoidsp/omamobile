@@ -112,6 +112,80 @@ function parseCell(line) {
            data: v.data === true ? true : (v.data === false ? false : null) }
 }
 
+// "4G" for what the modem calls LTE; the older ones keep their letters.
+function techShort(tech) { return tech === "LTE" ? "4G" : (tech || "data") }
+
+// One sign for the connection (ConnectionSign.qml; bar.connectionSign): the
+// Wi-Fi fan on top, the mobile network under it. `s`: kind and level and
+// trouble as the two icons have them, cell as parseCell, and the two switches.
+//   top     what carries, or could: "wifi" (lit 0..3 of point and two arcs;
+//           off: not connected or switched off, struck through), "data" (tech in its place), "ethernet",
+//           "plane", "" (hidden)
+//   warn    Wi-Fi without internet (or asking to sign in)
+//   beside  "4G" beside the fan: mobile data carries because that Wi-Fi can't
+//   bottom  "dots" (lit 0..4), "cross" (no mobile network), "sim" (no SIM),
+//           "lock" (SIM locked), "plane" (airplane mode), "" (no modem)
+// While a search is fresh (`s.searching`, see freshSearch) the dots stay faint
+// and no cross is drawn: the cross is for a network that is really missing.
+function connectionSign(s) {
+  var cell = s.showCell !== false && s.cell && s.cell.modem && s.cell.state !== "none" ? s.cell : null
+  var showWifi = s.showWifi !== false
+  var registered = !!cell && (cell.state === "registered" || cell.state === "connected")
+  var carries = registered && cell.data === true && s.kind !== "ethernet" && (s.kind !== "wifi" || !!s.trouble)
+  var airplane = !!cell && cell.state === "off"
+  var sign = { top: "", lit: 0, off: false, warn: false, tech: "", beside: "", bottom: "", dots: 0, roaming: false }
+  if (showWifi && s.kind === "ethernet") sign.top = "ethernet"
+  else if (showWifi && s.kind === "wifi") {
+    sign.top = "wifi"
+    sign.lit = s.level >= 3 ? 3 : (s.level === 2 ? 2 : 1)
+    sign.warn = !!s.trouble
+    if (carries) sign.beside = techShort(cell.tech)
+  } else if (carries) { sign.top = "data"; sign.tech = techShort(cell.tech) }
+  else if (airplane) sign.top = "plane"
+  else if (showWifi) { sign.top = "wifi"; sign.off = true }
+  if (!cell) return sign
+  if (airplane) sign.bottom = sign.top === "plane" ? "" : "plane"
+  else if (cell.state === "no-sim") sign.bottom = "sim"
+  else if (cell.state === "locked") sign.bottom = "lock"
+  else if (registered) {
+    sign.bottom = "dots"
+    sign.dots = cell.strength < 0 ? 0 : Math.max(1, Math.min(4, Math.floor(cell.strength / 25.01) + 1))
+    sign.roaming = cell.roaming === true
+  } else sign.bottom = cell.state === "searching" && s.searching ? "dots" : "cross"
+  return sign
+}
+
+// Whether a change of the modem's state starts a fresh search, one that the
+// sign and the card give some time: after a start or airplane mode, not when a
+// network that was there is lost.
+function freshSearch(before, now) {
+  return now === "searching" && before !== "registered" && before !== "connected" && before !== "searching"
+}
+
+// The words of the sign's card (ConnectionCard.qml): Wi-Fi first, then the
+// mobile network. `s`: kind, trouble, wifiEnabled, name, cell, and the sign.
+function connectionCard(s) {
+  var wifi = "Not connected"
+  if (s.kind === "ethernet") wifi = "Network cable in use"
+  else if (!s.wifiEnabled) wifi = "Off"
+  else if (s.kind === "wifi") wifi = s.trouble === "portal" ? "Sign in needed" : (s.trouble ? "No internet" : "Connected")
+  var cell = s.cell && s.cell.modem && s.cell.state !== "none" ? s.cell : null
+  var card = { wifiTitle: s.kind === "wifi" && s.name ? String(s.name) : "Wi-Fi", wifiStatus: wifi, wifiOn: s.wifiEnabled === true,
+               mobile: !!cell, mobileStatus: "", mobileSwitch: false, dataOn: false }
+  if (!cell) return card
+  var registered = cell.state === "registered" || cell.state === "connected"
+  card.dataOn = cell.data === true
+  card.mobileSwitch = registered || cell.state === "searching"
+  if (cell.state === "off") card.mobileStatus = "Airplane mode"
+  else if (cell.state === "no-sim") card.mobileStatus = "No SIM"
+  else if (cell.state === "locked") card.mobileStatus = "SIM locked"
+  else if (!registered) card.mobileStatus = cell.state === "searching" && s.searching ? "Searching\u2026" : "No network: no calls"
+  else card.mobileStatus = (cell.roaming ? "Roaming · " : "") + (cell.tech ? techShort(cell.tech) + " · " : "")
+    + (cell.strength < 0 ? "" : "signal " + Math.max(1, Math.min(4, Math.floor(cell.strength / 25.01) + 1)) + " of 4 · ")
+    + (card.dataOn ? "data on" : "data off")
+  return card
+}
+
 // The call chip: the elapsed time of the call in progress, "" for none.
 // Calls as bin/omamobile-call-watch reports them.
 function callChip(line, nowMs) {
@@ -245,7 +319,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, wifiLevel: wifiLevel, wifiTrouble: wifiTrouble, networkIcon: networkIcon,
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
-    callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
+    connectionSign: connectionSign, connectionCard: connectionCard, freshSearch: freshSearch, techShort: techShort, callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
     batteryStyle: batteryStyle, ringLook: ringLook, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,
