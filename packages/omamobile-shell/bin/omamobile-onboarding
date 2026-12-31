@@ -151,7 +151,7 @@ ask_wifi() {
   while :; do
     ssid=$(printf '%s\nSkip\n' "$list" | gum choose --header "Wi-Fi network") || return 0
     [[ -n $ssid && $ssid != Skip ]] || return 0
-    password=$(gum input --password --header "Password for $ssid (empty for an open network)") || return 0
+    password=$(gum input --password --header "Password (empty if open)") || return 0
     if [[ -z $password ]]; then
       omarchy-network-wifi connect "$ssid" && return 0
     else
