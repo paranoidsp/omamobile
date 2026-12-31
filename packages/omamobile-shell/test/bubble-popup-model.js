@@ -147,16 +147,16 @@ test("Ask Claude never looks hung: a counter, Stop, a guard past the router's li
 test("after the run: messages, dry run marked, the issue URL kept", () => {
   assert.strictEqual(M.afterRun('{"did":"setting","rc":0,"out":""}', 0).message, "Done.")
   assert.ok(/^Dry run/.test(M.afterRun('{"did":"call","rc":0,"out":"{\\"dry_run\\": [\\"busctl\\"]}"}', 0).message))
-  const f = M.afterRun('{"did":"feedback","url":"https://github.com/paranoidsp/mobile-os/issues/9"}', 0)
-  assert.strictEqual(f.url, "https://github.com/paranoidsp/mobile-os/issues/9")
+  const f = M.afterRun('{"did":"feedback","url":"https://github.com/someone/feedback/issues/9"}', 0)
+  assert.strictEqual(f.url, "https://github.com/someone/feedback/issues/9")
   assert.strictEqual(M.afterRun('{"error":"setting not allowed"}', 4).phase, "error")
   assert.strictEqual(M.afterRun('{"needs":"confirm"}', 3).phase, "confirm")
 })
 
 test("the feedback draft preview names the repo and the labels", () => {
-  const p = { draft: { repo: "paranoidsp/mobile-os", title: "Keyboard too small", labels: ["feedback", "device:op7"], body: "x".repeat(2000) } }
+  const p = { draft: { repo: "someone/feedback", title: "Keyboard too small", labels: ["feedback", "device:op7"], body: "x".repeat(2000) } }
   const s = M.draftPreview(p, 100)
-  assert.ok(s.startsWith("Keyboard too small\n[feedback, device:op7] → paranoidsp/mobile-os"))
+  assert.ok(s.startsWith("Keyboard too small\n[feedback, device:op7] → someone/feedback"))
   assert.ok(s.endsWith("…"))
   assert.strictEqual(M.draftPreview(null), "")
 })

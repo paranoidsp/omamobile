@@ -11,7 +11,7 @@
   omamobile-bubble-route grammar                      the local grammar table (name, examples) as JSON
   omamobile-bubble-route run PLAN_JSON [--confirmed]  carry the plan out: phone action, work session,
                                                       feedback draft, or the on-phone agent
-  omamobile-bubble-route file DRAFT_JSON              file a feedback draft as a GitHub issue (paranoidsp/mobile-os)
+  omamobile-bubble-route file DRAFT_JSON              file a feedback draft as a GitHub issue
   omamobile-bubble-route draft TEXT                   the feedback issue draft for TEXT (scrubbed), as JSON
   omamobile-bubble-route debuginfo                    the scrubbed debug info a feedback issue carries
   omamobile-bubble-route scrub [TEXT|-]               remove personal data (numbers, contacts, SSIDs, IPs, ...)
@@ -29,7 +29,8 @@ Categories (for `ask`: Claude Haiku 5.5 through the phone's own Claude Code logi
   work      complex work ("debug the Wi-Fi"): a Claude Code session with Opus 5.5 on your computer over ssh,
             in a new foot window that doesn't take the focus.
   feedback  feedback about the phone or the OS: a GitHub issue draft, scrubbed of personal data, shown
-            in the popup and filed on one tap to paranoidsp/mobile-os only.
+            in the popup and filed on one tap to the one repository named in
+            /etc/omamobile/feedback.conf (REPO=owner/name). Without that file nothing is filed.
   other     anything else: the on-phone agent (the bubble alpha's Claude Code window) with the words.
 
 Environment:
@@ -59,9 +60,23 @@ import urllib.parse
 
 CLASSIFY_MODEL = "claude-haiku-5-5"
 WORK_MODEL = "claude-opus-5-5"
-# Feedback goes here and nowhere else: one private repo. Never a fork (a fork's gh default can resolve to
-# its upstream parent) and never upstream. Every gh call names it with -R.
-FEEDBACK_REPO = "paranoidsp/mobile-os"
+# Feedback goes to the one repository this phone's owner set up and nowhere else: never a fork (a fork's gh
+# default can resolve to its upstream parent) and never upstream. Every gh call names it with -R. There is no
+# default: a phone without the file sends nothing.
+FEEDBACK_CONF = os.environ.get("OMAMOBILE_FEEDBACK_CONF") or "/etc/omamobile/feedback.conf"
+
+
+def feedback_repo():
+    try:
+        with open(FEEDBACK_CONF) as f:
+            m = re.search(r"^REPO=([\w.-]+/[\w.-]+)[ \t]*$", f.read(4096), re.M)
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return m.group(1) if m else ""
+
+
+FEEDBACK_REPO = feedback_repo()
+NO_FEEDBACK = "no place for feedback is set: put REPO=owner/name into /etc/omamobile/feedback.conf"
 FEEDBACK_LABEL = "feedback"
 WORK_APP_ID = "org.omamobile.bubble-work"
 
@@ -917,7 +932,9 @@ def plan(text, model_out=None, allow_cloud=False, source="given"):
         else:
             # The model called it phone control but chose no tool: let the agent have it.
             p.update(category="other", tool="none")
-    if p["category"] == "feedback":
+    if p["category"] == "feedback" and not FEEDBACK_REPO:
+        p.update(ok=False, refused=True, error=NO_FEEDBACK)
+    elif p["category"] == "feedback":
         p["draft"] = draft(text, model_out.get("title"), model_out.get("kind"))
         p["confirm"] = True
         p["summary"] = "File this as an issue on %s?" % FEEDBACK_REPO
@@ -1019,6 +1036,8 @@ def gh_ready():
 def file_issue(d):
     """gh on the phone (its own token) if it is signed in, else the same gh command on the work host over ssh.
     Always -R FEEDBACK_REPO: never gh's default repo, which in a fork's clone is the upstream parent."""
+    if not FEEDBACK_REPO:
+        return 4, "", NO_FEEDBACK
     if not isinstance(d, dict) or d.get("repo") != FEEDBACK_REPO:
         return 4, "", "feedback is filed only to %s" % FEEDBACK_REPO
     title = scrub(str(d.get("title") or "").strip())

@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.43 (unreleased)
+
+- Spoken feedback is filed to the repository the phone is set up for (`/etc/omamobile/feedback.conf`). A phone with none
+  says so and sends nothing.
+
 ## 0.2.189-1.42 (unreleased)
 
 - The picture is there about twice as fast after the power key. The display is switched on as the key goes down (with

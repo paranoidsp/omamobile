@@ -86,9 +86,9 @@ ShellRoot {
       popup.message = "Call Testy McTestface (+15550100199)?"
       popup.phase = "confirm"
     } else if (s === "confirm-feedback") {
-      popup.plan = { ok: true, category: "feedback", confirm: true, draft: { repo: "paranoidsp/mobile-os", title: "Keyboard too small in landscape",
+      popup.plan = { ok: true, category: "feedback", confirm: true, draft: { repo: "someone/feedback", title: "Keyboard too small in landscape",
         labels: ["feedback", "bug", "device:op7"], body: "## What the owner said\n\nthe keyboard is too small in landscape\n\n## Debug info\n\n- Device: OnePlus 7\n- Kernel: 7.0.0-r10\n- Packages:\n  - `omamobile-shell 0.2.182-1.15`\n- Failed units: none\n" } }
-      popup.message = "File this as an issue on paranoidsp/mobile-os?"
+      popup.message = "File this as an issue on someone/feedback?"
       popup.phase = "confirm"
     } else if (s === "error") {
       popup.plan = { ok: false, refused: true }

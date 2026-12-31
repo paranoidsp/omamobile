@@ -8,6 +8,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import re
 import os
 import subprocess
 import sys
@@ -38,6 +39,11 @@ with open(cfg, "w") as f:
     json.dump({"llm": "mock", "workHost": "workbox"}, f)
 
 
+fb = os.path.join(t, "feedback.conf")
+with open(fb, "w") as f:
+    f.write("# where this phone's feedback goes\nREPO=someone/feedback\n")
+
+
 def fake(name, body):
     p = os.path.join(bin_, name)
     with open(p, "w") as f:
@@ -49,7 +55,7 @@ def fake(name, body):
 for n in ("busctl", "omamobile-set", "omamobile-bubble", "mobile-os", "systemd-run", "ssh"):
     fake(n, 'echo "%s $*" >> "%s"\ncat >/dev/null\n' % (n, log))
 fake("gh", 'echo "gh $*" >> "%s"\ncase "$1" in auth) exit "${FAKE_GH_AUTH:-0}";; issue) cat > "%s.body"; '
-           'echo https://github.com/paranoidsp/mobile-os/issues/999;; esac\n' % (log, log))
+           'echo https://github.com/someone/feedback/issues/999;; esac\n' % (log, log))
 fake("nmcli", 'printf "Home Net 5G:802-11-wireless\\nWired:802-3-ethernet\\n"\n')
 fake("pacman", 'printf "omamobile-shell 0.2.182-1.15\\nfirefox 140\\n"\n')
 
@@ -65,6 +71,7 @@ for name, body in cards.items():
         f.write(body)
 
 ENV = dict(os.environ, PATH=bin_ + ":" + os.environ.get("PATH", ""), OMAMOBILE_BUBBLE_CONFIG=cfg,
+           OMAMOBILE_FEEDBACK_CONF=fb,
            OMAMOBILE_CONTACTS_DIR=os.path.join(t, "contacts"), OMAMOBILE_BUBBLE_LLM="mock",
            OMAMOBILE_BUBBLE_FAKE_INFO="- Device: OnePlus 7\n- Wi-Fi ssid=HomeNet at 192.168.1.20",
            XDG_RUNTIME_DIR=t)
@@ -230,7 +237,7 @@ said = "Feedback: the keyboard is too small when I text Ramya Iyer on +91 98450 
 rc, p = plan_of(said)
 dr = p.get("draft", {})
 body = dr.get("body", "")
-check("feedback draft targets paranoidsp/mobile-os", dr.get("repo") == "paranoidsp/mobile-os", json.dumps(dr))
+check("feedback draft targets someone/feedback", dr.get("repo") == "someone/feedback", json.dumps(dr))
 check("feedback draft carries the feedback label and the device", "feedback" in dr.get("labels", []))
 for leak in ("Ramya", "98450", "Home Net", "192.168", "HomeNet"):
     check("draft has no %r" % leak, leak not in body and leak not in dr.get("title", ""), body)
@@ -239,10 +246,10 @@ rc, so, _ = tool("run", json.dumps(p))
 check("filing needs confirmation", rc == 3 and "gh" not in logged())
 rc, so, _ = tool("run", json.dumps(p), "--confirmed")
 l = logged()
-check("gh issue create names -R paranoidsp/mobile-os", "gh issue create -R paranoidsp/mobile-os" in l, l)
-check("every gh issue/label call names the repo", all(" -R paranoidsp/mobile-os" in x for x in l.splitlines()
+check("gh issue create names -R someone/feedback", "gh issue create -R someone/feedback" in l, l)
+check("every gh issue/label call names the repo", all(" -R someone/feedback" in x for x in l.splitlines()
                                                      if x.startswith("gh issue") or x.startswith("gh label")), l)
-check("the feedback label is created if missing", "gh label create feedback -R paranoidsp/mobile-os" in l, l)
+check("the feedback label is created if missing", "gh label create feedback -R someone/feedback" in l, l)
 check("the issue URL comes back", "issues/999" in so, so)
 with open(log + ".body") as f:
     filed = f.read()
@@ -254,8 +261,8 @@ for repo in ("paranoidsp/omamobile", "omamobile/omamobile", "", None):
 reset_log()
 rc, so, _ = tool("run", json.dumps(p), "--confirmed", env={"FAKE_GH_AUTH": "1"})
 l = logged()
-check("no gh sign-in: filed through ssh workbox, still -R paranoidsp/mobile-os",
-      l.count("ssh ") == 1 and "workbox" in l and "-R paranoidsp/mobile-os" in l and "gh issue create" in l, l)
+check("no gh sign-in: filed through ssh workbox, still -R someone/feedback",
+      l.count("ssh ") == 1 and "workbox" in l and "-R someone/feedback" in l and "gh issue create" in l, l)
 
 # With no computer set, nothing is sent anywhere: there is no default.
 with open(cfg, "w") as f:
@@ -388,7 +395,10 @@ check("the schema has an answer field and the prompt asks for it", '"answer": {"
 # The package never relies on gh's default repo.
 with open(TOOL) as f:
     src = f.read()
-check("FEEDBACK_REPO is paranoidsp/mobile-os", 'FEEDBACK_REPO = "paranoidsp/mobile-os"' in src)
+check("the package names no repository of its own", "FEEDBACK_REPO = feedback_repo()" in src
+      and not re.search(r'FEEDBACK_REPO = "', src))
+rc, so, _ = tool("ask", "Feedback: the keyboard is too small", env={"OMAMOBILE_FEEDBACK_CONF": os.path.join(t, "none")})
+check("without a feedback repository nothing is drafted", "no place for feedback" in so and '"draft"' not in so, so)
 check("no gh issue argv without -R", "\"issue\", \"create\", \"-R\", FEEDBACK_REPO" in src
       and src.count('"gh", "issue"') == 1)
 
