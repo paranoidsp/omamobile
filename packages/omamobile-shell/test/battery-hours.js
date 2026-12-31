@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// One app's bars when a day is chosen on the 30 days or the year: those come in steps of 4 hours and of a day, so there are no
-// hours to show. A step may not say "not measured" for time that was measured, nor put a whole day's data into one hour.
+// One app's bars when a day is chosen on three or seven days: those come in steps of half an hour and an hour. A step may not say "not measured" for time that was measured, nor put a whole day's data into one hour.
 const M = require("../plugins/omamobile.sysmon/BatteryModel.js")
 let bad = 0
-for (const [range, days] of [["week", 7], ["month", 30], ["year", 365]]) {
+for (const [range, days] of [["d3", 3], ["week", 7]]) {
   const argv = M.rangeArgv(range, true), step = +argv[argv.indexOf("--bucket") + 1]
   const to = Date.UTC(2026, 11, 22, 6, 30) / 1000, from = to - days * 86400
   const t = { from, to, users: [["x", "app"]], apps: [], parts: [], wakes: [], per_app: ["on", "on"], buckets: [] }

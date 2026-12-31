@@ -7,13 +7,14 @@ import "PowerModel.js" as Model
 import "BatteryModel.js" as Battery
 import "Readable.js" as Readable
 
-// How many watts the phone takes: idle, on average and now, then by state, over days, and the best and worst hour.
-// All of it measured by the battery's gauge. Only draws: Sysmon.qml runs the command.
+// How many watts the phone took in the chosen stretch: idle and on average, then by state, day by day where there are several, and
+// the best and worst hour. All of it measured by the battery's gauge. Only draws: Sysmon.qml runs the commands.
 Column {
   id: view
 
-  property var power: null                // PowerModel.parse
-  property var live: null                 // the monitor's battery sample
+  property var power: null                // PowerModel.over: the stretch
+  property var names: null                // PowerModel.parse: which release ran on a day
+  property real now: 0                    // when the timeline was read
   property color tintIdle
   property color tintAverage
   property int day: -1                    // the chosen day in the line; -1 is the newest
@@ -21,7 +22,7 @@ Column {
   readonly property color faint: Util.alpha(ink, 0.62)
   readonly property var line: Model.line(power)
 
-  onPowerChanged: day = -1
+  onPowerChanged: if (day >= line.days.length) day = -1
   spacing: Style.spacing.lg
 
   Row {
@@ -29,7 +30,7 @@ Column {
     objectName: "powerTop"
     width: parent.width
     spacing: Style.spacing.md
-    readonly property var cells: Model.top(view.power, view.live, Battery.dayWord)
+    readonly property var cells: Model.top(view.power)
     Repeater {
       model: 3
       delegate: Cell {
@@ -39,14 +40,6 @@ Column {
         size: Math.round(Style.font.title * 1.5)
       }
     }
-  }
-
-  Label {
-    objectName: "powerLasts"
-    width: parent.width
-    visible: text !== ""
-    wrapMode: Text.Wrap
-    text: Model.lasts(view.power)
   }
 
   Row {
@@ -125,7 +118,7 @@ Column {
       id: dayLabel
       objectName: "powerDay"
       width: parent.width - keys.width - Style.spacing.lg
-      text: chart.visible ? Model.dayText(view.line, view.day, view.power.generated, Battery.dayWord) : ""
+      text: chart.visible ? Model.dayText(view.line, view.day, view.now, Battery.dayWord, view.names) : ""
       wrapMode: Text.Wrap
       font.pixelSize: Readable.px(Style.font.caption)
     }
@@ -151,7 +144,7 @@ Column {
     visible: facts.count > 0
     Repeater {
       id: facts
-      model: Model.facts(view.power, Battery.dayWord, Battery.clock)
+      model: Model.facts(view.power, view.now, Battery.dayWord, Battery.clock)
       delegate: Item {
         id: fact
         required property var modelData

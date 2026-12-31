@@ -46,7 +46,7 @@ Item {
   // The battery history, one per range. Kept after closing, so the next open shows it at once.
   property var timelines: ({})
   property string batteryRange: "day"
-  // The watts at the top of that tab, whatever the range; kept as well.
+  // Which release ran on which day, for the watts on that tab; kept as well.
   property var power: null
   // Whether to ask for data use and wake-ups per app; older battery stats don't have them.
   property bool batteryPerApp: true
@@ -139,6 +139,17 @@ Item {
     batteryProc.range = batteryRange
     batteryProc.command = BatteryModel.rangeArgv(batteryRange, batteryPerApp)
     batteryProc.running = true
+  }
+
+  // The range chosen last, also after a restart.
+  FileView {
+    id: rangeFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omamobile/battery-range"
+    printErrors: false
+    onLoaded: {
+      var was = rangeFile.text().trim()
+      if (BatteryModel.rangeOf(was)[0] === was) root.batteryRange = was
+    }
   }
 
   function setTimeline(range, value) {
@@ -345,7 +356,7 @@ Item {
               live: root.sample ? root.sample.battery : null
               range: root.batteryRange
               loading: batteryProc.running || root.timelines[root.batteryRange] === undefined
-              onRangeAsked: function(range) { root.batteryRange = range; root.refreshBattery() }
+              onRangeAsked: function(range) { root.batteryRange = range; rangeFile.setText(range + "\n"); root.refreshBattery() }
               onLimitAsked: { root.dismiss(); Quickshell.execDetached(["omamobile-settings", "--page", "battery"]) }
             }
           }

@@ -28,7 +28,7 @@ test("only its own schema", () => {
   assert.strictEqual(M.parse("usage: ..."), null)
   assert.strictEqual(M.parse('{"schema":"omamobile-battery-stats/1","buckets":[]}'), null)
   assert.ok(day)
-  assert.deepStrictEqual(M.rangeArgv("month").slice(0, 2), ["omamobile-battery", "timeline"])
+  assert.deepStrictEqual(M.rangeArgv("d3").slice(0, 2), ["omamobile-battery", "timeline"])
 })
 
 test("words: spans, rough times, shares", () => {
@@ -95,21 +95,10 @@ test("the level line starts at the range's edge, and breaks where the phone was 
   assert.strictEqual(M.levelRuns(t).length, 2)
 })
 
-test("a year's level: each day's range and the average", () => {
-  const from = 1.7e9, level = []
-  for (let h = 0; h < 200 * 24; h++) if (h < 2400 || h > 2640) level.push([from + h * 3600, h % 24 < 12 ? 20 : 80, 1])
-  const t = { from: from, to: from + 200 * 86400, level: level }, d = M.dayRanges(t)
-  assert.ok(M.longRange(t) && !M.longRange({ from: 0, to: 30 * 86400 }))
-  assert.ok(d.length >= 188 && d.length <= 191 && d.slice(0, 90).every((x) => x[1] === 20 && x[2] === 80 && Math.abs(x[3] - 50) < 2), d.length)
-  assert.strictEqual(d.filter((x, i) => i && x[4] - d[i - 1][4] > 1).length, 1)
-})
-
-test("a year: its ticks are the months, and they stay few", () => {
-  const to = Date.UTC(2026, 11, 22) / 1000, t = { from: to - 365 * 86400, to: to }
-  const k = M.ticks(t)
-  assert.ok(k.length >= 11 && k.length <= 13, k.length)
-  assert.ok(k.every(x => /^[A-Z][a-z][a-z]$/.test(x.text) && new Date(x.t * 1000).getDate() === 1))
-  assert.deepStrictEqual(M.rangeArgv("year").slice(2, 6), ["-H", "8760", "--bucket", "86400"])
+test("six hours to seven days, nothing longer; what isn't known is a day", () => {
+  assert.deepStrictEqual(M.RANGES.map((r) => [r[0], r[3][1]]), [["h6", "6"], ["h12", "12"], ["day", "24"], ["d3", "72"], ["week", "168"]])
+  assert.deepStrictEqual([M.rangeOf("month")[0], M.rangeOf("week")[0], M.rangeArgv("h6").slice(2, 4)], ["day", "week", ["-H", "6"]])
+  assert.ok(M.RANGES.every((r) => r[3].includes("--before")), "a stretch of any of them has its day before")
 })
 
 test("held at the limit looks like no cable, but isn't time left", () => {
@@ -119,12 +108,12 @@ test("held at the limit looks like no cable, but isn't time left", () => {
   assert.strictEqual(M.nowView(t, live(80, -300, false)).big, "About 10 h left")
 })
 
-test("a month's level is thinned to the pixels, and a charge draws only its own points", () => {
+test("a long level is thinned to the pixels, and a charge draws only its own points", () => {
   const run = Array.from({ length: 5000 }, (_x, i) => [i * 500, i % 100, 1]), thin = M.thinned(run, 6000)
   assert.ok(thin.length <= 836 && thin[0] === run[0] && thin[thin.length - 1] === run[4999])
   assert.ok(thin.every((p, i) => !i || p[0] > thin[i - 1][0]), "in order")
-  const year = Array.from({ length: 8760 }, (_x, i) => [i * 3600, i % 24 === 7 ? 100 : i % 24 === 6 ? 5 : 50, 1])
-  const y = M.thinned(year, 73000)
+  const long = Array.from({ length: 8760 }, (_x, i) => [i * 3600, i % 24 === 7 ? 100 : i % 24 === 6 ? 5 : 50, 1])
+  const y = M.thinned(long, 73000)
   assert.ok(y.filter((p) => p[1] === 100).length > 360 && y.filter((p) => p[1] === 5).length > 360, "every day's peak and low stay")
   assert.deepStrictEqual(M.pointsIn(run, 1100, 2100).map((p) => p[0]), [1000, 1500, 2000, 2500])
   assert.deepStrictEqual(M.pointsIn(run, 1000, 2000).map((p) => p[0]), [1000, 1500, 2000])
@@ -188,7 +177,12 @@ test("on a cable: full, held at the limit, too weak, too slow", () => {
   assert.strictEqual(M.nowView(null, null).big, "")
 })
 
-test("the day before: only over a day, and only with a record", () => {
+test("a day chosen in the week has its day before too", () => {
+  const c = M.compare(week, M.summary(week, week.to - 86400, week.to))
+  assert.ok(c && /at these times the day before$/.test(c.text))
+})
+
+test("the day before: only for a day at most, and only with a record", () => {
   assert.ok(/the day before$/.test(M.compare(day, all(day)).text))
   assert.strictEqual(M.compare(week, all(week)), null)
   assert.strictEqual(M.compare(Object.assign({}, day, { before: [] }), all(day)), null)
@@ -206,8 +200,10 @@ test("apps by name, the system behind one row", () => {
 test("axis labels", () => {
   assert.deepStrictEqual(M.ticks(day).map((t) => t.text), ["18:00", "00:00", "06:00", "12:00"])
   assert.strictEqual(M.ticks(week).length, 7)
-  const m = M.ticks({ from: day.to - 30 * 86400, to: day.to }).map((t) => t.text)
-  assert.ok(m.length >= 4 && m.length <= 5 && m.every((x) => /^\d+ [A-Z][a-z]+$/.test(x)), m.join())
+  const of = (h) => M.ticks({ from: day.to - h * 3600, to: day.to }).map((t) => t.text)
+  assert.ok(of(6).length >= 5 && of(6).length <= 6 && of(6).every((x) => /^\d\d:00$/.test(x)), of(6).join())
+  assert.ok(of(12).length === 6 && of(12).every((x) => +x.slice(0, 2) % 2 === 0), of(12).join())
+  assert.ok(of(72).length === 3 && of(72).every((x) => /^[A-Z][a-z][a-z]$/.test(x)), of(72).join())
 })
 
 test("data use per app: the biggest first, the total once, and what wasn't measured", () => {

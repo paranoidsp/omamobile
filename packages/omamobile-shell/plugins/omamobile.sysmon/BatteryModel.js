@@ -10,18 +10,23 @@ var SCHEMA = "omamobile-battery-timeline/1"
 var HOUR = 3600
 var DAY = 86400
 
-// How much to ask for: the day as recorded with the day before for comparison, a week by the hour, a month in
-// steps of 4 hours, a year (or as much of it as there is) by the day.
-var RANGES = {
-  day: { title: "All 24 hours", argv: ["-H", "24", "--before", "24"] },
-  week: { title: "All 7 days", argv: ["-H", "168", "--bucket", "3600"] },
-  month: { title: "All 30 days", argv: ["-H", "720", "--bucket", "14400"] },
-  year: { title: "The whole year", argv: ["-H", "8760", "--bucket", "86400"] }
+// What can be chosen, shortest first: [id, on its button, title, what to ask for]. Up to a day as recorded, with the day before for
+// the comparison; three days by the half hour, a week by the hour.
+var RANGES = [
+  ["h6", "6 h", "Last 6 hours", ["-H", "6", "--before", "24"]],
+  ["h12", "12 h", "Last 12 hours", ["-H", "12", "--before", "24"]],
+  ["day", "24 h", "Last 24 hours", ["-H", "24", "--before", "24"]],
+  ["d3", "3 days", "Last 3 days", ["-H", "72", "--bucket", "1800", "--before", "24"]],
+  ["week", "7 days", "Last 7 days", ["-H", "168", "--bucket", "3600", "--before", "24"]]
+]
+function rangeOf(id) {
+  for (var i = 0; i < RANGES.length; i++) if (RANGES[i][0] === id) return RANGES[i]
+  return RANGES[2]
 }
 
 // perApp: with data use and wake-ups per app. Battery stats before 0.4 don't know --use and print their help instead.
 function rangeArgv(range, perApp) {
-  return ["omamobile-battery", "timeline"].concat((RANGES[range] || RANGES.day).argv, perApp ? ["--use"] : [], ["--json"])
+  return ["omamobile-battery", "timeline"].concat(rangeOf(range)[3], perApp ? ["--use"] : [], ["--json"])
 }
 
 // What a call brought. asked: it was with --use. again: ask once more now, without it. perApp: how to ask from now on; an answer
@@ -147,17 +152,16 @@ function rangeText(a, b, now) {
 function xOf(t, time, w) { return clamp((time - t.from) / Math.max(1, t.to - t.from), 0, 1) * w }
 function timeAt(t, x, w) { return t.from + clamp(x / Math.max(1, w), 0, 1) * (t.to - t.from) }
 
-// Axis labels at round local times: every 6 h over a day, each midnight over a week, Mondays over a month,
-// the first of each month over a year.
+// Axis labels at round local times: every hour over 6, every other over 12, every 6 h over a day, each midnight beyond that.
 function ticks(t) {
-  var out = [], d = new Date(t.from * 1000), days = (t.to - t.from) / DAY
+  var out = [], d = new Date(t.from * 1000), hours = (t.to - t.from) / HOUR
+  var every = hours <= 7 ? 1 : hours <= 13 ? 2 : hours <= 48 ? 6 : 24
   d.setMinutes(0, 0, 0)
   for (var i = 0; i < 1000; i++) {
-    d.setHours(days > 60 ? 24 : d.getHours() + 1)          // 24: the next midnight
+    d.setHours(d.getHours() + 1)
     var s = d.getTime() / 1000, h = d.getHours()
     if (s >= t.to) break
-    if (days <= 2 ? h % 6 === 0 : h === 0 && (days <= 10 || (days <= 60 ? d.getDay() === 1 : d.getDate() === 1)))
-      out.push({ t: s, text: days <= 2 ? two(h) + ":00" : days <= 10 ? WD[d.getDay()] : (days <= 60 ? d.getDate() + " " : "") + MO[d.getMonth()] })
+    if (h % every === 0) out.push({ t: s, text: every < 24 ? two(h) + ":00" : WD[d.getDay()] })
   }
   return out
 }
@@ -209,29 +213,6 @@ function thinned(run, step) {
   }
   if (run.length) put(run[run.length - 1])
   return out
-}
-
-// Over months the line itself would fill the graph. Per day instead: [noon, lowest, highest, mean over about a week].
-function longRange(t) { return t.to - t.from > 60 * DAY }
-
-function dayRanges(t) {
-  var days = [], l = t.level, i, j
-  for (i = 0; i < l.length; i++) {
-    if (l[i][0] < t.from) continue
-    var n = Math.floor((l[i][0] - t.from) / DAY), d = days[days.length - 1]
-    if (!d || d.n !== n) { d = { n: n, lo: l[i][1], hi: l[i][1], sum: 0, secs: 0 }; days.push(d) }
-    d.lo = Math.min(d.lo, l[i][1]); d.hi = Math.max(d.hi, l[i][1])
-    if (i > 0 && l[i][0] - l[i - 1][0] <= DAY) {
-      var s = l[i][0] - l[i - 1][0]
-      d.sum += (l[i][1] + l[i - 1][1]) / 2 * s; d.secs += s
-    }
-  }
-  return days.map(function(d, k) {
-    var sum = 0, secs = 0
-    for (j = Math.max(0, k - 3); j <= Math.min(days.length - 1, k + 3); j++)
-      if (Math.abs(days[j].n - d.n) <= 3) { sum += days[j].sum; secs += days[j].secs }
-    return [Math.min(t.to, t.from + (d.n + 0.5) * DAY), d.lo, d.hi, secs > 0 ? sum / secs : (d.lo + d.hi) / 2, d.n]
-  })
 }
 
 function levelAt(t, time) {
@@ -517,9 +498,9 @@ function useFacts(r, list) {
   return out
 }
 
-// The same hours one day earlier, or null without enough of a record, or over a longer range.
+// The same hours one day earlier, or null without enough of a record, or for more than a day.
 function compare(t, s) {
-  if (!t || !s || s.batS < 1800 || t.to - t.from > 2 * DAY) return null
+  if (!t || !s || s.batS < 1800 || s.to - s.from > DAY + HOUR) return null
   var a = s.from - DAY, b = s.to - DAY, cover = 0, drop = 0, mah = 0, i, r, mid
   for (i = 0; i < (t.before || []).length; i++) {
     r = t.before[i]; mid = (r[0] + r[1]) / 2
@@ -682,9 +663,9 @@ function appFacts(a, s) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeArgv: rangeArgv, parse: parse, answered: answered, appName: appName, wakeName: wakeName, span: span,
+  module.exports = { SCHEMA: SCHEMA, RANGES: RANGES, rangeOf: rangeOf, rangeArgv: rangeArgv, parse: parse, answered: answered, appName: appName, wakeName: wakeName, span: span,
                      roughly: roughly, pct: pct, bytes: bytes, lost: lost, ofBattery: ofBattery, dayWord: dayWord, rangeText: rangeText, clock: clock, xOf: xOf,
-                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, longRange: longRange, dayRanges: dayRanges, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
+                     timeAt: timeAt, ticks: ticks, levelRuns: levelRuns, pointsIn: pointsIn, thinned: thinned, levelAt: levelAt, bucketUse: bucketUse, bars: bars,
                      snap: snap, stretchAt: stretchAt, summary: summary, compare: compare, nowView: nowView, drain: drain, chargeSecs: chargeSecs, chargeMa: chargeMa,
                      partDetail: partDetail, appFacts: appFacts, perApp: perApp, series: series, times: times, stepText: stepText, useFacts: useFacts }
 }

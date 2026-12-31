@@ -6,11 +6,12 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "BatteryModel.js" as Model
+import "PowerModel.js" as Power
 import "Readable.js" as Readable
 
-// The Battery tab: the level over a day or a week with charging, screen and
-// sleep under it, how fast it drained, and what used the power in whatever
-// stretch is chosen on the graph. A tap chooses from one plug or unplug to the
+// The Battery tab: the battery now, then the level over six hours to a week with charging, screen and
+// sleep under it, how fast it drained, how many watts that was and what used
+// them. All of it but the top line is for the stretch chosen on the graph. A tap chooses from one plug or unplug to the
 // next, a sideways drag chooses freely, and the two handles adjust it; up and
 // down still scrolls the page. Only draws: Sysmon.qml runs the commands.
 //
@@ -22,7 +23,7 @@ Item {
   // The timeline (BatteryModel.parse), the live battery sample, and whether the first answer is still out.
   property var timeline: null
   property var live: null
-  property var power: null                // PowerModel.parse; null: battery stats before 0.6
+  property var power: null                // PowerModel.parse: which release ran on a day
   property bool loading: false
   property string range: "day"
   signal rangeAsked(string range)
@@ -43,6 +44,7 @@ Item {
   // Data use and wake-ups per app, worked out only while one of the two is shown.
   readonly property var use: timeline && (list === "data" || list === "wakes")
     ? Model.perApp(timeline, chosen ? selFrom : timeline.from, chosen ? selTo : timeline.to, view.lookup) : null
+  readonly property var watts: timeline ? Power.over(timeline, chosen ? selFrom : timeline.from, chosen ? selTo : timeline.to) : null
   readonly property var versus: Model.compare(timeline, stretch)
   readonly property bool hasData: timeline !== null && timeline.buckets.length > 0
   readonly property alias contentHeight: page.height
@@ -132,27 +134,16 @@ Item {
       }
     }
 
-    // ---------- Watts
-    PowerView {
-      objectName: "power"
-      width: parent.width
-      visible: view.power !== null
-      power: view.power
-      live: view.live
-      tintIdle: view.cCpu
-      tintAverage: view.cScreen
-    }
-
-    // ---------- A day, a week, a month or a year
+    // ---------- From six hours to a week
     Row {
       width: parent.width
       spacing: Style.spacing.md
       Repeater {
-        model: [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"], ["year", "1 year"]]
+        model: Model.RANGES
         delegate: Choice {
           required property var modelData
           objectName: "range-" + modelData[0]
-          width: (page.width - Style.spacing.md * 3) / 4
+          width: (page.width - Style.spacing.md * (Model.RANGES.length - 1)) / Model.RANGES.length
           label: modelData[1]
           primary: view.range === modelData[0]
           onTapped: if (view.range !== modelData[0]) { view.clearChoice(); view.rangeAsked(modelData[0]) }
@@ -226,7 +217,7 @@ Item {
             fill.addColorStop(0, Util.alpha(tint, 0.42))
             fill.addColorStop(1, Util.alpha(tint, 0.06))
             for (let r = 0; r < runs.length; r++) {
-              // only the points in reach: a month has thousands, and dozens of charges
+              // only the points in reach: a week has thousands, and many charges
               let p = from === undefined ? runs[r] : Model.pointsIn(runs[r], from, to)
               if (p.length < 2) continue
               c.beginPath()
@@ -244,22 +235,8 @@ Item {
               c.stroke()
             }
           }
-          var months = Model.longRange(t), ch = months ? [] : t.bands.charge
-          if (months) {
-            // each day from its lowest to its highest, and the average as the line; a day without a record leaves a gap
-            let dr = Model.dayRanges(t), wide = Math.max(1, x(t.from + 86400) - x(t.from))
-            c.fillStyle = Util.alpha(view.cCpu, 0.3)
-            for (i = 0; i < dr.length; i++) c.fillRect(x(dr[i][0]) - wide / 2, y(dr[i][2]), wide, Math.max(1, y(dr[i][1]) - y(dr[i][2])))
-            c.beginPath()
-            for (i = 0; i < dr.length; i++) {
-              if (i && dr[i][4] - dr[i - 1][4] === 1) c.lineTo(x(dr[i][0]), y(dr[i][3])); else c.moveTo(x(dr[i][0]), y(dr[i][3]))
-            }
-            c.strokeStyle = view.cCpu
-            c.lineWidth = 2
-            c.stroke()
-          } else {
-            area(view.cCpu)
-          }
+          var ch = t.bands.charge
+          area(view.cCpu)
           for (i = 0; i < ch.length; i++) {
             let a = x(ch[i][0]), b = x(ch[i][1])
             if (b - a < 0.5) continue
@@ -331,7 +308,7 @@ Item {
         model: view.hasData ? Model.ticks(view.timeline) : []
         delegate: Label {
           required property var modelData
-          x: Math.max(0, Math.min(plot.width - width, Model.xOf(view.timeline, modelData.t, plot.width) - (view.range === "day" ? width / 2 : -4)))
+          x: Math.max(0, Math.min(plot.width - width, Model.xOf(view.timeline, modelData.t, plot.width) - (modelData.text.length > 3 ? width / 2 : -4)))
           y: plot.floorY + Style.space(4)
           text: modelData.text
           color: view.faint
@@ -419,7 +396,7 @@ Item {
             objectName: "stretchTitle"
             width: parent.width
             text: !view.timeline ? "" : view.chosen ? Model.rangeText(view.selFrom, view.selTo, view.timeline.to)
-              : Model.RANGES[view.range].title
+              : Model.rangeOf(view.range)[2]
             font.pixelSize: Style.font.heading
             font.bold: true
             elide: Text.ElideRight
@@ -500,6 +477,18 @@ Item {
           }
         }
       }
+    }
+
+    // ---------- Watts, for the same stretch
+    PowerView {
+      objectName: "power"
+      width: parent.width
+      visible: view.watts !== null
+      power: view.watts
+      names: view.power
+      now: view.timeline ? view.timeline.to : 0
+      tintIdle: view.cCpu
+      tintAverage: view.cScreen
     }
 
     // ---------- What used it

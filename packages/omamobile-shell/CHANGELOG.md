@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.54 (unreleased)
+
+- Battery: choose 6 h, 12 h, 24 h, 3 days or 7 days; a month and a year are gone. The phone remembers your choice.
+- Battery: everything below the graph is for the stretch you choose on it, the measured watts too: idle, average, by state, and
+  the best and worst hour. They were always those since the last charge. Needs battery stats 0.7.2; with older ones the watts
+  are left out.
+
 ## 0.2.189-1.52 (unreleased)
 
 - Settings > Display > Status bar > "One sign for Wi-Fi and mobile" (off by default): the Wi-Fi sign with the mobile signal as

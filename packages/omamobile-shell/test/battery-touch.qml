@@ -126,13 +126,44 @@ Item {
       compare(view.stretch.used, all)
     }
 
+    // Everything below the graph is for the chosen stretch: no text on the page may stay the same by accident.
+    function texts(item, out) {
+      if (!item.visible) return out
+      if (item.text !== undefined && item.text !== "") out.push(String(item.text))
+      for (var i = 0; i < item.children.length; i++) texts(item.children[i], out)
+      return out
+    }
+    function test_the_watts_follow_the_stretch() {
+      var power = findChild(view, "power")
+      verify(power && power.visible)
+      var top = findChild(view, "powerTop"), whole = texts(top, []).join("|"), parts = texts(findChild(view, "powerStates"), []).join("|")
+      drag(on(0.6), on(0.8))
+      wait(60)
+      verify(texts(top, []).join("|") !== whole, whole)
+      verify(texts(findChild(view, "powerStates"), []).join("|") !== parts, parts)
+      compare(view.watts.s <= view.selTo - view.selFrom + 60, true)
+      verify(power.mapToItem(view, 0, 0).y > findChild(view, "batteryGraph").y, "the watts stand below the graph they follow")
+      view.clearChoice()
+      wait(60)
+      compare(texts(top, []).join("|"), whole)
+      view.timeline = (function() { var t = JSON.parse(JSON.stringify(Fixture.DAY)); delete t.full_mAh; t.buckets.forEach(function(b) { delete b.pw }); return t })()
+      verify(!power.visible, "older battery stats: no watts rather than wrong ones")
+    }
+
+    // Scrolls to a button, then taps it.
+    function press(name) {
+      var b = findChild(view, name)
+      verify(b, name)
+      page.contentY = Math.max(0, Math.min(page.contentHeight - page.height, b.mapToItem(view, 0, 0).y - page.height / 2))
+      wait(60)
+      tap(b.mapToItem(top, b.width / 2, b.height / 2))
+    }
+
     function test_buttons() {
       asked.clear()
-      var b = findChild(view, "range-month")
-      tap(b.mapToItem(top, b.width / 2, b.height / 2))
-      compare(asked.count, 1); compare(asked.signalArguments[0][0], "month")
-      b = findChild(view, "list-apps")
-      tap(b.mapToItem(top, b.width / 2, b.height / 2))
+      press("range-h6")
+      compare(asked.count, 1); compare(asked.signalArguments[0][0], "h6")
+      press("list-apps")
       compare(view.list, "apps")
       var row = findChild(view, "row-system")
       verify(row)
@@ -140,8 +171,7 @@ Item {
     }
 
     function test_data_per_app_and_its_hours() {
-      var b = findChild(view, "list-data")
-      tap(b.mapToItem(top, b.width / 2, b.height / 2))
+      press("list-data")
       compare(view.list, "data")
       verify(/^Not measured yet/.test(findChild(view, "useNote").text), findChild(view, "useNote").text)
       view.timeline = Fixture.APPS
