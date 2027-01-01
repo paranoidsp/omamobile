@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# The phone backs up its owner's home by itself, encrypted, to a folder or a cloud the owner chose.
+pkgname=omamobile-backup
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Encrypted daily backup of settings and home, made and brought back on the phone itself"
+arch=(any)
+url="https://github.com/omamobile/omamobile"
+license=(MIT)
+depends=(python restic bubblewrap systemd iproute2)
+optdepends=('rclone: clouds and servers as the place, besides folders'
+            'libnotify: the notice when backups stop'
+            'networkmanager: knows which Wi-Fi counts its data')
+checkdepends=(rclone)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir"
+}

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Looks whether a backup is due. Never wakes the phone: a charging phone is awake, and asleep this clock stands still.
+[Unit]
+Description=Look whether a phone backup is due
+ConditionPathExists=%E/omamobile/backup/conf.json
+
+[Timer]
+Unit=omamobile-backup@auto.service
+OnActiveSec=5min
+OnUnitInactiveSec=20min
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-backup into DESTDIR. Never activates anything.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+d=${1:?Usage: ./install DESTDIR}
+[[ $d == /* && $d != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+u=$d/usr/lib/systemd/user
+install -Dm755 bin/omamobile-backup "$d/usr/bin/omamobile-backup"
+install -Dm644 share/what.list "$d/usr/share/omamobile-backup/what.list"
+install -Dm644 -t "$u" systemd/*
+install -d "$u/timers.target.wants" "$u/basic.target.wants"
+ln -sfn ../omamobile-backup.timer "$u/timers.target.wants/omamobile-backup.timer"
+ln -sfn ../omamobile-backup-finish.service "$u/basic.target.wants/omamobile-backup-finish.service"
+install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-backup/LICENSE"

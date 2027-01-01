@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: MIT
+# What omamobile-backup takes from home. Everything goes in, unless a line here says no: a folder nobody thought of
+# costs room, never data. A path is relative to home; * stands for any text in one name; **/ means "anywhere",
+# @apps/ anywhere in .config, .local/share and .var/app: a folder "Sessions" in Documents is the owner's.
+#
+#   settings  part of "bring back the settings" (all of it is in the backup anyway)
+#   out       never in the backup
+#   secret    only when "sign-ins and keys" is switched on
+#
+# Anything mounted inside home, and any folder with a file named .nobackup in it, stays out too. The modem's
+# calibration, Wi-Fi passwords and /etc are not in home, so they are not in this backup.
+
+# ---- settings: what was chosen or learned, and fits a new phone
+settings  .config                                 # every app's own settings
+settings  .local/share/omamobile-user             # the history of the phone's settings (omamobile-set)
+settings  .local/share/omamobile                  # the shell's own
+settings  .local/share/squeekboard                # keyboard layouts and learned words
+settings  .local/share/applications               # pinned web apps
+settings  .local/share/icons                      # and their pictures
+settings  .local/share/omamobile-backup           # the lists of installed packages and apps
+settings  .local/state/omamobile                  # alarms, Do not disturb, vibration, home screen
+settings  .local/state/mobile-os                  # alarms, system part
+settings  .local/state/omamobile-settings         # what the settings history still holds open
+settings  .local/state/omarchy                    # Omarchy's switches, the chosen theme and background
+settings  .local/bin                              # the owner's own commands
+settings  .bashrc                                 # shell
+settings  .bash_profile                           # shell
+settings  .XCompose                               # typed shortcuts
+settings  .agents                                 # agents' skills
+
+# ---- out: comes back by itself, or belongs somewhere else
+out  .cache                                       # caches
+out  **/.cache                                    # caches inside projects
+out  **/node_modules                              # downloaded again from package.json
+out  **/__pycache__                               # made again
+out  .npm                                         # download cache
+out  .cargo/registry                              # download cache
+out  .rustup                                      # compilers, downloaded again
+out  go/pkg                                       # download cache
+out  .local/opt                                   # downloaded programs
+out  .local/share/mise                            # developer tools, downloaded again from .config/mise
+out  .local/share/flatpak                         # apps, downloaded again from the list
+out  .var/app/*/cache                             # their caches
+out  .local/share/waydroid                        # Android: its own kind of backup, needs root
+out  .local/share/Trash                           # deleted on purpose
+out  **/.Trash-*                                  # the same
+out  .local/state/omamobile-backup                # our own working folder
+out  .config/omamobile/backup                     # the key of this phone: another phone gets its own
+out  .claude/shell-snapshots                      # made again at each start
+out  .claude/plugins/cache                        # downloaded again
+out  .claude/debug                                # logs
+out  @apps/GPUCache                               # browser caches, in every web app
+out  @apps/GPUPersistentCache                     # the same
+out  @apps/Code Cache                             # the same
+out  @apps/CacheStorage                           # the same
+out  @apps/ShaderCache                            # the same
+out  @apps/GrShaderCache                          # the same
+out  @apps/GraphiteDawnCache                      # the same
+out  @apps/Crash Reports                          # the same
+out  @apps/BrowserMetrics*                        # the same
+out  .config/*/Safe Browsing                      # lists the browser downloads
+out  .config/*/OptGuide*                          # the same
+out  .config/*/optimization_guide*                # the same
+out  .config/*/component_crx_cache                # the same
+out  .config/*/extensions_crx_cache               # the same
+
+# ---- secret: whoever has these is signed in as the owner. A new phone signs in again
+secret  .ssh                                      # keys
+secret  .gnupg                                    # keys
+secret  .local/share/keyrings                     # passwords kept by apps
+secret  .local/share/pki                          # certificates with keys
+secret  .config/rclone                            # the sign-in to the storage itself
+secret  .config/gh                                # GitHub
+secret  .config/gcloud                            # Google Cloud
+secret  .aws                                      # Amazon
+secret  .kube                                     # clusters
+secret  .docker/config.json                       # registries
+secret  .netrc                                    # passwords for sites
+secret  .git-credentials                          # passwords for git
+secret  .npmrc                                    # can hold a token
+secret  .pypirc                                   # the same
+secret  .cargo/credentials*                       # the same
+secret  .config/omamobile/credential*             # the phone's own tokens
+secret  .config/omamobile/github-*                # the same
+secret  .config/pulse/cookie                      # lets another computer play sound here
+secret  .local/state/omarchy/clipboard-*          # passwords get copied
+secret  .local/state/omarchy/agent-accounts       # agents' sign-ins
+secret  .local/state/gh                           # GitHub
+secret  .claude.json                              # account, and keys of connected services
+secret  .claude/.credentials.json                 # sign-in
+secret  .t3/userdata/secrets                      # sign-in
+secret  .bash_history                             # passwords get typed there
+secret  .zsh_history                              # the same
+secret  .python_history                           # the same
+secret  .local/share/fish/fish_history            # the same
+secret  .local/share/atuin                        # the same
+secret  .*/**/auth.json                           # sign-ins of agents and apps
+secret  .*/**/*oauth*token*                       # the same
+secret  .*/**/*oauth_creds*                       # the same
+secret  **/.env                                   # projects keep their keys there
+secret  **/id_rsa                                 # keys outside .ssh
+secret  **/id_ed25519                             # the same
+secret  **/*.pem                                  # the same
+secret  @apps/Cookies*                            # browser and web apps: signed in by these
+secret  @apps/Extension Cookies*                  # the same
+secret  @apps/Login Data*                         # saved passwords
+secret  @apps/Web Data*                           # cards, addresses, account tokens
+secret  @apps/Local State                         # the key to the two above
+secret  @apps/Local Storage                       # sign-ins of web apps
+secret  @apps/Session Storage                     # the same
+secret  @apps/Sessions                            # open pages
+secret  @apps/IndexedDB                           # data of web apps, sign-ins among it
+secret  @apps/WebStorage                          # the same
+secret  @apps/Service Worker                      # the same
+secret  @apps/Trust Tokens*                       # the same
+secret  @apps/cookies.sqlite*                     # Firefox
+secret  @apps/logins.json                         # the same
+secret  @apps/key4.db                             # the same
+secret  @apps/sessionstore*                       # the same

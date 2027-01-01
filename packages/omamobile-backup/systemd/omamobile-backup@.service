@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# One job of omamobile-backup, as the phone's owner: auto (the timer), now, restore-settings:ID, restore-all:ID.
+[Unit]
+Description=Phone backup (%i)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-backup job %i
+TimeoutStartSec=infinity
+Nice=15
+IOSchedulingClass=idle
+# not now (75) is no fault; the reason is in Settings
+SuccessExitStatus=75

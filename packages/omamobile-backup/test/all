@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+export PYTHONDONTWRITEBYTECODE=1
+python3 test/end_to_end.py
+tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
+./install "$tmp"
+[[ -x $tmp/usr/bin/omamobile-backup && -e $tmp/usr/lib/systemd/user/timers.target.wants/omamobile-backup.timer &&
+   -e $tmp/usr/lib/systemd/user/basic.target.wants/omamobile-backup-finish.service ]]
+echo "ok - install stages the program, its list and its units"

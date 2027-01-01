@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# The second half of bringing things back: swap the fetched files in before any app of the session runs.
+[Unit]
+Description=Put the files brought back from the backup in their places
+ConditionPathExists=%S/omamobile-backup/pending.json
+DefaultDependencies=no
+Before=basic.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/omamobile-backup finish
+
+[Install]
+WantedBy=basic.target

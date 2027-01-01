@@ -1,0 +1,850 @@
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: MIT
+"""omamobile-backup: the phone backs up its owner's home, encrypted, to one place the owner chose. Runs as the owner.
+
+  omamobile-backup setup PLACE          a new backup. PLACE: a folder (USB stick, share), or REMOTE:FOLDER of rclone
+  omamobile-backup connect PLACE        a backup made before, on this or another phone; asks for its code
+  omamobile-backup now                  back up now
+  omamobile-backup status | list        how it stands | the backups, newest first
+  omamobile-backup find TEXT            files in the backups with TEXT in their name
+  omamobile-backup get BACKUP FILE      one file or folder back; beside the one that is there, never over it
+  omamobile-backup restore settings|all [BACKUP]   fetch it; it takes its place at the next start
+  omamobile-backup cancel               forget what was fetched, before that start
+  omamobile-backup apps [--install]     packages and apps of the backup that this phone lacks
+  omamobile-backup check [--all]        read the place and compare (a tenth of the data, or all of it)
+  omamobile-backup new-code             a new backup code; the old one stops
+  omamobile-backup secrets on|off       sign-ins and keys in the backup
+  omamobile-backup off                  stop; what is at the place stays and opens with the code
+
+--json in front: answers for the Settings page. restic does the encrypting and storing, rclone reaches clouds.
+Files: ~/.config/omamobile/backup (place, this phone's key), ~/.local/state/omamobile-backup (state, work),
+/usr/share/omamobile-backup/what.list (what goes in). Exit: 0 done, 75 not now, 1 a fault.
+"""
+import calendar
+import fcntl
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+
+HOME = os.path.realpath(os.path.expanduser("~"))
+CONF = HOME + "/.config/omamobile/backup"
+STATE = HOME + "/.local/state/omamobile-backup"
+LISTS = HOME + "/.local/share/omamobile-backup"
+CACHE = HOME + "/.cache/omamobile-backup"
+WHAT = os.environ.get("OMAMOBILE_BACKUP_WHAT", "/usr/share/omamobile-backup/what.list")   # the variables are for tests
+POWER = os.environ.get("OMAMOBILE_BACKUP_POWER", "/sys/class/power_supply")
+KEY, PENDING, BEFORE, ERRORS = CONF + "/key", STATE + "/pending.json", STATE + "/before", STATE + "/last-error"
+LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+HOUR, DAY = 3600, 86400
+KEEP = ["--keep-last", "3", "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "6", "--group-by", ""]
+# never installed from another phone's list: they belong to its hardware
+HARDWARE = re.compile(r"^(linux-|omamobile-device-)|firmware|boot|^(rmtfs|pd-mapper|tqftpserv|qrtr|hexagonrpc)$")
+child = None
+as_json = False
+
+
+class Fail(Exception):
+    def __init__(self, text, code=1):
+        super().__init__(text)
+        self.code = code
+
+
+# ---------- small things
+
+def load(path, other=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {} if other is None else other
+
+
+def save(path, data):
+    write(path, json.dumps(data))
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def note(**changes):
+    """remember in state.json, and write only what changed: the timer looks often"""
+    old = load(STATE + "/state.json")
+    new = {**old, **changes}
+    if new != old:
+        save(STATE + "/state.json", new)
+    return new
+
+
+def say(text, **data):
+    print(json.dumps({"text": text, **data}) if as_json else text)
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def output(*argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def one_at_a_time():
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    lock = os.open(STATE + "/lock", os.O_WRONLY | os.O_CREAT, 0o600)   # held until this program ends
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Fail("Another backup job is running.", 75) from None
+
+
+def conf():
+    c = load(CONF + "/conf.json")
+    if not c:
+        raise Fail("No backup is set up.")
+    return c
+
+
+def remove(path):
+    """a tree, also with folders nobody may write in"""
+    if os.path.islink(path) or not os.path.isdir(path):
+        if os.path.lexists(path):
+            os.unlink(path)
+        return
+    for d, _, _ in os.walk(path):
+        os.chmod(d, 0o700)
+    shutil.rmtree(path)
+
+
+# ---------- the code: 6 groups of 5, the last letter checks the others
+
+def check_letter(text):
+    return LETTERS[sum((2 * i + 1) * LETTERS.index(c) for i, c in enumerate(text)) % 32]
+
+
+def new_code():
+    text = "".join(secrets.choice(LETTERS) for _ in range(29))
+    return text + check_letter(text)
+
+
+def read_code(typed):
+    code = re.sub(r"[\s-]", "", typed.upper()).translate(str.maketrans("OIL", "011"))
+    if len(code) != 30:
+        raise Fail(f"The code has 30 letters and digits; these are {len(code)}.")
+    if set(code) - set(LETTERS) or check_letter(code[:29]) != code[29]:
+        raise Fail("There is a typing mistake in the code. Check each group.")
+    return code
+
+
+def grouped(code):
+    return "-".join(code[i:i + 5] for i in range(0, 30, 5))
+
+
+# ---------- restic
+
+def secret_file(text):
+    """a password for restic that touches no disk and no command line: a pipe"""
+    r, w = os.pipe()
+    os.write(w, text.encode())
+    os.close(w)
+    return r
+
+
+def reason(rc, err):
+    """a fixed sentence: restic's own words have file names in them and stay in ~/.local/state/omamobile-backup"""
+    for codes, words, text in (
+            ((10,), None, "The backup isn't at its place. Is the stick in, or the share connected?"),
+            ((11,), "already locked", "Another job is using the place."),
+            ((12,), None, "The key doesn't open this backup: wrong code, or another phone took it over."),
+            ((), "no space left|quota|insufficient storage|disk full", "The place is full."),
+            ((), "ciphertext verification|hash does not|hash mismatch|invalid data|not contained in|damaged|unexpected eof|"
+                 "repository contains errors|does not exist in|missing", "The backup at its place is damaged."),
+            ((), "no such host|dial |timeout|timed out|connection|network|unreachable|didn't find section|oauth|token|40[13]",
+             "The place can't be reached, or its sign-in has ended.")):
+        if rc in codes or words and re.search(words, err, re.I):
+            return text
+    return f"It failed (restic {rc})."
+
+
+def restic(*args, place=None, password=None, hint=None, watch=None, binds=(), progress=None, ok=(0,), env=None):
+    """runs restic and returns its output lines. watch(): a sentence when it has to stop; binds: (copy, original)"""
+    global child
+    c = place or conf()["place"]
+    fds = [password] if password is not None else []
+    e = {**os.environ, "RESTIC_CACHE_DIR": CACHE, "GOMAXPROCS": "2", "RESTIC_PROGRESS_FPS": "0.5", "LC_ALL": "C",
+         "RCLONE_ASK_PASSWORD": "false", **(env or {})}
+    for name in ("RESTIC_PASSWORD", "RESTIC_PASSWORD_COMMAND", "RESTIC_KEY_HINT"):
+        e.pop(name, None)
+    if hint:
+        e["RESTIC_KEY_HINT"] = hint
+    argv = ["restic", "-r", c if c.startswith("/") else "rclone:" + c, "--retry-lock", "1m",
+            "--password-file", f"/dev/fd/{password}" if password is not None else KEY, *args]
+    fds += [int(a[8:]) for a in args if a.startswith("/dev/fd/")]
+    if binds:
+        r, w = os.pipe()
+        threading.Thread(target=lambda: (os.write(w, b"".join(b"--bind\0%s\0%s\0" % (os.fsencode(a), os.fsencode(b))
+                                                              for a, b in binds)), os.close(w)), daemon=True).start()
+        argv = ["bwrap", "--dev-bind", "/", "/", "--args", str(r), "--die-with-parent", *argv]
+        fds.append(r)
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    stopped, lines = [], []
+    with open(os.open(ERRORS, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600), "r+") as err:
+        try:
+            child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, text=True, env=e,
+                                     pass_fds=fds, cwd=HOME, start_new_session=True)
+        except OSError as x:
+            raise Fail(f"{x.filename} is not installed.") from None
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+        def watchdog(p):
+            while p.poll() is None:
+                time.sleep(float(os.environ.get("OMAMOBILE_BACKUP_WATCH", "10")))
+                w = watch()
+                if w and p.poll() is None:
+                    stopped.append(w)
+                    stop_child()
+        if watch:
+            threading.Thread(target=watchdog, args=(child,), daemon=True).start()
+        for line in child.stdout:
+            if progress and '"message_type":"status"' in line:
+                progress(json.loads(line).get("percent_done", 0))
+            else:
+                lines.append(line)
+        rc = child.wait()
+        child = None
+        err.seek(0)
+        words = err.read()
+    if stopped:
+        raise Fail("Stopped: " + stopped[0], 75)
+    if rc not in ok:
+        raise Fail(reason(rc, words))
+    return rc, lines, words
+
+
+def stop_child():
+    if child:
+        try:
+            os.killpg(child.pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+
+
+def snapshots(**kw):
+    """newest first"""
+    rows = json.loads("".join(restic("snapshots", "--json", "--no-lock", **kw)[1]) or "[]") or []
+    out = [{"id": s["id"][:8], "time": stamp(s["time"]), "size": s.get("summary", {}).get("total_bytes_processed", 0),
+            "files": s.get("summary", {}).get("total_files_processed", 0)} for s in rows]
+    return sorted(out, key=lambda s: -s["time"])
+
+
+def stamp(iso):
+    """restic's time, 2027-01-01T10:52:52.117+05:30, in seconds"""
+    m = re.match(r"(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)[.\d]*(?:Z|([+-])(\d+):(\d+))$", iso)
+    t = calendar.timegm(tuple(int(x) for x in m.groups()[:6]))
+    return t - (int(m[8]) * 60 + int(m[9])) * 60 * (1 if m[7] == "+" else -1) if m[7] else t
+
+
+def rekey(place, code, password=None, hint=None):
+    """two new keys, this phone's and the code, and no others. Names nothing: restic writes host and user beside a key"""
+    def ids():
+        return {k["id"] for k in json.loads("".join(restic("key", "list", "--json", place=place, hint=mine or hint,
+                                                           password=pw())[1]))}
+
+    def pw():
+        return secret_file(password) if password and not mine else None
+    mine, new = None, []
+    for text in (read(KEY), code):
+        before = ids()
+        restic("key", "add", "--host", "phone", "--user", "owner", "--new-password-file", f"/dev/fd/{secret_file(text)}",
+               place=place, hint=mine or hint, password=pw())
+        new += ids() - before
+        mine = mine or new[0]
+    for k in sorted(ids() - set(new)):
+        restic("key", "remove", k, place=place, hint=mine)
+
+
+# ---------- what goes in
+
+def wanted():
+    """(patterns to leave out, the folders of "settings"), relative to home"""
+    secret_too, out, settings = load(CONF + "/conf.json").get("secrets"), [], []
+    with open(WHAT) as f:
+        for line in f:
+            kind, _, path = line.split("#")[0].strip().partition(" ")
+            if kind == "settings":
+                settings.append(path.strip())
+            elif kind == "out" or kind == "secret" and not secret_too:
+                path = path.strip()
+                out += [a + "/**/" + path[6:] for a in (".config", ".local/share", ".var/app")] \
+                    if path.startswith("@apps/") else [path]
+    return out, settings
+
+
+def literal(path):
+    return re.sub(r"([*?\[\]\\])", r"\\\1", path)
+
+
+def as_regex(patterns):
+    one = [re.escape(p).replace(r"\*\*/", "(?:[^/]+/)*").replace(r"\*", "[^/]*") for p in patterns]
+    return re.compile("(?:" + "|".join(one) + ")(?:/|$)")
+
+
+def mounted():
+    """places inside home where something else is mounted"""
+    at = [line.split()[4].encode().decode("unicode_escape") for line in read("/proc/self/mountinfo").splitlines()]
+    return {m[len(HOME) + 1:] for m in at if m.startswith(HOME + "/")}
+
+
+def databases(skip, outside):
+    """SQLite files in home that go in"""
+    todo = [""]
+    while todo:
+        d = todo.pop()
+        try:
+            entries = list(os.scandir(os.path.join(HOME, d)))
+        except OSError:
+            continue
+        names = {e.name for e in entries}
+        if ".nobackup" in names:
+            continue
+        for e in entries:
+            rel = os.path.join(d, e.name)
+            if skip.match(rel) or rel in outside:
+                continue
+            if e.is_dir(follow_symlinks=False):
+                todo.append(rel)
+            elif e.is_file(follow_symlinks=False) and (e.name + "-wal" in names or e.name + "-journal" in names
+                                                       or re.search(r"\.(db3?|sqlite3?)$", e.name)):
+                try:
+                    with open(e.path, "rb") as f:
+                        if f.read(16) == b"SQLite format 3\0":
+                            yield rel
+                except OSError:
+                    pass
+
+
+def copy_database(src, dst):
+    """whole, also while an app writes in it: what its -wal holds is in the copy"""
+    try:
+        a = sqlite3.connect("file:" + src.replace("%", "%25").replace("?", "%3f").replace("#", "%23") + "?mode=ro", uri=True, timeout=10)
+        b = sqlite3.connect(dst)
+        try:
+            a.backup(b)
+            b.execute("pragma journal_mode=delete")
+        finally:
+            a.close()
+            b.close()
+        shutil.copystat(src, dst)
+        return True
+    except (sqlite3.Error, OSError):
+        return False
+
+
+def make_lists():
+    write(LISTS + "/packages", output("pacman", "-Qqe"))
+    write(LISTS + "/flatpaks", output("flatpak", "list", "--app", "--columns=application"))
+
+
+# ---------- when
+
+def why_not(manual=False):
+    """one sentence, or nothing"""
+    charging, level, temp = False, 100, 0
+    for p in os.listdir(POWER) if os.path.isdir(POWER) else []:
+        p = f"{POWER}/{p}/"
+        if read(p + "type") == "Battery":
+            level, temp = int(read(p + "capacity") or 100), int(read(p + "temp") or 0)
+            charging |= read(p + "status") in ("Charging", "Full")
+        else:
+            charging |= read(p + "online") == "1"
+    if not (charging or manual):
+        return "the phone isn't charging."
+    if level < 30:
+        return f"the battery is at {level} %."
+    if temp >= 420:
+        return "the phone is too warm."
+    place = conf()["place"]
+    if place.startswith("/"):
+        return None if os.path.isdir(place) else "the place isn't there. Is the stick in, or the share connected?"
+    routes = sorted(json.loads(output("ip", "-j", "route", "show", "default") or "[]"), key=lambda r: r.get("metric", 0))
+    dev = routes[0]["dev"] if routes else None
+    if not dev:
+        return "there is no network."
+    if re.match(r"wwan|rmnet|qmapmux|ppp", dev):
+        return "the phone is on mobile data."
+    if output("nmcli", "-g", "GENERAL.METERED", "device", "show", dev).startswith("yes"):
+        return "this network counts its data."
+    return None
+
+
+def due(state):
+    """the last good one is 20 hours old (or in the future: the clock was wrong), and no try failed in the last two hours"""
+    now = time.time()
+    return not now - 20 * HOUR < state.get("last_ok", 0) <= now + HOUR and not now - 2 * HOUR < state.get("last_try", 0) <= now
+
+
+def warning(c, state):
+    if state.get("damaged"):
+        return state["damaged"] + " Choose another folder for a new one."
+    days = int((time.time() - (state.get("last_ok") or c["since"])) // DAY)
+    return f"No backup for {days} days. {state.get('problem') or ''}".strip() if days >= 3 and not c.get("waiting") else ""
+
+
+def warn_owner(c, state):
+    text, now = warning(c, state), time.localtime()
+    today = time.strftime("%F", now)
+    if text and state.get("warned") != today and 9 <= now.tm_hour < 21:
+        subprocess.run(["notify-send", "-a", "Backup", "The phone's backup needs you", text], check=False, stderr=subprocess.DEVNULL)
+        note(warned=today)
+
+
+# ---------- the jobs
+
+def backup(manual):
+    c, state = conf(), load(STATE + "/state.json")
+    if os.path.exists(PENDING):
+        raise Fail("Restart the phone first: what was brought back isn't in its place yet.", 75)
+    if not manual:
+        warn_owner(c, state)
+        if c.get("waiting") or not due(state):
+            return
+    why = why_not(manual)
+    if why:
+        note(waits="It waits: " + why)
+        if manual:
+            raise Fail("Not now: " + why, 75)
+        return
+    start, staged = int(time.time()), STATE + "/databases"
+    note(last_try=start, doing="backup", percent=0)
+    try:
+        restic("unlock")   # only what a cut left: restic keeps the locks of others that still run
+        have = [s["id"] for s in snapshots()]
+        gone = set(state.get("known", [])) - set(have)
+        if gone:
+            note(damaged=f"{len(gone)} earlier backups have gone from the place, and not by this phone.")
+        out, _ = wanted()
+        outside = mounted()
+        if c["place"].startswith(HOME + "/"):
+            outside.add(c["place"][len(HOME) + 1:])
+        make_lists()
+        remove(staged)
+        os.makedirs(staged, mode=0o700)
+        binds, leave = [], []
+        for n, rel in enumerate(databases(as_regex(out), outside)):
+            if copy_database(f"{HOME}/{rel}", f"{staged}/{n}"):
+                binds.append((f"{staged}/{n}", f"{HOME}/{rel}"))
+                leave += [literal(f"{rel}{x}") for x in ("-wal", "-shm", "-journal")]
+        write(STATE + "/exclude", "".join(f"{literal(HOME)}/{p}\n".replace("$", "$$")   # restic fills in $VARIABLES there
+                                         for p in out + leave + [literal(m) for m in outside]))
+        rc, lines, err = restic("backup", "--json", "--host", "phone", "--exclude-file", STATE + "/exclude",
+                                "--exclude-if-present", ".nobackup", ".", binds=binds, ok=(0, 3),
+                                watch=lambda: why_not(manual), progress=lambda p: note(percent=int(p * 100)))
+        done = next(json.loads(x) for x in reversed(lines) if '"summary"' in x)
+        size, before = done["total_bytes_processed"], state.get("size", 0)
+        state = note(last_ok=start, problem="", waits="", size=size, sent=done.get("data_added_packed", 0), seconds=int(time.time() - start),
+                     files=done["total_files_processed"], unread=err.count('"message_type":"error"'), known=have + [done["snapshot_id"][:8]])
+        if c.pop("waiting", None):
+            save(CONF + "/conf.json", c)
+        rows = snapshots()
+        if size * 2 >= before and rows[0]["time"] < time.time() + DAY:   # else something is wrong: nothing old goes
+            weekly = not time.time() - 7 * DAY < state.get("checked", 0) <= time.time()
+            note(known=[])   # cut in here: better no comparison next time than a false alarm
+            restic("forget", *KEEP, *(["--prune"] if weekly else []))
+            note(known=[s["id"] for s in snapshots()])
+            if weekly:
+                check(False)
+        if manual:
+            say(f"Done: {done['total_files_processed']} files, {human(size)}; {human(done.get('data_added_packed', 0))} sent.")
+    except Fail as x:
+        note(problem=str(x))
+        raise
+    finally:
+        note(doing="")
+        remove(staged)
+
+
+def check(everything):
+    n = load(STATE + "/state.json").get("part", 0) % 10 + 1
+    try:
+        restic("check", "--read-data" if everything else f"--read-data-subset={n}/10")
+    except Fail as x:
+        if "restic" in str(x) or "damaged" in str(x):   # any other reason: it could not look
+            note(damaged="The backup at its place is damaged.")
+        raise
+    known, have = set(load(STATE + "/state.json").get("known", [])), {s["id"] for s in snapshots()}
+    note(checked=int(time.time()), part=n, **({} if known - have else {"damaged": ""}))
+
+
+def setup(place, code=None):
+    """code: of a backup that is there already; else a new one is made"""
+    if os.path.exists(CONF + "/conf.json"):
+        raise Fail("A backup is set up already. Switch it off first.")
+    if place.startswith("/"):
+        place = os.path.realpath(place)
+        if not os.path.isdir(place):
+            raise Fail("This folder doesn't exist. Is the stick in, or the share connected?")
+    elif not re.match(r"[\w .+@-]+:", place) or place.startswith("-"):
+        raise Fail("A place is a folder (/run/media/...) or REMOTE:FOLDER of rclone.")
+    if not re.search(r"(^|[/:])phone-backup$", place):
+        place = place + ("" if place[-1] in ":/" else "/") + "phone-backup"
+    new = code is None
+    if not new:
+        code = read_code(code)
+        restic("cat", "config", place=place, password=secret_file(code))
+        write(KEY, secrets.token_urlsafe(32))
+        rekey(place, code, password=code)
+    else:
+        if not read(KEY):
+            write(KEY, secrets.token_urlsafe(32))
+        if place.startswith("/"):
+            os.makedirs(place, exist_ok=True)
+        code = new_code()
+        try:
+            restic("init", place=place)
+        except Fail:
+            try:
+                restic("cat", "config", place=place)   # ours, from a setup that was cut
+            except Fail as x:
+                if "key doesn't" in str(x):
+                    raise Fail("There is a backup at this place already. Connect to it with its code, or choose another folder.") from None
+                raise
+        rekey(place, code)
+    remove(CACHE)
+    remove(STATE + "/state.json")
+    save(CONF + "/conf.json", {"place": place, "since": int(time.time()), "secrets": False, **({"unconfirmed": True} if new else {"waiting": True})})
+    output("systemctl", "--user", "start", "omamobile-backup.timer")
+    return code
+
+
+def confirm():
+    """the owner typed the code's last group. Only a mark: a code that was never written down can be made again here"""
+    c = conf()
+    c.pop("unconfirmed", None)
+    save(CONF + "/conf.json", c)
+
+
+def fetch(snap, target, paths=()):
+    args = [x for p in paths for x in ("--include", "/" + literal(p))]
+    restic("restore", snap, "--target", target, "--json", "--no-lock", *args, progress=lambda p: note(percent=int(p * 100)))
+
+
+def choose(snap):
+    rows = snapshots()
+    hit = [s for s in rows if s["id"] == (snap or "")[:8]] if snap and snap != "latest" else rows[:1]
+    if not hit:
+        raise Fail("There is no such backup.")
+    return hit[0]
+
+
+def restore(what, snap):
+    """step 1 of 2: everything beside home. Cut: nothing has changed, and the next try goes on from there"""
+    if what not in ("settings", "all"):
+        raise Fail("restore settings, or restore all?")
+    note(doing="restore", percent=0)
+    try:
+        s = choose(snap)
+        stage = f"{STATE}/stage-{s['id']}-{what}"
+        for d in os.listdir(STATE):
+            if d.startswith("stage-") and f"{STATE}/{d}" != stage:
+                remove(f"{STATE}/{d}")
+        remove(PENDING)
+        if what == "all" and not os.path.isdir(stage) and s["size"] * 1.05 > shutil.disk_usage(HOME).free:
+            raise Fail(f"There isn't enough room on the phone: {human(s['size'])} are needed.")
+        os.makedirs(stage, mode=0o700, exist_ok=True)
+        fetch(s["id"], stage, wanted()[1] if what == "settings" else ())
+        remove(BEFORE)
+        locked = {}   # folders nobody may write in: opened for the swap, closed again at its end
+        for d, _, _ in os.walk(stage):
+            mode = os.stat(d).st_mode & 0o7777
+            if mode & 0o700 != 0o700:
+                locked[os.path.relpath(d, stage)] = mode
+                os.chmod(d, mode | 0o700)
+        os.sync()
+        save(PENDING, {"stage": stage, "what": what, "locked": locked})
+        note(problem="")
+    except Fail as x:
+        note(problem=str(x))
+        raise
+    finally:
+        note(doing="")
+
+
+def swap(stage, home, aside, rel=""):
+    """step 2 of 2: renames only. Cut: done again from the start, what has moved is no longer in the stage"""
+    for e in list(os.scandir(os.path.join(stage, rel))):
+        r = os.path.join(rel, e.name)
+        src, dst, old = f"{stage}/{r}", f"{home}/{r}", f"{aside}/{r}"
+        is_dir = e.is_dir(follow_symlinks=False)
+        if is_dir and os.path.isdir(dst) and not os.path.islink(dst):
+            info = os.stat(src)
+            os.chmod(dst, info.st_mode & 0o7777)
+            swap(stage, home, aside, r)
+            os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+            os.rmdir(src)
+            continue
+        # a database's old -wal would be played into the one brought back
+        for there in [dst] + ([] if is_dir else [dst + x for x in ("-wal", "-shm", "-journal") if not os.path.lexists(src + x)]):
+            if os.path.lexists(there):
+                os.makedirs(os.path.dirname(old), mode=0o700, exist_ok=True)
+                remove(old + there[len(dst):])
+                move(there, old + there[len(dst):])
+        move(src, dst)
+
+
+def move(src, dst):
+    """rename, also a folder nobody may write in (its .. changes)"""
+    mode = None if os.path.islink(src) or not os.path.isdir(src) else os.stat(src).st_mode & 0o7777
+    if mode is not None and not mode & 0o200:
+        os.chmod(src, mode | 0o200)
+    os.rename(src, dst)
+    if mode is not None and not mode & 0o200:
+        os.chmod(dst, mode)
+
+
+def finish():
+    p = load(PENDING)
+    if not p:
+        return
+    if os.path.isdir(p["stage"]):
+        swap(p["stage"], HOME, BEFORE)
+        for d, mode in p["locked"].items():
+            os.chmod(f"{HOME}/{d}", mode)
+        os.sync()
+        remove(p["stage"])
+    c = load(CONF + "/conf.json")
+    if c.pop("waiting", None):
+        save(CONF + "/conf.json", c)
+    note(restored=int(time.time()), restored_what=p["what"])
+    os.unlink(PENDING)
+
+
+def get(snap, path):
+    rel = path[len(HOME) + 1:] if path.startswith(HOME + "/") else path.strip("/")
+    if not rel or ".." in rel.split("/"):
+        raise Fail("Which file?")
+    s, stage = choose(snap), STATE + "/stage-one"
+    remove(stage)
+    os.makedirs(stage, mode=0o700)
+    try:
+        fetch(s["id"], stage, [rel])
+        if not os.path.lexists(f"{stage}/{rel}"):
+            raise Fail("This file isn't in that backup.")
+        dst = f"{HOME}/{rel}"
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        stem, ext = os.path.splitext(dst) if not os.path.isdir(f"{stage}/{rel}") else (dst, "")
+        day, n = time.strftime("%F", time.localtime(s["time"])), 1
+        while os.path.lexists(dst):
+            dst = f"{stem} ({day}{f' {n}' if n > 1 else ''}){ext}"
+            n += 1
+        move(f"{stage}/{rel}", dst)
+        return dst
+    finally:
+        remove(stage)
+
+
+def find(text):
+    _, lines, _ = restic("find", "--json", "--ignore-case", "--no-lock", f"*{literal(text)}*")
+    when, rows = {s["id"]: s["time"] for s in snapshots()}, {}
+    for hit in json.loads("".join(lines) or "[]"):
+        for m in hit.get("matches") or []:
+            row = {"path": m["path"].lstrip("/"), "id": hit["snapshot"][:8], "time": when.get(hit["snapshot"][:8], 0),
+                   "size": m.get("size", 0), "folder": m["type"] == "dir"}
+            if row["time"] >= rows.get(row["path"], row)["time"]:
+                rows[row["path"]] = row
+    return sorted(rows.values(), key=lambda r: (-r["time"], r["path"]))[:60]
+
+
+def missing_apps():
+    here = set(output("pacman", "-Qq").split())
+    offered = set(output("pacman", "-Slq").split())
+    packages = [p for p in read(LISTS + "/packages").split() if p not in here and not HARDWARE.search(p)]
+    flat = set(output("flatpak", "list", "--app", "--columns=application").split())
+    return ([p for p in packages if p in offered], [p for p in packages if p not in offered],
+            [a for a in read(LISTS + "/flatpaks").split() if a not in flat])
+
+
+def places():
+    """sticks and shares that are mounted, and what rclone is signed in to"""
+    at = [line.split()[4].encode().decode("unicode_escape") for line in read("/proc/self/mountinfo").splitlines()]
+    return [m for m in at if re.match(r"/(run/media|media|mnt)/", m)] + output("rclone", "listremotes").split("\n")[:-1]
+
+
+def human(n):
+    for unit in ("bytes", "kB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit in ("bytes", "kB") else f"{n:.1f} {unit}"
+        n /= 1000
+
+
+def when(t):
+    return time.strftime("%a %d %b %Y %H:%M", time.localtime(t)) if t else "never"
+
+
+def status():
+    c, s = load(CONF + "/conf.json"), load(STATE + "/state.json")
+    if not c:
+        return {"on": False, "places": places(), "user": os.path.basename(HOME)}
+    return {"on": True, "place": c["place"], "secrets": bool(c.get("secrets")), "waiting": bool(c.get("waiting")),
+            "unconfirmed": bool(c.get("unconfirmed")), "pending": os.path.exists(PENDING), "warning": warning(c, s),
+            "here": c["place"].startswith("/") and os.path.isdir(c["place"]) and os.stat(c["place"]).st_dev == os.stat(HOME).st_dev,
+            **{k: s.get(k, 0) for k in ("last_ok", "size", "files", "sent", "unread", "percent", "restored")},
+            "problem": s.get("problem") or s.get("waits", ""), "doing": s.get("doing", "") if running() else ""}
+
+
+def running():
+    try:
+        with open(STATE + "/lock") as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError as x:
+        return not isinstance(x, FileNotFoundError)
+
+
+def ask(question):
+    if sys.stdin.isatty():
+        print(question, end=" ", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip()
+
+
+def show_code(code):
+    """only to the person who asked, never to a log"""
+    if as_json:
+        return say("", code=grouped(code))
+    print(f"\nYour backup code:\n\n    {grouped(code)}\n\nWrite it down and keep it away from the phone. It opens the backup on a new phone.\n"
+          "Without it and without this phone nobody can read the backup, also not we. It isn't the storage's recovery code.\n")
+    if sys.stdin.isatty():
+        while ask("Type its last group to go on:").upper() != grouped(code)[-5:]:
+            pass
+        confirm()
+
+
+def main(argv):
+    global as_json
+    if argv[:1] == ["--json"]:
+        as_json, argv = True, argv[1:]
+    verb, args = (argv or ["help"])[0], argv[1:]
+    count = {"setup": (1, 1), "connect": (1, 1), "restore": (1, 2), "get": (2, 2), "find": (1, 1), "secrets": (1, 1), "job": (1, 1),
+             "apps": (0, 1), "check": (0, 1)}.get(verb, (0, 0))
+    if verb in ("help", "-h", "--help") or not count[0] <= len(args) <= count[1]:
+        print(__doc__)
+        return 0 if "help" in verb or verb == "-h" else 2
+    if verb == "job":   # a unit's instance: auto, now, restore-settings:ID, restore-all:ID
+        verb, _, snap = args[0].partition(":")
+        args = [verb[8:], snap or "latest"] if verb.startswith("restore-") else []
+        verb = "restore" if verb.startswith("restore-") else verb
+    if verb in ("setup", "connect", "now", "auto", "get", "restore", "cancel", "finish", "check", "new-code", "secrets", "off", "confirm"):
+        one_at_a_time()
+    if verb == "setup":
+        show_code(setup(args[0]))
+        say("The first backup runs when the phone charges, or with: omamobile-backup now") if not as_json else None
+    elif verb == "connect":
+        setup(args[0], ask("The backup code:"))
+        say("Connected. Now: omamobile-backup restore all, or restore settings, or now (to go on without bringing anything back).")
+    elif verb == "confirm":
+        confirm()
+        say("")
+    elif verb in ("now", "auto"):
+        backup(verb == "now")
+    elif verb == "status":
+        s = status()
+        if as_json:
+            say("", **s)
+        elif not s["on"]:
+            print("No backup is set up. Places:", ", ".join(s["places"]) or "none seen")
+        else:
+            print(f"To: {s['place']}{' (on this phone: no help when it is lost)' if s['here'] else ''}\nLast good one: {when(s['last_ok'])}, "
+                  f"{s['files']} files, {human(s['size'])}\nSign-ins and keys: {'in it' if s['secrets'] else 'left out'}")
+            print("\n".join(x for x in (
+                s["warning"] or s["problem"], f"{s['unread']} files could not be read." if s["unread"] else "",
+                "Restart the phone: what was brought back then takes its place." if s["pending"] else "",
+                "Waiting for you: restore all, restore settings, or now." if s["waiting"] else "") if x))
+    elif verb == "list":
+        rows = snapshots()
+        say("", rows=rows) if as_json else print("\n".join(f"{s['id']}  {when(s['time'])}  {s['files']:>7} files  {human(s['size'])}" for s in rows))
+    elif verb == "find":
+        rows = find(args[0])
+        say("", rows=rows) if as_json else print("\n".join(f"{r['id']}  {when(r['time'])}  {r['path']}" for r in rows) or "Nothing found.")
+    elif verb == "get":
+        dst = get(*args)
+        say(f"Brought back: {dst}", path=dst)
+    elif verb == "restore":
+        restore(args[0], args[1] if len(args) > 1 else "latest")
+        say("Fetched. Restart the phone: everything then takes its place. What was there is kept in ~/.local/state/omamobile-backup/before.")
+    elif verb == "cancel":
+        p = load(PENDING)
+        remove(PENDING)
+        remove(p.get("stage", PENDING))
+        say("Forgotten. Nothing was changed.")
+    elif verb == "finish":
+        finish()
+    elif verb == "apps":
+        ready, unknown, flat = missing_apps()
+        if as_json:
+            return say("", packages=ready, unknown=unknown, flatpaks=flat) or 0
+        print(f"Packages: {' '.join(ready) or 'none'}\nApps (Flatpak): {' '.join(flat) or 'none'}\nNot offered here: {' '.join(unknown) or 'none'}")
+        if args == ["--install"]:
+            rc = subprocess.run(["sudo", "pacman", "-S", "--needed", *ready]).returncode if ready else 0
+            return rc or (subprocess.run(["flatpak", "install", "flathub", *flat]).returncode if flat else 0)
+    elif verb == "check":
+        check(args == ["--all"])
+        say("The backup at its place is sound.")
+    elif verb == "new-code":
+        code = new_code()
+        rekey(conf()["place"], code)
+        save(CONF + "/conf.json", {**conf(), "unconfirmed": True})
+        show_code(code)
+    elif verb == "secrets":
+        save(CONF + "/conf.json", {**conf(), "secrets": args[0] == "on"})
+        say("From the next backup on. Earlier ones stay as they are.")
+    elif verb == "off":
+        output("systemctl", "--user", "stop", "omamobile-backup.timer")
+        remove(CONF)
+        remove(CACHE)
+        remove(STATE + "/state.json")
+        say("Switched off. What is at the place stays there, and opens with the code.")
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+def stopped(*_):
+    stop_child()
+    if child:
+        try:
+            child.wait(10)   # it takes its lock off the place
+        except subprocess.TimeoutExpired:
+            pass
+    raise Fail("Stopped.", 75)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, stopped)
+    signal.signal(signal.SIGINT, stopped)
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Fail as x:
+        print(json.dumps({"error": str(x)}) if as_json else str(x), file=sys.stdout if as_json else sys.stderr)
+        sys.exit(x.code)
