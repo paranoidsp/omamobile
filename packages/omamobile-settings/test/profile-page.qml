@@ -62,7 +62,7 @@ Rectangle {
             verify(at("Lock & Security") < at("Power & Battery"), "Settings' order of categories")
             verify(find(find(page, "holds:lock.lock_on_start"), "pin:lock.lock_on_start").visible); verify(!find(page, "pin:power.stay_awake").visible)
             verify(says("This phone has its own, which wins: On"))
-            verify(says("Test unlock: off") && says("signing in over SSH") && says("Start page") && says("asks for no password"))
+            verify(says("Test unlock after a switch to it: off") && says("Sets its own rules for signing in over SSH") && says("Start page") && says("asks for no password"))
             tap(find(page, "holds:lock.lock_on_start"))
             compare(opened.count, 1); compare(opened.signalArguments[0][0], "lock.lock_on_start")
             verify(!find(page, "holds:gone.setting").enabled, "a setting this phone doesn't have has no page")
@@ -76,6 +76,7 @@ Rectangle {
             compare(actions.calls.length, 2, "read again after the switch")
             actions.answer(Object.assign({}, root.carry, { active: true, changes: [] })); wait(50)
             verify(!find(page, "switchTo").visible && !says("What would change") && says("Active now."))
+            verify(says("Test unlock: off") && !says("Switching to it asks"), "the active one is not spoken of as a switch")
         }
         function test_2_active_and_old_tool() {
             store.profile = "carry"; wait(30)

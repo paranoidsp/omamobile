@@ -48,17 +48,17 @@ Item {
     readonly property var also: {
         const d = does, out = []
         if (!d) return out
-        out.push(d.test_unlock ? qsTr("Test unlock: on after a switch to it (the phone can be unlocked from a computer)")
-                               : qsTr("Test unlock: off after a switch to it"))
+        const unlock = d.test_unlock ? qsTr("on (the phone can be unlocked from a computer)") : qsTr("off")
+        out.push(active ? qsTr("Test unlock: %1").arg(unlock) : qsTr("Test unlock after a switch to it: %1").arg(unlock))
         for (const s of d.system) {
             if (s.path === "/etc/omamobile/dev-unlock") continue
-            const what = s.path.startsWith("/etc/ssh/") ? qsTr("Its own rules for signing in over SSH")
-                       : s.path.startsWith("/etc/systemd/journald.conf.d/") ? qsTr("Its own rules for the system log")
-                       : s.path.startsWith("/etc/systemd/logind.conf.d/") ? qsTr("Its own rules for the buttons and sleep")
-                       : s.path.startsWith("/etc/sudoers.d/") ? qsTr("Its own rights for administrator commands")
-                       : s.path === "/etc/omamobile/history-export.conf" ? qsTr("Where the battery history is sent")
+            const what = s.path.startsWith("/etc/ssh/") ? qsTr("rules for signing in over SSH")
+                       : s.path.startsWith("/etc/systemd/journald.conf.d/") ? qsTr("rules for the system log")
+                       : s.path.startsWith("/etc/systemd/logind.conf.d/") ? qsTr("rules for the buttons and sleep")
+                       : s.path.startsWith("/etc/sudoers.d/") ? qsTr("rights for administrator commands")
+                       : s.path === "/etc/omamobile/history-export.conf" ? qsTr("choice of where the battery history goes")
                        : s.path
-            out.push(s.on ? what : qsTr("%1: taken away").arg(what))
+            out.push(s.on ? qsTr("Sets its own %1").arg(what) : qsTr("Removes extra %1").arg(what))
         }
         for (const f of d.files) {
             const what = ({ ".config/omamobile/home.json": qsTr("Start page"),
@@ -72,7 +72,7 @@ Item {
         }
         if (d.credentials_unwanted.length)
             out.push(qsTr("Wants no saved sign-ins or push keys on the phone. A switch here leaves them and says so."))
-        out.push(d.asks_password ? qsTr("Switching to it asks for your password.") : qsTr("Switching to it asks for no password."))
+        if (!active) out.push(d.asks_password ? qsTr("Switching to it asks for your password.") : qsTr("Switching to it asks for no password."))
         return out
     }
 
@@ -187,16 +187,10 @@ Item {
                 Note { text: qsTr("From a terminal:  omamobile-profile switch %1").arg(page.name); font.pixelSize: SettingsStyle.fontPx(12) }
             }
         }
-        SettingsLabel {
-            objectName: "switchMessage"
-            visible: store.message !== "" && (store.switchingTo !== "" || store.message.indexOf("profile") >= 0 || store.messageIsError)
-            text: store.message; color: store.messageIsError ? SettingsStyle.warning : SettingsStyle.muted
-            wrapMode: Text.Wrap; Layout.fillWidth: true
-        }
         RowLayout {
             visible: !page.active
             Layout.fillWidth: true
-            SettingsBusy { running: store.switchingTo === page.name; visible: running; implicitWidth: 24; implicitHeight: 24 }
+            SettingsBusy { running: store.switchingTo === page.name; visible: running }
             SettingsButton {
                 objectName: "switchTo"
                 Layout.fillWidth: true; Layout.preferredHeight: 52

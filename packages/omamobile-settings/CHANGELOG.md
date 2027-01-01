@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.0-93 (unreleased)
+## 0.2.0-94 (unreleased)
 
 - Profiles: a tap on a profile opens a page and switches nothing. It shows every setting the profile holds, grouped as in
   Settings, with a lock sign on those it pins, and where this phone's own value wins. For a profile that isn't active it
