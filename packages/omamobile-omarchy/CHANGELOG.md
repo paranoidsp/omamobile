@@ -4,6 +4,7 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.1.68-1.14 (unreleased)
 
+- After a restart, however it was done, the update sheet says "Updated" and no longer offers to restart again.
 - The "Setup Wi-Fi" card goes away once the phone is on a network, and "Update available" once that version is installed.
   Before, both stayed on the lock screen until swiped away.
 

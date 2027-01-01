@@ -416,6 +416,21 @@ python3 -I "$U" ack
 st=$(python3 -I "$U" status --json)
 ok "ack: seen" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"unseen\"]" "$st"'
 
+# A result that asked for a restart stops asking once the phone has started again, by whatever way
+cp "$last" "$t/last.keep"
+ok "result: carries the boot it was written in" 'grep -c "\"boot_id\": \"$(cat /proc/sys/kernel/random/boot_id)\"" "$last" >/dev/null'
+asks() { # asks BOOT_ID_OF_THE_RESULT|- UPTIME_SECONDS: status's needs_reboot, for a result finished at noon, now 13:00, this boot "b2"
+  python3 -I -c 'import json,sys; p,b=sys.argv[1:]; d={"result":"ok","finished":"2027-01-01T12:00:00+00:00","needs_reboot":True,"reasons":["a new kernel"]}; d.update({} if b=="-" else {"boot_id":b}); open(p,"w").write(json.dumps(d))' "$last" "$1"
+  echo b2 >"$t/boot_id"; echo "$2 0.00" >"$t/uptime"
+  OMAMOBILE_BOOT_ID=$t/boot_id OMAMOBILE_UPTIME=$t/uptime OMAMOBILE_NOW=2027-01-01T13:00:00+00:00 python3 -I "$U" status --json |
+    python3 -c 'import json,sys; d=json.load(sys.stdin)["last"]; print(d["needs_reboot"], len(d["reasons"]))'
+}
+ok "status: no restart since the update: still asks" '[[ $(asks b2 60) == "True 1" ]]'
+ok "status: started again since (another boot): no longer asks, whatever the clock says" '[[ $(asks b1 999999) == "False 0" ]]'
+ok "status: a result with no boot id, from before this start: no longer asks" '[[ $(asks - 600) == "False 0" ]]'
+ok "status: a result with no boot id, from this start: still asks" '[[ $(asks - 7200) == "True 1" ]]'
+cp "$t/last.keep" "$last"
+
 # Omarchy asked for a restart; Hyprland replaced is the same path
 mkdir -p "$HOME/.local/state/omarchy"; touch "$HOME/.local/state/omarchy/reboot-required" "$HOME/.local/state/omarchy/restart-waybar-required"
 rm -f "$t/sudo-ok"; : >"$calls"
