@@ -44,6 +44,8 @@ directory of stand-ins first on PATH (/usr/lib/omamobile-omarchy/update-bin):
              omarchy-update-boot (4.5's boot verification is for a
              computer's boot files; slot B's images are checked by
              omamobile-boot-update),
+             omarchy-update-analyze-logs (a phone's start image isn't
+             mkinitcpio's: only a real failure is reported),
              omarchy-migrate (boot-related migrations held), sudo
              (non-interactive from the sheet)
 

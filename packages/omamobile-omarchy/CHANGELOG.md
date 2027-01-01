@@ -2,11 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.1.68-1.14 (unreleased)
+## 0.1.68-1.15 (unreleased)
 
 - After a restart, however it was done, the update sheet says "Updated" and no longer offers to restart again.
 - The "Setup Wi-Fi" card goes away once the phone is on a network, and "Update available" once that version is installed.
   Before, both stayed on the lock screen until swiped away.
+- The log of a good update no longer says that the initramfs may have failed. The line still comes when something did.
 
 ## 0.1.68-1.13 (unreleased)
 

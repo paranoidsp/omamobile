@@ -13,7 +13,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile lib/cards test/cards.sh test/update.sh \
+for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile lib/cards test/cards.sh test/update.sh test/analyze-logs.sh \
          test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/restart-asked.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
@@ -42,7 +42,7 @@ for f in usr/bin/omamobile-omarchy-patches usr/bin/omamobile-update usr/lib/omam
   [[ -e $t/stage/$f ]] || fail "not staged: $f"
 done
 for f in omarchy-snapshot omarchy-update-aur-pkgs omarchy-update-orphan-pkgs omarchy-update-confirm \
-         omarchy-update-firmware omarchy-update-restart omarchy-update-boot omarchy-migrate sudo; do
+         omarchy-update-firmware omarchy-update-restart omarchy-update-boot omarchy-update-analyze-logs omarchy-migrate sudo; do
   [[ -x $t/stage/usr/lib/omamobile-omarchy/update-bin/$f ]] || fail "stand-in not staged: $f"
 done
 [[ $(ls "$t/stage/usr/share/omamobile/omarchy/patches" | wc -l) == $(ls patches/*.patch | wc -l) ]] || fail "every patch staged"
@@ -188,6 +188,7 @@ fi
   || fail "install and upgrade write the lock's PAM file"
 pass "install and upgrade write the lock's PAM file when it is missing"
 bash test/update.sh || fail "omamobile-update"
+bash test/analyze-logs.sh || fail "the log check (#286)"
 python3 -I test/migration-mobile-holds.py || fail "mobile migration holds"
 bash test/keeps-tools.sh || fail "an update to 4.6 keeps the installed tools and the icons"
 

@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Omamobile (on PATH only during omamobile-update): Omarchy's log check for a
+# phone. Omarchy takes the hook title "Updating linux initcpios..." without
+# "Initcpio image generation successful" for a failed initramfs. A phone's
+# mkinitcpio builds nothing (the kernel package brings its start image), so
+# that line never comes and every good update was reported as a failure. Here
+# only what failed counts: mkinitcpio's own errors, a refused boot image, or
+# pacman saying one of those hooks failed.
+#
+#   omarchy-update-analyze-logs [start byte of this update in the log]
+log=${OMAMOBILE_OMARCHY_LOG:-/tmp/omarchy-update.log}
+start=${1:-0}
+[[ $start =~ ^[0-9]+$ ]] || start=0
+# a log replaced mid-update is shorter than the offset: read all of it
+(( start <= $(stat -c %s "$log" 2>/dev/null || echo 0) )) || start=0
+
+if tail -c "+$((start + 1))" "$log" 2>/dev/null | LC_ALL=C awk '
+  { sub(/\r$/, ""); gsub(/\033\[[0-9;]*m/, "") }
+  # a pacman hook starts: "(10/15) Updating linux initcpios..."; the next one or the next step ends it
+  /^\( *[0-9]+\/[0-9]+\) / { hook = tolower($0) ~ /initcpio|initramfs|boot image/; next }
+  /^:: / { hook = 0; next }
+  hook && /==> ERROR|errors were encountered during the build|^error: command failed to execute|boot-update: (refused|failed)/ { bad = 1 }
+  END { exit !bad }
+'; then
+  echo -e '\e[31mError: Initramfs generation may have failed. Review logs before restart.\e[0m'
+  echo
+fi
