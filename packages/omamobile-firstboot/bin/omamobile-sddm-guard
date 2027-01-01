@@ -16,6 +16,15 @@
 # don't know a restart cures the loop, so after that it logs one line and does
 # nothing more until a reboot. The phone is then left with sddm looping as it
 # would be without the guard; the owner's session, if any, keeps running.
+#
+# Two more cases, both of a session that ends (any code but 5) rather than a login that fails:
+# - SDDM 0.21 takes a session's exit code 1 for its own "login failed" (HELPER_AUTH_ERROR is 1: HelperApp.cpp
+#   sessionFinished, Display.cpp slotHelperFinished) and then neither logs in again nor shows a greeter, in spite of
+#   Relogin=true: a dead screen until a restart. So: if no session and no sddm-helper is there GRACE seconds after an
+#   end, sddm is restarted. Not while the system goes down, where sddm ends its session with the same words.
+# - ENDS ends within ENDS_WINDOW seconds: sddm is stopped and the text console says so in plain words. One more try,
+#   with the same count, after RETRY seconds; then it stays until the phone restarts. All of it is in STATE_DIR (/run),
+#   so a restart of the phone starts from nothing.
 #   omamobile-sddm-guard   (run by omamobile-sddm-guard.service)
 set -uo pipefail
 THRESHOLD=${OMAMOBILE_SDDM_GUARD_THRESHOLD:-20}
@@ -24,6 +33,12 @@ COOLDOWN=${OMAMOBILE_SDDM_GUARD_COOLDOWN:-600}
 AUTOLOGIN_CONF=${OMAMOBILE_SDDM_GUARD_AUTOLOGIN:-/etc/sddm.conf.d/autologin.conf}
 MAX_RESTARTS=${OMAMOBILE_SDDM_GUARD_MAX_RESTARTS:-3}
 PERSIST=${OMAMOBILE_SDDM_GUARD_PERSIST:-300}
+GRACE=${OMAMOBILE_SDDM_GUARD_GRACE:-5}
+ENDS=${OMAMOBILE_SDDM_GUARD_ENDS:-5}
+ENDS_WINDOW=${OMAMOBILE_SDDM_GUARD_ENDS_WINDOW:-300}
+RETRY=${OMAMOBILE_SDDM_GUARD_RETRY:-600}
+VT=12         # its own text console: sddm leaves its own (1) in graphics mode, where no text shows
+CONSOLE=${OMAMOBILE_SDDM_GUARD_CONSOLE:-/dev/tty$VT}
 CHECK_EVERY=60   # seconds between session checks (and skip log lines)
 STATE_DIR=${OMAMOBILE_SDDM_GUARD_STATE:-/run/omamobile-sddm-guard}
 
@@ -65,7 +80,87 @@ save() { # save NAME VALUE
     mv -f "$STATE_DIR/$1.tmp" "$STATE_DIR/$1" ||
     echo "omamobile-sddm-guard: could not save $1 in $STATE_DIR" >&2
 }
+going_down() { [[ $(systemctl is-system-running 2>/dev/null) == stopping ]]; }
+say_on_screen() { # say_on_screen WHAT-HAPPENS-NEXT
+  local again=$1 why
+  why=$(journalctl -b -q -n 1 -o cat -t uwsm -t uwsm_hyprland.desktop 2>/dev/null | tr -cd '[:print:]' | cut -c1-120)
+  {
+    printf '\033c\n\n'
+    fold -s -w 32 <<END
+The desktop did not start
+($ENDS tries).
+
+Your files were not touched.
+
+$again
+
+To restart now: hold Power and Volume Up for 10 seconds.
+
+If this comes back after a restart, ask for help and show this screen.
+
+Last message:
+${why:-none}
+END
+  } > "$CONSOLE" 2>/dev/null || echo "omamobile-sddm-guard: could not write on $CONSOLE" >&2
+  # letters of 32 x 64 dots: 33 in a line of 1080
+  setfont -d -C "$CONSOLE" latarcyrheb-sun32 2>/dev/null || setfont -C "$CONSOLE" solar24x32 2>/dev/null
+  chvt "$VT" || echo "omamobile-sddm-guard: could not switch to console $VT" >&2
+  # The session's console was in graphics mode, and when its owner is dead the kernel leaves it without ending that mode
+  # for the screen: the words are there, nothing is drawn. Going into graphics mode and back to text here (KDSETMODE 1, 0)
+  # ends it every time; switching consoles or setterm --blank poke only sometimes does.
+  perl -e 'ioctl(STDIN, 0x4B3A, $_) or die "$!\n" for 1, 0' < "$CONSOLE" || echo "omamobile-sddm-guard: could not switch the screen on" >&2
+}
+gave_up() { # sddm is stopped: wait, try once more, or leave it until a restart of the phone
+  local since t
+  if [[ -e $STATE_DIR/tried-again ]]; then
+    say_on_screen "It will not try again by itself."
+    return
+  fi
+  read -r since 2>/dev/null < "$STATE_DIR/gave-up"; t=$(now)
+  [[ ${since:-} =~ ^[0-9]+$ ]] && (( since <= t )) || since=$t
+  say_on_screen "It tries once more by itself in $(( RETRY / 60 )) minutes."
+  (( since + RETRY > t )) && sleep $(( since + RETRY - t ))
+  save tried-again 1; rm -f "$STATE_DIR/gave-up"
+  going_down && return
+  echo "omamobile-sddm-guard: starting sddm once more"
+  systemctl reset-failed sddm.service 2>/dev/null
+  systemctl start sddm.service || echo "omamobile-sddm-guard: starting sddm failed" >&2
+}
+session_ended() { # session_ended LINE
+  local t f keep=()
+  going_down && return
+  # somebody stopped sddm: not ours to undo, and no end of a session by itself
+  systemctl is-active --quiet sddm.service || return
+  t=$(now); [[ $t =~ ^[0-9]+$ ]] || return
+  for f in "${ends[@]}"; do (( t - f < ENDS_WINDOW )) && keep+=("$f"); done
+  ends=("${keep[@]}" "$t")
+  if (( ${#ends[@]} >= ENDS )); then
+    echo "omamobile-sddm-guard: the session ended ${#ends[@]} times within ${ENDS_WINDOW}s (last: ${1##*: }), stopping sddm"
+    ends=()
+    save gave-up "$t"
+    systemctl stop sddm.service || echo "omamobile-sddm-guard: stopping sddm failed" >&2
+    gave_up
+    return
+  fi
+  sleep "$GRACE"   # sddm logs in again at once, except after code 1
+  going_down && return
+  systemctl is-active --quiet sddm.service || return
+  pgrep -x sddm-helper >/dev/null && return
+  owner_session_ok && return
+  echo "omamobile-sddm-guard: the session ended (${1##*: }) and sddm does not log in again, restarting it (end ${#ends[@]} of $ENDS)"
+  systemctl reset-failed sddm.service 2>/dev/null
+  systemctl restart sddm.service || echo "omamobile-sddm-guard: restarting sddm failed" >&2
+}
+ends=()       # guard-clock times of sessions that ended
+# the guard itself was restarted while sddm was stopped
+[[ -e $STATE_DIR/gave-up ]] && ! systemctl is-active --quiet sddm.service && gave_up
+
 while IFS= read -r line; do
+  # a helper that was killed has a line "crashed" and then one of these too: one end, counted once
+  if [[ $line =~ sddm-helper\ exited\ (successfully|with\ [0-9]+) && ${BASH_REMATCH[1]} != 'with 5' ]]; then
+    session_ended "$line"
+    continue
+  fi
   [[ $line == *'sddm-helper exited with 5'* ]] || continue
   t=$(now)
   [[ $t =~ ^[0-9]+$ ]] || continue

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-# Restarts sddm once if its autologin fails in a tight loop (see
-# /usr/bin/omamobile-sddm-guard). At most one restart per 10 minutes and
-# three per boot. Not enabled by the package yet; to use it:
-#   systemctl enable --now omamobile-sddm-guard
+# Restarts sddm when its autologin fails in a tight loop or gives no second try, and after five ends of the session
+# within five minutes stops it and says so on the screen (see /usr/bin/omamobile-sddm-guard). Enabled by the package.
 [Unit]
 Description=Omamobile SDDM autologin loop guard
+# before sddm, or the first ends would be missed
+Before=sddm.service
 
 [Service]
 ExecStart=/usr/bin/omamobile-sddm-guard
