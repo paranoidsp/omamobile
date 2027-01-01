@@ -6,7 +6,7 @@
 
 pkgname=qrtr
 pkgver=1.2
-pkgrel=1
+pkgrel=2
 pkgdesc='Qualcomm QRTR userspace: libqrtr, qrtr-lookup and qrtr-cfg (the name service is in the kernel)'
 arch=(aarch64)
 url='https://github.com/linux-msm/qrtr'
@@ -29,4 +29,9 @@ check() {
 
 package() {
   meson install -C build --destdir "$pkgdir"
+  cd "$pkgname-$pkgver"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # the copyright lines of the source files themselves: LICENSE does not name every holder
+  grep -h 'Copyright' lib/*.[ch] src/*.[ch] include/*.h | sed 's|^[ \t/*]*||; s|[ \t*/]*$||' | LC_ALL=C sort -u \
+    > "$pkgdir/usr/share/licenses/$pkgname/COPYRIGHT"
 }
