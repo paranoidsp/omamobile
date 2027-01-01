@@ -15,6 +15,8 @@ ExecStart=/usr/lib/omamobile-omarchy/power-profile watch
 ExecStopPost=/usr/lib/omamobile-omarchy/power-profile restore
 Restart=on-failure
 RestartSec=5
+# The watcher ends with 143 on SIGTERM, as at every restart: that is a stop, not a failure
+SuccessExitStatus=143
 
 [Install]
 WantedBy=power-profiles-daemon.service

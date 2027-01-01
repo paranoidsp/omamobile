@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.11 (unreleased)
+
+- A restart no longer records the power profile service as failed.
+
 ## 0.1.68-1.10 (unreleased)
 
 - The screen turns off after the time you set, and the phone can lock later. A tap wakes it until then and reaches no

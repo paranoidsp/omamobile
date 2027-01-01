@@ -103,6 +103,8 @@ grep -qxF 'ExecStopPost=/usr/lib/omamobile-omarchy/power-profile restore' "$u/om
   || fail "the unit gives the top frequency back when it stops"
 grep -qxF 'Environment=POWER_PROFILE_DAEMON_FAKE_DRIVER=1' "$u/power-profiles-daemon.service.d/10-omamobile.conf" \
   || fail "power-profiles-daemon offers all three profiles"
+grep -qxF 'SuccessExitStatus=143' "$u/omamobile-power-profile.service" \
+  || fail "stopping the power-profile unit (SIGTERM, 143) doesn't count as a failure"
 pass "install stages the power-profile follower, starts it at boot, and gives the daemon all three profiles"
 bash test/power-profile.sh || fail "power-profile"
 
