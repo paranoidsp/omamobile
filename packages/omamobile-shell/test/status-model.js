@@ -146,7 +146,7 @@ console.log("ok - status model: Wi-Fi without internet, steady bars")
 // The one sign for the connection (bar.connectionSign) and its card: every state of #261.
 assert.deepStrictEqual([undefined, {}, { connectionSign: false }, { connectionSign: true }, { signs: "all", connectionSign: true }, { signs: "two", connectionSign: true }, { signs: "one" }, { signs: "x" }].map(M.signLayout),
   ["two", "two", "two", "one", "all", "two", "one", "two"], "two icons unless chosen, the older switch is one sign")
-assert.deepStrictEqual([undefined, {}, { signsSize: 80 }, { signsSize: 70 }, { signsSize: 20 }, { signsSize: "x" }].map(M.signScale), [1, 1, 0.8, 0.7, 1, 1], "the size of all in one")
+assert.deepStrictEqual([undefined, {}, { signsSize: 80 }, { signsSize: 50 }, { signsSize: 45 }, { signsSize: "x" }].map(M.signScale), [1, 1, 0.8, 0.5, 1, 1], "the size of all in one")
 const cell = (state, strength, data, roaming) => ({ modem: true, state, strength: strength === undefined ? -1 : strength, tech: "LTE", data: data === true, roaming: roaming === true })
 const sign = (kind, level, trouble, c, o) => M.connectionSign(Object.assign({ kind, level, trouble, cell: c }, o))
 const pick = (s, keys) => keys.map(k => s[k])

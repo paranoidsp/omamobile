@@ -6,7 +6,7 @@
   ring-number ring-bolt                         on|off      in the battery's ring (bar.ring)
   signs                                         two|one|all  Wi-Fi and mobile network: two icons, one sign, or all in one
                                                             with the battery (bar.signs)
-  signs-size                                    100|90|80|70   the all-in-one sign, percent of the bar (bar.signsSize)
+  signs-size                                    50 to 100      the all-in-one sign, percent of the bar (bar.signsSize)
   ring-direction                                fills|empties   what grows clockwise from the top: the charge, or what is used up
   battery    icon-percent|icon|percent|horizontal|horizontal-percent|ring     (bar.batteryStyle)
   clock      24|12                              (bar.clockFormat; get: whether the format has an hour of 24)
@@ -20,7 +20,7 @@ ICONS = ("bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed")
 ONOFF = ("on", "off")
 CHOICES = dict({n: ONOFF for n in ICONS + ("ring-number", "ring-bolt")}, **{
     "signs": ("two", "one", "all"),
-    "signs-size": ("100", "90", "80", "70"),
+    "signs-size": tuple(str(n) for n in range(50, 101)),
     "ring-direction": ("fills", "empties"),
     "battery": ("icon-percent", "icon", "percent", "horizontal", "horizontal-percent", "ring"),
     "clock": ("24", "12"),

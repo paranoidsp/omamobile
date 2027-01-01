@@ -85,7 +85,7 @@ for pct, chg in [(100, True), (50, True), (8, False), (8, True), (3, False)]:
     shots.append({"name": name, "png": "%s/bar-%s-%s.png" % (out, name, theme), "percent": pct, "charging": chg,
                   "watts": "+12.4W" if chg else "\u22122.9W", "config": {"signs": "all"},
                   "connection": {"kind": "wifi", "level": 4, "trouble": "", "cell": cell("searching" if pct < 10 else "registered", 70)}})
-for size in (90, 80, 70):
+for size in (80, 65, 50):
     shots.append({"name": "all-size-%d" % size, "png": "%s/bar-all-size-%d-%s.png" % (out, size, theme), "percent": 62, "charging": False,
                   "watts": "\u22122.1W", "config": {"signs": "all", "signsSize": size},
                   "connection": {"kind": "wifi", "level": 4, "trouble": "", "cell": cell("registered", 70)}})

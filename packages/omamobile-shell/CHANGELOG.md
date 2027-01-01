@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.61 (unreleased)
+
+- All in one: the round sign's size is a slider now, from 50 to 100 %: Settings > Display > Status bar > "All in one: size".
+
 ## 0.2.189-1.60 (unreleased)
 
 - A phone installed encrypted opens its setup by itself at the first login, once: name and email, time zone, Wi-Fi.

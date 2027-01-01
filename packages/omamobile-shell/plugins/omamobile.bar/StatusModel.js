@@ -128,7 +128,7 @@ function signLayout(config) {
 // bar.signsSize: how large the all-in-one sign is, in percent of the bar's height.
 function signScale(config) {
   var n = config && typeof config === "object" ? Number(config.signsSize) : NaN
-  return n >= 70 && n <= 100 ? n / 100 : 1
+  return n >= 50 && n <= 100 ? n / 100 : 1
 }
 
 // One sign for the connection (ConnectionSign.qml; bar.signs "one" and "all"): the

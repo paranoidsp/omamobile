@@ -115,7 +115,7 @@ Settings live on the `bar` object in `shell.json`:
 | `statusIcons` | all shown | `{"bluetooth","wifi","cell","dnd","unread","power","speed"}`: `false` hides one (Wi-Fi covers Ethernet too). `power`: the battery's watts under its percentage; `speed`: the network's, from 5 kB/s |
 | `quickSettings` | `"omamobile.quicksettings"` | Plugin id the bar opens |
 | `signs` | `"two"` | `"one"`: Wi-Fi and the mobile network as one sign (below), a tap on which opens one card with both, whatever `cardsOnTap` says; `"all"`: that sign inside the battery's ring, in place of the battery sign too. Without it the older switch `connectionSign: true` is `"one"` |
-| `signsSize` | `100` | Percent of the bar's height for the round sign of `signs` `all`, 70 to 100 |
+| `signsSize` | `100` | Percent of the bar's height for the round sign of `signs` `all`, 50 to 100 |
 | `cardsOnTap` | `false` | A tap on an item opens its card (below); a pull opens quick settings |
 | `cutoutLeft`, `cutoutRight` | the device's, else the stock inset | Logical px kept clear at each end of the strip for a camera hole in a corner. A device package sets its phone's in `/usr/share/omamobile/shell/bar-cutout.json` (`{"left": 56}`); never less than the stock inset |
 
