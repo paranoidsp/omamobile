@@ -26,6 +26,10 @@ for f in libexec/* bin/* dispatcher.d/* test/links; do
   sed -n 2p "$f" | grep -c 'SPDX-License-Identifier' >/dev/null || fail "$f has no SPDX header"
 done
 pass "scripts parse and carry SPDX headers"
+for p in omamobile-backup rclone; do
+  sed -n '/^depends=(/,/)$/p' PKGBUILD | grep -cw "$p" >/dev/null || fail "$p comes with the package, so an update brings it"
+done
+pass "an update brings the backup and rclone"
 
 grep -c '\.\./\.\.' install >/dev/null && fail "install reaches outside the package directory"
 ./install "$tmp/root"

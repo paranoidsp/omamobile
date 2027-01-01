@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.31
+
+- The phone's own backup comes with the update (omamobile-backup with restic, and rclone for clouds: about 160 MB installed). It is
+  off until you set it up in Settings.
+
 ## 0.13.30
 
 - OnePlus 7: the speakers' settings file is read from the phone itself, so a fresh install has sound without copying it
