@@ -125,6 +125,12 @@ function signLayout(config) {
   return c.connectionSign === true ? "one" : "two"
 }
 
+// bar.signsSize: how large the all-in-one sign is, in percent of the bar's height.
+function signScale(config) {
+  var n = config && typeof config === "object" ? Number(config.signsSize) : NaN
+  return n >= 70 && n <= 100 ? n / 100 : 1
+}
+
 // One sign for the connection (ConnectionSign.qml; bar.signs "one" and "all"): the
 // Wi-Fi fan on top, the mobile network under it. `s`: kind and level and
 // trouble as the two icons have them, cell as parseCell, and the two switches.
@@ -329,7 +335,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, wifiLevel: wifiLevel, wifiTrouble: wifiTrouble, networkIcon: networkIcon,
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
-    signLayout: signLayout, SIGN_LAYOUTS: SIGN_LAYOUTS, connectionSign: connectionSign, connectionCard: connectionCard, freshSearch: freshSearch, techShort: techShort, callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
+    signLayout: signLayout, signScale: signScale, SIGN_LAYOUTS: SIGN_LAYOUTS, connectionSign: connectionSign, connectionCard: connectionCard, freshSearch: freshSearch, techShort: techShort, callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
     batteryStyle: batteryStyle, ringLook: ringLook, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,

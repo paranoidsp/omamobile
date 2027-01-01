@@ -1183,6 +1183,7 @@ Item {
             fontFamily: root.fontFamily
             textPx: Style.font.body
             barSize: root.barSize
+            scaling: StatusModel.signScale(root.barConfig)
             onPulled: root.openQuickSettings()
             onConnectionTapped: if (allConnectionCard.item) allConnectionCard.item.toggle()
             onBatteryTapped: if (allPowerPanel.item) allPowerPanel.item.toggle()

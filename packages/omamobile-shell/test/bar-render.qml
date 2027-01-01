@@ -101,6 +101,7 @@ ShellRoot {
           fontFamily: Style.font.family
           textPx: Style.font.body
           barSize: strip.height
+          scaling: StatusModel.signScale(shell.cfg)
         }
         Bar.BatteryIndicator {
           id: battery
@@ -155,7 +156,7 @@ ShellRoot {
         + " size " + Math.round(allSign.width) + "x" + Math.round(allSign.height) + " parts " + parts(allSign).join(",")
         + " ring " + Math.round(allSign.ringArea.width) + "x" + Math.round(allSign.ringArea.height)
         + " figures " + Math.round(allSign.figuresArea.width) + "x" + Math.round(allSign.figuresArea.height)
-        + " apart " + (allSign.ringArea.x + allSign.ringArea.width <= allSign.figuresArea.x))
+        + " mid " + middles(allSign).join(",") + " apart " + (allSign.figuresArea.x + allSign.figuresArea.width <= allSign.ringArea.x))
     }
     var target = s.card ? cardBox : strip
     target.grabToImage(function(result) {
@@ -163,6 +164,16 @@ ShellRoot {
       console.log("shot " + s.png)
       Qt.callLater(shell.next)
     })
+  }
+  // Where the middles of the two figures are, across.
+  function middles(item) {
+    var found = []
+    function walk(i) {
+      if (i.objectName === "allPercent" || i.objectName === "allWatts") found.push(i.mapToItem(item, i.width / 2, 0).x.toFixed(0))
+      for (var n = 0; n < i.children.length; n++) walk(i.children[n])
+    }
+    walk(item)
+    return found
   }
   // What of the sign is drawn: the visible named parts.
   function parts(item) {

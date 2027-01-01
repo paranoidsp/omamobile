@@ -85,6 +85,10 @@ for pct, chg in [(100, True), (50, True), (8, False), (8, True), (3, False)]:
     shots.append({"name": name, "png": "%s/bar-%s-%s.png" % (out, name, theme), "percent": pct, "charging": chg,
                   "watts": "+12.4W" if chg else "\u22122.9W", "config": {"signs": "all"},
                   "connection": {"kind": "wifi", "level": 4, "trouble": "", "cell": cell("searching" if pct < 10 else "registered", 70)}})
+for size in (90, 80, 70):
+    shots.append({"name": "all-size-%d" % size, "png": "%s/bar-all-size-%d-%s.png" % (out, size, theme), "percent": 62, "charging": False,
+                  "watts": "\u22122.1W", "config": {"signs": "all", "signsSize": size},
+                  "connection": {"kind": "wifi", "level": 4, "trouble": "", "cell": cell("registered", 70)}})
 print(json.dumps({"shots": shots}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 BAR_JOB="$h/job-$theme.json" timeout 120 quickshell -p "$h/bar-render.qml" > "$h/log-$theme" 2>&1 || true
@@ -95,9 +99,9 @@ log, theme = sys.argv[1:]
 text = open(log).read()
 bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l)]
 rows = re.findall(r"battery (\S+) style (\S+) (\d+)x(\d+) bolt (\w+) low (\w+) strip (\d+)", text)
-# 31 battery shots, 17 states of the connection sign, 5 cards, and all in one: the 17 states and 5 of the battery
-ok = len(rows) == 75 and not bad
-if len(rows) != 75: print("not ok - %s: %d of 75 shots" % (theme, len(rows)))
+# 31 battery shots, 17 states of the connection sign, 5 cards, and all in one: the 17 states, 5 of the battery, 3 sizes
+ok = len(rows) == 78 and not bad
+if len(rows) != 78: print("not ok - %s: %d of 78 shots" % (theme, len(rows)))
 # what each state must show
 want = {"both": "Fan,Low,Dot", "weak": "Fan,Low,Dot", "no-network": "Fan,Low,Cross", "no-internet": "Fan,Warn,Low,Dot",
         "data-for-dead-wifi": "Side,Fan,Warn,Low,Dot", "mobile-data": "Top,Low,Dot", "offline": "Fan,Off,Low,Dot",
@@ -116,16 +120,16 @@ inring = dict(want, **{"data-for-dead-wifi": "Side,Warn,Low,Dot", "roaming-data"
                        "searching": "Fan,Low,Dot"})
 # RingSign has no group for the mobile network: its parts stand for themselves
 inring = {n: set(v.split(",")) - {"Low"} for n, v in inring.items()}
-alls = re.findall(r"all all-(\S+) percent (\d+) charging (\w+) low (\w+) size (\d+)x(\d+) parts (\S*) ring (\d+)x(\d+) figures (\d+)x(\d+) apart (\w+)", text)
+alls = re.findall(r"all all-(\S+) percent (\d+) charging (\w+) low (\w+) size (\d+)x(\d+) parts (\S*) ring (\d+)x(\d+) figures (\d+)x(\d+) mid (-?\d+),(-?\d+) apart (\w+)", text)
 got = set()
-for name, pct, chg, low, w, h, parts, rw, rh, fw, fh, apart in alls:
+for name, pct, chg, low, w, h, parts, rw, rh, fw, fh, m1, m2, apart in alls:
     got.add(name)
-    good = int(h) <= 44 and int(w) <= 110 and min(int(rw), int(rh), int(fw), int(fh)) >= 44 and apart == "true"
+    good = int(h) <= 44 and int(w) <= 110 and min(int(rw), int(rh), int(fw), int(fh)) >= 44 and apart == "true" and abs(int(m1) - int(m2)) <= 1
     if name in inring: good = good and set(parts.split(",")) == inring[name]
     if name.startswith("battery-"): good = good and (low == "true") == (int(pct) <= 10 and chg == "false")
     print("%s - %s all in one %s: %sx%s %s, ring %sx%s figures %sx%s" % ("ok" if good else "not ok", theme, name, w, h, parts, rw, rh, fw, fh))
     ok = ok and good
-if len(got) != 22: print("not ok - %s: %d of 22 states all in one" % (theme, len(got))); ok = False
+if len(got) != 25: print("not ok - %s: %d of 25 states all in one" % (theme, len(got))); ok = False
 for name, style, w, h, bolt, low, strip in rows:
     if name.startswith("all-"): continue
     charging = name.endswith("-charging")

@@ -6,6 +6,7 @@
   ring-number ring-bolt                         on|off      in the battery's ring (bar.ring)
   signs                                         two|one|all  Wi-Fi and mobile network: two icons, one sign, or all in one
                                                             with the battery (bar.signs)
+  signs-size                                    100|90|80|70   the all-in-one sign, percent of the bar (bar.signsSize)
   ring-direction                                fills|empties   what grows clockwise from the top: the charge, or what is used up
   battery    icon-percent|icon|percent|horizontal|horizontal-percent|ring     (bar.batteryStyle)
   clock      24|12                              (bar.clockFormat; get: whether the format has an hour of 24)
@@ -19,6 +20,7 @@ ICONS = ("bluetooth", "wifi", "cell", "dnd", "unread", "power", "speed")
 ONOFF = ("on", "off")
 CHOICES = dict({n: ONOFF for n in ICONS + ("ring-number", "ring-bolt")}, **{
     "signs": ("two", "one", "all"),
+    "signs-size": ("100", "90", "80", "70"),
     "ring-direction": ("fills", "empties"),
     "battery": ("icon-percent", "icon", "percent", "horizontal", "horizontal-percent", "ring"),
     "clock": ("24", "12"),
@@ -36,6 +38,9 @@ def get(bar, name):
     if name == "signs":         # as StatusModel.signLayout
         value = bar.get("signs")
         return value if value in CHOICES[name] else "one" if bar.get("connectionSign") is True else "two"
+    if name == "signs-size":
+        value = str(bar.get("signsSize"))
+        return value if value in CHOICES[name] else "100"
     if name in ("ring-number", "ring-bolt"):
         return "off" if part(bar, "ring").get(name[5:]) is False else "on"
     if name == "ring-direction":
@@ -53,6 +58,8 @@ def put(bar, name, value):
     elif name == "signs":
         bar["signs"] = value
         bar["connectionSign"] = value != "two"    # what an older shell reads, should the phone go back
+    elif name == "signs-size":
+        bar["signsSize"] = int(value)
     elif name.startswith("ring-"):
         bar["ring"] = dict(part(bar, "ring"), **{name[5:]: value if name == "ring-direction" else value == "on"})
     elif name == "battery":

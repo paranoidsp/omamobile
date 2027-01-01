@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.59 (unreleased)
+
+- All in one: the round sign can be smaller, Settings > Display > Status bar > "All in one: size" (full, 90, 80 or 70 %).
+- All in one: the round sign is at the far right, the percentage and the watts left of it, centred over each other.
+
 ## 0.2.189-1.57 (unreleased)
 
 - All in one: Wi-Fi, mobile network and battery as one round sign at the top right, with the percentage and the watts beside

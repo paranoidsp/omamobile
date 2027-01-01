@@ -79,7 +79,7 @@ apply = "live"
 ["bar.signs"]
 title = "Wi-Fi, mobile and battery"
 short = "status signs"
-summary = "Two icons, one sign for Wi-Fi and mobile, or all in one: the battery as a ring around that sign, percentage and watts beside it. All in one: tap the ring for the connection, the figures for the battery."
+summary = "Two icons, one sign for Wi-Fi and mobile, or all in one: the battery as a ring around that sign, percentage and watts left of it. All in one: tap the ring for the connection, the figures for the battery."
 page = "Display"
 section = "Status bar"
 order = 76
@@ -90,6 +90,22 @@ default = "two"
 get = ["/usr/bin/omamobile-bar-item", "get", "signs"]
 set = ["/usr/bin/omamobile-bar-item", "set", "signs", "{value}"]
 requires = ["/usr/bin/omamobile-bar-item", "get", "signs"]
+apply = "live"
+
+["bar.signs_size"]
+title = "All in one: size"
+short = "status sign size"
+summary = "How large the round sign is when the three are all in one. The figures beside it keep their size."
+page = "Display"
+section = "Status bar"
+order = 77
+type = "enum"
+choices = ["100", "90", "80", "70"]
+labels = { 100 = "full", 90 = "90 %", 80 = "80 %", 70 = "70 %" }
+default = "100"
+get = ["/usr/bin/omamobile-bar-item", "get", "signs-size"]
+set = ["/usr/bin/omamobile-bar-item", "set", "signs-size", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "signs-size"]
 apply = "live"
 
 ["bar.wifi"]

@@ -5,8 +5,8 @@ import "MeterModel.js" as MeterModel
 import "Readable.js" as Readable
 
 // The connection and the battery as one sign (bar.signs "all"): the battery's
-// ring, as large as the bar, with the connection sign inside (RingSign.qml),
-// and beside it the percentage over the watts. The ring is the charge, in the
+// ring, as large as the bar or `scaling` of that, with the connection sign inside (RingSign.qml),
+// and left of it the percentage over the watts, centred over each other. The ring is the charge, in the
 // urgent colour when low; while charging a bolt stands before the percentage.
 // Two places to tap, each at least 44 px both ways: the ring says
 // connectionTapped, the figures batteryTapped, a downward pull on either
@@ -25,12 +25,13 @@ Item {
   property string fontFamily: ""
   property int textPx: 12
   property int barSize: 44
+  property real scaling: 1      // bar.signsSize; the figures keep their size
 
   readonly property int minTap: 44
   // The two lines of figures have to fit the bar at the largest text sizes.
   readonly property int figurePx: Math.min(16, Readable.px(textPx))
-  readonly property real stroke: 2.4
-  readonly property int ringSize: barSize - 1
+  readonly property real stroke: Math.max(2, 2.4 * scaling)
+  readonly property int ringSize: Math.round((barSize - 1) * scaling)
   readonly property alias ringItem: ring
   readonly property alias ringArea: ringTouch
   readonly property alias figuresItem: figures
@@ -46,7 +47,7 @@ Item {
   BatteryIndicator {
     id: ring
     objectName: "allRing"
-    anchors.left: parent.left
+    anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
     style: "ring"
     percent: root.percent
@@ -73,9 +74,9 @@ Item {
 
   Column {
     id: figures
-    anchors.right: parent.right
+    anchors.left: parent.left
     anchors.verticalCenter: parent.verticalCenter
-    // As wide as the widest reading, so that the ring stays where it is.
+    // As wide as the widest reading, so that what is left of it stays where it is.
     width: Math.ceil(Math.max(widest.advanceWidth, widestLevel.advanceWidth))
     TextMetrics { id: widest; font.family: root.fontFamily; font.pixelSize: root.figurePx; text: root.watts !== "" ? MeterModel.WATT_WIDEST : "" }
     TextMetrics { id: widestLevel; font: level.font; text: (root.charging ? StatusModel.boltGlyph() : "") + "100%" }
@@ -83,6 +84,7 @@ Item {
     Text {
       id: level
       objectName: "allPercent"
+      anchors.horizontalCenter: parent.horizontalCenter
       textFormat: Text.PlainText
       text: (root.charging ? StatusModel.boltGlyph() : "") + (root.percent < 0 ? "\u2013" : root.percent + "%")
       color: ring.tint
@@ -92,6 +94,7 @@ Item {
     }
     Text {
       objectName: "allWatts"
+      anchors.horizontalCenter: parent.horizontalCenter
       visible: root.watts !== ""
       textFormat: Text.PlainText
       text: root.watts
@@ -118,17 +121,17 @@ Item {
   Touch {
     id: ringTouch
     objectName: "allRingTouch"
-    x: Math.floor((ring.width - width) / 2)
+    x: Math.floor(ring.x + (ring.width - width) / 2)
     width: Math.max(root.minTap, ring.width)
     onTapped: root.connectionTapped()
   }
-  // From where the ring's place ends, out into the bar's margin if the figures
-  // are narrower than a finger.
+  // Up to where the ring's place begins, further left if the figures are
+  // narrower than a finger.
   Touch {
     id: figuresTouch
     objectName: "allFiguresTouch"
-    x: ringTouch.x + ringTouch.width
-    width: Math.max(root.minTap, root.width - x)
+    x: ringTouch.x - width
+    width: Math.max(root.minTap, ringTouch.x)
     onTapped: root.batteryTapped()
   }
 }

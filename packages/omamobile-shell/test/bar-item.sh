@@ -21,6 +21,7 @@ for c in "battery ring" "battery icon" "ring-number off" "ring-bolt off" "ring-d
 jq '.bar.connectionSign = true' "$t/dots/shell.json" > "$t/old" && cat "$t/old" > "$t/dots/shell.json"
 [[ $("$b" get signs) == one ]] || fail "the older switch, on, is one sign"
 "$b" set signs all; [[ $("$b" get signs) == all && $(jq -r .bar.signs "$t/dots/shell.json") == all && $(jq -r .bar.connectionSign "$t/dots/shell.json") == true ]] || fail "all in one"
+[[ $("$b" get signs-size) == 100 ]] && "$b" set signs-size 80 && [[ $("$b" get signs-size) == 80 && $(jq -c .bar.signsSize "$t/dots/shell.json") == 80 ]] && ! "$b" set signs-size 20 2>/dev/null || fail "the size of all in one"
 "$b" set signs two; [[ $("$b" get signs) == two && $(jq -r .bar.connectionSign "$t/dots/shell.json") == false ]] || fail "back to two icons"
 jq '.bar.clockFormat = "ddd HH:mm"' "$t/dots/shell.json" >"$t/j"; cat "$t/j" >"$t/dots/shell.json"; "$b" set clock 24; [[ $(jq -r .bar.clockFormat "$t/dots/shell.json") == "ddd HH:mm" ]] || fail "an own format with the same hours stays"
 ! "$b" set battery round 2>/dev/null && ! "$b" set clock on 2>/dev/null || fail "only the choices"
