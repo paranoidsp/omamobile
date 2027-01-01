@@ -16,7 +16,7 @@
 # cross-compiles instead (omatel's bin/cross).
 pkgname=omatel-agent
 pkgver=0.2.4
-pkgrel=8
+pkgrel=9
 pkgdesc="Phone and Messages background service: rings, call log, SMS storage, notifications"
 arch=(aarch64)
 url="https://github.com/omamobile/omatel"
@@ -73,6 +73,15 @@ build() {
   cd "omatel-$pkgver"
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release -p omatel-agent
+  # The crates linked into the program, for the package's licences: name and version, licence, where its source is
+  {
+    echo "Crates in omatel-agent $pkgver-$pkgrel, with the licence each one declares. Source of each: the address, or crates.io."
+    echo "NOTICE names what omatel itself took over."
+    echo
+    cargo tree --frozen -p omatel-agent -e normal --target "$(rustc -vV | sed -n 's/host: //p')" --prefix none \
+      -f '{p}|{l}|{r}' | sed 's/ (\*)$//' | grep -v ' (/' | sed -E 's/^([^ ]+) v([^| ]+)[^|]*\|([^|]*)\|(.*)$/\1 \2 | \3 | https:\/\/crates.io\/crates\/\1\/\2 \4/' | LC_ALL=C sort -u
+  } >THIRD-PARTY-CRATES
+  (($(grep -c '| https://crates.io/' THIRD-PARTY-CRATES) > 20)) && ! grep -q '|  |' THIRD-PARTY-CRATES  # none without a licence
 }
 
 check() {
@@ -94,4 +103,5 @@ package() {
   install -Dm644 docs/export-format.md "$pkgdir/usr/share/doc/omatel/export-format.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 THIRD-PARTY-CRATES "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-CRATES"
 }
