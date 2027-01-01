@@ -49,22 +49,22 @@ private slots:
     void probeShowsTheBatteryRowOnlyWhenTheBackendSaysAvailable() {
         Backend on;
         on.setBackendDir(stubs("on"));
-        QCOMPARE(on.rows().size(), 8);
-        QTRY_COMPARE(on.rows().size(), 9);
+        QCOMPARE(on.rows().size(), 9);
+        QTRY_COMPARE(on.rows().size(), 10);
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
-        QTRY_COMPARE(off.rows().size(), 8); // the probe's answer clears it
+        QTRY_COMPARE(off.rows().size(), 9); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
         Backend backend;
         backend.setBackendDir(stubs("off"));
         QVERIFY(backend.catalogProblems().isEmpty());
-        QCOMPARE(backend.rows().size(), 8); // the Battery row waits for the charge backend, absent here
+        QCOMPARE(backend.rows().size(), 9); // the Battery row waits for the charge backend, absent here
         backend.setToolAvailable("charge", true);
-        QCOMPARE(backend.rows().size(), 9);
+        QCOMPARE(backend.rows().size(), 10);
         backend.setToolAvailable("charge", false);
-        QCOMPARE(backend.rows().size(), 8);
+        QCOMPARE(backend.rows().size(), 9);
         QVERIFY(!backend.navigate("recording"));
         backend.activate("arbitrary-command");
         QCOMPARE(backend.page(), QString("root"));

@@ -51,12 +51,13 @@ Rectangle {
             compare(actions.last("setup").input, "mycloud:phone\n")
             actions.answer("setup", { text: "", code: "ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567" })
             actions.answer("get", Object.assign({}, root.on, { last_ok: 0, unconfirmed: true }))
+            wait(50)   // laid out: a tap before that hits nothing
             verify(says("ABCDE-FGHJK\nMNPQR-STVWX\nYZ012-34567"))
             verify(!find(page, "backupWritten").enabled)
             shot("2-code")
             type("backupLast", "3456")
-            verify(!find(page, "backupWritten").enabled)
-            type("backupLast", "7")
+            compare(find(page, "backupLast").text, "3456"); verify(!find(page, "backupWritten").enabled)
+            keyClick("7"); wait(20)   // no second tap on the field: two quick ones select the word
             press("backupWritten")
             verify(actions.last("confirm") !== null); verify(!says("ABCDE"))
         }
