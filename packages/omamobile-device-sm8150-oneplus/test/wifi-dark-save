@@ -8,7 +8,8 @@ trap '[[ -z $pid ]] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
 fail() { echo "not ok - $1" >&2; exit 1; }
 mkdir -p "$t"/{bin,etc/omamobile,sys/class/backlight/p,sys/class/net/{wlan0,ap0}/{wireless,statistics},proc/asound/card0/pcm1c/sub0}
 echo off >"$t/wlan0"; echo off >"$t/ap0"; echo 5785.0 >"$t/freq"
-packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/rx_packets"; echo "${2:-$1}" >"$d/tx_packets"; done; }; packets 1000
+# moved into place: written in place a counter is empty for a moment, which counts as traffic (/sys is never empty)
+packets() { local d; for d in "$t"/sys/class/net/*/statistics; do echo "$1" >"$d/.rx"; mv "$d/.rx" "$d/rx_packets"; echo "${2:-$1}" >"$d/.tx"; mv "$d/.tx" "$d/tx_packets"; done; }; packets 1000
 gets() { local i; for ((i = 0; i < $2; i++)); do [[ $(<"$t/wlan0") == "$1" ]] && return; sleep 0.1; done; return 1; }
 cat >"$t/bin/iw" <<'I'
 #!/bin/bash
