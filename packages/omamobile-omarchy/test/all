@@ -13,7 +13,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
-for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile test/update.sh \
+for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile lib/cards test/cards.sh test/update.sh \
          test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/restart-asked.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
@@ -201,6 +201,7 @@ if [[ -n ${OMAMOBILE_NOTIFY_TEST:-} ]]; then
   pass "inline reply end to end"
 fi
 
+bash test/cards.sh || fail "cards that no longer apply are taken back (test/cards.sh)"
 python3 -B test/lock-hint.py || fail "the lock tells logind LockedHint (0070)"
 python3 -B test/lock-text.py || fail "the setting that hides notification text on the lock"
 python3 -I test/source-family.py || fail "source-family selection"

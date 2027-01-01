@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.14 (unreleased)
+
+- The "Setup Wi-Fi" card goes away once the phone is on a network, and "Update available" once that version is installed.
+  Before, both stayed on the lock screen until swiped away.
+
 ## 0.1.68-1.13 (unreleased)
 
 - After an update that was undone, the phone can say so: that it went back to the version before, why, and what to do.

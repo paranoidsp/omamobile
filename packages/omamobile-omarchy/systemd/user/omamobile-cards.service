@@ -1,0 +1,11 @@
+[Unit]
+Description=Take back the Wi-Fi card once the phone is on a network
+# done once: no process stays on a carried phone
+ConditionPathExists=!%S/omamobile/cards-wifi-done
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/lib/omamobile-omarchy/cards watch
+Restart=on-failure
+RestartSec=30
