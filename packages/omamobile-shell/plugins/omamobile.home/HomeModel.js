@@ -1000,6 +1000,17 @@ function transposeLayout(layout, catalog, pages) {
   return fitPages(raw, grid, catalog)
 }
 
+// What a page's cells are, apart from where they sit: one line per item.
+// While it is the same (the phone turned, a tile moved), the page keeps its
+// cells and moves them; a new item or a changed setting builds them again.
+function cellKeys(items) {
+  return (items || []).map(function(item) {
+    var t = copy(item)
+    delete t.x; delete t.y; delete t.w; delete t.h
+    return JSON.stringify(t)
+  }).join("\n")
+}
+
 // ---------------------------------------------------------------- widgets' pure parts
 
 // Open-Meteo's WMO weather codes -> a glyph and words.
@@ -1399,7 +1410,7 @@ if (typeof module !== "undefined") {
     lostItems: lostItems, FOLDER_NAME: FOLDER_NAME, FOLDER_NAME_MAX: FOLDER_NAME_MAX, folderName: folderName, folderAppIds: folderAppIds, hasFolders: hasFolders, nameInFolder: nameInFolder,
     folderShown: folderShown, dropTarget: dropTarget, dropInto: dropInto, takeOut: takeOut, moveInFolder: moveInFolder,
     renameFolder: renameFolder, addFolder: addFolder, resolveApps: resolveApps,
-    addPage: addPage, removePage: removePage, movePage: movePage, setHome: setHome, setGrid: setGrid, transposeLayout: transposeLayout,
+    addPage: addPage, removePage: removePage, movePage: movePage, setHome: setHome, setGrid: setGrid, transposeLayout: transposeLayout, cellKeys: cellKeys,
     weatherText: weatherText, localeUnit: localeUnit, geocodeUrl: geocodeUrl, forecastUrl: forecastUrl,
     parseGeocode: parseGeocode, parseForecast: parseForecast, weatherFresh: weatherFresh, weatherShown: weatherShown, weatherAgeText: weatherAgeText, parseAgenda: parseAgenda, AGENDA_ARGV: AGENDA_ARGV,
     monthGrid: monthGrid, commandText: commandText, opensShellSurface: opensShellSurface,

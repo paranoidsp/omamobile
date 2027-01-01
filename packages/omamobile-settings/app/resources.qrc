@@ -20,6 +20,7 @@
     <file>WhatsNewPage.qml</file>
     <file>icons/alarm.svg</file>
     <file>icons/apps.svg</file>
+    <file>ServicesPage.qml</file>
     <file>icons/battery.svg</file>
     <file>icons/display.svg</file>
     <file>icons/keyboard.svg</file>

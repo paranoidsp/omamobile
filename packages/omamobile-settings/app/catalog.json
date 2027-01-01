@@ -49,6 +49,13 @@
       {"id": "backup", "title": "Backup", "detail": "Where to, how it stands, bring something back", "icon": "history", "page": "backup"},
       {"id": "report", "title": "Report a problem", "detail": "Private things are taken out, and you read it first", "icon": "system", "page": "report"},
       {
+        "id": "services",
+        "title": "Services",
+        "detail": "What runs behind Wi-Fi, Bluetooth, sound and cellular",
+        "icon": "system",
+        "page": "services"
+      },
+      {
         "id": "about",
         "title": "About phone",
         "detail": "Version, updates and storage",
@@ -129,5 +136,7 @@
   "apps": {
     "title": "Apps",
     "rows": []
+  },
+  "services": {"title": "Services", "rows": []
   }
 }

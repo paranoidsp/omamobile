@@ -63,9 +63,11 @@ ApplicationWindow {
         search.focus = false
         Qt.inputMethod.hide()
         if (backend.searching) search.clear()
+        // a page with an inner level (a detail view) steps out of it first
+        else if (pageLoader.item && pageLoader.item.canGoBack === true) { pageLoader.item.goBack(); return }
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", network: "NetworkPage.qml", alarms: "AlarmsPage.qml", report: "ReportPage.qml", backup: "BackupPage.qml", whatsnew: "WhatsNewPage.qml", changes: "ChangesPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", apps: "AppsPage.qml", services: "ServicesPage.qml", network: "NetworkPage.qml", alarms: "AlarmsPage.qml", report: "ReportPage.qml", backup: "BackupPage.qml", whatsnew: "WhatsNewPage.qml", changes: "ChangesPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: (backend.page === "about" && !backend.searching) || journalAbout
     Connections {

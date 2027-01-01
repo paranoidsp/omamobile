@@ -23,6 +23,7 @@ install -Dm644 "$source_dir/LICENSE" "$dest/usr/share/licenses/omamobile-setting
 install -Dm644 "$source_dir/CHANGELOG.md" "$dest/usr/share/omamobile/changes/omamobile-settings.md"
 install -Dm755 "$source_dir/backends/display.sh" "$dest/usr/lib/omamobile-settings/backends/display.sh"
 install -Dm755 "$source_dir/backends/charge.sh" "$dest/usr/lib/omamobile-settings/backends/charge.sh"
+install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
 install -Dm755 "$source_dir/backends/accessibility.sh" "$dest/usr/lib/omamobile-settings/backends/accessibility.sh"
 install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/backends/apps.sh"
 install -Dm755 "$source_dir/backends/haptics.sh" "$dest/usr/lib/omamobile-settings/backends/haptics.sh"
@@ -101,3 +102,5 @@ ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphi
 ln -sfn ../omamobile-autobrightness.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
 ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
 install -Dm755 "$source_dir/bin/omamobile-skills-link" "$dest/usr/bin/omamobile-skills-link"
+install -Dm755 "$source_dir/backends/services.sh" "$dest/usr/lib/omamobile-settings/backends/services.sh"
+install -Dm644 "$source_dir/vendor/polkit/50-omamobile-settings-services.rules" "$dest/usr/share/polkit-1/rules.d/50-omamobile-settings-services.rules"

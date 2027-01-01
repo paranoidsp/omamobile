@@ -208,7 +208,7 @@ Item {
     var gesture = payload.gesture === true
     cancelDrawerGestures()
     query = typeof payload.query === "string" ? payload.query : ""
-    refreshApps()
+    if (!gesture || query !== "" || apps.length === 0) refreshApps()
     opened = true
     focusInputOnShow = payload.focus === true
     focusDrawer()

@@ -7,8 +7,8 @@
 # against a stand-in phone tree,
 # tools/phone-install-package against a stand-in phone, the initramfs's
 # first-boot growth, the bring-up overlays, the simplefb trigger, the init's per-board steps, the storage guard's packed
-# allowlist and the USB product string, no pipefail script piping into grep -q
-# or head,
+# allowlist and the USB product string, every QML file readable by the engine,
+# no pipefail script piping into grep -q or head,
 # bin/omamobile's boot-image layouts
 # (and omamobile-boot-update building the same bytes on the phone)
 # and flash against a fake fastboot, omamobile-firstboot's own tests, the
@@ -126,6 +126,9 @@ suites=(
   tests/fetch-ndk   # the pinned Android NDK's fetch, against a local archive and stand-ins
   tests/rootfs-first-boot
   tests/malibu-stock-kms-probe
+  tests/review-round.py   # against a stand-in for gh
+  tests/husky-deadman-blocked   # the charger check reads modprobe's configuration, not the files
+  tests/qml-parse   # every QML file is readable by the engine
 )
 
 scripts_parse() {

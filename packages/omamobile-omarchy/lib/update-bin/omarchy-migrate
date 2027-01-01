@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Omamobile (on PATH only during omamobile-update): Omarchy's migrations,
+# Omamobile (first on PATH during omamobile-update; patch 0052 hands over to it
+# at any other time, such as Omarchy's login notice): Omarchy's migrations,
 # minus the ones that touch what a phone doesn't have or must not change: the
 # bootloader and boot entries (Limine, mkinitcpio, UKIs, efibootmgr, sbctl),
 # Snapper, x86 kernels and drivers, fwupd, or that ask questions with gum.
@@ -92,7 +93,8 @@ hold_generic=1
   done
 }
 rc=0
-"$real" "$@" || rc=$?
+# Set, so the real one (patch 0052) doesn't hand over to this script again
+OMAMOBILE_UPDATE=1 "$real" "$@" || rc=$?
 
 keep=${OMAMOBILE_MISE_KEEP:-$(dirname -- "$(readlink -f -- "$0")")/../mise-keep}
 [[ ! -x $keep ]] || "$keep" || echo "Could not keep the installed mise tools declared (see $keep)." >&2

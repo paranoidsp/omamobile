@@ -125,7 +125,11 @@ Item {
           shadeSent = false
           if (swipe.home && typeof swipe.home.sawTouch === "function") swipe.home.sawTouch()
           if (!up) return
-          try { linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true } catch (e) { linked = false }
+          swipe.travel = Math.max(0, centroid.scenePressPosition.y - centroid.scenePosition.y)
+          try {
+            linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true
+            if (linked && swipe.travel > 0) swipe.drawer.gestureMove(swipe.travel)
+          } catch (e) { linked = false }
           return
         }
         if (!up) return

@@ -84,13 +84,12 @@ Item {
   property string transcript: ""
   property string errorText: ""
   property int readTries: 0
-  // The transcript is being read: once for each recording, or its words are
-  // delivered twice.
-  property bool reading: false
   // The search (omamobile-voice-jobs) the next words are a follow-up to.
   property string jobTarget: ""
   // What the sheet shows: settings | searches
   property string page: "settings"
+  // The transcript of the bar's own recording is being read.
+  property bool readPending: false
   // The live preview's words so far (omamobile-voice-preview), and the
   // final words shown for a moment once they are delivered.
   property string partial: ""
@@ -242,7 +241,9 @@ Item {
   }
 
   function chooseModel(id) {
-    if (downloading || id === modelId) return
+    if (downloading) return
+    pendingModel = ""
+    if (id === modelId) return
     modelError = ""
     if (installed.indexOf(id) >= 0) { switchModel(id); return }
     downloading = id
@@ -251,7 +252,19 @@ Item {
     downloadProc.running = true
   }
 
+  // Switching restarts Voxtype, which would drop a recording of the bar's,
+  // so the new model waits here until the bar is no longer busy.
+  property string pendingModel: ""
+
+  onBusyChanged: {
+    if (busy || pendingModel === "") return
+    var id = pendingModel
+    pendingModel = ""
+    switchModel(id)
+  }
+
   function switchModel(id) {
+    if (busy) { pendingModel = id; return }
     modelId = id
     switchProc.command = VoiceModel.switchArgv(id)
     switchProc.running = true
@@ -419,6 +432,13 @@ Item {
     return "ok"
   }
 
+  // omamobile-keys locks the phone: the bar's own recording is thrown away,
+  // while a transcript waiting in the check before Ask is kept.
+  function lock() {
+    if (!busy || !mine) return "idle"
+    return cancel()
+  }
+
   function choose(d) {
     if (choices.indexOf(d) >= 0) dest = d
     if (dest === "do" && busy) desk.ready()
@@ -434,7 +454,7 @@ Item {
     dest = phase === "desk" ? "do" : VoiceModel.contextDestination(appOnScreen, agentInFront, desk.on)
     if (dest === "do") desk.ready()
     mine = true
-    reading = false
+    readPending = false
     phase = "starting"
     chooserOpen = false
     errorText = ""
@@ -458,9 +478,10 @@ Item {
   }
 
   function reset() {
+    stopRead()
     phase = "idle"
     mine = false
-    reading = false
+    readPending = false
     jobTarget = ""
     chooserOpen = false
     pendingStop = false
@@ -507,23 +528,30 @@ Item {
     }
     if (was === "listening" && r.phase !== "listening") spoke = elapsed
     phase = r.phase
-    // Voxtype's state is read again every half second, so idle comes more than once.
-    if (r.read && !reading) {
-      reading = true
+    // step() says read on every look at an idle daemon, and the state is
+    // read twice a second: start only once, or the tries never run out.
+    if (!r.read) stopRead()
+    else if (!readPending) {
+      readPending = true
       readTries = 0
       readTimer.restart()
     }
   }
 
+  function stopRead() {
+    readPending = false
+    readTimer.stop()
+  }
+
   function applyTranscript(text) {
-    if (phase !== "transcribing") return
+    if (phase !== "transcribing" || !readPending) return
     var r = VoiceModel.afterRead(dest, text, settings.confirmSend)
     if (r.phase === "error" && readTries < 4) {
       readTries++
       readTimer.restart()
       return
     }
-    reading = false
+    readPending = false
     transcript = r.text
     editor.text = r.text
     errorText = r.error
@@ -730,6 +758,7 @@ Item {
     function start(): string { return root.start() }
     function done(): string { return root.done() }
     function cancel(): string { return root.cancel() }
+    function lock(): string { return root.lock() }
     function press(): string { return root.press() }
     function release(): string { return root.release() }
     function keyPress(): string { return root.keyPress() }
@@ -1227,7 +1256,7 @@ Item {
                 title: modelData.name
                 line: root.downloading === modelData.id ? modelData.size + " · downloading " + root.downloadText : modelData.line
                 chosen: modelData.chosen
-                badge: modelData.chosen ? "In use" : root.downloading === modelData.id ? root.downloadText
+                badge: modelData.chosen ? "In use" : root.pendingModel === modelData.id ? "Next" : root.downloading === modelData.id ? root.downloadText
                   : modelData.downloaded ? "" : "Download"
                 enabled: root.downloading === ""
                 onTapped: root.chooseModel(modelData.id)

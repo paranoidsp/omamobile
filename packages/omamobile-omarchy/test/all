@@ -176,8 +176,12 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/crash-notice.sh || fail "crash-notice"
   # Patch 0073 run against the real omarchy-system, with fakes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/restart-asked.sh || fail "restart-asked"
+  # Patch 0052 run against the real omarchy-migrate, with harmless migrations.
+  bsdtar -xf "$pkg" -C "$t/omarchy-pkg" usr/bin/omarchy-migrate
+  OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/migrate-notice.sh || fail "migrate-notice"
 else
   bash test/lock-pam.sh || fail "lock-pam"
+  pass "migrations keep the phone's holds outside an update (0052) # SKIP no omarchy package or bsdtar"
   pass "lock-pam against the real omarchy-apply-lock # SKIP no omarchy package or bsdtar"
   pass "the sleep lock turns the display off (0021) # SKIP no omarchy package or bsdtar"
   pass "the shell's device environment (0034) # SKIP no omarchy package or bsdtar"

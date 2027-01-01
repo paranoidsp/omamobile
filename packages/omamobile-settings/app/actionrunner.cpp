@@ -49,6 +49,7 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"hotspot", {2, 4096, 20000, {{"set", 60000}}}},
         // the last argument of add and edit is the alarm's name: any text on one line
         {"alarms", {5, 1 << 18, 40000, {}, QRegularExpression("\\A[^\\x00-\\x1f\\x7f]{0,250}\\z")}},
+        {"services", {3, 4096, 50000, {}}}, // eight units to ask, and a start waits for its service
     };
     return table;
 }
