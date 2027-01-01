@@ -66,7 +66,9 @@ recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
 
 Back (Escape, which the phone shell's edge swipe sends, and the Back button)
-leaves a search, then goes up one page. At the top level Escape shows the home
+goes up one page, and at the search results leaves the search. A setting's own page shows its path (page, section),
+each part a way there with the setting marked; found by searching, one Back goes to that page and the next to the
+results. A page of its own under a category sets `trail` in `JournalView.qml` to show one too. At the top level Escape shows the home
 screen through the shell's `omamobile-home` and Settings stays open; it used to
 close the app. Without that command nothing happens.
 
