@@ -16,6 +16,7 @@ Item {
     signal appsRequested()
     signal alarmsRequested()
     signal networkRequested()
+    signal reportRequested()
     signal whatsNewRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
@@ -491,6 +492,22 @@ Item {
                             SettingsLabel { text: qsTr("All %1 keys, raw values, layers and backends").arg(store.settings.length); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); Layout.fillWidth: true }
                         }
                         SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22) }
+                    }
+                }
+                SettingsItemDelegate {
+                    objectName: "reportRow"
+                    Layout.fillWidth: true; implicitHeight: Math.max(72, fault.implicitHeight + 24)
+                    onClicked: root.reportRequested()
+                    contentItem: RowLayout {
+                        id: fault
+                        spacing: 14
+                        Icon { name: "system" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            SettingsLabel { text: qsTr("Report a problem"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            SettingsLabel { text: qsTr("Private things are taken out, and you read it first"); color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); elide: Text.ElideRight; Layout.fillWidth: true }
+                        }
+                        SettingsLabel { text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22); Accessible.ignored: true }
                     }
                 }
                 SettingsItemDelegate {

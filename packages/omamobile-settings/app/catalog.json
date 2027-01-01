@@ -46,6 +46,7 @@
         "icon": "apps",
         "page": "apps"
       },
+      {"id": "report", "title": "Report a problem", "detail": "Private things are taken out, and you read it first", "icon": "system", "page": "report"},
       {
         "id": "about",
         "title": "About phone",
@@ -122,6 +123,7 @@
     "rows": []
   },
   "network": {"title": "Network details", "rows": []},
+  "report": {"title": "Report a problem", "rows": []},
   "apps": {
     "title": "Apps",
     "rows": []

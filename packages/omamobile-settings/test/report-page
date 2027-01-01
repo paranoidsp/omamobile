@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The Report a problem page by touch, offscreen: report-page [PICTURES_DIR]
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - Report a problem page # skipped: no qmltestrunner"; exit 0; }
+[[ $# -gt 0 ]] || exec "$runner" -input "$here/report-page.qml"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; ln -s "$here/../app" "$t/app"
+sed "s#readonly property string shots: \"\"#readonly property string shots: \"$1\"#" "$here/report-page.qml" >"$t/test/report-page.qml"
+"$runner" -input "$t/test/report-page.qml"

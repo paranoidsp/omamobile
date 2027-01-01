@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-90 (unreleased)
+
+- Report a problem (on the first page of Settings): write what went wrong and get a report to read and change, with the
+  versions, the failed services and the end of their logs. Numbers, addresses, network names and your serial number are
+  taken out, also from what you wrote; names of people in running text can remain. Copy it, save it as a file, or open
+  the project's issue page with it filled in. Nothing is sent by itself.
+
 ## 0.2.0-88 (unreleased)
 
 - Sound & Haptics has a page Vibration: for the alarm, a call, a notification and a key press you set how strong and how

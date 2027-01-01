@@ -28,6 +28,8 @@ install -Dm755 "$source_dir/backends/apps.sh" "$dest/usr/lib/omamobile-settings/
 install -Dm755 "$source_dir/backends/haptics.sh" "$dest/usr/lib/omamobile-settings/backends/haptics.sh"
 install -Dm755 "$source_dir/backends/netinfo.sh" "$dest/usr/lib/omamobile-settings/backends/netinfo.sh"
 install -Dm755 "$source_dir/backends/netinfo.py" "$dest/usr/lib/omamobile-settings/backends/netinfo.py"
+install -Dm755 "$source_dir/backends/report.sh" "$dest/usr/lib/omamobile-settings/backends/report.sh"
+install -Dm755 "$source_dir/backends/report.py" "$dest/usr/lib/omamobile-settings/backends/report.py"
 install -Dm755 "$source_dir/backends/alarms.sh" "$dest/usr/lib/omamobile-settings/backends/alarms.sh"
 install -Dm755 "$source_dir/backends/hotspot.sh" "$dest/usr/lib/omamobile-settings/backends/hotspot.sh"
 install -Dm755 "$source_dir/backends/hotspot.py" "$dest/usr/lib/omamobile-settings/backends/hotspot.py"

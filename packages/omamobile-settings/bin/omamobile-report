@@ -82,6 +82,11 @@ def known_names():
         key, _, value = line.partition("=")
         if key == "PRETTY_HOSTNAME":
             whole(value.strip().strip("\"'"))
+    # the phone's own serial number, however a log or its owner writes it
+    whole(read("/sys/firmware/devicetree/base/serial-number").strip())
+    serial = re.search(r"androidboot\.serialno=(\S+)", read("/proc/cmdline"))
+    if serial:
+        whole(serial.group(1))
     # contacts
     for card in glob.glob(os.path.expanduser("~/.local/share/contacts/**/*.vcf"), recursive=True):
         try:
@@ -213,8 +218,9 @@ SECRET_WORD = (r"(?:password|passwd|passphrase|passcode|pass|pwd|psk|pin|puk|sec
 VALUE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;&\"'}\]]+)"
 SECRET = rx(r"((?<![A-Za-z])" + SECRET_WORD + r"s?[\"']?\s*(?:[:=]|=>)\s*)(?!GONE)" + VALUE)
 SECRET_ARG = rx(r"((?:--?|\.)(?:password|passwd|psk|token|secret|pin|key|wep-key0)[ =]+)" + VALUE)
-SECRET_SAID = rx(r"\b((?:password|passphrase|passcode|psk|pin|puk|otp|verification code|unlock code)(?:\s+(?:is|was|code))?\s+)"
-                 r"(\"[^\"\n]*\"|'[^'\n]*'|(?=[^\s]*\d)\S+)")
+SECRET_SAID = rx(r"\b((?:password|passphrase|passcode|psk|pin|puk|otp|verification code|unlock code|"
+                 r"serial ?(?:number|no\.?)|s/n)(?:\s+(?:is|was|code))?:?\s+)"
+                 r"(\"[^\"\n]*\"|'[^'\n]*'|(?=[^\s]*\d)\S*?[^\s,;](?=[,;]*(?:\s|$)))")
 
 MAC = rx(r"(?<![0-9a-f])(?:[0-9a-f]{2}([:\-_])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|"
          r"(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2})(?![0-9a-f])")
@@ -359,6 +365,7 @@ def clean(text, names=None, models=None):
     models = model_names() if models is None else models
     text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u2060\ufeff\ue000-\uf8ff]", "",
                   unicodedata.normalize("NFC", text))
+    text = text.replace("[removed]", GONE)      # cleaned before: a second look leaves it as it is
     text = re.sub(r"\S{300,}", GONE, text)
     kept = []
 

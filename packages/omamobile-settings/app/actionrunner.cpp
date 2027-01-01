@@ -31,6 +31,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         // state reads pacman's database, stop waits for the app to close
         // addresses and DNS as they are now; test and ids run on a tap
         {"netinfo", {1, 1 << 16, 30000, {}}},
+        // the words and the report come on stdin; make asks the version and the logs of failed services
+        {"report", {1, 1 << 20, 40000, {{"make", 120000}}}},
         {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
         // note reads its text from stdin; send asks GitHub twice
