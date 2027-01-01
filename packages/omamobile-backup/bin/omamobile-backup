@@ -467,7 +467,7 @@ def backup(manual):
                                 watch=lambda: why_not(manual), progress=lambda p: note(percent=int(p * 100)))
         done = next(json.loads(x) for x in reversed(lines) if '"summary"' in x)
         size, before = done["total_bytes_processed"], state.get("size", 0)
-        state = note(last_ok=start, problem="", waits="", size=size, sent=done.get("data_added_packed", 0), seconds=int(time.time() - start),
+        state = note(last_ok=start, percent=100, problem="", waits="", size=size, sent=done.get("data_added_packed", 0), seconds=int(time.time() - start),
                      files=done["total_files_processed"], unread=err.count('"message_type":"error"'), known=have + [done["snapshot_id"][:8]])
         if c.pop("waiting", None):
             save(CONF + "/conf.json", c)
