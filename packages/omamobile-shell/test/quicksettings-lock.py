@@ -32,6 +32,11 @@ TestCase {
     Page { id: wifiPicker }
     Page { id: bluetoothPanelItem }
     Page { id: recordPanelItem }
+    Page { id: tailscalePage }
+    Page { id: timerPage }
+    Page { id: awakePage }
+    Page { id: historyPage }
+    Page { id: readingPage }
     OPENPAGE
     CHECK
     function answer(locked) {

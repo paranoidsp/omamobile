@@ -59,6 +59,13 @@ TestCase {
     QtObject { id: editor; property string text; property bool focus }
     Timer { id: deliveredTimer }
     Timer { id: startTimeout }
+    // the fork's own: a follow-up's target, the spoken phrases and the desk
+    Timer { id: undoTimeout }
+    property string jobTarget: ""
+    property var offer: null
+    property var deskView: null
+    QtObject { id: desk; property bool on: false; function close() {} function say(words, target) {} }
+    function runSpoken(argv) {}
     function sendAsk(text) {
         asked = asked.concat([text]);
     }
