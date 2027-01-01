@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-97 (unreleased)
+
+- Searching in Settings: a setting with your words as you typed them now comes first, above those that only have
+  each word somewhere.
+
 ## 0.2.0-96 (unreleased)
 
 - A setting's own page says at the top where it belongs, for example "Keyboard > Typing". A tap on either part opens

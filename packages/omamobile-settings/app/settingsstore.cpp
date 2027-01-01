@@ -651,15 +651,26 @@ QVariantList SettingsStore::settingsIn(const QString &category) const {
 }
 
 QVariantList SettingsStore::search(const QString &query) const {
-    QVariantList out;
-    const auto words = query.simplified().split(' ', Qt::SkipEmptyParts);   // every word, in any order
-    if (words.isEmpty()) return out;
+    const auto phrase = query.simplified();
+    const auto words = phrase.split(' ', Qt::SkipEmptyParts);   // every word, in any order
+    if (words.isEmpty()) return {};
+    const auto allIn = [&words](const QString &text) {
+        return std::all_of(words.begin(), words.end(), [&text](const QString &w) { return text.contains(w, Qt::CaseInsensitive); });
+    };
+    QVariantList ranked[6];   // the words as typed come first; inside a rank the order stays as it was
     for (const auto &v : m_settings) {
         const auto s = v.toMap();
-        const auto hay = QStringList{s.value("id").toString(), s.value("title").toString(), s.value("summary").toString(),
-                                     s.value("page").toString(), s.value("section").toString(), s.value("keywords").toString()}.join(' ');
-        if (std::all_of(words.begin(), words.end(), [&hay](const QString &w) { return hay.contains(w, Qt::CaseInsensitive); })) out.append(s);
+        const auto title = s.value("title").toString();
+        const QStringList rest{s.value("summary").toString(), s.value("page").toString(), s.value("section").toString(), s.value("keywords").toString()};
+        if (!allIn(QStringList{s.value("id").toString(), title, rest.join(' ')}.join(' '))) continue;
+        const auto said = [&phrase](const QString &text) { return text.contains(phrase, Qt::CaseInsensitive); };
+        const auto labels = s.value("labels").toMap().values();   // a choice's name counts for the order, not for what is found
+        const int rank = title.startsWith(phrase, Qt::CaseInsensitive) ? 0 : said(title) ? 1 : said(s.value("short").toString()) ? 2
+            : allIn(title) ? 3 : std::any_of(rest.begin(), rest.end(), said) || std::any_of(labels.begin(), labels.end(), [&said](const QVariant &l) { return said(l.toString()); }) ? 4 : 5;
+        ranked[rank].append(s);
     }
+    QVariantList out;
+    for (const auto &list : ranked) out += list;
     return out;
 }
 

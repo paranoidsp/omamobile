@@ -296,6 +296,50 @@ private slots:
         qputenv("OMAMOBILE_SETTINGS_CLI", cli);
         QFile::remove(m_dir.path() + "/state/app-cache.json");
     }
+    // The words as typed come before the single words found here and there (settings-search-order). The fixture's
+    // rows stand in the order of their ids, and the ones that only hold the single words come first in it.
+    void searchPutsTheTypedWordsFirst() {
+        const auto d = m_dir.path() + "/search";
+        QDir().mkpath(d + "/schema");
+        QFile f(d + "/schema/10.toml");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        int order = 0;
+        const auto knob = [&](const char *id, const char *title, const char *summary, const char *more = "") {
+            f.write(QStringLiteral("[\"%1\"]\ntitle = \"%2\"\nsummary = \"%3\"\npage = \"System\"\norder = %5\ntype = \"bool\"\ndefault = false\n%4")
+                    .arg(id, title, summary, more).arg(++order).toUtf8());
+        };
+        knob("a.media", "Media volume", "All sounds in one place.");
+        knob("b.font", "Terminal font size", "For all terminals, in one step.");
+        knob("c.buzz", "Vibrate on ring", "A key or a button press rings.");
+        knob("d.symbols", "Hold a key for its symbol after", "How long a key press lasts.");
+        knob("e.words", "Press to show a key", "");
+        knob("f.signs", "Wi-Fi, mobile and battery", "Two icons, one sign, all the rest.", "labels = { all = \"all in one\" }\n");
+        knob("g.short", "Buzz strength", "", "short = \"key press\"\n");
+        knob("h.size", "All in one: size", "How large the sign is.");
+        knob("i.strength", "Key press strength", "");
+        knob("j.vibrate", "Vibrate on key press", "");
+        f.close();
+        const auto schema = qgetenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS");
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", (d + "/schema").toUtf8());
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", (d + "/schema").toUtf8());
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+        {
+            SettingsStore store;
+            QTRY_VERIFY_WITH_TIMEOUT(store.ready() && !store.busy(), 20000);
+            const auto found = [&store](const char *q) {
+                QStringList ids;
+                for (const auto &v : store.search(q)) ids << v.toMap().value("id").toString();
+                return ids;
+            };
+            QCOMPARE(found("all in one"), (QStringList{"h.size", "f.signs", "a.media", "b.font"}));
+            QCOMPARE(found("  Key  press "), (QStringList{"i.strength", "j.vibrate", "g.short", "e.words", "d.symbols", "c.buzz"}));
+            QVERIFY(found("").isEmpty());
+            QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        }
+        qputenv("OMAMOBILE_SETTINGS_SCHEMA_DIRS", schema);
+        qputenv("OMAMOBILE_SETTINGS_TRUST_DIRS", schema);
+        QFile::remove(m_dir.path() + "/state/app-cache.json");
+    }
     // Regression settings-slow-start: the rows of the last run are there at once but never pass for the phone's state;
     // each value counts when its own probe has answered; a hung probe costs its own row only.
     static QVariantMap row(const SettingsStore &store, const QString &id) { return store.setting(id); }
