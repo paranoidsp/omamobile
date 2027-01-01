@@ -28,7 +28,7 @@ mkdir -p "$tmp/home" "$tmp/a b"
 
 # unread FILE...: the engine's message for each file it can't read. A module
 # or type that isn't here is not one, nor a script a test puts beside its own
-# QML file when it runs.
+# QML file when it runs (entries.js and StorageHarness are made that way too).
 unread() {
   python3 -I - "$tmp/tst_parse.qml" "$@" <<'EOF'
 import json, pathlib, sys
@@ -54,7 +54,7 @@ EOF
     "$runner" -input "$tmp/tst_parse.qml" > "$tmp/out" 2>&1 || true
   grep -c "QML-DONE $#\$" "$tmp/out" > /dev/null || { cat "$tmp/out" >&2; fail "the engine was asked about all $# files"; }
   sed -n 's/.*QML-ERR //p' "$tmp/out" |
-    grep -vE '/test/.*\.js: No such file or directory$|: (module "[^"]*" (version [0-9.]+ )?is not installed|module "[^"]*" plugin "[^"]*" not found|Type [A-Za-z0-9_.]+ unavailable|Script .+ unavailable|"[^"]*": no such directory)' || true
+    grep -vE '/(test/.*|app/entries)\.js: No such file or directory$|: StorageHarness is not a type$|: (module "[^"]*" (version [0-9.]+ )?is not installed|module "[^"]*" plugin "[^"]*" not found|Type [A-Za-z0-9_.]+ unavailable|Script .+ unavailable|"[^"]*": no such directory)' || true
 }
 
 # What it finds and what it leaves alone, with a module that isn't here, in

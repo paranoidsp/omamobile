@@ -315,7 +315,6 @@ expect "$out" "data_status=Example LTE" "a broken settings file doesn't lose the
 rm "$tmp/state/sit.conf" "$fake/systemctl"
 pass "tile-state.sh says Roaming, paused when roaming with data roaming off"
 
-rm "$fake/systemctl"
 # No modem: with no state file the tile has no backend (data=none), and the
 # one line omamobile-modem-start leaves when it refuses to start the modem
 # (/run/omamobile/modem-refused) becomes the status, cut to a tile's width;
