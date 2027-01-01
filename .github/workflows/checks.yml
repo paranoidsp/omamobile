@@ -66,12 +66,16 @@ jobs:
     name: Tests, part ${{ matrix.shard }}
     needs: plan
     runs-on: ubuntu-24.04
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      options: --privileged   # omamobile-backup's tests run bwrap, which makes a user namespace
     timeout-minutes: 30
     strategy:
       fail-fast: false   # one run shows every fault
       matrix: ${{ fromJSON(needs.plan.outputs.plan) }}
     steps:
+      - name: User namespaces for an ordinary user (Ubuntu's AppArmor forbids them)
+        run: "[[ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] || echo 0 > /proc/sys/kernel/apparmor_restrict_unprivileged_userns"
       - name: Packages the tests use
         run: |
           pacman -Syu --noconfirm --needed git base-devel e2fsprogs zstd lz4 openssl \
