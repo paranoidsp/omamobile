@@ -211,7 +211,7 @@ blobs=$(grep -vE '\.(png|jpe?g|svg|webp|ico|woff2?|ttf|otf)$' <<<"$raw_blobs" ||
 own_sounds=
 while read -r sha path; do
   [[ $path == *sounds/*.oga ]] || continue
-  git ls-tree --name-only "$sha" "${path%%sounds/*}sounds/" | grep -qE '/make-[a-z]+\.py$' && own_sounds+="$sha $path"$'\n'
+  git ls-tree --name-only "$sha" "${path%%sounds/*}sounds/" | grep -cE '/make-[a-z]+\.py$' >/dev/null && own_sounds+="$sha $path"$'\n'
 done <<<"$blobs"
 [[ -z $own_sounds ]] || blobs=$(grep -vxFf <(printf '%s' "$own_sounds") <<<"$blobs" || true)
 named=$(grep -iE "$blob_ext" <<<"$raw_named" || true)
