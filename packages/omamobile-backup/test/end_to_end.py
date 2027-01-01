@@ -263,6 +263,7 @@ try:
     sys.path.insert(0, HERE)
     from importlib.machinery import SourceFileLoader
     tool = SourceFileLoader("tool", TOOL).load_module()
+    ok(tool.mount_points("1 2 0:3 / /run/media/owner/My\\040Zürich rw - vfat a b") == ["/run/media/owner/My Zürich"], "a stick's name with a space and an umlaut")
     other = tool.grouped(tool.new_code())
     rc, said = b.run("connect", f"{T}/stick", typed=other + "\n")
     ok(rc == 1 and "wrong code" in said and not os.path.exists(b.path(".config/omamobile/backup/conf.json")), "a wrong code opens nothing", said)
