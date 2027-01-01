@@ -111,10 +111,12 @@ def output(*argv):
 def one_at_a_time():
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     lock = os.open(STATE + "/lock", os.O_WRONLY | os.O_CREAT, 0o600)   # held until this program ends
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise Fail("Another backup job is running.", 75) from None
+    for _ in range(10):   # the Settings page looks at the lock for a moment (running)
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            time.sleep(0.1)
+    raise Fail("Another backup job is running.", 75)
 
 
 def conf():
