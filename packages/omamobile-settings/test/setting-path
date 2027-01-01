@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Where a setting belongs, tapped offscreen: the path on its page, and the ways back: setting-path [PICTURES_DIR]
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - setting path # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"; cp "$here/setting-path.qml" "$t/test/"
+sed -i 's/^    readonly property var tokens: .*/    property var tokens: ({})/' "$t/app/SettingsStyle.qml"
+[[ $# -eq 0 ]] || sed -i "s#readonly property string shots: \"\"#readonly property string shots: \"$1\"#" "$t/test/setting-path.qml"
+python3 -I - "$t/app/entries.js" "$here"/../settings.d/*.toml <<'P'
+import json, sys, tomllib
+out = {}
+def walk(t, p):
+    for k, v in t.items():
+        if isinstance(v, dict):
+            i = p + "." + k if p else k
+            if isinstance(v.get("type"), str):
+                out[i] = {x: v[x] for x in ("title", "summary", "page", "section", "group", "type", "min", "max", "step", "unit", "choices", "labels", "default", "preview", "risk") if x in v}
+            else:
+                walk(v, i)
+# stand-ins for settings other packages bring (keyboard, lock, battery history)
+out.update({"keyboard.hold-ms": {"title": "Hold a key for its symbol after", "page": "Keyboard", "section": "Typing", "type": "int", "min": 200, "max": 420, "unit": "ms", "default": 420},
+            "keyboard.autocorrect": {"title": "Autocorrect", "page": "Keyboard", "section": "Typing", "type": "bool", "default": True},
+            "lock.pattern": {"title": "Unlock with a pattern", "page": "Lock & Security", "section": "Screen lock", "type": "bool", "default": False},
+            "stats.history_days": {"title": "Keep battery history", "page": "Power & Battery", "section": "Battery history", "type": "int", "min": 1, "max": 90, "default": 30}})
+for f in sys.argv[2:]:
+    walk(tomllib.load(open(f, "rb")), "")
+open(sys.argv[1], "w").write(".pragma library\nvar all = " + json.dumps(out) + "\n")
+P
+"$runner" -input "$t/test/setting-path.qml"
