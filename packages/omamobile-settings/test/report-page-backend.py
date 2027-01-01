@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as root:
     r = run(env, "open", made["report"])
     url = read("url")
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-    check(r == {"done": "open", "pasted": False} and url.startswith("https://github.com/paranoidsp/omamobile/issues/new?"),
+    check(r == {"done": "open", "pasted": False} and url.startswith("https://github.com/paranoidsp/omamobile-sm8150-repo/issues/new?"),
           "open gives the browser the new-issue page")
     check(query["title"][0].startswith("Calls drop at home") and len(query["title"][0]) <= 73 and "x.service" in query["body"][0],
           "with a short title and the report")

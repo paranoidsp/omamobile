@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.2.0-90 (unreleased)
+## 0.2.0-91 (unreleased)
 
 - Report a problem (on the first page of Settings): write what went wrong and get a report to read and change, with the
   versions, the failed services and the end of their logs. Numbers, addresses, network names and your serial number are

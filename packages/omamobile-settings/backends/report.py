@@ -27,7 +27,7 @@ import time
 import urllib.parse
 
 # where a report goes
-ISSUES_REPOSITORY = "paranoidsp/omamobile"
+ISSUES_REPOSITORY = "paranoidsp/omamobile-sm8150-repo"   # the packages for these phones
 
 MAX_WORDS, MAX_REPORT = 5000, 100000    # letters
 MAX_URL = 4000                          # bytes; GitHub refuses an address of about 8000, and its sign-in page doubles it
