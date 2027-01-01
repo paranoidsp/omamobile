@@ -120,6 +120,15 @@ test("commands: omamobile-update's, the PIN never in argv", () => {
   assert.deepStrictEqual(M.REBOOT_ARGV, ["omamobile-reboot"])
 })
 
+test("after a rollback the sheet shows what omamobile-update says, with no restart", () => {
+  assert.deepStrictEqual(M.ROLLBACK_ARGV, ["omamobile-update", "rollback-notice"])
+  const v = M.resultView({ result: "rolled-back", title: "The phone went back to the version before", message: "Why." })
+  assert.strictEqual(v.title, "The phone went back to the version before")
+  assert.strictEqual(v.body, "Why.")
+  assert.strictEqual(v.tone, "warn")
+  assert.strictEqual(v.restart, false)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try {

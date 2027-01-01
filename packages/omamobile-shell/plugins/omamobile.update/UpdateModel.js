@@ -8,6 +8,7 @@ var START_ARGV = ["omamobile-update", "start"]
 var STATUS_ARGV = ["omamobile-update", "status", "--json"]
 var ACK_ARGV = ["omamobile-update", "ack"]
 var NOTIFY_ARGV = ["omamobile-update", "notify-check"]
+var ROLLBACK_ARGV = ["omamobile-update", "rollback-notice"]
 var REBOOT_ARGV = ["omamobile-reboot"]
 var MAX_DETAIL_LINES = 400
 
@@ -131,6 +132,10 @@ function resultView(r) {
     tone = "bad"
     body = "Nothing was changed."
     break
+  case "rolled-back":
+    title = String(r.title || "The phone went back to the version before")
+    tone = "warn"
+    break
   case "boot-unverified":
     title = "Do not restart the phone"
     tone = "bad"
@@ -170,7 +175,7 @@ function startOutcome(exitCode) {
 if (typeof module !== "undefined") {
   module.exports = {
     CHECK_ARGV: CHECK_ARGV, START_ARGV: START_ARGV, STATUS_ARGV: STATUS_ARGV, ACK_ARGV: ACK_ARGV,
-    NOTIFY_ARGV: NOTIFY_ARGV, REBOOT_ARGV: REBOOT_ARGV, MAX_DETAIL_LINES: MAX_DETAIL_LINES,
+    NOTIFY_ARGV: NOTIFY_ARGV, ROLLBACK_ARGV: ROLLBACK_ARGV, REBOOT_ARGV: REBOOT_ARGV, MAX_DETAIL_LINES: MAX_DETAIL_LINES,
     parseJson: parseJson, parseEvent: parseEvent, appendDetail: appendDetail, overview: overview,
     batteryText: batteryText, patchesText: patchesText, resultView: resultView, startOutcome: startOutcome
   }
