@@ -319,12 +319,11 @@ try:
     ok(b.run("list")[0] == 0 and len(store("keys")) == 2, "the phone goes on; two keys, no more")
 
     # ---- a cut in the middle of a backup
-    b.write("Videos/long.mp4", os.urandom(60_000_000))
+    b.write("Videos/long.mp4", os.urandom(300_000_000))     # a fast computer is through 60 MB before the cut
     n = len(store("snapshots"))
     p = b.start("now")
     while p.poll() is None and not any(os.path.getmtime(x) > time.time() - 2 and os.path.getsize(x) > 1_000_000 for x in store("data")):
         time.sleep(0.01)
-    time.sleep(0.15)
     cut = p.poll() is None
     subprocess.run(["pkill", "-KILL", "-f", f"{T}/stick/phone-backup"], check=False)
     p.kill()
