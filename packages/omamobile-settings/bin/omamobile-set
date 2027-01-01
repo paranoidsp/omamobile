@@ -6,6 +6,8 @@ are forward commits; history is never rewritten.
 
   omamobile-set list [--json] [--page P] [--probe]     every setting, its value and the layer it comes from
   omamobile-set describe ID                            schema entry plus the value in each layer
+  omamobile-set profile NAME                           read only, JSON: what that profile holds and pins, and what
+                                                       switching to it would change here
   omamobile-set get ID [--live] [--json]               effective value (--live: ask the backend)
   omamobile-set set ID VALUE [--scope phone|profile|common] [--actor A] [--reason TEXT] [--no-confirm]
                                                        [--later]: applied at once, and kept over a restart, but the
@@ -598,6 +600,16 @@ class Repo:
         self.git("update-ref", self.ref, c, tip)
         self.known.clear()
         return True
+
+    def with_main(self):
+        """The revision a reapply would read: take_main's result without moving the branch (a tree id when it merges)."""
+        main, tip = self.rev("refs/heads/main"), self.tip()
+        if not main or not tip:
+            return tip or main
+        if self.git("merge-base", "--is-ancestor", main, tip, check=False).returncode == 0:
+            return tip
+        r = self.git("merge-tree", "--write-tree", "-X", "ours", tip, main, check=False)
+        return r.stdout.split()[0] if r.returncode == 0 else tip
 
     def commit(self, files, message, actor):
         """files: {path: text or None (delete)}. One commit on phone/<id>; returns sha or None if nothing changed."""
@@ -1505,6 +1517,46 @@ def profile_record_path(ctx):
     return f"settings/phones/{ctx.repo.phone}.applied"
 
 
+UNTOUCHED = object()
+
+
+def reapply_look(ctx, w, i, once, last):
+    """What a reapply does with one setting, without doing it: (the value to remember as applied, for enforce = "once",
+    or DEFAULT; the journal's value; what the phone has now when it is to be set to that value, else UNTOUCHED)."""
+    s = ctx.schema.get(i)
+    keep = DEFAULT
+    if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
+        return keep, None, UNTOUCHED
+    if s.get("enforce") is False or is_user_data(ctx.schema, i):
+        return keep, None, UNTOUCHED   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
+    v = w.effective(i)
+    if s.get("enforce") == "once" and v is not None:
+        if (once[i] if i in once else last and last.effective(i)) == v:
+            keep = v
+            if i not in w.locks:
+                return keep, v, UNTOUCHED   # applied before; what the phone shows now was chosen elsewhere since
+    if v is None or not available(s):
+        return keep, v, UNTOUCHED
+    try:
+        cur = live_get(s) if ("get" in s or "toggle" in s) else DEFAULT
+    except Fail:
+        cur = DEFAULT
+    if cur == v:
+        return v, v, UNTOUCHED
+    return keep, v, cur
+
+
+def last_applied(ctx, profile):
+    """The values the last reapply left, when it was for this profile (else None)."""
+    try:
+        d = json.load(open(os.path.join(STATE, "applied.json")))
+        if d["profile"] == profile and d["head"]:
+            return World(ctx.repo, d["head"], profile, ctx.schema)
+    except (OSError, ValueError, KeyError, TypeError, Fail):
+        pass
+    return None
+
+
 def cmd_reapply(ctx, a, actor=None, quiet=False):
     """Apply every effective value (live state may differ from the journal: profile switch, host update, boot)."""
     actor = actor or a.get("actor") or guess_actor()
@@ -1517,34 +1569,14 @@ def cmd_reapply(ctx, a, actor=None, quiet=False):
         once, once_now = once_load() or {}, {}
         # A setting without a record (from before "once" existed): if the last start already applied this same value,
         # what differs now was changed by the owner since, so keep it.
-        last = None
-        try:
-            d = json.load(open(os.path.join(STATE, "applied.json")))
-            if d["profile"] == ctx.profile and d["head"]:
-                last = World(ctx.repo, d["head"], ctx.profile, ctx.schema)
-        except (OSError, ValueError, KeyError, TypeError, Fail):
-            pass
+        last = last_applied(ctx, ctx.profile)
         for i in sorted(w.ids()):
-            s = ctx.schema.get(i)
-            if not s or backend_kind(s) == "journal" or os.path.exists(pending_path(i)):
+            remember, v, cur = reapply_look(ctx, w, i, once, last)
+            if remember is not DEFAULT:
+                once_now[i] = remember
+            if cur is UNTOUCHED:
                 continue
-            if s.get("enforce") is False or is_user_data(ctx.schema, i):
-                continue   # a state the phone's own controls also change (radios, do not disturb): set it, never re-assert it
-            v = w.effective(i)
-            if s.get("enforce") == "once" and v is not None:
-                if (once[i] if i in once else last and last.effective(i)) == v:
-                    once_now[i] = v
-                    if i not in w.locks:
-                        continue   # applied before; what the phone shows now was chosen elsewhere since
-            if v is None or not available(s):
-                continue
-            try:
-                cur = live_get(s) if ("get" in s or "toggle" in s) else DEFAULT
-            except Fail:
-                cur = DEFAULT
-            if cur == v:
-                once_now[i] = v
-                continue
+            s = ctx.schema[i]
             try:
                 apply_one(s, v)
                 applied.append(i)
@@ -1857,6 +1889,66 @@ def cmd_build(ctx, a):
     for wn in warnings:
         print(f"warning: {wn}", file=sys.stderr)
     return 1 if errors else 0
+
+
+# ---------- a profile's content ----------
+
+def cmd_profile(ctx, a):
+    """Read only: what profile NAME holds and pins, and what switching to it would change on this phone."""
+    name = a["pos"][0]
+    if not NAME_RE.match(name):
+        raise Fail(f"bad profile name {name!r}", 2)
+    rev = ctx.repo.with_main() if os.path.isdir(os.path.join(ctx.repo.path, ".git")) else None
+    waiting = waiting_load()
+    now = World(ctx.repo, rev, ctx.profile, ctx.schema).lay(waiting)
+    new = World(ctx.repo, rev, name, ctx.schema).lay(waiting)
+
+    def about(i):
+        s = ctx.schema.get(i) or {}
+        return {"id": i, "title": s.get("title") or i, "category": app_page(s) if s else "Other",
+                "group": s.get("group", ""), "order": s.get("order", 1000)}
+
+    rows = []
+    for i in sorted(set(new.layers["profile"]) | new.locks, key=lambda i: (about(i)["category"], about(i)["order"], i)):
+        s = ctx.schema.get(i)
+        pinned = i in new.locks
+        d = dict(about(i), pinned=pinned, value=None)
+        if i in new.layers["profile"]:
+            raw = new.layers["profile"][i]
+            try:
+                d["value"] = coerce(s, raw) if s else raw
+            except Fail:
+                d["value"] = raw
+        own = new.layers["phone"].get(i, DEFAULT)
+        if own is not DEFAULT and new.source(i) == "phone":
+            v = new.effective(i)
+            if d["value"] is None or v != d["value"]:
+                d["phone"] = v
+        rows.append(d)
+
+    changes = []
+    if name != ctx.profile:
+        once, last = once_load() or {}, last_applied(ctx, name)
+
+        def change(i):
+            s = ctx.schema.get(i)
+            if not s:
+                return None
+            old, val = now.effective(i), new.effective(i)
+            if backend_kind(s) != "journal":
+                cur = reapply_look(ctx, new, i, once, last)[2]
+                if cur is UNTOUCHED:
+                    return None
+                if cur is not DEFAULT:
+                    old = cur
+            return None if old == val or val is None else dict(about(i), old=old, new=val)
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(PROBE_JOBS) as pool:
+            changes = [c for c in pool.map(change, sorted(now.ids() | new.ids())) if c]
+        changes.sort(key=lambda d: (d["category"], d["order"], d["id"]))
+    print(json.dumps({"profile": name, "active": name == ctx.profile, "settings": rows, "changes": changes}, default=str))
+    return 0
 
 
 # ---------- build --stream: the Settings app's reader ----------
@@ -2339,13 +2431,13 @@ def main(argv):
                 "revert": cmd_revert, "rollback": cmd_rollback, "_session-end": cmd_session_end, "diff": cmd_diff, "confirm": cmd_confirm,
                 "pending": cmd_pending,
                 "reapply": cmd_reapply, "restore": cmd_restore, "tick": cmd_tick, "good": cmd_good, "build": cmd_build,
-                "_expire": cmd_expire, "save": cmd_save}
+                "_expire": cmd_expire, "save": cmd_save, "profile": cmd_profile}
         if a.get("help"):
             a["cmd"] = "help"
         if a["cmd"] in ("help", "-h", "--help") or a["cmd"] not in cmds:
             print(__doc__.strip(), file=sys.stderr if a["cmd"] not in ("help", "-h", "--help") else sys.stdout)
             return 0 if a["cmd"] in ("help", "-h", "--help") else 2
-        if a["cmd"] in ("describe", "get", "set", "reset") and not a["pos"]:
+        if a["cmd"] in ("describe", "get", "set", "reset", "profile") and not a["pos"]:
             raise Fail(f"usage: omamobile-set {a['cmd']} ID ...", 2)
         if a.get("later") and a["cmd"] != "set":
             raise Fail("--later is for set only", 2)

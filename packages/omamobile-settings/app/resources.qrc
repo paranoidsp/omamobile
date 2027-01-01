@@ -13,6 +13,7 @@
     <file>HotspotPage.qml</file>
     <file>ReportPage.qml</file>
     <file>BackupPage.qml</file>
+    <file>ProfilePage.qml</file>
     <file>SettingsTextArea.qml</file>
     <file>KeyboardVersionPage.qml</file>
     <file>KeyboardWordsPage.qml</file>

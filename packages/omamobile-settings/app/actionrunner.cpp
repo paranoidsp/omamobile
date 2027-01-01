@@ -33,6 +33,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"netinfo", {1, 1 << 16, 30000, {}}},
         // the words and the report come on stdin; make asks the version and the logs of failed services
         {"report", {1, 1 << 20, 40000, {{"make", 120000}}}},
+        // show NAME: what a profile holds; it asks the phone for the state of each setting a switch would set
+        {"profile", {2, 1 << 18, 60000, {}, QRegularExpression("\\A[a-z0-9][a-z0-9_-]{0,31}\\z")}},
         // places, codes and names come on stdin; a cloud is slow, and each new key takes restic a second or two
         {"backup", {3, 1 << 18, 120000, {{"get", 20000}, {"setup", 300000}, {"connect", 300000}, {"code", 300000}, {"one", 600000}}}},
         {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},

@@ -4,7 +4,7 @@
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=92
+pkgrel=93
 pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
@@ -30,6 +30,7 @@ package_omamobile-settings() {
               'brightnessctl: display brightness'
               'python-dbus: the hotspot name and password'
               'polkit: root-backed settings and pattern enrolment'
+              'omamobile-fleet-agent>=0.4.15: profiles, and on a profile’s page what it does besides settings'
               'omamobile-skills: default agent skills (including omamobile-settings)'
               'omamobile-settings-app: the Settings app')
   "$startdir/install" "$pkgdir" core
@@ -37,7 +38,8 @@ package_omamobile-settings() {
 
 package_omamobile-settings-app() {
   pkgdesc="The omamobile Settings app (Qt): categories, history and undo for every setting"
-  # the app reads through `omamobile-set build --stream` (0.2.0-24); Backup has its backend in the core (0.2.0-92)
-  depends=("omamobile-settings>=0.2.0-92" omarchy polkit qt6-base qt6-declarative qt6-svg)
+  # the app reads through `omamobile-set build --stream` (0.2.0-24); a profile's page has its backend and `omamobile-set
+  # profile` in the core (0.2.0-93)
+  depends=("omamobile-settings>=0.2.0-93" omarchy polkit qt6-base qt6-declarative qt6-svg)
   "$startdir/install" "$pkgdir" app
 }

@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-93 (unreleased)
+
+- Profiles: a tap on a profile opens a page and switches nothing. It shows every setting the profile holds, grouped as in
+  Settings, with a lock sign on those it pins, and where this phone's own value wins. For a profile that isn't active it
+  starts with what would change, old value and new. Below: what it does besides settings (test unlock, SSH rules, its own
+  files, whether it asks for your password). "Switch to ..." at the bottom of the page is what switches. A tap on a
+  setting opens that setting. The part besides settings needs omamobile-fleet-agent 0.4.15 or newer.
+
 ## 0.2.0-92 (unreleased)
 
 - Backup (on the first page of Settings, where omamobile-backup is installed): choose a place, get a backup code once, see

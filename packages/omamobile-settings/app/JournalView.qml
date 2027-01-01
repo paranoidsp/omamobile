@@ -54,6 +54,7 @@ Item {
                                     : stack.depth === 1 ? "home" : "other"
     function openSetting(id) { stack.push(detailPage, { settingId: id }) }
     function openPassword() { stack.push(passwordPage) }
+    function openProfile(name) { stack.push(profilePage, { name: name }) }
     function openKeyboardVersion() { stack.push(keyboardVersionPage) }
     function openHotspot() { stack.push(hotspotPage) }
     function openKeyboardWords() { stack.push(keyboardWordsPage) }
@@ -386,7 +387,7 @@ Item {
                                 color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
                             }
                         }
-                        SettingsButton { text: qsTr("Switch"); onClicked: sheet.open() }
+                        SettingsButton { objectName: "profiles"; text: qsTr("Profiles"); onClicked: sheet.open() }
                     }
                 }
 
@@ -1033,6 +1034,11 @@ Item {
         }
     }
 
+    Component {
+        id: profilePage
+        ProfilePage { onOpenSetting: id => root.openSetting(id) }
+    }
+
     // ---- recent changes ---------------------------------------------------------------------------------------------
     Component {
         id: recentPage
@@ -1350,9 +1356,9 @@ Item {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
                 spacing: 12
                 Rectangle { Layout.alignment: Qt.AlignHCenter; width: 44; height: 4; radius: 2; color: SettingsStyle.separator }
-                SettingsLabel { text: qsTr("Switch profile"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
+                SettingsLabel { text: qsTr("Profiles"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
                 SettingsLabel {
-                    text: qsTr("A profile changes many settings at once and can pin some of them. Leaving carry, or a profile that turns the test unlock on, asks for your password.")
+                    text: qsTr("A profile changes many settings at once and can pin some of them. Tap one to see what is in it; nothing changes until you switch on its page.")
                     color: root.soft; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
                 SettingsLabel {
@@ -1367,8 +1373,8 @@ Item {
                     delegate: SettingsItemDelegate {
                         required property var modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(72, pc.implicitHeight + 24)
+                        objectName: "profile:" + modelData.n
                         highlighted: store.profile === modelData.n || store.switchingTo === modelData.n
-                        enabled: store.switchingTo === ""
                         contentItem: RowLayout {
                             id: pc
                             spacing: 12
@@ -1379,21 +1385,12 @@ Item {
                             }
                             SettingsBusy { running: store.switchingTo === modelData.n; visible: running; implicitWidth: 24; implicitHeight: 24 }
                             SettingsLabel {
-                                text: store.switchingTo === modelData.n ? qsTr("switching…") : store.profile === modelData.n ? qsTr("active") : qsTr("switch ›")
+                                text: store.switchingTo === modelData.n ? qsTr("switching…") : store.profile === modelData.n ? qsTr("active ›") : "›"
                                 color: store.profile === modelData.n || store.switchingTo === modelData.n ? root.accent : root.muted
                             }
                         }
-                        onClicked: if (store.profile !== modelData.n) store.switchProfile(modelData.n)
+                        onClicked: { sheet.close(); root.openProfile(modelData.n) }
                     }
-                }
-                SettingsLabel {
-                    visible: store.message !== "" && (store.switchingTo !== "" || store.message.indexOf("profile") >= 0 || store.messageIsError)
-                    text: store.message; color: store.messageIsError ? SettingsStyle.warning : root.soft
-                    wrapMode: Text.Wrap; Layout.fillWidth: true
-                }
-                SettingsLabel {
-                    text: qsTr("From a terminal:  omamobile-profile switch <name>")
-                    color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
             }
         }
@@ -1526,7 +1523,8 @@ Item {
                 if (arg === "go") { stack.currentItem.working = true; store.deleteHistory() }
             }
             else if (r === "profile") sheet.open()
-            else if (r.startsWith("switch:")) { sheet.open(); store.switchProfile(arg) }   // review render: switching
+            else if (r.startsWith("profilepage:")) root.openProfile(arg)
+            else if (r.startsWith("switch:")) { root.openProfile(arg); store.switchProfile(arg) }   // review render: switching
             else if (r.startsWith("set:")) {   // review render: a change being saved (ID=VALUE)
                 const id = arg.split("=")[0]
                 root.openSetting(id); store.set(id, Number(arg.split("=")[1]))

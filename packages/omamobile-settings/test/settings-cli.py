@@ -989,6 +989,41 @@ ok(json.loads(cli("save", check=0).stdout)["commit"] == tip() and git("rev-parse
 t3 = tip()
 ok("cut off" not in cli("restore", check=0).stderr and tip() == t3, "a whole journal is left alone")
 
+# --- a profile's content, read only: what it holds and pins, and what a switch would change
+open(os.path.join(repo, "settings/profiles/quiet.toml"), "w").write(
+    '"audio.bass" = 25\n"audio.volume" = 20\n"power.awake" = true\n"display.scale" = 3.0\n"gone.setting" = "x"\n')
+open(os.path.join(repo, "settings/profiles/quiet.locks"), "w").write("audio.bass\nlook.anim\n")
+git("add", "settings/profiles/quiet.toml", "settings/profiles/quiet.locks")
+git("commit", "-qm", "host: a quiet profile")
+cli("set", "audio.volume", "70", check=0)
+before_tip, before_state = tip(), {k: stored(k) for k in ("vol", "bass", "awake", "scale")}
+r = cli("profile", "quiet", check=0)
+doc = json.loads(r.stdout)
+rows = {d["id"]: d for d in doc["settings"]}
+changes = {d["id"]: (d["old"], d["new"]) for d in doc["changes"]}
+ok(set(rows) == {"audio.bass", "audio.volume", "power.awake", "display.scale", "gone.setting", "look.anim"} and not doc["active"],
+   "profile: every id of the profile and of its locks, also from a main the phone has not taken", r.stdout)
+ok(rows["audio.bass"]["pinned"] and rows["audio.bass"]["value"] == 25 and "phone" not in rows["audio.bass"]
+   and rows["look.anim"]["pinned"] and rows["look.anim"]["value"] is None and not rows["audio.volume"]["pinned"],
+   "profile: pins, and a pin without a value", r.stdout)
+ok(rows["audio.volume"]["phone"] == 70 and rows["audio.volume"]["value"] == 20, "profile: this phone's own value that wins")
+ok(changes.get("audio.bass", (None, None))[1] == 25 and "audio.volume" not in changes,
+   "profile: what a switch would change; the phone's own value stays", r.stdout)
+ok(tip() == before_tip and {k: stored(k) for k in before_state} == before_state, "profile: looking switches nothing")
+Q = {"OMAMOBILE_PROFILE": "quiet"}
+every = ["audio.bass", "audio.volume", "audio.bass", "display.scale", "display.zoom", "look.anim", "look.theme",
+         "power.awake", "haptics.keypress.strength"]
+had = {i: val(i) for i in every}
+backends = {k: stored(k) for k in ("vol", "bass", "awake", "scale")}
+applied = json.loads(cli("reapply", "--actor", "profile", env=Q, check=0).stdout)["applied"]
+has = {i: val(i, env=Q) for i in every}
+ok({i: (had[i], has[i]) for i in every if had[i] != has[i]} == changes,
+   "profile: after the switch exactly the said values differ", f"{changes} {had} {has}")
+ok(stored("bass") == str(changes["audio.bass"][1]) and stored("vol") == backends["vol"] and set(changes) <= set(applied) | {"gone.setting"},
+   "profile: and the phone was set to them", f"{applied} {backends}")
+ok(json.loads(cli("profile", "quiet", env=Q, check=0).stdout)["changes"] == [], "profile: the active one would change nothing")
+ok(cli("profile", "../x").returncode == 2 and cli("profile").returncode == 2, "profile: a bad or missing name is refused")
+
 # --- as installed: a small command and a module with its bytecode, the same tool
 stage = os.path.join(tmp, "stage")
 subprocess.run([os.path.join(HERE, "..", "install"), stage, "core"], check=True)

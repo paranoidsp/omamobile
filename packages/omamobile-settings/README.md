@@ -185,7 +185,8 @@ checked-out `main` is never touched, and nothing is ever pushed. A host pulls th
   (title, page, order, ...) or add a journal-only id.
 - Values: `settings/common.toml` < `settings/profiles/<active>.toml` < `settings/phones/<id>.toml`, merged by key.
   `settings/profiles/<p>.locks` pins ids to the profile. The active profile comes from
-  `/var/lib/omamobile/profile/current.json`.
+  `/var/lib/omamobile/profile/current.json`. `omamobile-set profile NAME` prints, as JSON and changing nothing, what
+  a profile holds and pins and what switching to it would change; the app's page of a profile shows that.
 - A change lands in `--scope common|profile|phone` if given, else in the topmost layer that already holds the
   key, else in the phone's layer. `per_device` settings stay in the phone's layer.
 - Rollback is always a new commit: `undo [ID]`, `revert COMMIT`, `rollback --to TIME|TAG|COMMIT [--scope ...]`.

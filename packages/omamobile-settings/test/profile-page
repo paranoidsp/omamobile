@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A profile's page by touch, offscreen: profile-page [PICTURES_DIR]
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+runner=$(command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
+[[ -x $runner ]] || { echo "ok - profile page # skipped: no qmltestrunner"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/test"; cp -r "$here/../app" "$t/app"; cp "$here/profile-page.qml" "$t/test/"
+[[ $# -eq 0 ]] || sed -i "s#readonly property string shots: \"\"#readonly property string shots: \"$1\"#" "$t/test/profile-page.qml"
+"$runner" -input "$t/test/profile-page.qml"
