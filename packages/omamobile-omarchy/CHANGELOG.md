@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.16 (unreleased)
+
+- The "New kernel at the next restart" notice goes away once the phone has restarted.
+- Looking for updates right after a restart tries once more while Wi-Fi is still joining. If it still fails, the message
+  says whether the phone has no network or a server didn't answer.
+
 ## 0.1.68-1.15 (unreleased)
 
 - After a restart, however it was done, the update sheet says "Updated" and no longer offers to restart again.

@@ -16,6 +16,9 @@ fake omarchy-done '[[ ! -e "'"$t"'/first-run-pending" ]] || { rm "'"$t"'/first-r
 fake omarchy-notification-dismiss 'echo "$1" >>"'"$t"'/dismissed"'
 fake omarchy-notification-wait 'exit 0'
 marker=$t/state/omamobile/cards-wifi-done
+echo boot-1 >"$t/boot_id"; export OMAMOBILE_BOOT_ID=$t/boot_id
+kernel="New kernel at the next restart"
+kernel_seen() { mkdir -p "$t/state/omamobile"; echo boot-1 >"$t/state/omamobile/cards-boot"; }
 run() { # run NETWORK INSTALLED COMMAND: sets out (what was taken back) and rc
   echo "$1" >"$t/net"; echo "$2" >"$t/installed"; : >"$t/dismissed"; rc=0
   PATH=$t/bin:$PATH XDG_STATE_HOME=$t/state OMAMOBILE_CARDS_SETTLE=0 OMAMOBILE_CARDS_POLL=0 OMAMOBILE_CARDS_QUIET=0.1 \
@@ -39,12 +42,19 @@ touch "$t/shell-down"; watch "the shell is gone: not done" connected "" "" 1 no;
 touch "$t/first-run-pending"; watch "first run still going: waits for it" connected "" "Setup Wi-Fi" 0 yes
 [[ ! -e $t/first-run-pending ]] || fail "the first run was never asked about"
 
+# the kernel card: this start's is left alone, the first login of the next start takes it back
+kernel_seen; run connected 4.6.3-1 update; is "the start the kernel card was sent in" "$out" ""
+echo boot-2 >"$t/boot_id"
+touch "$t/shell-down"; run connected 4.6.3-1 update; is "no shell yet" "$out" ""; rm "$t/shell-down"
+run connected 4.6.3-1 update; is "after the restart" "$out" "$kernel"
+run connected 4.6.3-1 update; is "a package change later in that start" "$out" ""
+rm "$t/state/omamobile/cards-boot"; run connected 4.6.3-1 update; is "the first login with this version" "$out" "$kernel"
 run connected 4.6.3-1 update; is "no offer" "$out" ""
 echo 'omarchy 4.6.3-1 -> 4.6.3-1.1' >"$t/state/omamobile/update/notified"
 run connected 4.6.3-1 update; is "the offered version is not installed" "$out" ""; is "not installed: exit" "$rc" 0
 run disconnected 4.6.3-1.1 update; is "the offered version is installed" "$out" "Update available"
 run disconnected 4.6.3-1.2 update; is "a later one is installed" "$out" "Update available"
-run connected 4.6.3-1.2 check; is "check does both" "$out" "Setup Wi-Fi,Update available"
+run connected 4.6.3-1.2 check; is "check does all" "$out" "Setup Wi-Fi,Update available"
 echo 'Omarchy update' >"$t/state/omamobile/update/notified"
 run disconnected 4.6.3-1.2 update; is "a marker that names no version" "$out" ""
 
@@ -57,4 +67,4 @@ for f in usr/lib/omamobile-omarchy/cards usr/lib/systemd/user/omamobile-cards-up
          usr/lib/systemd/user/graphical-session.target.wants/omamobile-cards-update.path; do
   [[ -e $t/stage/$f ]] || fail "not staged: $f"
 done
-echo "ok - the Wi-Fi card goes once connected and the watch ends for good; the update card goes once installed"
+echo "ok - the Wi-Fi card goes once connected and the watch ends for good; the update card goes once installed, the kernel card after the restart"

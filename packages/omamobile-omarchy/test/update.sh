@@ -48,8 +48,14 @@ while [[ \$1 != -- ]]; do shift; done; shift
 setsid "\$@" </dev/null >"$t/unit.out" 2>&1 &
 EOF
 printf '#!/bin/bash\nexit 3\n' >"$fake/systemctl"
+# the check's one retry: no real waiting, and a network the test sets
+printf '#!/bin/bash\necho "nm-online $*" >>"%s"\n' "$calls" >"$fake/nm-online"
+printf '#!/bin/bash\ncat "%s/net" 2>/dev/null || echo connected\n' "$t" >"$fake/nmcli"
+chmod +x "$fake/nm-online" "$fake/nmcli"
+export OMAMOBILE_NM_ONLINE=$fake/nm-online OMAMOBILE_NMCLI=$fake/nmcli OMAMOBILE_RETRY_SETTLE=0
 cat >"$fake/checkupdates" <<EOF
 #!/bin/bash
+if [[ -e "$t/sync-fail-once" ]]; then rm "$t/sync-fail-once"; echo "==> ERROR: Cannot fetch updates" >&2; exit 1; fi
 if [[ -e "$t/sync-fail" ]]; then cat "$t/sync-fail" >&2; exit 1; fi
 cat "$t/updates" 2>/dev/null
 [[ -s "$t/updates" ]] || exit 2
@@ -325,6 +331,18 @@ import json,sys; d=json.loads(sys.argv[1])
 assert not d[\"ok\"] and d[\"channel\"][\"empty\"] is False and d[\"channel\"][\"note\"] == \"\"
 assert any(b.startswith(\"could not check for updates\") and \"404\" in b for b in d[\"blockers\"]), d[\"blockers\"]
 " "$out"'
+# right after a restart the network may not be up yet: one quiet retry
+: >"$calls"; touch "$t/sync-fail-once"; mv "$t/sync-fail" "$t/sync-fail.keep"
+rc=0; out=$(python3 -I "$U" check --json 2>"$t/check-err") || rc=$?
+ok "check: a first failure is retried after waiting for the network, and says nothing on the sheet" '[[ $(grep -c "^nm-online -q -t 15$" "$calls") == 1 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"checked\"] is True and not any(b.startswith(\"could not check\") for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+ok "check: the failed step is named in the log, with the network state" 'grep -c "loading the package lists (checkupdates) failed, try 1 of 2, exit 1, network connected" "$t/check-err" >/dev/null'
+mv "$t/sync-fail.keep" "$t/sync-fail"; : >"$calls"; echo disconnected >"$t/net"
+rc=0; out=$(python3 -I "$U" check --json 2>"$t/check-err") || rc=$?
+ok "check: failed twice without a network: says so" '[[ $rc == 1 && $(grep -c "^nm-online" "$calls") == 1 && $(grep -c "try . of 2" "$t/check-err") == 2 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert any(\"the package lists didn\x27t load, the phone isn\x27t connected\" in b for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+echo connected >"$t/net"
+rc=0; out=$(python3 -I "$U" check --json 2>/dev/null) || rc=$?
+ok "check: failed twice with a network: a server didn't answer" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert any(\"a server didn\x27t answer\" in b for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+rm -f "$t/net"
 rc=0; out=$(python3 -I "$U" check) || rc=$?
 ok "a failed check doesn't say 0 packages to update" '[[ $rc == 1 && $out == *"; updates not checked"* && $out == *"Blocked: could not check for updates"* && $out != *"package(s) to update"* ]]'
 rc=0; out=$(python3 -I "$U" check --json) || rc=$?

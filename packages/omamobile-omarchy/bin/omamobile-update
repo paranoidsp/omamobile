@@ -110,6 +110,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import syslog
 import threading
 import time
 import urllib.error
@@ -166,6 +167,11 @@ ARCH = "aarch64"  # pacman's $arch on every phone
 INDEX = "omamobile.db"
 SYNC_FAILED = "could not check for updates"
 CHECK_FAILED = "checkupdates: "
+NM_ONLINE = os.environ.get("OMAMOBILE_NM_ONLINE", "nm-online")
+NMCLI = os.environ.get("OMAMOBILE_NMCLI", "nmcli")
+# right after a restart Wi-Fi is still joining: how long the check waits for it, then settles, before its one retry
+NETWORK_WAIT = 15
+RETRY_SETTLE = float(os.environ.get("OMAMOBILE_RETRY_SETTLE", "3"))
 
 # Packages a phone update must not install: other kernels and boot-image
 # tools (the phone boots from boot_b, which linux-omamobile's hook or
@@ -576,17 +582,53 @@ def patch_trial(targets, pinned=None):
     return refusal
 
 
+def note_check(text):
+    """A step of the check that failed, into the journal (journalctl -t omamobile-update) and stderr."""
+    print("omamobile-update: " + text, file=sys.stderr, flush=True)
+    syslog.openlog("omamobile-update")
+    syslog.syslog(syslog.LOG_WARNING, text)
+
+
+def network():
+    try:
+        out = subprocess.run([NMCLI, "-t", "-f", "STATE", "general"], capture_output=True, text=True, timeout=10,
+                             env=dict(os.environ, LC_ALL="C")).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return out or "unknown"
+
+
+def load_lists():
+    """checkupdates, and once more after a short wait when it failed. Raises as subprocess.run does."""
+    for attempt in (1, 2):
+        out = subprocess.run([CHECKUPDATES, "--nocolor"], capture_output=True, text=True, timeout=180)
+        if out.returncode in (0, 2):  # 2: nothing to update
+            return out
+        note_check("check: loading the package lists (checkupdates) failed, try %d of 2, exit %d, network %s: %s"
+                   % (attempt, out.returncode, network(), out.stderr.strip()[-200:] or "no message"))
+        if attempt == 1:
+            try:
+                subprocess.run([NM_ONLINE, "-q", "-t", str(NETWORK_WAIT)], timeout=NETWORK_WAIT + 2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(RETRY_SETTLE)
+    return out
+
+
 def pending_updates(offline=False):
     """(lines "name old -> new", [(name, version) to install or upgrade], error)"""
     if offline:
         return [], [], ""
     try:
-        out = subprocess.run([CHECKUPDATES, "--nocolor"], capture_output=True, text=True, timeout=180)
+        out = load_lists()
     except (OSError, subprocess.TimeoutExpired) as e:
+        note_check("check: loading the package lists (checkupdates) failed: %s" % e)
         return [], [], "%s%s" % (CHECK_FAILED, e)
-    if out.returncode not in (0, 2):  # 2: nothing to update
-        return [], [], "%s (offline, or a server is slow). Try again in a few minutes. (%s)" % (
-            SYNC_FAILED, out.stderr.strip()[-200:] or out.returncode)
+    if out.returncode not in (0, 2):
+        why = ("the phone isn't connected to a network" if network() in ("disconnected", "connecting", "asleep")
+               else "a server didn't answer or is slow")
+        return [], [], "%s: the package lists didn't load, %s. Try again in a few minutes. (%s)" % (
+            SYNC_FAILED, why, out.stderr.strip()[-200:] or out.returncode)
     lines = [l for l in out.stdout.splitlines() if l.strip()]
     db = checkup_db()
     targets = []
