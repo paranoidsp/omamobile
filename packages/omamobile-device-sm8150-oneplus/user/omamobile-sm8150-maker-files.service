@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Show which files of the phone's maker are missing
+ConditionPathExists=/run/omamobile-maker-files-missing
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do notify-send -u critical -h boolean:transient:true "Some parts of this phone will not work" "$(head -c 400 /run/omamobile-maker-files-missing)" && exit 0; sleep 5; done; exit 1'

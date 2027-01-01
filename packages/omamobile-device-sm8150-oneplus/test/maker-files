@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The maker's files come from the phone's own partitions; what is missing is told and never stops the start
+# (libexec/firmware-loader). Made-up partitions are folders here, `mount` only notes what it was asked for.
+set -u
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail() { echo "FAIL maker-files: $*" >&2; exit 1; }
+mkdir -p "$t/bin" "$t/parts"
+printf '#!/bin/sh\nexit 0\n' | tee "$t/bin/logger" >"$t/bin/true"
+printf '#!/bin/sh\nexit 1\n' >"$t/bin/mountpoint"
+printf '#!/bin/sh\n[ "$1 $2" = "-o ro,nodev,nosuid,noexec" ] || exit 9\necho "$3" >>"%s/mounts"\ncp -r "$3/." "$4"\n' "$t" >"$t/bin/mount"
+chmod +x "$t"/bin/*
+# the real script, with its folders moved and "is a block device" read as "is a folder"
+sed -e "s#=/run/#=$t/run/#; s#^FW_PARAM=.*#FW_PARAM=$t/path#; s#^SHARE=.*#SHARE=$t/share#; s#^LIBFW=.*#LIBFW=$t/libfw#" \
+  -e "s#/dev/disk/by-partlabel#$t/parts#; s#/usr/share/hexagonrpcd-oneplus#$t/hexagonrpcd#; s#/proc/cmdline#$t/cmdline#; s#/etc/omamobile/#$t/etc/#" \
+  -e 's#\[ -b "\$dev" \]#[ -d "$dev" ]#' libexec/firmware-loader >"$t/loader"
+grep -q "$t/parts" "$t/loader" && grep -q '\[ -d "$dev" \]' "$t/loader" || fail "the test no longer fits the script"
+phone() { # a phone with everything, Android 12: the speaker file is on odm
+  rm -rf "$t"/{run,parts,mounts,libfw,share,hexagonrpcd}; mkdir -p "$t/run" "$t/share"; : >"$t/path"; : >"$t/mounts"
+  echo 'quiet androidboot.slot_suffix=_b' >"$t/cmdline"
+  mkdir -p "$t"/parts/{modem_b/image,bluetooth_b/image,dsp_b,vendor_b/firmware,vendor_b/etc/sensors/config,odm_b/firmware,persist,modemst1}
+  touch "$t"/parts/modem_b/image/{modem.mdt,bdwlan.bin,4bdwlan.b0c} "$t/parts/vendor_b/firmware/a640_zap.mdt"
+  echo speaker >"$t/parts/odm_b/firmware/tfa98xx.cnt"; echo other >"$t/parts/odm_b/firmware/other.bin"
+}
+T=$t/run/msm-firmware-loader/target M=$t/run/omamobile-maker-files-missing
+run() { PATH=$t/bin:$PATH sh "$t/loader" >"$t/log" 2>&1; }
+
+phone; run || fail "the start: $(cat "$t/log")"
+[[ $(cat "$T/tfa98xx.cnt") == speaker && ! -e $T/other.bin && ! -e $M ]] || fail "the speaker file comes from odm, and only that"
+[[ $(<"$t/path") == "$T" ]] || fail "the kernel is told the folder"
+grep -qE 'persist|modemst|fsg|fsc' "$t/mounts" && fail "calibration is never mounted"
+
+phone; echo vendors >"$t/parts/vendor_b/firmware/tfa98xx.cnt"; run || fail "speaker file on vendor"
+[[ $(cat "$T/tfa98xx.cnt") == vendors ]] && ! grep -q odm "$t/mounts" || fail "odm is left alone when vendor has the file"
+
+phone; rm "$t/parts/odm_b/firmware/tfa98xx.cnt"; run || fail "a missing file stops the start"
+[[ $(cat "$M") == "The speakers stay silent (tfa98xx.cnt is not on vendor_b or odm_b)" ]] || fail "one missing file: $(cat "$M")"
+grep -q 'missing: tfa98xx.cnt' "$t/log" || fail "the log names it"
+mkdir -p "$t/libfw"; touch "$t/libfw/tfa98xx.cnt"; rm -rf "$t/run/msm-firmware-loader"; run && [[ ! -e $M ]] || fail "a copy in /usr/lib/firmware counts, and an old note goes"
+
+phone; echo WLAN_BOARD=4bdwlan.b0c >"$t/share/device.env"; rm "$t/parts/modem_b/image/4bdwlan.b0c"; run
+grep -q '^Wi-Fi may not work (4bdwlan.b0c ' "$M" || fail "the phone's own board file is looked for"
+
+phone; rm -rf "$t"/parts/*; run || fail "a phone without any of the partitions starts too: $(cat "$t/log")"
+[[ $(wc -l <"$M") == 5 && $(stat -c %a "$M") == 644 ]] || fail "all five named: $(cat "$M")"
+(($(wc -c <"$M") < 400)) || fail "the card shows 400 characters, the note has $(wc -c <"$M")"
+
+grep -q '^Before=systemd-modules-load.service ' vendor/systemd/system/omamobile-sm8150-firmware.service ||
+  fail "modules-load loads the amplifier's driver, which asks for its file at once"
+grep -q 'head -c 400 /run/omamobile-maker-files-missing' user/omamobile-sm8150-maker-files.service || fail "the card"
+echo "ok   the maker's files: from the phone, and told when missing"

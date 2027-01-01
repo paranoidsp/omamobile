@@ -3,13 +3,16 @@
 # Mount OnePlus SM8150 (7, 7T) Qualcomm firmware partitions read-only and expose their firmware files
 # via /run/msm-firmware-loader/target + /sys/module/firmware_class/parameters/path.
 # Same layout as msm-firmware-loader (github.com/msm-firmware-loader), in POSIX sh.
-# Safety: mounts ONLY modem/bluetooth/dsp/vendor read-only (ro,nodev,nosuid,noexec).
+# Safety: mounts ONLY modem/bluetooth/dsp/vendor, and odm when the speaker file is not on vendor, read-only (ro,nodev,nosuid,noexec).
 # Never mounts persist, modemst1, modemst2, fsg, or fsc.
 set -eu
 
 MNT_BASE=/run/msm-firmware-loader/mnt
 TGT=/run/msm-firmware-loader/target
 FW_PARAM=/sys/module/firmware_class/parameters/path
+MISSING=/run/omamobile-maker-files-missing
+SHARE=/usr/share/omamobile/sm8150-oneplus
+LIBFW=/usr/lib/firmware
 
 log() {
 	logger -t omamobile-sm8150-firmware "$*" 2>/dev/null || true
@@ -89,6 +92,12 @@ link_dir "$MNT_BASE/bluetooth$slot/image"
 link_dir "$MNT_BASE/dsp$slot"
 link_dir "$MNT_BASE/vendor$slot/firmware"
 link_dir "$MNT_BASE/vendor$slot/firmware_mnt/image"
+# The speaker amplifiers' settings: on vendor on the 7T and with Android 11, only on odm on a OnePlus 7 with Android 12.
+# This one file, not the folder: what else is there has never been tried.
+if [ ! -e "$TGT/tfa98xx.cnt" ]; then
+	mount_part "odm$slot"
+	if [ -f "$MNT_BASE/odm$slot/firmware/tfa98xx.cnt" ]; then ln -s "$MNT_BASE/odm$slot/firmware/tfa98xx.cnt" "$TGT/tfa98xx.cnt"; fi
+fi
 
 # Bluetooth WCN399x firmware lives under qca/ (as msm-firmware-loader)
 if [ -d "$MNT_BASE/bluetooth$slot/image" ]; then
@@ -161,6 +170,27 @@ link_dt_prefixes() {
 }
 
 link_dt_prefixes
+
+# What only the phone's maker may pass on, so no package has it: say what will not work without it, here and on the
+# desktop (omamobile-sm8150-maker-files.service reads the file). Never stops the start.
+missing() { # FILE PARTITION WHAT
+	log "missing: $1, looked for on $2: $3"
+	echo "$3 ($1 is not on $2)" >> "$MISSING"
+}
+maker_files() {
+	rm -f "$MISSING"
+	board=$(cat "$SHARE/device.env" /etc/omamobile/sm8150-oneplus.conf 2>/dev/null | sed -n 's/^WLAN_BOARD=//p' | tail -n 1)
+	board=${board:-bdwlan.bin}
+	[ -e "$TGT/modem.mdt" ] || missing modem.mdt "modem$slot" "No mobile network and no Wi-Fi"
+	[ -e "$TGT/$board" ] || missing "$board" "modem$slot" "Wi-Fi may not work"
+	[ -e "$TGT/a640_zap.mdt" ] || missing a640_zap.mdt "vendor$slot" "No graphics chip: the screen may stay dark"
+	[ -e "$TGT/tfa98xx.cnt" ] || [ -e "$LIBFW/tfa98xx.cnt" ] ||
+		missing tfa98xx.cnt "vendor$slot or odm$slot" "The speakers stay silent"
+	[ -d "$MNT_BASE/vendor$slot/etc/sensors/config" ] || [ -d /usr/share/hexagonrpcd-oneplus/sensors/config ] ||
+		missing etc/sensors/config "vendor$slot" "The screen does not turn by itself and has no automatic brightness"
+	[ ! -e "$MISSING" ] || chmod 644 "$MISSING"
+}
+maker_files || log "WARNING: the maker's files could not be checked"
 
 # ln's own messages are dropped above (names already there are expected).
 [ -n "$(find "$TGT" -type l 2>/dev/null | head -n 1)" ] || log "WARNING: no firmware file was linked"

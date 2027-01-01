@@ -3,6 +3,12 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.30
+
+- OnePlus 7: the speakers' settings file is read from the phone itself, so a fresh install has sound without copying it
+  there first.
+- If a file of the phone's maker is missing, the phone starts anyway and says on the screen what will not work.
+
 ## 0.13.29
 
 - Detailed system logs are off unless you switch them on: Settings > System > Debug logging. The journal keeps up to 300 MB
