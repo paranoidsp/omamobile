@@ -103,6 +103,7 @@ Rectangle {
             }
         }
         RowLayout {
+            objectName: card.softId
             visible: card.soft.id !== undefined
             Layout.fillWidth: true; spacing: 8
             SettingsLabel { text: qsTr("Starts"); color: SettingsStyle.muted; font.pixelSize: SettingsStyle.fontPx(14); Layout.fillWidth: true }

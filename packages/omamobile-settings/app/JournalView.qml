@@ -34,8 +34,13 @@ Item {
         if (passwordBusy) return true
         if (enrol.opened) { enrol.close(); return true }
         if (sheet.opened) { sheet.close(); return true }
-        if (query !== "") { search.clear(); query = ""; return true }
+        if (query !== "" && stack.depth === 1) { search.clear(); query = ""; return true }
         if (stack.currentItem && stack.currentItem.inner === true) return stack.currentItem.back()
+        // found by searching: one step back is the page with its neighbours, the next one the results
+        if (query !== "" && stack.currentItem && stack.currentItem.found === true) {
+            const id = stack.currentItem.settingId, at = place(store.setting(id)).find(p => p.focus === id)
+            if (at) { goTo(at); return true }
+        }
         if (stack.depth > 1) { stack.pop(); return true }
         return false
     }
@@ -52,7 +57,43 @@ Item {
     // what the stack draws, for backend.shown: the category on top, "home", or another view
     readonly property string drawn: !stack.currentItem ? "" : stack.currentItem.category !== undefined ? stack.currentItem.category
                                     : stack.depth === 1 ? "home" : "other"
-    function openSetting(id) { stack.push(detailPage, { settingId: id }) }
+    function openSetting(id) {
+        const found = stack.depth === 1 && query !== ""
+        if (found && searchField) { searchField.focus = false; Qt.inputMethod.hide() }   // not up again on the way back
+        stack.push(detailPage, { settingId: id, found: found })
+    }
+
+    // Where a setting belongs, as its path says it: [{ name, page, focus }]. "page" is pageKey()'s word for it,
+    // "focus" what to scroll to there: a setting's id, a row's objectName or "section:NAME".
+    function place(s) {
+        if (!s.page) return []
+        const key = "category:" + s.page
+        if (s.group === "Vibration" && s.page === "Sound & Haptics")   // those have the page of their own
+            return [{ name: s.page, page: key, focus: "vibrationPage" }, { name: qsTr("Vibration"), page: "vibration", focus: s.id }]
+        return trailTo(s.page, s.id, s.section)
+    }
+    function trailTo(category, focus, section) {
+        const key = "category:" + category, out = [{ name: category, page: key, focus: focus }]
+        if (section) out.push({ name: section, page: key, focus: "section:" + section })
+        return out
+    }
+    function pageKey(item) { return item.category !== undefined ? "category:" + item.category : item.key || "" }
+    // a page that is already under this one is gone back to; otherwise it takes this one's place, so none is there twice
+    function goTo(part) {
+        if (passwordBusy) return
+        const there = stack.find(i => pageKey(i) === part.page)
+        if (there) { if (there !== stack.currentItem) stack.pop(there); there.show(part.focus); return }
+        const vibration = part.page === "vibration"
+        stack.replace(stack.currentItem, vibration ? vibrationPage : categoryPage,
+                      vibration ? { focusId: part.focus } : { category: part.page.slice("category:".length), focusId: part.focus },
+                      StackView.PopTransition)
+    }
+    readonly property var trail: {
+        const p = stack.currentItem
+        if (!p || p.inner === true) return []
+        if (p.settingId !== undefined) return (store.revision, place(store.setting(p.settingId)))
+        return p.trail || []
+    }
     function openPassword() { stack.push(passwordPage) }
     function openProfile(name) { stack.push(profilePage, { name: name }) }
     function openKeyboardVersion() { stack.push(keyboardVersionPage) }
@@ -64,7 +105,7 @@ Item {
     function openAdvanced() { stack.push(advancedPage) }
 
     // What is on screen, so the store reads the phone's state for that and nothing else.
-    readonly property string scope: !stack.currentItem ? "" : root.query !== "" ? "all" : (stack.currentItem.scope || "")
+    readonly property string scope: !stack.currentItem ? "" : root.query !== "" && stack.depth === 1 ? "all" : (stack.currentItem.scope || "")
     onScopeChanged: store.show(scope)
     // values still not read after a second say so instead of showing the last ones, faded
     property bool slow: false
@@ -150,11 +191,53 @@ Item {
         SettingsLabel { visible: text !== ""; text: parent.subtitle; color: root.soft; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
     component PageScroll: Flickable {
+        id: flick
         default property alias content: body.data
         contentWidth: width; contentHeight: body.implicitHeight + 40
         clip: true; boundsBehavior: Flickable.StopAtBounds
         onContentHeightChanged: if (root.shotScrollEnd) contentY = Math.max(0, contentHeight - height)
         ColumnLayout { id: body; width: parent.width; spacing: 12 }
+
+        // Come here from a setting's path: it is scrolled to, a third down so that what is above it shows too, and
+        // marked for a moment. The mark lies over the page (a child of a layout would take a place in it).
+        property string focusId: ""
+        property Item marked: null
+        property real placedAt: 0
+        function show(id) { focusId = id; seek.restart() }
+        function holding(item, id) {
+            if (!item.visible) return null
+            if (item.objectName === id || (item.settingId === id && item !== flick)) return item
+            for (const child of item.children) { const found = holding(child, id); if (found) return found }
+            return null
+        }
+        function reveal() {
+            const item = holding(body, focusId) || (focusId === "lock.pattern" ? holding(body, "patternCard") : null)
+            if (!item) return
+            marked = item
+            placedAt = -1
+            follow()
+            mark.restart()
+        }
+        // the page still grows while values arrive: stay on the setting until a finger has moved the page
+        function follow() {
+            const at = marked.mapToItem(contentItem, 0, 0)
+            if (!moving && (placedAt < 0 || Math.abs(contentY - placedAt) < 1))
+                contentY = placedAt = Math.max(0, Math.min(at.y - height / 3, contentHeight - height))
+            box.x = at.x; box.y = at.y; box.width = marked.width; box.height = marked.height
+        }
+        property Timer seek: Timer { interval: 60; onTriggered: flick.reveal() }
+        property Timer mark: Timer { interval: 2500; onTriggered: flick.marked = null }
+        property Timer tracking: Timer { interval: 100; repeat: true; running: flick.marked !== null; onTriggered: flick.follow() }
+        property Rectangle box: Rectangle {
+            objectName: "mark"
+            parent: flick.contentItem
+            visible: flick.marked !== null
+            z: 5
+            radius: SettingsStyle.radius(width, height)
+            color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, .18)
+            border.width: 2; border.color: root.accent
+        }
+        Component.onCompleted: if (focusId !== "") seek.restart()
     }
 
     // Changes wait for their common commit: a ring that fills in the seconds until then, and a tick when it is done.
@@ -271,6 +354,36 @@ Item {
             Item { Layout.fillWidth: true }
             SaveRing { implicitWidth: 28; implicitHeight: 28 }
             SettingsBusy { running: store.busy && !store.quiet && store.saveState === 0; visible: running; implicitWidth: 28; implicitHeight: 28 }
+        }
+        // where this page belongs; each part is a way there
+        Flow {
+            id: path
+            objectName: "path"
+            Layout.fillWidth: true
+            visible: root.trail.length > 0
+            spacing: 6
+            Repeater {
+                model: root.split(root.trail.map(p => p.name).join("\n"))   // by name: a value arriving rebuilds no button
+                delegate: Row {
+                    id: step
+                    required property var modelData
+                    required property int index
+                    spacing: 6
+                    SettingsLabel {
+                        id: sign
+                        visible: step.index > 0; text: "›"; color: root.muted; font.pixelSize: SettingsStyle.fontPx(22)
+                        anchors.verticalCenter: parent.verticalCenter; Accessible.ignored: true
+                    }
+                    SettingsButton {
+                        objectName: "path:" + step.index
+                        width: Math.min(implicitContentWidth + leftPadding + rightPadding, path.width - (sign.visible ? sign.width + step.spacing : 0))
+                        height: Math.max(48, implicitContentHeight + topPadding + bottomPadding)
+                        text: step.modelData
+                        Accessible.name: qsTr("Open %1").arg(step.modelData)
+                        onClicked: root.goTo(root.trail[step.index])
+                    }
+                }
+            }
         }
         // a risky change waits to be kept
         Repeater {
@@ -560,6 +673,7 @@ Item {
             PageHeader { title: cp.category; subtitle: cp.info.checking ? "…" : cp.info.glance || "" }
             Caption { visible: cp.lockPage; text: qsTr("Swipe pattern") }
             Card {
+                objectName: "patternCard"
                 visible: cp.lockPage
                 spacing: 10
                 RowLayout {
@@ -599,6 +713,7 @@ Item {
                     required property var modelData
                     readonly property string rowKey: root.ids(cp.rows.filter(s => (s.section || "") === modelData))
                     id: section
+                    objectName: "section:" + modelData
                     readonly property bool last: modelData === cp.sections[cp.sections.length - 1]
                     Layout.fillWidth: true; spacing: 8
                     Caption { visible: modelData !== ""; text: modelData }
@@ -716,13 +831,15 @@ Item {
         }
     }
 
-    Component { id: hotspotPage; HotspotPage {} }
+    Component { id: hotspotPage; HotspotPage { property var trail: root.trailTo("Connectivity", "hotspotNames", "Sharing") } }
     // ---- Sound & Haptics > Vibration ------------------------------------------------------------------------------------
     Component {
         id: vibrationPage
         PageScroll {
             id: vp
             readonly property string scope: "category:Vibration"      // `build --stream --page` takes a setting's group too
+            readonly property string key: "vibration"
+            readonly property var trail: root.trailTo("Sound & Haptics", "vibrationPage")
             property string playing: ""
             property int job: -1
             property string failed: ""
@@ -765,8 +882,11 @@ Item {
         }
     }
 
-    Component { id: keyboardWordsPage; KeyboardWordsPage {} }
-    Component { id: keyboardVersionPage; KeyboardVersionPage { changes: store.keyboardChanges; installed: store.keyboardVersion } }
+    Component { id: keyboardWordsPage; KeyboardWordsPage { property var trail: root.trailTo("Keyboard", "keyboardWords") } }
+    Component {
+        id: keyboardVersionPage
+        KeyboardVersionPage { property var trail: root.trailTo("Keyboard", "keyboardVersion"); changes: store.keyboardChanges; installed: store.keyboardVersion }
+    }
 
     // ---- one setting -----------------------------------------------------------------------------------------------
     Component {
@@ -774,6 +894,7 @@ Item {
         PageScroll {
             id: dp
             property string settingId
+            property bool found: false      // opened from the search results
             readonly property string scope: "id:" + settingId
             readonly property var s: (store.revision, store.setting(settingId))
             readonly property bool checking: s.checking === true
@@ -1147,6 +1268,7 @@ Item {
             id: dh
             objectName: "deleteHistoryPage"
             readonly property string scope: "category:Power & Battery"
+            readonly property var trail: root.trailTo("Power & Battery", "deleteHistory", "Battery history")
             property bool working: false
             property bool finished: false
             property string problem: ""
@@ -1220,6 +1342,7 @@ Item {
             id: pw
             objectName: "passwordPage"
             readonly property string scope: "category:Lock & Security"
+            readonly property var trail: root.trailTo("Lock & Security", "changePassword")
             property bool shown: false
             property bool finished: false
             property var result: ({})

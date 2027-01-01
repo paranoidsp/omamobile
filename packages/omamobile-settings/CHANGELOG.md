@@ -2,6 +2,15 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-96 (unreleased)
+
+- A setting's own page says at the top where it belongs, for example "Keyboard > Typing". A tap on either part opens
+  that page at this setting, which is marked for a moment.
+- Found a setting by searching? One step back now shows the page it is on, with the settings beside it. The next step
+  back returns to your search, with its words and results still there.
+- Vibration, Hotspot name and password, the keyboard's words and version, Change password and Delete history show
+  where they belong as well.
+
 ## 0.2.0-95 (unreleased)
 
 - Keyboard: "Hold a key for its symbol after" lets you choose how long a key is held before its number or symbol shows,
