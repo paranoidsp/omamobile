@@ -130,10 +130,19 @@ verified them, and what it may use; open and remove; then the apps of the phone'
 
 ## What's new
 
-`app/WhatsNewPage.qml` runs `backends/whatsnew.py`: each feature of the release in one line, a way to try it, Good or Not
-good, and a note. The newest release is on top; older features stay below it until their answer was sent.
+`app/WhatsNewPage.qml` runs `backends/whatsnew.py`: what is new in the installed release, Good or Not good on each point,
+and a note.
 
-A release adds one file, `/usr/share/omamobile/whats-new/VERSION.toml` (ours are in `whats-new/`; any package may bring one):
+Nobody writes a file for it. With the release package installed, the points are the bullets under "What you notice"
+(a `**What you notice:**` line or heading) in `/usr/share/omamobile-sm8150/release/NOTES.md`, and the version is the one
+in `release.toml` beside it. A bold start ending in `:` or `.` is the point's title. Under the points stand the notes'
+"What you do" and "The kernel" paragraphs, and a button to the releases page for those who skipped some (only the button
+needs a network). Notes without that list: the page says so, with the version, and never shows an older list in its place.
+A point's id is made from the version and the title, so an answer stays with its point; answers not sent yet are still
+listed, and can be sent, after the next update.
+
+Other packages (and phones without our release package) may bring `/usr/share/omamobile/whats-new/VERSION.toml`; the
+newest of those is listed in full, older ones while they have no sent answer:
 
 ```toml
 version = "1.2.3"
@@ -148,7 +157,7 @@ how = "..."                           # optional: one line, when no button can o
 - Send shows only when `~/.config/omamobile/feedback.toml` or `/etc/omamobile/feedback.toml` has `repo = "OWNER/NAME"`, and it
   refuses a public repository. The text is shown first, then becomes one issue. Without internet or a sign-in it waits as a
   file in `~/.local/state/omamobile/feedback/`, where the feedback skill keeps its own; whoever files that file moves it away.
-- Tests: `test/whatsnew-backend.py` (stand-in gh; also checks the files in `whats-new/`), `test/whatsnew-page` (by touch).
+- Tests: `test/whatsnew-backend.py` (stand-in gh, made-up notes), `test/whatsnew-page` (by touch, and the back sign).
 
 ## Alarms
 

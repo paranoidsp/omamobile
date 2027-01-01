@@ -44,6 +44,7 @@
     <file>PatternModel.js</file>
     <file>SettingsStyle.qml</file>
   <file>SettingsButton.qml</file>
+  <file>BackButton.qml</file>
   <file>SettingsSwitch.qml</file>
   <file>SettingsSlider.qml</file>
   <file>SettingsTextField.qml</file>

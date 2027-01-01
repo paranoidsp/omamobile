@@ -124,17 +124,10 @@ ApplicationWindow {
         anchors.fill: parent; anchors.margins: 20
         spacing: 18
         visible: (!window.journal && !window.loadingJournal) || window.journalAbout || window.journalClassic
-        SettingsButton {
+        BackButton {
             visible: backend.alone ? pageLoader.item !== null && pageLoader.item.inner === true : backend.page !== "root" || backend.searching || window.journalAbout || window.journalClassic
-            Layout.preferredHeight: 52
-            leftPadding: 0; rightPadding: 12; topPadding: 0; bottomPadding: 0
+            ink: backend.foreground
             onClicked: window.goBack()
-            contentItem: Row {
-                spacing: 4
-                SettingsLabel { text: "‹"; font.pixelSize: SettingsStyle.fontPx(30); color: backend.foreground }
-                SettingsLabel { text: qsTr("Back"); font.pixelSize: SettingsStyle.fontPx(17); color: backend.foreground; anchors.verticalCenter: parent.verticalCenter }
-            }
-            background: Rectangle { color: parent.down ? SettingsStyle.fill("normal") : "transparent"; radius: Math.min(backend.radius, width / 2, height / 2) }
         }
         SettingsLabel { text: backend.title; Layout.fillWidth: true; color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(30); font.weight: Font.DemiBold; wrapMode: Text.Wrap }
         SettingsTextField {

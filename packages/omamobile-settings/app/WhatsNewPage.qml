@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Layouts
 import "."
-// What's new (backends/whatsnew.py): each feature of the release with a way to try it, Good or Not good, and a note.
+// What's new (backends/whatsnew.py): each point of the installed release's notes, Good or Not good, and a note.
 // Every tap and every note is saved on the phone at once. Send shows the text first, then sends it as one message.
 Flickable {
     id: page
@@ -30,6 +30,8 @@ Flickable {
 
     function ask(args, text) { newest = actions.run("whatsnew", args, text || ""); requests[newest] = args[0] }
     function feature(id) { return data_.features.find(f => f.id === id) || ({}) }
+    function escaped(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+    property var openLink: url => Qt.openUrlExternally(url)
     function rate(f, vote) { flush(); ask(["rate", f.id, f.vote === vote ? "none" : vote]) }
     function typed(id, text) { notes[id] = text; saver.restart() }
     function flush() {
@@ -113,10 +115,17 @@ Flickable {
 
         // ---- the features
         Note {
-            visible: !page.inner && page.loaded
-            text: page.data_.features.length === 0 ? qsTr("Nothing to try in this release.")
+            objectName: "noList"
+            visible: !page.inner && page.loaded && page.data_.no_list === true
+            text: qsTr("This release, v%1, has no list of what is new.").arg(page.data_.release || "")
+            color: backend.foreground
+        }
+        Note {
+            visible: !page.inner && page.loaded && (page.data_.features.length > 0 || !page.data_.no_list)
+            readonly property string ask: page.data_.features.length === 0 ? qsTr("Nothing to try in this release.")
                 : page.data_.can_send ? qsTr("Try a few and say how they are. Your answers stay on the phone until you tap Send.")
                 : qsTr("Try a few and say how they are. Your answers stay on the phone.")
+            text: page.data_.release && !page.data_.no_list ? qsTr("New in v%1. %2").arg(page.data_.release).arg(ask) : ask
         }
         Repeater {
             model: page.ids === "" ? [] : page.ids.split("\n")
@@ -134,8 +143,15 @@ Flickable {
                     id: body
                     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
                     spacing: 8
-                    Note { visible: row.index > 0 && row.f.version !== page.data_.features[0].version; text: qsTr("From v%1").arg(row.f.version || "") }
-                    SettingsLabel { text: row.f.text || ""; color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(16); wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Note { visible: !!row.f.version && row.f.version !== (page.data_.release || page.data_.features[0].version); text: qsTr("From v%1").arg(row.f.version || "") }
+                    SettingsLabel { visible: text !== ""; text: row.f.title || ""; color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(16); font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    SettingsLabel {
+                        objectName: "text-" + row.modelData
+                        visible: text !== ""
+                        text: row.f.lead ? "<b>" + page.escaped(row.f.lead) + "</b> " + page.escaped(row.f.text) : row.f.text || ""
+                        textFormat: row.f.lead ? Text.StyledText : Text.PlainText
+                        color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(row.f.title ? 14 : 16); wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
                     Note { visible: text !== ""; text: row.f.how || "" }
                     Flow {
                         Layout.fillWidth: true; spacing: 8
@@ -153,6 +169,13 @@ Flickable {
                 }
             }
         }
+        SettingsLabel { visible: !page.inner && (page.data_.after || []).length > 0; text: qsTr("What you do"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(16); Layout.topMargin: 6 }
+        Repeater {
+            model: page.inner ? [] : page.data_.after || []
+            delegate: Note { required property string modelData; text: modelData }
+        }
+        Note { visible: !page.inner && !!page.data_.releases; text: qsTr("Skipped a few updates? The notes of the releases before are online.") ; Layout.topMargin: 6 }
+        SettingsButton { objectName: "releases"; visible: !page.inner && !!page.data_.releases; Layout.fillWidth: true; text: qsTr("All releases"); onClicked: page.openLink(page.data_.releases) }
         SettingsLabel { visible: !page.inner && page.loaded; text: qsTr("Anything else"); color: backend.foreground; font.pixelSize: SettingsStyle.fontPx(16); Layout.topMargin: 6 }
         Field { objectName: "note-other"; visible: !page.inner && page.loaded; about: "other"; saved: page.data_.other.state === "sent" ? "" : page.data_.other.note || ""; placeholderText: qsTr("A problem, a wish, an idea") }
         SettingsButton {

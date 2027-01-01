@@ -342,15 +342,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             visible: stack.depth > 1 || root.query !== ""
-            SettingsButton {
-                flat: true; leftPadding: 0
-                onClicked: root.back()
-                contentItem: Row {
-                    spacing: 4
-                    SettingsLabel { text: "‹"; font.pixelSize: SettingsStyle.fontPx(30); color: root.fg }
-                    SettingsLabel { text: qsTr("Back"); font.pixelSize: SettingsStyle.fontPx(17); color: root.fg; anchors.verticalCenter: parent.verticalCenter }
-                }
-            }
+            BackButton { ink: root.fg; onClicked: root.back() }
             Item { Layout.fillWidth: true }
             SaveRing { implicitWidth: 28; implicitHeight: 28 }
             SettingsBusy { running: store.busy && !store.quiet && store.saveState === 0; visible: running; implicitWidth: 28; implicitHeight: 28 }

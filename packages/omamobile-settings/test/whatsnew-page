@@ -12,6 +12,8 @@ sed "s#readonly property string shots: \"\"#readonly property string shots: \"${
 "$runner" -input "$t/test/whatsnew-page.qml"
 # Main.qml itself, with stand-ins for the two views that need the phone
 cp "$here/whatsnew-back.qml" "$t/test/"
+# the theme's tokens come from a context property the app sets; here there are none
+sed -i 's/^    readonly property var tokens: .*/    property var tokens: ({})/' "$t/app/SettingsStyle.qml"
 cat >"$t/app/JournalView.qml" <<'Q'
 import QtQuick
 Item {

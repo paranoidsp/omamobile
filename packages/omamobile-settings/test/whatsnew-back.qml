@@ -2,6 +2,7 @@
 // Main.qml: What's new, "Try it", and Back to the same place in its list (test/whatsnew-page).
 import QtQuick
 import QtTest
+import "../app"
 Item {
     id: root
     width: 10; height: 10
@@ -33,9 +34,23 @@ Item {
         function find(i, test) { if (test(i)) return i; const c = i.contentItem && i.contentItem !== i.parent ? [i.contentItem] : []; for (const k of c.concat(Array.from(i.children || []))) { const r = find(k, test); if (r) return r } return null }
         function whatsNew() { return find(main.item.contentItem, i => i.startAt !== undefined) }
         function journal() { return find(main.item.contentItem, i => i.showCategory !== undefined) }
+        // the sign and the word on one middle line, in a button that is taller than both
+        function sign() {
+            const w = main.item
+            for (const scale of [1, 1.6]) for (const size of [[412, 892], [892, 412]]) {
+                w.width = size[0]; w.height = size[1]; SettingsStyle.fontScale = scale; wait(100)
+                compare(find(w.contentItem, i => i.objectName === "backWord").font.pixelSize, Math.round(17 * scale))
+                const s = find(w.contentItem, i => i.objectName === "backSign"), t = find(w.contentItem, i => i.objectName === "backWord")
+                verify(s !== null && t !== null)
+                const a = s.mapToItem(w.contentItem, 0, s.height / 2).y, b = t.mapToItem(w.contentItem, 0, t.height / 2).y
+                verify(Math.abs(a - b) <= 1, "sign " + a + ", word " + b + " at " + scale + ", " + size)
+            }
+            SettingsStyle.fontScale = 1; w.width = 412; w.height = 892; wait(100)
+        }
         function test_back() {
             const w = main.item
             journal().whatsNewRequested(); tryVerify(() => whatsNew() && whatsNew().loaded); wait(50); compare(backend.shown, "classic:whatsnew")
+            sign()
             let p = whatsNew(); p.contentY = 400; p.open("page:apps"); wait(50); compare(backend.shown, "classic:apps")
             w.goBack(); tryVerify(() => whatsNew() && whatsNew().loaded); wait(50); compare(backend.shown, "classic:whatsnew"); tryVerify(() => whatsNew().contentY === 400, 3000, "at the same place")
             p = whatsNew(); p.open("category:Connectivity"); wait(50); compare(backend.shown, "journal:Connectivity")

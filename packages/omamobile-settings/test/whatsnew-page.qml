@@ -78,6 +78,19 @@ Rectangle {
             verify(says("the place is public") && !page.inner && item("✓ Good") !== null)
         }
         function test_5_no_place_to_send() { fresh({ can_send: false }, { alarms: "good" }); verify(!says("Send (")); verify(says("stay on the phone.")) }
+        function test_7_release_notes() {
+            const notes = [
+                { id: "a", title: "Keyboard", lead: "", text: "Choose the time.", try: "", how: "", version: "1.6.3", vote: "", note: "", state: "" },
+                { id: "b", title: "", lead: "Settings", text: "has <a> page.", try: "", how: "", version: "1.6.3", vote: "", note: "", state: "" },
+                { id: "c", title: "", lead: "", text: "Old point.", try: "", how: "", version: "1.6.2", vote: "good", note: "", state: "" }]
+            fresh({ release: "1.6.3", features: notes, after: ["update, then restart."], releases: "https://example.org/releases" })
+            verify(says("New in v1.6.3.")); verify(item("Keyboard") !== null && item("Choose the time.") !== null)
+            compare(named("text-b").text, "<b>Settings</b> has &lt;a&gt; page."); verify(says("From v1.6.2") && !says("From v1.6.3"))
+            verify(item("What you do") !== null && item("update, then restart.") !== null); shot("release")
+            let opened = ""; page.openLink = url => opened = url; tap(named("releases")); compare(opened, "https://example.org/releases")
+            fresh({ release: "1.6.5", no_list: true, features: [], releases: "https://example.org/releases" }); shot("no-list")
+            verify(says("This release, v1.6.5, has no list of what is new.")); verify(!says("Nothing to try") && !says("Try a few") && !findChild(page, "text-b"))
+        }
         function test_6_fits() { fresh({}, { alarms: "bad", share: "good" }); for (const i of all(page.contentItem)) { const x = i.mapToItem(root, 0, 0).x; verify(x >= 0 && x + i.width <= root.width + 1, "inside the screen: " + i.text) } }
     }
 }
