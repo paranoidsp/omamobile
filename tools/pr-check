@@ -9,7 +9,7 @@
 #     IMEI;
 #   - no vendor blobs: firmware, partition images, archives, compiled
 #     modules and libraries, APKs (a sound is fine next to the script
-#     that makes it, sounds/make-sounds.py);
+#     that makes it, sounds/make-<name>.py);
 #   - no Signed-off-by from an AI agent (the human signs off; a
 #     Co-Authored-By or Assisted-by trailer is fine);
 #   - every shell script the commits touch still parses.
@@ -207,11 +207,11 @@ if [[ -n $merges ]]; then
 fi
 blobs=$(grep -vE '\.(png|jpe?g|svg|webp|ico|woff2?|ttf|otf)$' <<<"$raw_blobs" || true)
 # a sound we made ourselves is source like a picture: allowed when the commit holds the script that makes it,
-# <package>/sounds/make-sounds.py
+# <package>/sounds/make-<name>.py
 own_sounds=
 while read -r sha path; do
   [[ $path == *sounds/*.oga ]] || continue
-  git cat-file -e "$sha:${path%%sounds/*}sounds/make-sounds.py" 2>/dev/null && own_sounds+="$sha $path"$'\n'
+  git ls-tree --name-only "$sha" "${path%%sounds/*}sounds/" | grep -qE '/make-[a-z]+\.py$' && own_sounds+="$sha $path"$'\n'
 done <<<"$blobs"
 [[ -z $own_sounds ]] || blobs=$(grep -vxFf <(printf '%s' "$own_sounds") <<<"$blobs" || true)
 named=$(grep -iE "$blob_ext" <<<"$raw_named" || true)
