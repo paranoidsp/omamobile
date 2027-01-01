@@ -78,7 +78,7 @@ def warm():
 
 def bell():
     # the partials of a church bell around its strike note: hum, prime, tierce, quint, nominal, and above
-    parts = ((0.5, 0.08, 0.6), (1, 1.0, 1), (1.19, 0.6, 1.2), (1.5, 0.35, 1.4), (2, 0.8, 1.6), (2.74, 0.3, 2.5), (3, 0.25, 2.5), (4.07, 0.15, 4))
+    parts = ((0.5, 0.08, 0.6), (1, 1.0, 1), (1.19, 0.6, 1.2), (1.5, 0.35, 1.4), (2, 0.95, 1.3), (2.74, 0.45, 1.8), (3, 0.4, 1.8), (4.07, 0.3, 2.5))
     return around(2.5, [(at, note(659.3, 2.4, parts, 0.003, 0.7) * a) for at, a in ((0, 1), (0.4, 0.8), (1.25, 1), (1.65, 0.8))])
 
 
@@ -96,5 +96,5 @@ def both(name, loop):
 
 both("alarm", second() * FULL)
 both("full", level(warm(), 2.1, 0.66))
-both("bell", level(bell(), 3.5, 0.59))
+both("bell", level(bell(), 4.3, 0.577))
 both("soft", level(soft(), 1.0, 0.50))
