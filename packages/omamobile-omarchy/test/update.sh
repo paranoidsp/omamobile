@@ -719,7 +719,7 @@ both() { : >"$calls"; : >"$t/guard-state"; printf "$1" >"$t/guard-ours"; printf 
 went_well() { grep -q "^guard ours$" "$calls" && grep -q "^guard commit --rc 0$" "$calls" && python3 -c "import json; assert json.load(open('$last'))['result'] == 'ok'"; }
 touch "$t/has-installed"; both 'omamobile-omarchy 1-1 -> 2-1\n'
 ok "same Omarchy, new patches: tried on the Omarchy that is here, then installed" 'went_well && grep -q "^patches trial --json --package .*/omarchy-4.0.4-2-aarch64.pkg.tar.zst --series-package .*/omamobile-omarchy-2-1-any.pkg.tar.zst$" "$calls"'
-ok "same Omarchy, new patches: Omarchy itself is not installed again" '! grep "^pacman -U\|^pacman -Syu" "$calls" | grep -q "pkgcache/omarchy-"'
+ok "same Omarchy, new patches: Omarchy itself is not installed again" '! grep -q "^pacman -\(U\|Syu\).*pkgcache/omarchy-" "$calls"'
 echo '{"result": "failed", "message": "0053-x.patch does not apply"}' >"$t/trial"; echo 1 >"$t/trial-rc"; both 'omamobile-omarchy 1-1 -> 2-1\n'
 ok "same Omarchy, new patches that don't fit: nothing is installed" '! grep -q "^pacman -Syu\|^guard ours$\|^guard begin" "$calls" && grep -q "0053-x.patch" "$last"'
 j=$(OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" check --json || true)
