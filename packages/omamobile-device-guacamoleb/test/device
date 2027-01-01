@@ -7,7 +7,7 @@ grep -c '^WLAN_BOARD=bdwlan.bin$' device.env >/dev/null || fail "OnePlus 7 board
 grep -c "AMIC MUX7' ADC4" ucm2/OnePlus/guacamoleb/HiFi.conf >/dev/null || fail "the OnePlus 7's mic is ADC4 on DEC7/TX7 (ADC1 is silent)"
 grep -c '172.16.42.1/24' vendor/systemd/network/20-usb-gadget.network >/dev/null || fail "usb0 keeps 172.16.42.1"
 pass "OnePlus 7 values"
-[[ $(grep -c "name='stereo Profile' speaker" ucm2/OnePlus/guacamoleb/HiFi.conf) == 2 ]] || fail "OnePlus 7 TFA9894 stereo Profile speaker in verb and speaker device"
+[[ $(grep -c "name='stereo Profile' receiver" ucm2/OnePlus/guacamoleb/HiFi.conf) == 2 ]] || fail "OnePlus 7 stereo Profile receiver in verb and speaker device"
 grep -c 'device.routes.default-sink-volume = 0.512' wireplumber/52-omamobile-guacamoleb-audio.conf >/dev/null || fail "OnePlus 7 default speaker volume 0.512"
 pass "OnePlus 7 speaker profile and volume"
 test/camera-teardown || { echo "not ok - camera-teardown host tests" >&2; exit 1; }
@@ -28,6 +28,13 @@ assert [g[0] for g in gains] == ["0.0", "1.1"] and all(0 < float(g[1]) <= 0.0625
 PY
 grep -c 'api.acp.disable-pro-audio = true' "$r/usr/share/wireplumber/wireplumber.conf.d/53-omamobile-$c-speaker.conf" >/dev/null || fail "no Pro Audio profile past the ceiling"
 pass "the loudspeakers' ceiling"
+
+# 'stereo Profile' speaker is the top amplifier's loud mode: the maker runs it only behind speaker protection, which we don't have
+# The OnePlus 7T's files too, where they are beside this package.
+amp_files=(ucm2 libexec)
+for d in ../omamobile-device-hotdogb/{ucm2,libexec}; do [[ ! -d $d ]] || amp_files+=("$d"); done
+[[ -z $(grep -rhE "stereo Profile['\"]*[ ,=]+['\"]*speaker" "${amp_files[@]}" | grep -v '^[[:space:]]*#') ]] || fail "nothing asks for the top amplifier's unprotected loud mode"
+pass "no unprotected loud mode for the top amplifier"
 
 # Media once at 50 % at most
 [[ $(readlink "$r/usr/lib/systemd/user/wireplumber.service.wants/omamobile-$c-speaker-level.service") == ../omamobile-$c-speaker-level.service ]] || fail "speaker-level starts with WirePlumber"

@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.3.5 (unreleased)
+
+- Nothing sounds different. The phone's sound setting no longer asks for the loud mode of the speaker at your ear. That
+  mode needs a protection program we don't have, so it should never be asked for.
+
 ## 0.3.4 (unreleased)
 
 - Vibration is smooth and much stronger: the motor ran at 150 Hz and now runs at 235 Hz, where it swings best. If it is too
