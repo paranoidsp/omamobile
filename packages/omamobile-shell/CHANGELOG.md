@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.60 (unreleased)
+
+- A phone installed encrypted opens its setup by itself at the first login, once: name and email, time zone, Wi-Fi.
+  Other phones see nothing new.
+
 ## 0.2.189-1.59 (unreleased)
 
 - All in one: the round sign can be smaller, Settings > Display > Status bar > "All in one: size" (full, 90, 80 or 70 %).

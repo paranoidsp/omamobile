@@ -7,9 +7,9 @@
 # and the sensor is ready (the fingerprint screen, omamobile.fingerprint).
 # Then Omarchy's own invitation to pick a default AI agent (Setup > Default
 # Agent): Omarchy shows it after the first update, a phone at first login.
-# After the first start of a phone installed encrypted (mobile-os #231: the
-# start image asked for the PIN), it also asks the time zone (Omarchy's menu)
-# and the Wi-Fi network, and opens by itself once.
+# After the first start of a phone installed encrypted (the start image asked
+# for the PIN), it also asks the time zone (Omarchy's menu) and the Wi-Fi
+# network, and opens by itself once.
 # With a SIM and the modem stack running, setup names the carrier and says
 # mobile data is set up automatically (nothing to type).
 #
