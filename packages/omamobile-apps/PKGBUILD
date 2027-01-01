@@ -56,4 +56,5 @@ package() {
   install -Dm755 omamobile-web-fit "$pkgdir/usr/bin/omamobile-web-fit"
   install -Dm644 omamobile-web-fit.service "$pkgdir/usr/lib/systemd/user/omamobile-web-fit.service"
   ln -s ../omamobile-web-fit.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-web-fit.service"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

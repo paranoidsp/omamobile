@@ -7,7 +7,7 @@
 
 pkgname=pd-mapper
 pkgver=1.1
-pkgrel=2
+pkgrel=3
 pkgdesc='Qualcomm protection-domain mapper service over QRTR'
 arch=(aarch64)
 url='https://github.com/linux-msm/pd-mapper'
@@ -34,4 +34,8 @@ package() {
   cd "$pkgname-$pkgver"
   install -Dm755 pd-mapper "$pkgdir/usr/bin/pd-mapper"
   install -Dm644 ../pd-mapper.service "$pkgdir/usr/lib/systemd/system/pd-mapper.service"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # the copyright lines of the source files themselves: LICENSE does not name every holder
+  grep -h 'Copyright' *.c *.h | sed 's|^[ \t/*]*||; s|[ \t*/]*$||' | LC_ALL=C sort -u \
+    > "$pkgdir/usr/share/licenses/$pkgname/COPYRIGHT"
 }
