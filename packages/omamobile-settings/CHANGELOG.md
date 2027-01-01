@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-99 (unreleased)
+
+- A Services page: what runs behind Wi-Fi, Bluetooth, sound and cellular, and a button that starts a crashed service
+  again.
+
 ## 0.2.0-98 (unreleased)
 
 - What's new shows the points of the release that is installed, taken from its own notes, with what to do after the

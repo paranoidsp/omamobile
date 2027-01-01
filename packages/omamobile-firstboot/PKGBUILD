@@ -2,7 +2,7 @@
 # Maintainer: Derek Ross <derekross@gmail.com>
 pkgname=omamobile-firstboot
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1.5
+pkgrel=1.6
 pkgdesc="Omamobile first boot: the user, SSH key, firewall and Omarchy's setup from the installer's answers"
 arch=(any)
 url="https://github.com/omamobile/omamobile"

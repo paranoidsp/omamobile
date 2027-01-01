@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.217-1.1 (unreleased)
+
+- Catches up with the original omamobile. Power with Volume Up no longer leaves the power key held. Locking ends a
+  running dictation and closes the Wi-Fi and Bluetooth pages. The keyboard comes back after a crash. Clocks are right as
+  soon as the phone wakes. Turning the phone keeps the home screen's tiles, and the Wi-Fi list stays where you scrolled it.
+- A note you are typing in a widget isn't lost by going Home. The voice bar gives up when it heard nothing. The update
+  sheet no longer calls a stopped update "Up to date".
+
 ## 0.2.189-1.62 (unreleased)
 
 - After an update that was undone, the update sheet says so once, on the unlocked screen: why, and what to do. Not at
