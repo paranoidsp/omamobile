@@ -91,6 +91,8 @@ python3 -B "$source_dir/test/hotspot-backend.py"
 python3 -B "$source_dir/test/report.py"
 python3 -B "$source_dir/test/report-page-backend.py"
 "$source_dir/test/report-page"
+"$source_dir/test/backup-page"
+"$source_dir/test/backup-backend.sh"
 "$source_dir/test/skills-link.sh"
 "$source_dir/test/user-preset.sh"
 # The window's size must not bind to Screen: a scale change re-runs it and undoes the compositor's configure

@@ -46,6 +46,7 @@
         "icon": "apps",
         "page": "apps"
       },
+      {"id": "backup", "title": "Backup", "detail": "Where to, how it stands, bring something back", "icon": "history", "page": "backup"},
       {"id": "report", "title": "Report a problem", "detail": "Private things are taken out, and you read it first", "icon": "system", "page": "report"},
       {
         "id": "about",
@@ -123,6 +124,7 @@
     "rows": []
   },
   "network": {"title": "Network details", "rows": []},
+  "backup": {"title": "Backup", "rows": []},
   "report": {"title": "Report a problem", "rows": []},
   "apps": {
     "title": "Apps",

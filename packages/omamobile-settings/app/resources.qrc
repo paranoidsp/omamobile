@@ -12,6 +12,7 @@
     <file>BuzzCard.qml</file>
     <file>HotspotPage.qml</file>
     <file>ReportPage.qml</file>
+    <file>BackupPage.qml</file>
     <file>SettingsTextArea.qml</file>
     <file>KeyboardVersionPage.qml</file>
     <file>KeyboardWordsPage.qml</file>

@@ -17,6 +17,7 @@ Item {
     signal alarmsRequested()
     signal networkRequested()
     signal reportRequested()
+    signal backupRequested()
     signal whatsNewRequested()
     // a clock for the keep banners' countdown; it runs only while one is shown
     property double nowMs: Date.now()
@@ -438,12 +439,15 @@ Item {
                 Repeater {      // pages of their own, not settings with a history
                     model: [{ id: "network", icon: "network", title: qsTr("Network details"), detail: qsTr("Addresses, DNS and signal for Wi-Fi and mobile data") },
                             { id: "alarms", icon: "alarm", title: qsTr("Alarms"), detail: qsTr("Set, change and turn off alarms") },
-                            { id: "apps", icon: "apps", title: qsTr("Apps"), detail: qsTr("App store, who made an app, what it may use, remove") }]
+                            { id: "apps", icon: "apps", title: qsTr("Apps"), detail: qsTr("App store, who made an app, what it may use, remove") },
+                            { id: "backup", icon: "history", title: qsTr("Backup"), detail: qsTr("Where to, how it stands, bring something back") }]
                     delegate: SettingsItemDelegate {
                         id: ownPage
                         required property var modelData
+                        objectName: "own:" + modelData.id
+                        visible: modelData.id !== "backup" || backend.backupInstalled === true
                         Layout.fillWidth: true; implicitHeight: Math.max(72, ownRow.implicitHeight + 24)
-                        onClicked: if (modelData.id === "alarms") root.alarmsRequested(); else if (modelData.id === "network") root.networkRequested(); else root.appsRequested()
+                        onClicked: if (modelData.id === "backup") root.backupRequested(); else if (modelData.id === "alarms") root.alarmsRequested(); else if (modelData.id === "network") root.networkRequested(); else root.appsRequested()
                         contentItem: RowLayout {
                             id: ownRow
                             spacing: 14

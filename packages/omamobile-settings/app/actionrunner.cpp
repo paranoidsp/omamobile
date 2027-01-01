@@ -33,6 +33,8 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"netinfo", {1, 1 << 16, 30000, {}}},
         // the words and the report come on stdin; make asks the version and the logs of failed services
         {"report", {1, 1 << 20, 40000, {{"make", 120000}}}},
+        // places, codes and names come on stdin; a cloud is slow, and each new key takes restic a second or two
+        {"backup", {3, 1 << 18, 120000, {{"get", 20000}, {"setup", 300000}, {"connect", 300000}, {"code", 300000}, {"one", 600000}}}},
         {"appmgr", {2, 4096, 60000, {}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\\z")}},
         {"apps", {3, 1 << 20, 40000, {{"remove", 120000}, {"clean", 120000}}, QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")}},
         // note reads its text from stdin; send asks GitHub twice

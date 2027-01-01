@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-92 (unreleased)
+
+- Backup (on the first page of Settings, where omamobile-backup is installed): choose a place, get a backup code once, see
+  when the last backup was, back up now, bring back one file, the settings or everything, also onto a new phone.
+
 ## 0.2.0-91 (unreleased)
 
 - Report a problem (on the first page of Settings): write what went wrong and get a report to read and change, with the

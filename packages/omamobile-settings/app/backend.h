@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Marsel Nenaj
 #pragma once
+#include <QFileInfo>
 #include <QObject>
 #include <QColor>
 #include <QJsonObject>
@@ -13,6 +14,7 @@
 class Backend : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.omamobile.Settings")
+    Q_PROPERTY(bool backupInstalled READ backupInstalled CONSTANT)   // the Backup page's tool is a package of its own
     Q_PROPERTY(QVariantList rows READ rows NOTIFY rowsChanged)
     Q_PROPERTY(QString page READ page NOTIFY rowsChanged)
     Q_PROPERTY(QString title READ title NOTIFY rowsChanged)
@@ -56,6 +58,7 @@ public:
     // The command that shows the home screen (omamobile-shell's); the tests
     // name a stand-in, or nothing.
     void setHomeCommand(const QStringList &command) { m_homeCommand = command; }
+    static bool backupInstalled() { return QFileInfo::exists("/usr/bin/omamobile-backup"); }
     // The on-screen keyboard comes up, if it runs; one that is off stays off.
     Q_INVOKABLE void showKeyboard();
     Q_INVOKABLE QString icon(const QString &name) const;
