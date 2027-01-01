@@ -138,6 +138,14 @@ def store(kind, where=None):
     return sorted(os.path.join(d, n) for d, _, files in os.walk(f"{root}/{kind}") for n in files)
 
 
+def written(path):
+    """More than a megabyte of it in the last two seconds. restic renames its half-written files while we look."""
+    try:
+        return os.path.getmtime(path) > time.time() - 2 and os.path.getsize(path) > 1_000_000
+    except FileNotFoundError:
+        return False
+
+
 os.makedirs(f"{T}/stub")
 for name, body in {
         "ip": 'cat "$STUB/routes" 2>/dev/null || echo \'[{"dev":"wlan0","metric":600}]\'',
@@ -322,7 +330,7 @@ try:
     b.write("Videos/long.mp4", os.urandom(300_000_000))     # a fast computer is through 60 MB before the cut
     n = len(store("snapshots"))
     p = b.start("now")
-    while p.poll() is None and not any(os.path.getmtime(x) > time.time() - 2 and os.path.getsize(x) > 1_000_000 for x in store("data")):
+    while p.poll() is None and not any(written(x) for x in store("data")):
         time.sleep(0.01)
     cut = p.poll() is None
     subprocess.run(["pkill", "-KILL", "-f", f"{T}/stick/phone-backup"], check=False)
