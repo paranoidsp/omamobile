@@ -49,8 +49,14 @@ if [[ -e "$t/steal" ]]; then flock "$XDG_RUNTIME_DIR/omamobile-update/run.lock" 
 setsid "\$@" </dev/null >"$t/unit.out" 2>&1 &
 EOF
 printf '#!/bin/bash\nexit 3\n' >"$fake/systemctl"
+# the check's one retry: no real waiting, and a network the test sets
+printf '#!/bin/bash\necho "nm-online $*" >>"%s"\n' "$calls" >"$fake/nm-online"
+printf '#!/bin/bash\ncat "%s/net" 2>/dev/null || echo connected\n' "$t" >"$fake/nmcli"
+chmod +x "$fake/nm-online" "$fake/nmcli"
+export OMAMOBILE_NM_ONLINE=$fake/nm-online OMAMOBILE_NMCLI=$fake/nmcli OMAMOBILE_RETRY_SETTLE=0
 cat >"$fake/checkupdates" <<EOF
 #!/bin/bash
+if [[ -e "$t/sync-fail-once" ]]; then rm "$t/sync-fail-once"; echo "==> ERROR: Cannot fetch updates" >&2; exit 1; fi
 if [[ -e "$t/sync-fail" ]]; then cat "$t/sync-fail" >&2; exit 1; fi
 cat "$t/updates" 2>/dev/null
 [[ -s "$t/updates" ]] || exit 2
@@ -327,6 +333,18 @@ import json,sys; d=json.loads(sys.argv[1])
 assert not d[\"ok\"] and d[\"channel\"][\"empty\"] is False and d[\"channel\"][\"note\"] == \"\"
 assert any(b.startswith(\"could not check for updates\") and \"404\" in b for b in d[\"blockers\"]), d[\"blockers\"]
 " "$out"'
+# right after a restart the network may not be up yet: one quiet retry
+: >"$calls"; touch "$t/sync-fail-once"; mv "$t/sync-fail" "$t/sync-fail.keep"
+rc=0; out=$(python3 -I "$U" check --json 2>"$t/check-err") || rc=$?
+ok "check: a first failure is retried after waiting for the network, and says nothing on the sheet" '[[ $(grep -c "^nm-online -q -t 15$" "$calls") == 1 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"checked\"] is True and not any(b.startswith(\"could not check\") for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+ok "check: the failed step is named in the log, with the network state" 'grep -c "loading the package lists (checkupdates) failed, try 1 of 2, exit 1, network connected" "$t/check-err" >/dev/null'
+mv "$t/sync-fail.keep" "$t/sync-fail"; : >"$calls"; echo disconnected >"$t/net"
+rc=0; out=$(python3 -I "$U" check --json 2>"$t/check-err") || rc=$?
+ok "check: failed twice without a network: says so" '[[ $rc == 1 && $(grep -c "^nm-online" "$calls") == 1 && $(grep -c "try . of 2" "$t/check-err") == 2 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert any(\"the package lists didn\x27t load, the phone isn\x27t connected\" in b for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+echo connected >"$t/net"
+rc=0; out=$(python3 -I "$U" check --json 2>/dev/null) || rc=$?
+ok "check: failed twice with a network: a server didn't answer" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert any(\"a server didn\x27t answer\" in b for b in d[\"blockers\"]), d[\"blockers\"]" "$out"'
+rm -f "$t/net"
 rc=0; out=$(python3 -I "$U" check) || rc=$?
 ok "a failed check doesn't say 0 packages to update" '[[ $rc == 1 && $out == *"; updates not checked"* && $out == *"Blocked: could not check for updates"* && $out != *"package(s) to update"* ]]'
 rc=0; out=$(python3 -I "$U" check --json) || rc=$?
@@ -417,6 +435,21 @@ ok "status: done, unseen until acknowledged" 'python3 -c "import json,sys; d=jso
 python3 -I "$U" ack
 st=$(python3 -I "$U" status --json)
 ok "ack: seen" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"unseen\"]" "$st"'
+
+# A result that asked for a restart stops asking once the phone has started again, by whatever way
+cp "$last" "$t/last.keep"
+ok "result: carries the boot it was written in" 'grep -c "\"boot_id\": \"$(cat /proc/sys/kernel/random/boot_id)\"" "$last" >/dev/null'
+asks() { # asks BOOT_ID_OF_THE_RESULT|- UPTIME_SECONDS: status's needs_reboot, for a result finished at noon, now 13:00, this boot "b2"
+  python3 -I -c 'import json,sys; p,b=sys.argv[1:]; d={"result":"ok","finished":"2027-01-01T12:00:00+00:00","needs_reboot":True,"reasons":["a new kernel"]}; d.update({} if b=="-" else {"boot_id":b}); open(p,"w").write(json.dumps(d))' "$last" "$1"
+  echo b2 >"$t/boot_id"; echo "$2 0.00" >"$t/uptime"
+  OMAMOBILE_BOOT_ID=$t/boot_id OMAMOBILE_UPTIME=$t/uptime OMAMOBILE_NOW=2027-01-01T13:00:00+00:00 python3 -I "$U" status --json |
+    python3 -c 'import json,sys; d=json.load(sys.stdin)["last"]; print(d["needs_reboot"], len(d["reasons"]))'
+}
+ok "status: no restart since the update: still asks" '[[ $(asks b2 60) == "True 1" ]]'
+ok "status: started again since (another boot): no longer asks, whatever the clock says" '[[ $(asks b1 999999) == "False 0" ]]'
+ok "status: a result with no boot id, from before this start: no longer asks" '[[ $(asks - 600) == "False 0" ]]'
+ok "status: a result with no boot id, from this start: still asks" '[[ $(asks - 7200) == "True 1" ]]'
+cp "$t/last.keep" "$last"
 
 # Omarchy asked for a restart; Hyprland replaced is the same path
 mkdir -p "$HOME/.local/state/omarchy"; touch "$HOME/.local/state/omarchy/reboot-required" "$HOME/.local/state/omarchy/restart-waybar-required"

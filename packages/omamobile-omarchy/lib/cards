@@ -1,0 +1,93 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Takes back a card that no longer applies. Omarchy's cards stay until somebody swipes them away:
+#   "Setup Wi-Fi", sent at the first login without a network, goes once a network is connected;
+#   "Update available" (omamobile-update notify-check) goes once the offered version is installed, by whatever way;
+#   "New kernel at the next restart" (the kernel update) goes at the first login after that restart, however it was done.
+# The theme and agent invitations are Omarchy's one-time cards and stay until swiped.
+#   cards watch    until the phone has been online once after the Wi-Fi card could have been sent; then it leaves a
+#                  marker and ends, and its unit does not start again
+#   cards update   once: after a login, and when a package changes
+#   cards check    both cards once, by hand
+set -uo pipefail
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+state=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile
+notified=$state/update/notified
+wifi_done=$state/cards-wifi-done
+
+# 0: on a network, and the card is taken back or isn't there
+check_wifi() {
+  local title
+  case $(LC_ALL=C nmcli -t -f STATE general 2>/dev/null) in
+    connected | "connected (site only)") ;;
+    *) return 1 ;;
+  esac
+  title=$(omarchy-i18n firstRun.wifiTitle) && [[ -n $title ]] &&
+    omarchy-shell notifications ping >/dev/null 2>&1 && omarchy-notification-dismiss "$title" >/dev/null
+}
+
+# The marker's line is what was offered: "<package> <old> -> <new>".
+check_update() {
+  local package old arrow offered installed
+  [[ -r $notified ]] || return 0
+  read -r package old arrow offered <"$notified" || return 0
+  [[ $arrow == "->" && -n $offered ]] || return 0
+  installed=$(pacman -Q "$package" 2>/dev/null) || return 0
+  (($(vercmp "${installed##* }" "$offered") < 0)) || omarchy-notification-dismiss "Update available"
+}
+
+# The kernel card speaks of the next restart. Only a login in a new start of the phone takes it back: in the start
+# it was sent in, a package change must leave it.
+check_kernel() {
+  local here
+  here=$(cat "${OMAMOBILE_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
+  [[ -n $here && $here != "$(cat "$state/cards-boot" 2>/dev/null)" ]] || return 0
+  omarchy-shell notifications ping >/dev/null 2>&1 &&
+    omarchy-notification-dismiss "New kernel at the next restart" >/dev/null &&
+    mkdir -p "$state" && echo "$here" >"$state/cards-boot"
+}
+
+# Omarchy sends the Wi-Fi card about 30 s after the first login's setup. An earlier look would find no card
+# and end the watch before it is there.
+wait_for_card() {
+  local settle=${OMAMOBILE_CARDS_SETTLE:-40} tries=0
+  sleep "$settle"
+  omarchy-done check first-run-user && return
+  until omarchy-done check first-run-user || ((++tries > 60)); do sleep "${OMAMOBILE_CARDS_POLL:-10}"; done
+  sleep "$settle"
+}
+
+finished() {
+  mkdir -p "$state" && : >"$wifi_done"
+  exit 0
+}
+
+case ${1-} in
+  check)
+    check_wifi
+    check_update
+    check_kernel
+    exit 0
+    ;;
+  update)
+    # After a login the shell brings back the cards it had: wait for it
+    omarchy-notification-wait 120 || exit 0
+    sleep "${OMAMOBILE_CARDS_SETTLE:-5}"
+    check_update
+    check_kernel
+    exit 0
+    ;;
+  watch)
+    omarchy-notification-wait 120 || exit 1
+    wait_for_card
+    # listening before the first look, so that no change falls between them
+    exec 3< <(LC_ALL=C exec nmcli monitor)
+    check_wifi && finished
+    while read -r _ <&3; do
+      while read -r -t "${OMAMOBILE_CARDS_QUIET:-2}" _ <&3; do :; done
+      check_wifi && finished
+    done
+    exit 1 # the monitor ended (NetworkManager restarted): systemd starts us again
+    ;;
+  *) echo "usage: cards watch|update|check" >&2; exit 2 ;;
+esac

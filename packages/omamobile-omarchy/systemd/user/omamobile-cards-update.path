@@ -1,0 +1,6 @@
+[Unit]
+Description=A package changed: is the offered update installed?
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/var/lib/pacman/local

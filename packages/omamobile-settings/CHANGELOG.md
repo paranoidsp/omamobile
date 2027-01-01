@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-98 (unreleased)
+
+- What's new shows the points of the release that is installed, taken from its own notes, with what to do after the
+  update and a button to the notes of earlier releases. A release without such a list says so; before, the page stayed
+  at an old release.
+- Back: the sign and the word stand on one line.
+
 ## 0.2.0-97 (unreleased)
 
 - Searching in Settings: a setting with your words as you typed them now comes first, above those that only have

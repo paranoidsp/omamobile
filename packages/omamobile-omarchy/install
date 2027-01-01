@@ -76,6 +76,15 @@ done
 for x in 'omamobile\x2dosk' squeekboard; do
   install -Dm644 memory/20-omamobile-spare-scope.conf "$d/usr/lib/systemd/user/app-Hyprland-$x-.scope.d/20-omamobile-memory.conf"
 done
+# Cards that no longer apply are taken back (lib/cards)
+install -Dm755 lib/cards "$d/usr/lib/omamobile-omarchy/cards"
+for f in omamobile-cards.service omamobile-cards-update.path omamobile-cards-update.service; do
+  install -Dm644 "systemd/user/$f" "$d/usr/lib/systemd/user/$f"
+done
+install -d "$d/usr/lib/systemd/user/graphical-session.target.wants"
+ln -sfn ../omamobile-cards.service "$d/usr/lib/systemd/user/graphical-session.target.wants/omamobile-cards.service"
+ln -sfn ../omamobile-cards-update.service "$d/usr/lib/systemd/user/graphical-session.target.wants/omamobile-cards-update.service"
+ln -sfn ../omamobile-cards-update.path "$d/usr/lib/systemd/user/graphical-session.target.wants/omamobile-cards-update.path"
 install -Dm644 tmpfiles/omamobile-run.conf "$d/usr/lib/tmpfiles.d/omamobile-run.conf"
 install -Dm644 tmpfiles/omamobile-lock-pattern.conf "$d/usr/lib/tmpfiles.d/omamobile-lock-pattern.conf"
 install -Dm644 libalpm/95-omamobile-omarchy-patches.hook "$d/usr/share/libalpm/hooks/95-omamobile-omarchy-patches.hook"

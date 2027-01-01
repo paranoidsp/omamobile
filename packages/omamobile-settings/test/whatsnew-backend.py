@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""backends/whatsnew.sh with a stand-in gh, in a scratch home; then the files in whats-new/ themselves."""
-import glob, json, os, re, subprocess, sys, tempfile, tomllib
+"""backends/whatsnew.sh with a stand-in gh, in a scratch home: other packages' files, then a release's own notes."""
+import glob, json, os, re, subprocess, sys, tempfile
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 t = tempfile.mkdtemp(prefix="whatsnew-test.")
 H, B, D, G = t + "/home", t + "/bin", t + "/news", t + "/gh"
@@ -21,7 +21,7 @@ def ok(cond, what, more=""):
 def be(*a):
     text = a[2] if a[0] == "note" else ""      # a note goes in by stdin
     a = a[:2] if a[0] == "note" else a
-    env = {"PATH": B + ":/usr/bin", "HOME": H, "G": G, "WHATSNEW_DIR": D, "WHATSNEW_ETC": t + "/etc.toml"}
+    env = {"PATH": B + ":/usr/bin", "HOME": H, "G": G, "WHATSNEW_DIR": D, "WHATSNEW_RELEASE": t + "/release", "WHATSNEW_ETC": t + "/etc.toml"}
     p = subprocess.run(["bash", SRC + "/backends/whatsnew.sh", *a], env=env, input=text, capture_output=True, text=True)
     ok(not p.stderr, f"{a[0]}: nothing on stderr", p.stderr) if p.stderr else None
     return json.loads(p.stdout)
@@ -97,19 +97,80 @@ ok(r["other"]["state"] == "sent" and r["unsent"] == 0, "collected from the outbo
 put(S + "/whats-new.json", '{"answers": 3')
 ok(be("list")["unsent"] == 0 and len(glob.glob(S + "/whats-new.json.damaged-*")) == 1, "a damaged file is set aside, not deleted")
 
-catalog = json.load(open(SRC + "/app/catalog.json"))
-pages = re.search(r"^PAGES = \((.*)\)", open(SRC + "/bin/omamobile-set").read(), re.M)[1].replace('"', "").split(", ")
-used = set()
-for path in sorted(glob.glob(SRC + "/whats-new/*.toml")):
-    d = tomllib.load(open(path, "rb"))
-    bad = []
-    for f in d["feature"]:
-        kind, _, name = f.get("try", "").partition(":")
-        good = {"": True, "page": name in catalog, "category": name in pages, "app": re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", name)}.get(kind)
-        if not good or f["id"] in used or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", f["id"]) or len(f["text"]) > 110 or "\n" in f["text"] + f.get("how", "") \
-                or set(f) - {"id", "text", "try", "how"} or not ("try" in f or "how" in f):
-            bad.append(f)
-        used.add(f["id"])
-    ok(d["version"] == os.path.basename(path)[:-5] and d["feature"] and not bad, f"{os.path.basename(path)}: every line is right, every 'try' exists", bad)
+# ---- the installed release's own notes (made up, in the shape tools/release/cut writes)
+R = t + "/release"
+os.makedirs(R)
+for path in glob.glob(D + "/*") + [S + "/whats-new.json"]:
+    if os.path.isfile(path):
+        os.remove(path)
+
+
+def cut(version, notes):
+    put(R + "/release.toml", f'[release]\nversion = "{version}"\n')
+    put(R + "/NOTES.md", f"# v{version}\n\nStatus: released.\n\n## What changed\n\n{notes}\n\n## Package versions\n\n- thing 1 -> 2\n")
+
+
+NOTES = """Small things.
+
+**What you notice:**
+
+- **Keyboard:** you can choose [the time](https://example.org/x) in `Settings`, see **bold**.
+- **Settings** has a page for it.
+- **The screen stays dark,** as before.
+  It goes on here.
+
+- A point without a bold start, with `some command --force` in it.
+- **Keyboard:** and a second one.
+
+**What you do:** update, then restart.
+
+**The kernel** is new: run `sudo thing write`.
+
+**Going back:** no.
+"""
+cut("1.6.3", NOTES)
+r = be("list")
+f = r["features"]
+ok(r["release"] == "1.6.3" and not r["no_list"] and len(f) == 5 and all(x["version"] == "1.6.3" for x in f), "one point per bullet", r)
+ok((f[0]["title"], f[0]["text"]) == ("Keyboard", "You can choose the time in Settings, see bold."), "title and text; links and code marks are words", f[0])
+ok((f[1]["lead"], f[1]["title"], f[1]["text"]) == ("Settings", "", "has a page for it."), "a sentence with a bold start stays one", f[1])
+ok(f[2]["text"] == "as before. It goes on here.", "a wrapped line belongs to its point", f[2])
+ok((f[3]["title"], f[3]["lead"]) == ("", "") and '"some command --force"' in f[3]["text"], "no bold start; a command in quotes", f[3])
+ok(r["after"] == ["Update, then restart.", 'The kernel is new: run "sudo thing write".'], "what to do after the update", r["after"])
+ok(r["releases"].startswith("https://github.com/") and r["releases"].endswith("/releases"), "a link for releases skipped")
+ids = [x["id"] for x in f]
+ok(len(set(ids)) == 5 and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", i) for i in ids), "an id each, also for two with one title", ids)
+cut("1.6.3", NOTES.replace("see **bold**.", "see it."))
+ok([x["id"] for x in be("list")["features"]] == ids, "the id is made from version and title, not the text")
+
+secret = "the speaker crackles"
+be("rate", ids[0], "bad"); be("note", ids[0], secret); be("rate", ids[1], "good")
+cut("10.20.30-rc1", NOTES)
+ok(be("list")["features"][0]["id"] != ids[0] and all(len(x["id"]) <= 41 for x in be("list")["features"]), "another release, another id")
+cut("1.6.4", "**What you notice:**\n\n- **Maps** are new.")
+r = be("list")
+old = [x for x in r["features"] if x["version"] == "1.6.3"]
+ok([x["id"] for x in r["features"]][1:] == ids[:2] and old[0]["note"] == secret and old[0]["text"].startswith("Keyboard: You can choose"), "answers not sent stay listed and readable", r)
+ok(be("rate", ids[1], "bad")["unsent"] == 2 and secret in be("preview")["preview"] and "What's new in v1.6.4" in be("preview")["preview"], "... can be changed and shown")
+os.remove(G + "/down")
+before_send = len(issues())
+r = be("send")
+ok(r["sent"] and len(issues()) == before_send + 1 and secret in open(issues()[-1]).read() and [x["version"] for x in r["features"]] == ["1.6.4"], "... and sent, then they leave the list", r)
+
+for what, notes in (("no section", "**What you do:** update.\n\n- a bullet elsewhere"), ("an empty one", "**What you notice:**\n\nNothing.\n\n- later")):
+    cut("1.6.5", notes)
+    r = be("list")
+    ok(r["no_list"] and r["release"] == "1.6.5" and r["features"] == [] and r["after"] == [], f"{what}: this release has no list", r)
+os.remove(R + "/NOTES.md")
+r = be("list")
+ok(r["no_list"] and r["release"] == "1.6.5", "no notes: the same", r)
+cut("1.6.6", "## What you notice\n\n- **A:** b.")
+ok([x["title"] for x in be("list")["features"]] == ["A"], "the list under a heading")
+put(D + "/2.0.toml", 'version="2.0"\n[[feature]]\nid="camera"\ntext="Camera."\n')
+ok([(x["title"] or x["text"]) for x in be("list")["features"]] == ["A", "Camera."], "another package's file beside the notes")
+os.remove(R + "/release.toml")
+r = be("list")
+ok(r["release"] == "" and not r["no_list"] and r["releases"] == "" and [x["id"] for x in r["features"]] == ["camera"], "without our release package: the files alone", r)
+ok(not os.path.exists(SRC + "/whats-new"), "no hand-written files of ours")
 print(f"{n - fails} of {n} passed")
 sys.exit(1 if fails else 0)
