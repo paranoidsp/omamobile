@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.57 (unreleased)
+
+- All in one: Wi-Fi, mobile network and battery as one round sign at the top right, with the percentage and the watts beside
+  it. The ring around it is the battery level, red when low; a bolt before the percentage means charging. Tap the ring for
+  Wi-Fi and mobile data, tap the figures for the battery. Choose it under Settings > Display > Status bar > "Wi-Fi, mobile
+  and battery": two icons (as before), one sign, or all in one. The switch "One sign for Wi-Fi and mobile" is now this
+  choice; if you had it on, you still have one sign.
+
 ## 0.2.189-1.56 (unreleased)
 
 - Stay awake ends by itself: a tap on its tile is on for 1 hour (Settings > Power & Battery > "Stay awake ends after":

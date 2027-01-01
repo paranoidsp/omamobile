@@ -76,18 +76,20 @@ set = ["/usr/bin/omamobile-bar-item", "set", "clock", "{value}"]
 requires = ["/usr/bin/omamobile-bar-item", "get", "clock"]
 apply = "live"
 
-["bar.one_sign"]
-title = "One sign for Wi-Fi and mobile"
-short = "one connection sign"
-summary = "The Wi-Fi sign with the mobile signal as four dots under it, in place of two signs. A tap on it shows both, each with its switch."
+["bar.signs"]
+title = "Wi-Fi, mobile and battery"
+short = "status signs"
+summary = "Two icons, one sign for Wi-Fi and mobile, or all in one: the battery as a ring around that sign, percentage and watts beside it. All in one: tap the ring for the connection, the figures for the battery."
 page = "Display"
 section = "Status bar"
 order = 76
-type = "bool"
-default = false
-get = ["/usr/bin/omamobile-bar-item", "get", "one-sign"]
-set = ["/usr/bin/omamobile-bar-item", "set", "one-sign", "{value}"]
-requires = ["/usr/bin/omamobile-bar-item", "get", "one-sign"]
+type = "enum"
+choices = ["two", "one", "all"]
+labels = { two = "two icons", one = "one sign", all = "all in one" }
+default = "two"
+get = ["/usr/bin/omamobile-bar-item", "get", "signs"]
+set = ["/usr/bin/omamobile-bar-item", "set", "signs", "{value}"]
+requires = ["/usr/bin/omamobile-bar-item", "get", "signs"]
 apply = "live"
 
 ["bar.wifi"]

@@ -73,19 +73,31 @@ for name, kind, level, trouble, c in STATES:
     if name in ("both", "no-network", "mobile-data", "airplane", "no-sim"):
         shots.append({"name": "card-" + name, "png": "%s/card-%s-%s.png" % (out, name, theme), "percent": 87, "charging": False,
                       "config": {}, "connection": link, "card": True})
+# All in one (bar.signs "all"): every state inside the ring, and the battery's own states
+for name, kind, level, trouble, c in STATES:
+    link = {"kind": kind, "level": level, "trouble": trouble, "cell": cell(*c)}
+    if name == "searching":
+        link["searching"] = True
+    shots.append({"name": "all-" + name, "png": "%s/bar-all-%s-%s.png" % (out, name, theme), "percent": 87, "charging": False,
+                  "watts": "\u22121.9W", "config": {"signs": "all"}, "connection": link})
+for pct, chg in [(100, True), (50, True), (8, False), (8, True), (3, False)]:
+    name = "all-battery-%d%s" % (pct, "-charging" if chg else "")
+    shots.append({"name": name, "png": "%s/bar-%s-%s.png" % (out, name, theme), "percent": pct, "charging": chg,
+                  "watts": "+12.4W" if chg else "\u22122.9W", "config": {"signs": "all"},
+                  "connection": {"kind": "wifi", "level": 4, "trouble": "", "cell": cell("searching" if pct < 10 else "registered", 70)}})
 print(json.dumps({"shots": shots}))
 PY
   HOME=$home QT_SCALE_FACTOR=3 BAR_JOB="$h/job-$theme.json" timeout 120 quickshell -p "$h/bar-render.qml" > "$h/log-$theme" 2>&1 || true
-  grep -E "battery |connection |shot |Error" "$h/log-$theme" | sed -E 's/^.*(battery |connection |shot |Error)/\1/' | tee -a "$out/bar-render.txt" >/dev/null || true
+  grep -E "battery |connection |all |shot |Error" "$h/log-$theme" | sed -E 's/^.*(battery |connection |all |shot |Error)/\1/' | tee -a "$out/bar-render.txt" >/dev/null || true
   python3 - "$h/log-$theme" "$theme" <<'PY' || status=1
 import re, sys
 log, theme = sys.argv[1:]
 text = open(log).read()
 bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l)]
 rows = re.findall(r"battery (\S+) style (\S+) (\d+)x(\d+) bolt (\w+) low (\w+) strip (\d+)", text)
-# 31 battery shots, 17 states of the connection sign and 5 cards
-ok = len(rows) == 53 and not bad
-if len(rows) != 53: print("not ok - %s: %d of 53 shots" % (theme, len(rows)))
+# 31 battery shots, 17 states of the connection sign, 5 cards, and all in one: the 17 states and 5 of the battery
+ok = len(rows) == 75 and not bad
+if len(rows) != 75: print("not ok - %s: %d of 75 shots" % (theme, len(rows)))
 # what each state must show
 want = {"both": "Fan,Low,Dot", "weak": "Fan,Low,Dot", "no-network": "Fan,Low,Cross", "no-internet": "Fan,Warn,Low,Dot",
         "data-for-dead-wifi": "Side,Fan,Warn,Low,Dot", "mobile-data": "Top,Low,Dot", "offline": "Fan,Off,Low,Dot",
@@ -100,7 +112,22 @@ for name, parts, w, h in links:
     print("%s - %s connection %s: %s tap %sx%s" % ("ok" if good else "not ok", theme, name, parts, w, h))
     ok = ok and good
 if seen != set(want): print("not ok - %s: connection states missing %s" % (theme, sorted(set(want) - seen))); ok = False
+inring = dict(want, **{"data-for-dead-wifi": "Side,Warn,Low,Dot", "roaming-data": "Roaming,Top,Low,Dot", "roaming": "Roaming,Fan,Low,Dot",
+                       "searching": "Fan,Low,Dot"})
+# RingSign has no group for the mobile network: its parts stand for themselves
+inring = {n: set(v.split(",")) - {"Low"} for n, v in inring.items()}
+alls = re.findall(r"all all-(\S+) percent (\d+) charging (\w+) low (\w+) size (\d+)x(\d+) parts (\S*) ring (\d+)x(\d+) figures (\d+)x(\d+) apart (\w+)", text)
+got = set()
+for name, pct, chg, low, w, h, parts, rw, rh, fw, fh, apart in alls:
+    got.add(name)
+    good = int(h) <= 44 and int(w) <= 110 and min(int(rw), int(rh), int(fw), int(fh)) >= 44 and apart == "true"
+    if name in inring: good = good and set(parts.split(",")) == inring[name]
+    if name.startswith("battery-"): good = good and (low == "true") == (int(pct) <= 10 and chg == "false")
+    print("%s - %s all in one %s: %sx%s %s, ring %sx%s figures %sx%s" % ("ok" if good else "not ok", theme, name, w, h, parts, rw, rh, fw, fh))
+    ok = ok and good
+if len(got) != 22: print("not ok - %s: %d of 22 states all in one" % (theme, len(got))); ok = False
 for name, style, w, h, bolt, low, strip in rows:
+    if name.startswith("all-"): continue
     charging = name.endswith("-charging")
     good = (bolt == "true") == charging and int(h) <= int(strip) and 0 < int(w) <= 120
     if re.search(r"-8$", name): good = good and low == "true"

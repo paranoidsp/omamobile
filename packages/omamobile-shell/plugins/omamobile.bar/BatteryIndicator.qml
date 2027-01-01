@@ -34,6 +34,9 @@ Row {
   property bool ringNumber: true
   property bool ringBolt: true
   property bool ringEmptiesClockwise: true
+  // The ring's size and line, 0: its own (bar.signs "all" asks for a larger, thinner one)
+  property int ringSize: 0
+  property real ringStroke: 0
   property int textPx: 14
   // Height of the strip the indicator sits in (the bar's 44 px).
   property int barSize: 44
@@ -169,9 +172,9 @@ Row {
     objectName: "batteryRing"
     visible: root.ring
     anchors.verticalCenter: parent.verticalCenter
-    width: Math.round(root.barSize * 0.82)
+    width: root.ringSize > 0 ? root.ringSize : Math.round(root.barSize * 0.82)
     height: width
-    readonly property real stroke: width / 14
+    readonly property real stroke: root.ringStroke > 0 ? root.ringStroke : width / 14
     readonly property bool bolt: root.ringBolt && root.charging
     readonly property bool power: root.watts !== ""
     readonly property real gap: bolt ? 42 : 0

@@ -115,7 +115,17 @@ function parseCell(line) {
 // "4G" for what the modem calls LTE; the older ones keep their letters.
 function techShort(tech) { return tech === "LTE" ? "4G" : (tech || "data") }
 
-// One sign for the connection (ConnectionSign.qml; bar.connectionSign): the
+// bar.signs: "two" icons (the default), "one" connection sign, or "all" in the
+// battery's ring. A config from before has the switch bar.connectionSign
+// instead: on is "one".
+var SIGN_LAYOUTS = ["two", "one", "all"]
+function signLayout(config) {
+  var c = config && typeof config === "object" ? config : {}
+  if (SIGN_LAYOUTS.indexOf(c.signs) >= 0) return c.signs
+  return c.connectionSign === true ? "one" : "two"
+}
+
+// One sign for the connection (ConnectionSign.qml; bar.signs "one" and "all"): the
 // Wi-Fi fan on top, the mobile network under it. `s`: kind and level and
 // trouble as the two icons have them, cell as parseCell, and the two switches.
 //   top     what carries, or could: "wifi" (lit 0..3 of point and two arcs;
@@ -319,7 +329,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, wifiLevel: wifiLevel, wifiTrouble: wifiTrouble, networkIcon: networkIcon,
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
-    connectionSign: connectionSign, connectionCard: connectionCard, freshSearch: freshSearch, techShort: techShort, callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
+    signLayout: signLayout, SIGN_LAYOUTS: SIGN_LAYOUTS, connectionSign: connectionSign, connectionCard: connectionCard, freshSearch: freshSearch, techShort: techShort, callChip: callChip, recChip: recChip, elapsed: elapsed, batteryIcon: batteryIcon,
     batteryStyle: batteryStyle, ringLook: ringLook, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,

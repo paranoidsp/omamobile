@@ -68,10 +68,14 @@ Item {
   readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
   readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
   readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
-  // bar.connectionSign (off by default): Wi-Fi and the mobile network as one
-  // sign (ConnectionSign.qml) in place of their two icons; a tap opens one
-  // card with both (ConnectionPanel.qml), a pull quick settings.
-  readonly property bool oneSign: setting("connectionSign", false) === true
+  // bar.signs (StatusModel.signLayout): "two" (the default), Wi-Fi and the
+  // mobile network as two icons; "one", one sign (ConnectionSign.qml) whose tap
+  // opens one card with both (ConnectionPanel.qml), a pull quick settings;
+  // "all", that sign inside the battery's ring with the figures beside it
+  // (AllInOne.qml), in place of the battery too. Without a battery "all" is "one".
+  readonly property string signs: StatusModel.signLayout(barConfig)
+  readonly property bool oneSign: signs !== "two"
+  readonly property bool allInOne: signs === "all" && hasBattery
   // bar.cardsOnTap (off by default): a tap on an item opens its card, as a
   // click does in Omarchy's bar, and only a pull opens quick settings. Off,
   // the whole strip toggles quick settings on a tap, as before.
@@ -663,6 +667,19 @@ Item {
     }
   }
 
+  // The connection sign's card, loaded where the sign is.
+  Component {
+    id: connectionPanel
+    ConnectionPanel {
+      bar: root
+      opacity: 0
+      card: StatusModel.connectionCard({ kind: root.networkKind, trouble: wifiInternet.trouble, wifiEnabled: Networking.wifiEnabled,
+                                         name: root.wifiNetwork ? root.wifiNetwork.name : "", cell: root.cell, searching: root.searching })
+      wifiGlyph: root.networkIcon
+      mobileGlyph: root.cellGlyph
+    }
+  }
+
   // ---------------------------------------------------------------- surface
 
   Variants {
@@ -1069,7 +1086,7 @@ Item {
           ConnectionItem {
             id: connectionItem
             objectName: "connectionItem"
-            visible: root.oneSign && (root.connection.top !== "" || root.connection.bottom !== "")
+            visible: root.oneSign && !root.allInOne && (root.connection.top !== "" || root.connection.bottom !== "")
             z: 1
             anchors.verticalCenter: parent.verticalCenter
             height: barWindow.height
@@ -1085,20 +1102,13 @@ Item {
             Loader {
               id: connectionCard
               anchors.fill: parent
-              active: root.oneSign
-              sourceComponent: ConnectionPanel {
-                bar: root
-                opacity: 0
-                card: StatusModel.connectionCard({ kind: root.networkKind, trouble: wifiInternet.trouble, wifiEnabled: Networking.wifiEnabled,
-                                                   name: root.wifiNetwork ? root.wifiNetwork.name : "", cell: root.cell, searching: root.searching })
-                wifiGlyph: root.networkIcon
-                mobileGlyph: root.cellGlyph
-              }
+              active: root.oneSign && !root.allInOne
+              sourceComponent: connectionPanel
             }
           }
 
           Item {
-            visible: root.hasBattery
+            visible: root.hasBattery && !root.allInOne
             anchors.verticalCenter: parent.verticalCenter
             implicitWidth: batteryItem.implicitWidth
             implicitHeight: barWindow.height
@@ -1129,7 +1139,7 @@ Item {
             Loader {
               id: powerPanel
               anchors.fill: parent
-              active: root.cardsOnTap
+              active: root.cardsOnTap && !root.allInOne
               source: "file://" + root.omarchyPath + "/shell/plugins/panels/power/Panel.qml"
               onLoaded: { item.bar = root; item.opacity = 0 }
             }
@@ -1150,6 +1160,51 @@ Item {
               function triggerPress(button) { if (powerPanel.item) powerPanel.item.toggle() }
               Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
               Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
+            }
+          }
+
+          // The connection and the battery in one (bar.signs "all"). Both taps
+          // open their cards, whatever bar.cardsOnTap says.
+          AllInOne {
+            id: allSign
+            objectName: "allInOne"
+            visible: root.allInOne
+            z: 1
+            anchors.verticalCenter: parent.verticalCenter
+            height: barWindow.height
+            sign: root.connection
+            percent: root.batteryPercent
+            charging: root.charging
+            watts: meter.wattText
+            emptiesClockwise: root.ringLook.emptiesClockwise
+            foreground: root.foreground
+            background: root.background
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            textPx: Style.font.body
+            barSize: root.barSize
+            onPulled: root.openQuickSettings()
+            onConnectionTapped: if (allConnectionCard.item) allConnectionCard.item.toggle()
+            onBatteryTapped: if (allPowerPanel.item) allPowerPanel.item.toggle()
+            Component.onCompleted: root.clickTargets = root.clickTargets.concat([allSign.ringArea, allSign.figuresArea])
+            Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== allSign.ringArea && t !== allSign.figuresArea })
+
+            Loader {
+              id: allConnectionCard
+              x: allSign.ringItem.x
+              width: allSign.ringItem.width
+              height: parent.height
+              active: root.allInOne
+              sourceComponent: connectionPanel
+            }
+            Loader {
+              id: allPowerPanel
+              x: allSign.figuresItem.x
+              width: allSign.figuresItem.width
+              height: parent.height
+              active: root.allInOne
+              source: "file://" + root.omarchyPath + "/shell/plugins/panels/power/Panel.qml"
+              onLoaded: { item.bar = root; item.opacity = 0 }
             }
           }
         }

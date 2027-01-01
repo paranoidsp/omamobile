@@ -22,6 +22,8 @@ ShellRoot {
   readonly property var cfg: shot ? shot.config : ({})
   // A state of the one connection sign (bar.connectionSign), or null: the two icons.
   readonly property var link: shot && shot.connection ? shot.connection : null
+  // All in one (bar.signs "all"): that state inside the battery's ring.
+  readonly property bool all: StatusModel.signLayout(cfg) === "all"
 
   FloatingWindow {
     implicitWidth: 412
@@ -74,7 +76,7 @@ ShellRoot {
         Glyph { visible: !shell.link && StatusModel.iconShown(shell.cfg, "wifi"); text: StatusModel.wifiIcon(90) }
         Bar.ConnectionItem {
           id: connection
-          visible: !!shell.link
+          visible: !!shell.link && !shell.all
           z: 1
           anchors.verticalCenter: parent.verticalCenter
           height: strip.height
@@ -83,8 +85,26 @@ ShellRoot {
           urgent: Commons.Color.bar.active
           fontFamily: Style.font.family
         }
+        Bar.AllInOne {
+          id: allSign
+          visible: shell.all
+          anchors.verticalCenter: parent.verticalCenter
+          height: strip.height
+          sign: connection.sign
+          percent: battery.percent
+          charging: battery.charging
+          watts: battery.watts
+          emptiesClockwise: StatusModel.ringLook(shell.cfg).emptiesClockwise
+          foreground: Commons.Color.bar.text
+          background: Commons.Color.bar.background
+          urgent: Commons.Color.bar.active
+          fontFamily: Style.font.family
+          textPx: Style.font.body
+          barSize: strip.height
+        }
         Bar.BatteryIndicator {
           id: battery
+          visible: !shell.all
           anchors.verticalCenter: parent.verticalCenter
           style: StatusModel.batteryStyle(shell.cfg)
           percent: shell.shot ? shell.shot.percent : 50
@@ -124,10 +144,18 @@ ShellRoot {
     }
     console.log("battery " + s.name + " style " + battery.style + " " + Math.round(battery.width) + "x" + Math.round(battery.height)
       + " bolt " + bolt + " low " + battery.low + " strip " + strip.height)
-    if (s.connection) {
+    if (s.connection && !shell.all) {
       var t = connection.sign
       console.log("connection " + s.name + " top " + (t.top || "-") + " bottom " + (t.bottom || "-") + " dots " + t.dots
         + " parts " + parts(connection).join(",") + " tap " + Math.round(connection.area.width) + "x" + Math.round(connection.area.height))
+    }
+    if (shell.all) {
+      var t2 = connection.sign
+      console.log("all " + s.name + " percent " + battery.percent + " charging " + battery.charging + " low " + battery.low
+        + " size " + Math.round(allSign.width) + "x" + Math.round(allSign.height) + " parts " + parts(allSign).join(",")
+        + " ring " + Math.round(allSign.ringArea.width) + "x" + Math.round(allSign.ringArea.height)
+        + " figures " + Math.round(allSign.figuresArea.width) + "x" + Math.round(allSign.figuresArea.height)
+        + " apart " + (allSign.ringArea.x + allSign.ringArea.width <= allSign.figuresArea.x))
     }
     var target = s.card ? cardBox : strip
     target.grabToImage(function(result) {

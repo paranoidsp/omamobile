@@ -379,10 +379,13 @@ awk '/id: touch$/,/^      }$/' "$b" | grep -cF 'onClicked: if (!pulled && !root.
 grep -cF 'readonly property bool cardsOnTap: setting("cardsOnTap", false) === true' "$b" >/dev/null || fail "the cards are behind bar.cardsOnTap, off by default"
 [[ $(grep -c 'enabled: root.cardsOnTap' "$b") == 5 && $(grep -c 'active: root.cardsOnTap' "$b") == 5 ]] || fail "with bar.cardsOnTap off no item takes a tap and no card is loaded"
 awk '/id: touch$/,/^      }$/' "$b" | grep -c 'root.openQuickSettings()' >/dev/null || fail "a pull on the bar opens quick settings"
-# The one sign (bar.connectionSign): off by default, the two icons hidden with it, its own card, a tap area of 44 px
-grep -cF 'readonly property bool oneSign: setting("connectionSign", false) === true' "$b" >/dev/null || fail "one connection sign is off by default"
+# bar.signs: two icons by default (StatusModel.signLayout, test/status-model.js); with one sign or all in one the two icons
+# are hidden, with all in one the battery too; each has the connection card, tap areas of 44 px
+grep -cF 'readonly property bool oneSign: signs !== "two"' "$b" >/dev/null || fail "the two icons go with one sign and with all in one"
+grep -cF 'visible: root.hasBattery && !root.allInOne' "$b" >/dev/null || fail "all in one takes the battery sign's place"
+grep -cF 'root.clickTargets.concat([allSign.ringArea, allSign.figuresArea])' "$b" >/dev/null || fail "both places of all in one are click targets of an open card"
+[[ $(grep -c 'sourceComponent: connectionPanel$' "$b") == 2 ]] || fail "one sign and all in one open the same connection card"
 [[ $(grep -c 'visible: root\.show\(Cell\|Wifi\) && !root\.oneSign &&' "$b") == 2 ]] || fail "with one sign the two icons are hidden"
-grep -cF 'sourceComponent: ConnectionPanel {' "$b" >/dev/null || fail "the one sign opens its card"
 grep -cF 'root.clickTargets.concat([connectionItem.area])' "$b" >/dev/null || fail "the one sign is a click target of an open card"
 grep -cF 'width: Math.max(root.minTap, root.width + 16)' plugins/omamobile.bar/ConnectionItem.qml >/dev/null || fail "the sign's tap area is at least 44 px wide"
 grep -c '^Panel {' plugins/omamobile.bar/ConnectionPanel.qml >/dev/null && grep -c 'KeyboardPanel {' plugins/omamobile.bar/ConnectionPanel.qml >/dev/null || fail "the connection card is built on Omarchy's Panel and KeyboardPanel"
