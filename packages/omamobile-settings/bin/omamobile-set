@@ -238,7 +238,8 @@ KEYBOARD_GROUPS = (
     ("Vibration", ("haptics.keypress.enabled", "haptics.keypress.strength", "haptics.keypress.length")),
     ("Size and language", ("keyboard.key-height", "keyboard.one-handed", "keyboard.number-row", "keyboard.layout")),
     ("Typing", ("keyboard.swipe-typing", "keyboard.key-popups", "keyboard.hold-symbols", "keyboard.space-moves-cursor",
-                "keyboard.backspace-words", "keyboard.likely-keys")),
+                "keyboard.backspace-words", "keyboard.likely-keys",
+                "keyboard.hold-ms")),      # the last of the group: the app puts a box to try it under the row
     ("Corrections", ("keyboard.autocorrect", "keyboard.contractions", "keyboard.capitalize-first", "keyboard.capitalize-i",
                      "keyboard.capitalize-after-stop", "keyboard.double-space-stop")),
     ("Suggestions and words", ("keyboard.suggestions", "keyboard.next-word", "keyboard.emoji-suggestions", "keyboard.copied-text",

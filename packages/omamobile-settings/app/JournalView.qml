@@ -623,6 +623,14 @@ Item {
                         model: root.split(section.rowKey)
                         delegate: SettingRow { required property var modelData; settingId: modelData }
                     }
+                    // the row above it is "Hold a key for its symbol after": a box to try the time in (nothing keeps what is typed)
+                    SettingsTextField {
+                        objectName: "holdTry"
+                        visible: section.rowKey.split("\n").indexOf("keyboard.hold-ms") >= 0
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Try it here: hold a letter")
+                        color: root.fg
+                    }
                     SettingsItemDelegate {
                         objectName: "networkDetails"
                         visible: cp.category === "Connectivity" && section.last

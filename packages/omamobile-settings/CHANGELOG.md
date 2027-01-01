@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-95 (unreleased)
+
+- Keyboard: "Hold a key for its symbol after" lets you choose how long a key is held before its number or symbol shows,
+  from 0.2 to 0.42 seconds (0.42 as before, unless you change it). A box under it is there to try it. Needs
+  squeekboard-omamobile 1.43.1-44.108 or newer.
+
 ## 0.2.0-94 (unreleased)
 
 - Profiles: a tap on a profile opens a page and switches nothing. It shows every setting the profile holds, grouped as in

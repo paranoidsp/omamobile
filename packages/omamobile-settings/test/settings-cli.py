@@ -756,6 +756,13 @@ rows = {x["id"]: x for x in json.loads(cli("build", "--out", "-").stdout)["setti
 ok([(rows[i]["page"], rows[i]["section"]) for i in ("keyboard.autocorrect", "keyboard.brand-new")] ==
    [("Keyboard", "Corrections"), ("Keyboard", "Suggestions and words")], "System > Keyboard is the Keyboard page, in groups")
 os.unlink(os.path.join(schema, "36-kbd.toml"))
+# the time a key is held for its symbol closes the group Typing (the app puts a box to try it under the group)
+open(os.path.join(schema, "36-kbd.toml"), "w").write(''.join(
+    f'["{i}"]\ntype = "bool"\npage = "System"\nsection = "Keyboard"\norder = 30\n' for i in ("keyboard.hold-ms", "keyboard.likely-keys", "keyboard.swipe-typing")))
+rows = {x["id"]: x for x in json.loads(cli("build", "--out", "-").stdout)["settings"]}
+ok(rows["keyboard.hold-ms"]["section"] == "Typing" and rows["keyboard.hold-ms"]["order"] > max(rows[i]["order"] for i in ("keyboard.likely-keys", "keyboard.swipe-typing")),
+   "the hold time is the last row of Typing", str(rows.get("keyboard.hold-ms")))
+os.unlink(os.path.join(schema, "36-kbd.toml"))
 # the default chosen in Settings, never recorded before, while the phone has something else (the keyboard's own menu)
 def row_schema(text):
     open(os.path.join(schema, "33-row.toml"), "w").write(text)
