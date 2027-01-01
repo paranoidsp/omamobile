@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.12 (unreleased)
+
+- The update sheet's update ends well when a release brings new phone patches for the same Omarchy. Before, it stopped
+  after installing everything else, and the next restart took the phone back.
+- When the update servers can't be reached or are slow, the message says to try again in a few minutes.
+
 ## 0.1.68-1.11 (unreleased)
 
 - A restart no longer records the power profile service as failed.

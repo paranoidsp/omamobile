@@ -486,10 +486,13 @@ def checkup_db():
 
 
 def trial_key(targets):
-    """The versions a trial run is about, {} when the update brings no Omarchy."""
+    """The versions a trial run is about: a new Omarchy with our patches, or new patches with the Omarchy that is here.
+    {} when the update brings neither."""
     new = dict(targets)
     name = next((n for n in ("omarchy", "omarchy-dev") if n in new), None)
-    return {name: new[name], "omamobile-omarchy": new.get("omamobile-omarchy") or installed_version("omamobile-omarchy")} if name else {}
+    if not name and "omamobile-omarchy" in new:
+        name = next((n for n in ("omarchy", "omarchy-dev") if installed_version(n)), None)
+    return {n: new.get(n) or installed_version(n) for n in (name, "omamobile-omarchy")} if name else {}
 
 
 def trial_known(targets):
@@ -498,13 +501,24 @@ def trial_known(targets):
     return last.get("refusal", "") if key and last.get("key") == key else ""
 
 
+def take_tried(pinned, planned, names, path):
+    """Note what may be installed now: these versions and no others, from the files that were tried."""
+    ours_names = {l.split()[0] for l in guard_ours(["--dbpath", checkup_db()])}
+    names = [n for n in names if n in planned]
+    pinned["versions"] = {n: planned[n] for n in names}
+    pinned["files"] = [path[n] for n in names if n not in ours_names and n in path]
+    pinned["ours"] = sorted(n for n in names if n in ours_names)
+
+
 def patch_trial(targets, pinned=None):
     """Try the phone's patches on the Omarchy this update brings. Returns why the update must wait, or ""."""
     key = trial_key(targets)
     if not key:
         return ""
-    new, omarchy = dict(targets), next(iter(key))
-    names = [n for n in key if n in new]
+    planned, omarchy = dict(targets), next(iter(key))
+    # new patches only: the Omarchy that is here is fetched too, for the trial, and not installed again
+    names = [n for n in key if n in planned or (omarchy not in planned and n == omarchy)]
+    new = {n: key[n] for n in names}
     print("\x1b[32m\nTrying the phone's patches on %s %s\x1b[0m" % (omarchy, new[omarchy]), flush=True)
     cant = "The phone's patches could not be tried on the new Omarchy (%s). Not updating."
     db = ["--dbpath", checkup_db(), "--logfile", "/dev/null"]
@@ -516,6 +530,13 @@ def patch_trial(targets, pinned=None):
             r = l.split()
             if len(r) >= 3 and r[1] in names and r[2] == new[r[1]]:
                 repo.setdefault(r[1], r[0] + "/")
+        if omarchy not in planned and omarchy not in repo:
+            # No repository has the installed Omarchy any more. That mustn't keep every later update away: these patches were
+            # made for it or an older one, they are applied with the same checks, and the restart checks the phone.
+            print("Omarchy %s can't be fetched for the trial. Updating without it." % new[omarchy], flush=True)
+            if pinned is not None:
+                take_tried(pinned, planned, names, {})
+            return ""
         want = [repo.get(n, "") + n for n in names]
         # pacman checks the signatures, and the update itself finds the packages in the cache
         got = subprocess.run([SUDO, "-n", PACMAN, "-Swdd", "--noconfirm", "--noprogressbar"] + db + want,
@@ -545,10 +566,7 @@ def patch_trial(targets, pinned=None):
     else:
         print("They fit.", flush=True)
     if not refusal and pinned is not None:
-        ours_names = {l.split()[0] for l in guard_ours(["--dbpath", checkup_db()])}
-        pinned["versions"] = {n: new[n] for n in names}
-        pinned["files"] = [path[n] for n in names if n not in ours_names]
-        pinned["ours"] = sorted(n for n in names if n in ours_names)
+        take_tried(pinned, planned, names, path)
     write_json(TRIAL, {"key": key, "refusal": refusal, "time": now()})
     return refusal
 
@@ -562,7 +580,8 @@ def pending_updates(offline=False):
     except (OSError, subprocess.TimeoutExpired) as e:
         return [], [], "%s%s" % (CHECK_FAILED, e)
     if out.returncode not in (0, 2):  # 2: nothing to update
-        return [], [], "%s (offline?): %s" % (SYNC_FAILED, out.stderr.strip()[-200:] or out.returncode)
+        return [], [], "%s (offline, or a server is slow). Try again in a few minutes. (%s)" % (
+            SYNC_FAILED, out.stderr.strip()[-200:] or out.returncode)
     lines = [l for l in out.stdout.splitlines() if l.strip()]
     db = checkup_db()
     targets = []

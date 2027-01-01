@@ -59,8 +59,10 @@ cat >"$fake/pacman" <<EOF
 case "\$1" in
   -Q) [[ \$2 == omarchy ]] && echo "omarchy 4.0.4-2" || exit 1 ;;
   -Sup) if [[ -s "$t/plan-fail" ]]; then cat "$t/plan-fail" >&2; exit 1; fi; cat "$t/plan" 2>/dev/null ;;
-  -Sl) echo "omamobile omarchy 4.5.0-3"; [[ ! -e "$t/guard-ours" ]] || while read -r n _ _ v; do echo "omamobile-sm8150 \$n \$v"; done <"$t/guard-ours" ;;
-  -Spdd) [[ "\$*" != *omamobile-sm8150/omarchy* ]] || { v=\$(sed -n 's/^omarchy .* //p' "$t/guard-ours"); echo "omarchy \$v omarchy-\$v-aarch64.pkg.tar.zst"; exit; }
+  -Sl) echo "omamobile omarchy 4.5.0-3"; [[ ! -e "$t/has-installed" ]] || echo "omarchy omarchy 4.0.4-2"; [[ ! -e "$t/guard-ours" ]] || while read -r n _ _ v; do echo "omamobile-sm8150 \$n \$v"; done <"$t/guard-ours" ;;
+  -Spdd) [[ "\$*" != *" omarchy/omarchy"* ]] || echo "omarchy 4.0.4-2 omarchy-4.0.4-2-aarch64.pkg.tar.zst"
+     [[ "\$*" != *omamobile-sm8150/omamobile-omarchy* ]] || { v=\$(sed -n 's/^omamobile-omarchy .* //p' "$t/guard-ours"); echo "omamobile-omarchy \$v omamobile-omarchy-\$v-any.pkg.tar.zst"; }
+     [[ "\$*" != *omamobile-sm8150/omarchy* ]] || { v=\$(sed -n 's/^omarchy .* //p' "$t/guard-ours"); echo "omarchy \$v omarchy-\$v-aarch64.pkg.tar.zst"; exit; }
      while read -r n v; do echo "\$n \$v \$n-\$v-aarch64.pkg.tar.zst"; done <"$t/\$([[ -e $t/newer ]] && echo newer || echo plan)" ;;
   -Swdd) echo "pacman \$*" >>"$calls"
      if [[ "\$*" == *omamobile-sm8150/omarchy* ]]; then v=\$(sed -n 's/^omarchy .* //p' "$t/guard-ours"); : >"$t/pkgcache/omarchy-\$v-aarch64.pkg.tar.zst"; fi
@@ -708,6 +710,29 @@ chmod +x "$fake/omarchy-update-bump"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard OMAMOBILE_OMARCHY_UPDATE=$fake/omarchy-update-bump python3 -I "$U" start >/dev/null; wait_done
 ok "guard: device repository changing omarchy after the trial refuses guard ours" '! grep -q "^guard ours$" "$calls" && grep -q "changed omarchy to 4.6.3-1 after the patch trial" "$last"'
 rm -f "$t/guard-ours" "$fake/omarchy-update-bump"
+
+# A release with new patches of ours and the same Omarchy (v1.6.1, 1 January 2027): they were never tried and then refused
+# as untried, after everything else was installed, and the restart took it all back. Every time
+cp "$t/updates" "$t/updates.ok"; cp "$t/plan" "$t/plan.ok"; rm -f "$t/trial" "$t/trial-rc"
+printf 'linux-firmware 1 -> 2\n' >"$t/updates"; printf 'linux-firmware 2\n' >"$t/plan"
+both() { : >"$calls"; : >"$t/guard-state"; printf "$1" >"$t/guard-ours"; printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done; }
+went_well() { grep -q "^guard ours$" "$calls" && grep -q "^guard commit --rc 0$" "$calls" && python3 -c "import json; assert json.load(open('$last'))['result'] == 'ok'"; }
+touch "$t/has-installed"; both 'omamobile-omarchy 1-1 -> 2-1\n'
+ok "same Omarchy, new patches: tried on the Omarchy that is here, then installed" 'went_well && grep -q "^patches trial --json --package .*/omarchy-4.0.4-2-aarch64.pkg.tar.zst --series-package .*/omamobile-omarchy-2-1-any.pkg.tar.zst$" "$calls"'
+ok "same Omarchy, new patches: Omarchy itself is not installed again" '! grep "^pacman -U\|^pacman -Syu" "$calls" | grep -q "pkgcache/omarchy-"'
+echo '{"result": "failed", "message": "0053-x.patch does not apply"}' >"$t/trial"; echo 1 >"$t/trial-rc"; both 'omamobile-omarchy 1-1 -> 2-1\n'
+ok "same Omarchy, new patches that don't fit: nothing is installed" '! grep -q "^pacman -Syu\|^guard ours$\|^guard begin" "$calls" && grep -q "0053-x.patch" "$last"'
+j=$(OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" check --json || true)
+ok "same Omarchy, new patches that don't fit: the sheet says so before the next try" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not d[\"ok\"] and any(\"0053-x.patch\" in b for b in d[\"blockers\"]), d" "$j"'
+echo '{"result": "ok"}' >"$t/trial"; echo 0 >"$t/trial-rc"; both 'omamobile-omarchy 1-1 -> 2-1\n'
+ok "a second run after a refusal goes through once they fit" went_well
+rm "$t/has-installed"; both 'omamobile-omarchy 1-1 -> 2-1\n'
+ok "the installed Omarchy is in no repository any more: said, and the update isn't held back for ever" 'went_well && ! grep -q "^patches trial" "$calls" && grep -q "be fetched for the trial" "$HOME/.local/state/omamobile/update/update.log"'
+both 'omarchy 4.0.4-2 -> 4.0.4-2.1\nomamobile-omarchy 1-1 -> 2-1\n'
+ok "both new: tried together, both installed" 'went_well && grep -q "^patches trial --json --package .*/omarchy-4.0.4-2.1-aarch64.pkg.tar.zst --series-package .*/omamobile-omarchy-2-1-any.pkg.tar.zst$" "$calls"'
+both 'omamobile-shell 1-1 -> 1-2\n'
+ok "neither new: no trial, the phone's own builds are installed" 'went_well && ! grep -q "^patches trial\|-Swdd" "$calls"'
+mv "$t/updates.ok" "$t/updates"; mv "$t/plan.ok" "$t/plan"; rm -f "$t/trial" "$t/trial-rc" "$t/guard-ours"
 : >"$calls"; : >"$t/guard-state"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard FAKE_UPDATE_RC=1 python3 -I "$U" start >/dev/null; wait_done
 ok "guard: a failed update commits with its exit code and the restart goes back" 'grep -c "^guard commit --rc 1$" "$calls" >/dev/null && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"needs_reboot\"] and any(\"back to before\" in r for r in d[\"reasons\"]), d"'
