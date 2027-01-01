@@ -757,4 +757,51 @@ printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" star
 ok "guard: boot_b not restored -> not Updated, and no restart is asked for" 'grep -q "^pacman -Syu" "$calls" && python3 -c "import json; d=json.load(open(\"$last\")); assert d[\"result\"] == \"boot-unverified\" and not d[\"needs_reboot\"] and not d[\"reasons\"], d"'
 rm -f "$HOME/.local/state/omarchy/reboot-required"; mv "$fake/update-guard.ok" "$fake/update-guard"
 
+# ---------------------------------------------------------------- the notice after a rollback
+# a made-up history, as `update-guard status` prints it
+cat >"$fake/history-guard" <<EOF
+#!/bin/bash
+[[ \$1 == status ]] || exit 1
+echo "pending: none"; echo "history:"; [[ -s "$t/history" ]] && sed 's/^/  /' "$t/history"; true
+EOF
+printf '#!/bin/bash\n[[ $1 == lock ]] && cat "%s"\n' "$t/locked" >"$fake/omarchy-shell"
+chmod +x "$fake/history-guard" "$fake/omarchy-shell"
+noted=$XDG_STATE_HOME/omamobile/update/rollback-noticed
+mkdir -p "${noted%/*}"
+h() { local at=$1; shift; printf '%s\t%s\n' "2027-01-$at+05:30" "$*" >>"$t/history"; }
+fresh() { : >"$t/history"; rm -f "$noted"; echo false >"$t/locked"; }
+note() { TZ=Asia/Kolkata OMAMOBILE_NOW="2027-01-${1:-01T21:00:00}+05:30" OMAMOBILE_UPDATE_GUARD=$fake/history-guard OMAMOBILE_SHELL=$fake/omarchy-shell python3 -I "$U" rollback-notice; }
+says() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["state"] == sys.argv[2] and all(w in d.get("body", "") for w in sys.argv[3:]), d' "$@"; }
+undone() { h 01T20:25:00 "$1 start external"; h 01T20:25:18 "$1 pacman-failed changed"; h 01T20:27:10 "$1 rollback-failed-update"; h 01T20:27:20 "$1 rolled-back to $1 (old root /x was kept)"; h 01T20:28:50 "$1 rollback-booted "; }
+
+fresh
+ok "rollback notice: no history, nothing said" 'says "$(note)" none'
+fresh; h 01T20:00:00 "update-a start external"; h 01T20:05:00 "update-a kept"
+ok "rollback notice: a kept update, nothing said" 'says "$(note)" none && [[ ! -e $noted ]]'
+fresh; undone update-a
+echo true >"$t/locked"
+ok "rollback notice: locked, later" 'says "$(note)" later && [[ ! -e $noted ]]'
+echo false >"$t/locked"
+ok "rollback notice: quiet hours, later, also unlocked" 'says "$(note 02T03:30:00)" later && says "$(note 02T07:59:00)" later && [[ ! -e $noted ]]'
+first=$(note 02T08:00:00)
+ok "rollback notice: after 08:00 it says why and what to do" 'says "$first" show "stopped with an error partway through" "PIN twice" "Report a problem"'
+ok "rollback notice: never twice for the same one" 'says "$(note 02T09:00:00)" none'
+undone update-b
+ok "rollback notice: a second rollback is said once too" 'says "$(note)" show && says "$(note)" none'
+fresh; undone update-a; h 01T20:40:00 "update-b kept"
+ok "rollback notice: a later kept update, nothing said" 'says "$(note)" none'
+fresh; undone update-a
+ok "rollback notice: an old record is not news" 'says "$(note 20T12:00:00)" none'
+fresh; h 01T20:27:00 "update-a failed: FAIL gpu: no /dev/dri/renderD*;FAIL sound: no sound card"; h 01T20:27:20 "update-a rolled-back to update-a (old root /x was kept)"
+ok "rollback notice: the boot after the rollback not checked yet, later" 'says "$(note)" later'
+h 01T20:28:50 "update-a rollback-booted "
+ok "rollback notice: a failed check in plain words" 'says "$(note)" show "the graphics did not work and there was no sound"'
+fresh; h 01T20:27:20 "update-a rolled-back to update-a (old root /x was kept)"; h 01T20:28:50 "update-a rollback-booted "
+ok "rollback notice: no reason recorded, says so" 'says "$(note)" show "did not record why"'
+fresh; h 01T20:27:20 "boot-previous-a boot-previous to update-a (old root /x was kept)"; h 01T20:28:50 "boot-previous-a rollback-booted "
+ok "rollback notice: going back by hand is not one" 'says "$(note)" none'
+fresh; undone update-a
+printf '{"result": "ok", "finished": "2027-01-01T20:26:00+05:30"}\n' >"$XDG_STATE_HOME/omamobile/update/last.json"
+ok "status: a result from before the rollback is not brought up again" 'OMAMOBILE_UPDATE_GUARD=$fake/history-guard python3 -I "$U" status --json | python3 -c "import json,sys; assert not json.load(sys.stdin)[\"unseen\"]"'
+
 exit $((failures > 0))

@@ -272,6 +272,34 @@ Item {
     onTriggered: if (!notifyProc.running) notifyProc.running = true
   }
 
+  // An update that was undone: said once, on the unlocked screen.
+  // omamobile-update knows whether and when; "later" (locked, night, the
+  // boot not checked yet) asks again, anything else ends the asking.
+  Process {
+    id: rollbackProc
+    command: UpdateModel.ROLLBACK_ARGV
+    stdout: StdioCollector { id: rollbackOut; waitForEnd: true }
+    onExited: {
+      var note = UpdateModel.parseJson(rollbackOut.text)
+      if (note && note.state === "later") return
+      rollbackTimer.stop()
+      if (!note || note.state !== "show") return
+      root.lastResult = { result: "rolled-back", title: note.title, message: note.body }
+      root.page = "result"
+      if (!root.opened && root.shell && typeof root.shell.summon === "function")
+        root.shell.summon((root.manifest && root.manifest.id) || "omamobile.update", "{}")
+    }
+  }
+
+  Timer {
+    id: rollbackTimer
+    interval: 20000
+    running: true
+    repeat: true
+    // not over a PIN being typed or a run being watched
+    onTriggered: if (!rollbackProc.running && root.page !== "auth" && root.page !== "progress") rollbackProc.running = true
+  }
+
   // Omarchy's own update calls `omarchy-shell omarchy.system-update
   // refresh|clear` at its end; the phone bar has no Omarchy update widget, so
   // this sheet answers.

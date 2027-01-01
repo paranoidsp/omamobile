@@ -13,6 +13,8 @@
                                  as a user unit, returns once sudo took it
   omamobile-update status [--json]   running or not, and the last result
   omamobile-update ack           the sheet has shown the last result
+  omamobile-update rollback-notice  after an update was undone: what the sheet
+                                has to say, once ({"state": none|later|show})
   omamobile-update notify-check  toast once per new Omarchy release (the shell
                                  runs this every few hours); not on mobile data
                                  or a metered Wi-Fi: it loads about 12 MB
@@ -140,6 +142,7 @@ TRIAL = os.path.join(STATE, "patch-trial.json")
 PATCH_STATUS = os.environ.get("OMAMOBILE_PATCH_STATUS", "/var/lib/omamobile/omarchy-patches/status.json")
 BUSCTL = os.environ.get("OMAMOBILE_BUSCTL", "busctl")
 NOTIFY = os.environ.get("OMAMOBILE_NOTIFY", "omarchy-notification-send")
+SHELL = os.environ.get("OMAMOBILE_SHELL", "omarchy-shell")
 OMARCHY_PATH = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
 MIN_BATTERY = int(os.environ.get("OMAMOBILE_MIN_BATTERY", "30"))
 # Tests stand in for root here; nothing else should set it.
@@ -1211,11 +1214,118 @@ def start(args):
             pass
 
 
+# ---------------------------------------------------------------- after a rollback
+
+ROLLBACK_PARTS = {"boot": "the system did not finish starting", "units": "a part of the system did not start",
+                  "gpu": "the graphics did not work", "sound": "there was no sound",
+                  "sshd": "remote login did not start", "session": "the desktop did not start",
+                  "check": "one of the phone's own checks failed"}
+
+
+def guard_history():
+    """The guard's record, oldest first, as (time, id, what happened): the history `update-guard status` prints."""
+    if not os.access(GUARD, os.X_OK):
+        return []
+    try:
+        out = subprocess.run([GUARD, "status"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    events = []
+    for line in out.partition("\nhistory:\n")[2].splitlines():
+        when, _, rest = line.strip().partition("\t")
+        ident, _, what = rest.partition(" ")
+        try:
+            events.append((datetime.datetime.fromisoformat(when).astimezone(), ident, what.strip()))
+        except ValueError:
+            continue
+    return events
+
+
+def rollback_why(whats):
+    """The reason in plain words, from what the guard recorded about one update."""
+    if any(w.startswith(("kernel-not-written", "boot_b-write-failed")) for w in whats):
+        return "the new start image could not be written"
+    for w in whats:
+        if w.startswith("failed: "):
+            parts = [ROLLBACK_PARTS.get(p) for p in re.findall(r"FAIL (\w+)", w)]
+            parts = list(dict.fromkeys(p for p in parts if p))
+            if parts:
+                return "after the restart the phone checked itself, and " + " and ".join(parts)
+            return "the phone's check after the restart failed"
+    if "no-verdict" in whats:
+        return "the phone restarted several times before it could finish checking itself"
+    if "interrupted" in whats:
+        return "the phone restarted while the update was still installing"
+    if "rollback-failed-update" in whats or "pacman-failed changed" in whats:
+        return "the update stopped with an error partway through"
+    return "the phone did not record why"
+
+
+def last_rollback(events):
+    """The newest update the guard undid and no later update replaced, or None. Going back by hand
+    (boot-previous) is not one: the owner asked for that."""
+    for i in range(len(events) - 1, -1, -1):
+        when, ident, what = events[i]
+        if what == "kept":
+            return None
+        if what.startswith(("rolled-back to ", "boot-previous to ")):
+            whats = [w for _, other, w in events if other == ident]
+            if ident.startswith("boot-previous") or "boot-previous (by hand)" in whats:
+                return None
+            return {"id": ident, "when": when, "why": rollback_why(whats),
+                    "booted": any(w.startswith("rollback-booted") for w in whats)}
+    return None
+
+
+def clock():
+    fixed = os.environ.get("OMAMOBILE_NOW")
+    return (datetime.datetime.fromisoformat(fixed) if fixed else datetime.datetime.now()).astimezone()
+
+
+def unlocked():
+    try:
+        r = subprocess.run([SHELL, "lock", "isLocked"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() == "false"
+
+
+def rollback_notice(_args):
+    """Once per undone update: "show" with the words, and it counts as said. "later": ask again (the boot after
+    the rollback isn't finished, the phone is locked, or it is night). "none": nothing to say."""
+    found = last_rollback(guard_history())
+    marker = os.path.join(STATE, "rollback-noticed")
+    # a week: a record from before this notice existed is not news
+    if not found or read_sys(marker) == found["id"] or clock() - found["when"] > datetime.timedelta(days=7):
+        print(json.dumps({"state": "none"}))
+        return 0
+    now = clock().time()
+    if not found["booted"] or datetime.time(3, 30) <= now < datetime.time(8, 0) or not unlocked():
+        print(json.dumps({"state": "later"}))
+        return 0
+    os.makedirs(STATE, exist_ok=True)
+    with open(marker, "w") as f:
+        f.write(found["id"] + "\n")
+    print(json.dumps({"state": "show", "title": "The phone went back to the version before", "body": (
+        "The last update was undone. Why: %s.\n\nNothing of yours is lost. If the phone asked for your PIN twice "
+        "while it restarted, that was part of this.\n\nTry the update again later. If it fails twice, report it "
+        "in Settings > Report a problem." % found["why"])}))
+    return 0
+
+
 def status(args):
     last = load_json(os.path.join(STATE, "last.json"))
     seen = read_sys(os.path.join(STATE, "seen"))
     info = {"running": running(), "events": os.path.join(RUNTIME, "events"), "last": last,
             "unseen": bool(last and last.get("finished") and last.get("finished") != seen)}
+    if info["unseen"]:
+        # a result from before a rollback ("Updated: restart to finish") is no longer true
+        found = last_rollback(guard_history())
+        try:
+            if found and found["when"] > datetime.datetime.fromisoformat(last["finished"]).astimezone():
+                info["unseen"] = False
+        except (TypeError, ValueError):
+            pass
     if "--json" in args:
         print(json.dumps(info, sort_keys=True))
     else:
@@ -1339,6 +1449,8 @@ def main(argv):
         return status(args)
     if cmd == "ack":
         return ack(args)
+    if cmd == "rollback-notice":
+        return rollback_notice(args)
     if cmd == "notify-check":
         return notify_check(args)
     if cmd == "run-migration":

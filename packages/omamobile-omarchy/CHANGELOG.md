@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.13 (unreleased)
+
+- After an update that was undone, the phone can say so: that it went back to the version before, why, and what to do.
+
 ## 0.1.68-1.12 (unreleased)
 
 - The update sheet's update ends well when a release brings new phone patches for the same Omarchy. Before, it stopped

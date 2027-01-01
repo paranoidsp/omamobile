@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.62 (unreleased)
+
+- After an update that was undone, the update sheet says so once, on the unlocked screen: why, and what to do. Not at
+  night between 03:30 and 08:00.
+
 ## 0.2.189-1.61 (unreleased)
 
 - All in one: the round sign's size is a slider now, from 50 to 100 %: Settings > Display > Status bar > "All in one: size".

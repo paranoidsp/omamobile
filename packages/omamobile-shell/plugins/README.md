@@ -1036,6 +1036,11 @@ Omarchy's update).
   `omamobile-setup-user`, which also hides Update > Firmware and Update >
   Config > Plymouth), and `omarchy-shell shell summon omamobile.update '{}'`.
   The plugin also answers Omarchy's `omarchy.system-update refresh|clear`.
+* **After an update that was undone:** the sheet opens once on the result page
+  and says so (`omamobile-update rollback-notice`, asked every 20 s after the
+  shell starts until it answers something other than "later": locked, 03:30 to
+  08:00, or the boot not checked yet). Only a version that has this can say it,
+  so it is the version gone back to that counts.
 * **Overview** (`omamobile-update check --json`): the Omarchy release and the
   package count, What's new (Omarchy's release notes, in the browser), the
   battery (updates need 30% or the charger), the phone patches' state, and
