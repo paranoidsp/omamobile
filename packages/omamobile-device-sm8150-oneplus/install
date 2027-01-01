@@ -56,6 +56,10 @@ ln -sfn /dev/null "$destination/etc/udev/rules.d/rmtfs.rules"
 # Files does itself anyway, and a damaged index leaves a failed unit (OnePlus 7, 29 Dec 2026).
 install -d "$destination/etc/systemd/user"
 ln -sfn /dev/null "$destination/etc/systemd/user/localsearch-3.service"
+# The picture while restarting and powering off: see plymouth/plymouth-reboot.conf.
+for unit in reboot poweroff halt kexec; do
+  install -Dm644 plymouth/plymouth-$unit.conf "$destination/usr/lib/systemd/system/plymouth-$unit.service.d/50-omamobile-sm8150.conf"
+done
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-sm8150-oneplus/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/sm8150-oneplus/version"
 # Notification sounds the speaker can carry (our own, sounds/make-sounds.py), under the freedesktop theme's names in

@@ -183,6 +183,7 @@ pass "sim-watch polls slowly once the SIM is provisioned; dead SSH sessions are 
 [[ -f $r/usr/lib/udev/rules.d/61-omamobile-sm8150-storage.rules && -x $r/usr/bin/omamobile-sm8150-storage-guard ]] || fail "install stages the storage guard"
 test/storage-guard || fail "storage guard (test/storage-guard)"
 test/maker-files || fail "the files only the maker may pass on (test/maker-files)"
+test/shutdown-picture || fail "a picture while restarting (test/shutdown-picture)"
 test/install-check || fail "a pacman lock left by a power cut and a cut-off install (test/install-check)"
 pass "storage guard: only userdata and boot_b are writable"
 # charge limit: never a phone that doesn't charge (simulated charger and battery, then the program killed in every way)

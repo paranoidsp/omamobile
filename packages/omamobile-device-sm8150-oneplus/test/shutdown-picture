@@ -1,0 +1,18 @@
+#!/bin/bash
+# Offline: the four Plymouth shutdown units get a command line without plymouth.prefer-fbcon.
+# With Omarchy's units installed (a phone), the command must otherwise be theirs.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+./install "$tmp"
+for unit in reboot poweroff halt kexec; do
+  f=$tmp/usr/lib/systemd/system/plymouth-$unit.service.d/50-omamobile-sm8150.conf
+  [[ -f $f ]] || fail "$unit has its drop-in"
+  [[ $(grep -c '^ExecStart=$' "$f") == 1 ]] || fail "$unit replaces ExecStart"
+  ours=$(grep '^ExecStart=.' "$f")
+  [[ $ours == *'"--kernel-command-line=quiet splash '* && $ours != *prefer-fbcon* ]] || fail "$unit leaves out prefer-fbcon"
+  theirs=${UNITS:-/etc/systemd/system}/plymouth-$unit.service
+  [[ ! -f $theirs || ${ours% \"--kernel-command-line=*} == "$(grep '^ExecStart=' "$theirs")" ]] || fail "$unit runs what Omarchy's unit runs"
+done
+echo "ok - restart and power off give Plymouth a command line it draws with"
