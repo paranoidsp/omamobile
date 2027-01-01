@@ -247,7 +247,10 @@ with Pair() as p:
     script("omarchy-notification-send", "#!/bin/sh\nexit 1\n")
     put("shared.txt", b"not lost")
     time.sleep(0.8)
-    ok(os.listdir(t + "/box") == ["shared.txt"] and not [x for x in os.listdir(t + "/run/omamobile-receive") if open(os.path.join(t, "run/omamobile-receive", x), "rb").read() == b"not lost"],
+    def holds(x):   # it tries again and again: a file may come or go between the list and the look
+        try: return open(os.path.join(t, "run/omamobile-receive", x), "rb").read() == b"not lost"
+        except FileNotFoundError: return False
+    ok(until(lambda: os.listdir(t + "/box") == ["shared.txt"] and not any(map(holds, os.listdir(t + "/run/omamobile-receive")))),
        "a text without a notification isn't taken")
     os.rename(t + "/bin/away", t + "/bin/omarchy-notification-send")
     ok(until(lambda: len(lines("notes")) == n + 1 and "A text from desk" in lines("notes")[-1]) and until(lambda: not os.listdir(t + "/box")), "it is shown once that works again")

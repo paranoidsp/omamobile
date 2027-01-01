@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: archlinux:latest
-      options: --privileged   # omamobile-backup's tests run bwrap, which makes a user namespace
+      options: --privileged --init   # for omamobile-backup's tests: bwrap makes a user namespace, and a killed restic must be reaped or its lock stays
     timeout-minutes: 30
     strategy:
       fail-fast: false   # one run shows every fault
