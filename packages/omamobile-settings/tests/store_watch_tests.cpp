@@ -313,8 +313,8 @@ private slots:
         knob("c.buzz", "Vibrate on ring", "A key or a button press rings.");
         knob("d.symbols", "Hold a key for its symbol after", "How long a key press lasts.");
         knob("e.words", "Press to show a key", "");
-        knob("f.signs", "Wi-Fi, mobile and battery", "Two icons, one sign, all the rest.", "labels = { all = \"all in one\" }\n");
-        knob("g.short", "Buzz strength", "", "short = \"key press\"\n");
+        knob("f.signs", "Wi-Fi, mobile and battery", "One sign for all of them in the bar.", "labels = { all = \"all in one\" }\n");
+        knob("g.short", "Buzz strength", "The press of a key.", "short = \"key press\"\n");
         knob("h.size", "All in one: size", "How large the sign is.");
         knob("i.strength", "Key press strength", "");
         knob("j.vibrate", "Vibrate on key press", "");
