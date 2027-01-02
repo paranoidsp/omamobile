@@ -44,6 +44,7 @@ import time
 import cp
 import paths
 from data_call import RESPONSE
+from sdnotify import notify
 
 RESOLVER = Path('/etc/resolv.conf')
 INTERFACE = paths.RUN / 'data-interface'
@@ -177,18 +178,33 @@ def switched_off(config=None):
 
 def roaming_blocked(config=None, state=None):
     """Data roaming is off ([data] roaming = no) and the network says the
-    phone is roaming: then rmnet0 gets no default route. Read on every pass,
+    phone is roaming."""
+    return roaming_off(config) and registration(state) == 'roaming'
+
+
+def route_withheld(config=None, state=None):
+    """Data roaming is off and the phone isn't known to be on its home
+    network: then the bearer gets no default route. Not only for "roaming":
+    before sitd's first poll, while the modem searches and once sitd is gone
+    nobody knows which network the traffic would go over. Read on every pass,
     so the Mobile network page's switch applies without a restart."""
+    return roaming_off(config) and registration(state) != 'home'
+
+
+def roaming_off(config=None):
     try:
-        if paths.config(config)['data'].getboolean('roaming', True):
-            return False
-    except (ValueError, OSError):
+        return not paths.config(config)['data'].getboolean('roaming', True)
+    except (ValueError, OSError, configparser.Error):
         return False
+
+
+def registration(state=None):
+    """sitd's public registration state; None without one."""
     try:
         status = json.loads(Path(state or paths.RUN / 'state.json').read_text())
     except (OSError, ValueError):
-        return False
-    return (status.get('modem') or {}).get('registration') == 'roaming'
+        return None
+    return (status.get('modem') or {}).get('registration')
 
 
 def candidates(cid):
@@ -300,18 +316,41 @@ def others_lead_out():
         return False
 
 
-def find_carrier(address, cid, stopped, ended):
+def set_status(text):
+    """The unit's StatusText: "connecting" until a device carries the bearer,
+    then "connected". The quick settings tile reads it, as the service keeps
+    running while it waits. Nothing here depends on it, so a failure passes."""
+    try:
+        notify('STATUS=' + text)
+    except OSError:
+        pass
+
+
+def find_carrier(address, cid, stopped, ended, withheld=lambda: False):
     """find_device, tried again after a growing wait while no device answers
     (a used-up allowance, no signal at start-up, a network that drops these
     pings). Failing instead made systemd start the service every 10 s for the
     rest of the boot, and each start tries up to eight devices with two 3 s
     pings each, which keeps the modem's link awake (#715 counted 290
     restarts). stopped: the service is being stopped. ended: the bearer or
-    the modem is gone, so waiting is over."""
+    the modem is gone, so waiting is over. withheld: the bearer may carry
+    nothing now; the probes go through a default route, so they wait too."""
     tries = 0
+    told = False
     while True:
+        while withheld():
+            if stopped() or ended():
+                raise InterruptedError('Stopped while waiting for the home network')
+            if not told:
+                print('Data roaming is off; waiting for the home network', flush=True)
+                told = True
+            time.sleep(1)
         try:
-            return find_device(address, cid, stopped=stopped)
+            return find_device(address, cid, stopped=lambda: stopped() or withheld())
+        except InterruptedError:
+            if stopped():
+                raise
+            continue   # the home network went away during the probe
         except NothingAnswered as error:
             tries += 1
             if tries == 1:
@@ -425,13 +464,14 @@ class SleepHold:
         """True while the route's presence is this class's business."""
         return self.sleeping or self.back_at is not None
 
-    def announced(self, routed):
-        """A sleep is starting. True when the route has to go now."""
+    def announced(self, routed, searching=False):
+        """A sleep is starting. True when the route has to go now. searching:
+        it is away only until the home network is found again."""
         if self.sleeping:
             return False
         self.sleeping = True
         # Still waiting to return after the last sleep counts as held.
-        self.held = routed or self.back_at is not None
+        self.held = routed or searching or self.back_at is not None
         self.back_at = None
         return routed
 
@@ -470,6 +510,7 @@ def main():
     if switched_off():
         print('Mobile data is switched off; nothing to set up', flush=True)
         return
+    set_status('connecting')
     wait_for_bearer(60)
     data = RESPONSE.read_bytes()
     address, dns = configuration(data)
@@ -486,31 +527,41 @@ def main():
     sleeps = None
     try:
         dev = find_carrier(address, data[2], stopped=lambda: stopping,
-                           ended=lambda: not (cp.online() and RESPONSE.exists()))
+                           ended=lambda: not (cp.online() and RESPONSE.exists()),
+                           withheld=route_withheld)
         addressed = True
+        set_status('connected')
         resolver = resolver_for(dns, dev)
-        if roaming_blocked():
-            run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
-            print('Roaming with data roaming off; the cellular default route is not set', flush=True)
         print('Cellular fallback ready; Wi-Fi remains preferred', flush=True)
         last = None
         seen = counters(json.loads(run('ip', '-j', '-s', 'link', 'show', 'dev', dev)))
         check_at = time.monotonic() + 30
         hold = SleepHold()
+        taken = False   # the route went with the home network; it returns with it
 
         def watch():
-            nonlocal last, seen, check_at
+            nonlocal last, seen, check_at, taken
             routes = json.loads(run('ip', '-j', 'route', 'show', 'default'))
             routed = any(r.get('dev') == dev for r in routes)
             others = [r for r in routes if r.get('dev') != dev]
-            if roaming_blocked():
+            if route_withheld():
                 if routed:
                     run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
-                    print('Roaming with data roaming off; the cellular default route is removed', flush=True)
+                    print('Data roaming is off and the phone is not on its home network;'
+                          ' the cellular default route is removed', flush=True)
+                    taken = True
                 resolver.update(False, dns)
-                hold.cancel()
+                # Only a search after a wake: the wait for Wi-Fi goes on.
+                if roaming_blocked():
+                    hold.cancel()
                 last = None
                 return
+            if taken and not hold.active:
+                taken = False
+                if not routed:
+                    run('ip', 'route', 'add', 'default', 'dev', dev, 'src', address, 'metric', '700')
+                    print('On the home network again; the cellular default route is back', flush=True)
+                    routed = True
             # With Wi-Fi up but rated limited, the carrier's DNS would keep
             # NetworkManager's own check failing and Wi-Fi penalised.
             cellular = routed and not others
@@ -538,12 +589,15 @@ def main():
                 seen = now
                 check_at = time.monotonic() + 30
         def announced(state):
+            nonlocal taken
             if not state:
                 hold.over(time.monotonic(), not roaming_blocked())
                 return
             routes = json.loads(run('ip', '-j', 'route', 'show', 'default'))
             routed = any(r.get('dev') == dev and r.get('metric') == 700 for r in routes)
-            if hold.announced(routed):
+            goes = hold.announced(routed, taken and not roaming_blocked())
+            taken = False
+            if goes:
                 run('ip', 'route', 'del', 'default', 'dev', dev, 'metric', '700')
                 print('Sleep announced; the cellular default route is away until it is over', flush=True)
         sleeps = SleepWatch()

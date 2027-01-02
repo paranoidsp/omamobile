@@ -88,6 +88,8 @@ install -Dm644 systemd/omamobile-receive@.service "$destination/usr/lib/systemd/
 ln -sfn ../omamobile-receive.socket "$destination/usr/lib/systemd/system/sockets.target.wants/omamobile-receive.socket"
 install -Dm644 systemd/user/omamobile-receive.service "$destination/usr/lib/systemd/user/omamobile-receive.service"
 ln -sfn ../omamobile-receive.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-receive.service"
+# And its "Open With" at phone width (the drop-in names these files).
+install -Dm644 -t "$destination/usr/share/omamobile/portal/gnome" portal/gnome/*.ui
 install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polkit-1/rules.d/49-omamobile-admin-self.rules"
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"

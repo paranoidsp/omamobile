@@ -261,7 +261,8 @@ pass "tile-state.sh reports mobile data's signal and a status without network co
 
 # Mobile data switched on isn't yet a connection: the status says what sitd
 # reports about the bearer, also while systemd starts the service again.
-stub systemctl '[ "$*" = "is-active omamobile-sit-data.service" ] || exit 4
+stub systemctl '[ "$*" = "show -P StatusText omamobile-sit-data.service" ] && exec cat '"$tmp"'/state/data-text
+[ "$*" = "is-active omamobile-sit-data.service" ] || exit 4
 cat '"$tmp"'/state/data-unit; grep -cx active '"$tmp"'/state/data-unit >/dev/null || exit 3'
 reg='"state":"registered","tech":"LTE","operator_name":"Example","signal":72'
 echo active >"$tmp/state/data-unit"
@@ -281,6 +282,14 @@ expect "$out" "data=on" "mobile data stays on while the bearer unit is started a
 expect "$out" "data_status=Connecting" "and says it is connecting"
 out=$(sit_state '{"modem":{'"$reg"',"data":true}}')
 expect "$out" "data_status=Connecting" "also when sitd still holds a bearer from a setup that timed out"
+echo active >"$tmp/state/data-unit"; echo connecting >"$tmp/state/data-text"
+out=$(sit_state '{"modem":{'"$reg"',"data":true,"data_available":true}}')
+expect "$out" "data=on" "mobile data is on while the service waits for the bearer to answer"
+expect "$out" "data_status=Connecting" "and says it is connecting, though sitd holds a bearer"
+echo connected >"$tmp/state/data-text"
+out=$(sit_state '{"modem":{'"$reg"',"data":true,"data_available":true}}')
+expect "$out" "data_status=Example LTE" "the operator shows once the bearer answers"
+echo connecting >"$tmp/state/data-text"
 for unit in inactive failed; do
   echo "$unit" >"$tmp/state/data-unit"
   out=$(sit_state '{"modem":{'"$reg"',"data":false,"data_available":false}}')
@@ -300,6 +309,8 @@ roaming() { # unit, [data] roaming line, expected status, description
 roaming active "roaming = no" "Roaming, paused" "roaming with data roaming off says paused"
 roaming active "roaming = no" "Roaming, paused" "also before the bearer is up" "$roam" false
 roaming activating "roaming = off" "Roaming, paused" "also while the unit is started again"
+roaming active "roaming = no" "Roaming, paused" "also while the service waits for an answer"
+echo connected >"$tmp/state/data-text"
 roaming active "roaming = yes" "Example LTE" "data roaming on keeps the operator"
 roaming active "" "Example LTE" "data roaming is on when the file doesn't say"
 roaming active "roaming = maybe" "Example LTE" "a value the service can't read counts as on"

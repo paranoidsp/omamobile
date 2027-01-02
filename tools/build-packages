@@ -83,7 +83,13 @@ SLOW=(mesa hyprland libcamera)
 # only an owner who wants omamobile-esim builds and installs it. The OnePlus
 # 7 and 7T packages (community port, paranoidsp) depend on the named-only
 # Qualcomm userspace above and run the owner's own kernel: named only too.
-NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi lpac omamobile-device-mustang omamobile-device-rango omamobile-device-sm8150-oneplus omamobile-device-guacamoleb omamobile-device-hotdogb qbootctl)
+# Dipper's reviewed descriptor remains RAM-only; avoid a nightly update on
+# a phone using the unpublished persistent development descriptor and SSH guard.
+# omamobile-device-x00qd (ASUS Zenfone 5) uses an external kernel too (#1421).
+# So does omamobile-device-instantnoodle (OnePlus 8), which no tool can install.
+# imsd is a new upstream source for userspace VoLTE (dodge, #1529), opt-in
+# and built only when named until a device ships it by default.
+NAMED_ONLY=(linux-omamobile omamobile-device-achilles6 qrtr pd-mapper rmtfs tqftpserv hexagonrpc omamobile-device-r8q omamobile-llama omamobile-ai omamobile-device-gta7litewifi lpac omamobile-device-mustang omamobile-device-rango omamobile-device-dipper omamobile-device-x00qd omamobile-device-instantnoodle imsd omamobile-device-sm8150-oneplus omamobile-device-guacamoleb omamobile-device-hotdogb qbootctl)
 repo=out/repo/aarch64
 # Exit 3 means exactly "built and signed everything but the skipped device
 # packages", which <repo>/../.skipped then lists: any other exit with 3 (a

@@ -39,12 +39,14 @@ TestCase {
  id:root;name:"BackThresholdFeedback";when:windowShown;visible:true;width:100;height:100
  property int ticks:0
  property int backs:0
+ property int stays:0
  function haptic(){ticks++}
  function back(){backs++}
  property bool fullscreenOnScreen:false
  property var sheets:[]
  property var foreignSheets:[]
  QtObject {id:again;property bool running:false;property bool rightEdge:false;function restart(){running=true}function stop(){running=false}}
+ QtObject {id:went;function restart(){stays++}function stop(){}}
 SWIPED
  QtObject {id:win;property bool rightEdge:false}
  QtObject {id:centroid;property point position:Qt.point(0,20)}
@@ -58,14 +60,14 @@ SWIPED
  onArmedChanged: ARMED
  onActiveChanged: ACTIVE
  }
- function init(){swipe.armed=false;swipe.active=false;ticks=0;backs=0;win.rightEdge=false;fullscreenOnScreen=false;sheets=[];again.stop()}
+ function init(){swipe.armed=false;swipe.active=false;ticks=0;backs=0;stays=0;win.rightEdge=false;fullscreenOnScreen=false;sheets=[];again.stop()}
  function go(){swipe.active=true;swipe.armed=true;swipe.active=false;swipe.armed=false}
- function test_overAVideoTheSecondSwipeGoesBack(){fullscreenOnScreen=true;go();compare(backs,0);verify(again.running);go();compare(backs,1);verify(!again.running);go();compare(backs,1);again.stop();go();compare(backs,1,"too late: starts over")}
+ function test_overAVideoTheSecondSwipeGoesBack(){fullscreenOnScreen=true;go();compare(backs,0);compare(stays,0);verify(again.running);go();compare(backs,1);verify(!again.running);go();compare(backs,1);again.stop();go();compare(backs,1,"too late: starts over")}
  function test_aSheetOverAVideoClosesAtOnce(){fullscreenOnScreen=true;sheets=["omamobile-quicksettings"];go();compare(backs,1)}
- function test_oncePerGesture(){swipe.active=true;swipe.armed=true;compare(ticks,1);swipe.armed=false;swipe.armed=true;compare(ticks,1);swipe.active=false;compare(backs,1)}
+ function test_oncePerGesture(){swipe.active=true;swipe.armed=true;compare(ticks,1);swipe.armed=false;swipe.armed=true;compare(ticks,1);swipe.active=false;compare(backs,1);compare(stays,1)}
  function test_unarmedAndInactive(){swipe.active=true;compare(ticks,0);swipe.active=false;compare(backs,0);swipe.armed=true;compare(ticks,0)}
  function test_nextGestureAndBothEdges(){for(var edge=0;edge<2;edge++){win.rightEdge=edge===1;swipe.active=true;swipe.armed=true;compare(ticks,edge+1);swipe.active=false;compare(backs,edge+1);swipe.armed=false}}
- function test_retreatBeforeRelease(){swipe.active=true;swipe.armed=true;swipe.armed=false;swipe.active=false;compare(ticks,1);compare(backs,0)}
+ function test_retreatBeforeRelease(){swipe.active=true;swipe.armed=true;swipe.armed=false;swipe.active=false;compare(ticks,1);compare(backs,0);compare(stays,0)}
 }
 '''.replace('ARMED',h['armed']).replace('ACTIVE',h['active']).replace('SWIPED',swiped)
 runner = (shutil.which("qmltestrunner6")

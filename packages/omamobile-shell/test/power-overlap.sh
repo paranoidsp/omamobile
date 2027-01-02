@@ -8,22 +8,18 @@ mkdir -p "$t/bin" "$t/run" "$t/home" "$t/sys"
 # Never touch the caller's live desktop session, home directory, or sysfs.
 unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS OMAMOBILE_POWER_KEY_ANDROID
 export HOME="$t/home" XDG_CONFIG_HOME="$t/home/.config" XDG_CACHE_HOME="$t/home/.cache" XDG_DATA_HOME="$t/home/.local/share" XDG_STATE_HOME="$t/home/.local/state"
-export XDG_RUNTIME_DIR="$t/run" OMAMOBILE_KEYS_SYSFS="$t/sys" QT_QPA_PLATFORM=offscreen T="$t"
-# Under qemu-user (arm64 builds on x86, where this shell's cmdline starts with
-# qemu-aarch64) the first press's 30 lock-status polls take about 5 s instead of
-# 3 s (measured), so it held the press lock 7.8 s and the second press's 5 s wait
-# gave up. There the stand-in lock reports secure once the lock has run, so the
-# polls stop at once. Native runs keep polling the full 3 s.
-QEMU_SECURE=
-[[ $(tr '\0' ' ' 2>/dev/null </proc/$$/cmdline) =~ ^/[^\ ]*/qemu-aarch64(-static)?\  ]] && QEMU_SECURE=1
-# The same slowdown happens natively on a loaded host (load 18 on 16 threads made the polls overrun and the second
-# press was dropped, 2 of 3 runs; seen on a busy host): when the 1-minute
-# load is above half the CPUs, take the same short path. POWER_OVERLAP_FULL_POLL=1 forces the full 3 s polling.
-if [[ -z $QEMU_SECURE && -z ${POWER_OVERLAP_FULL_POLL:-} && -r /proc/loadavg ]]; then
-  read -r load _ </proc/loadavg; cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
-  (( ${load%%.*} * 2 > cpus )) && QEMU_SECURE=1
-fi
-export QEMU_SECURE
+export QT_QPA_PLATFORM=offscreen
+# An empty sysfs, as test/keys.sh has: on a phone the real /sys has the panel's
+# DSI connector, lit while the test runs, so wait_screen_off waited its full 1 s
+# for a panel the stand-ins had turned off. The first press then held the press
+# lock past the second press's 5 s wait, which dropped it (4 of 5 runs failed on
+# a Pixel 7 Pro). With no panel in sysfs, the stand-in hyprctl's answer counts.
+export XDG_RUNTIME_DIR="$t/run" T="$t" OMAMOBILE_KEYS_SYSFS="$t/sys"
+# The stand-in lock reports secure once the lock has run, as a real lock does,
+# so the press stops its lock-status polls there. Polling the full 30 times held
+# the press lock about 5.2 s natively on a Pixel 7 Pro (each poll is 0.1 s plus
+# the stand-in's start-up) and 7.8 s under qemu-user, against the second
+# press's 5 s wait: the 0.2 s case was left with 0.04 to 0.2 s to spare.
 echo 512 >"$t/brightness"; echo true >"$t/dpms"
 cat >"$t/bin/hyprctl" <<'STUB'
 #!/bin/bash
@@ -32,7 +28,7 @@ STUB
 cat >"$t/bin/omarchy-shell" <<'STUB'
 #!/bin/bash
 [[ $2 == isLocked ]] && echo false
-[[ $1 == lock && $2 == status && -n $QEMU_SECURE && -e $T/locking ]] && echo '{"secure":true}'
+[[ $1 == lock && $2 == status && -e $T/locking ]] && echo '{"secure":true}'
 exit 0
 STUB
 cat >"$t/bin/omarchy-hw-display" <<'STUB'
@@ -70,10 +66,16 @@ run_case() {
   local delay=$1 expected=$2 first second
   rm -rf "$t/run/omamobile-keys"
   echo 512 >"$t/brightness"; echo true >"$t/dpms"
-  keys power-down; sleep 0.1; keys power-up & first=$!
-  sleep "$delay"; keys power-down; sleep 0.1; keys power-up & second=$!
+  keys power-down; sleep 0.1; keys power-up 2>"$t/first-log" & first=$!
+  sleep "$delay"; keys power-down; sleep 0.1; keys power-up 2>"$t/second-log" & second=$!
   wait "$first"; wait "$second"
   [[ ! -e $t/inherited-lock ]] || { echo 'not ok - helper inherited the power-key lock' >&2; exit 1; }
+  # A dropped press leaves the same screen as a debounced one: say which it was.
+  ! grep -q 'dropping press' "$t/first-log" "$t/second-log" || {
+    echo "not ok - delay $delay: a press was dropped, not handled" >&2
+    cat "$t/first-log" "$t/second-log" >&2
+    exit 1
+  }
   [[ $(cat "$t/dpms") == "$expected" && $(cat "$t/brightness") == 512 ]] || {
     echo "not ok - delay $delay produced wrong screen state or brightness" >&2
     exit 1

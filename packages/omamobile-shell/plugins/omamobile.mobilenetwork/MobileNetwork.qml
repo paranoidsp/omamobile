@@ -69,8 +69,19 @@ Item {
     opened = false
     apnField.focus = false
     attachField.focus = false
+    var forLock = lockClosed
+    lockClosed = false
+    if (forLock) return
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call",
                              "omamobile.keyboard", "hideKeyboard", ""])
+  }
+
+  // A lock closes the page, but the keyboard may be the lock's own by then.
+  property bool lockClosed: false
+  function closeForLock() {
+    if (!opened) return
+    lockClosed = true
+    dismiss()
   }
 
   function dismiss() {
@@ -178,11 +189,25 @@ Item {
     }
   }
 
+  // A lock (the power key, idle) closes the page, as it does the Wi-Fi and
+  // Bluetooth pages: its timer would go on behind the lock.
+  Process {
+    id: lockCheck
+    command: ["omarchy-shell", "lock", "isLocked"]
+    stdout: SplitParser {
+      onRead: function(line) { if (String(line).trim() === "true") root.closeForLock() }
+    }
+  }
+
   Timer {
+    id: pollTimer
     interval: 3000
     running: root.opened
     repeat: true
-    onTriggered: root.refresh()
+    onTriggered: {
+      root.refresh()
+      if (!lockCheck.running) lockCheck.running = true
+    }
   }
 
   // ---------------------------------------------------------------- surface
@@ -706,7 +731,9 @@ Item {
 
     Text {
       width: infoItem.width - infoGlyph.width - infoItem.spacing
-      anchors.verticalCenter: infoGlyph.verticalCenter
+      // The first line sits level with the glyph, and wrapped lines go down:
+      // centred as a whole, a long text ran up over the row above.
+      y: Math.max(0, (infoGlyph.height - height / Math.max(1, lineCount)) / 2)
       textFormat: Text.PlainText
       text: infoItem.text
       color: infoItem.urgent ? Commons.Color.urgent : infoItem.foreground

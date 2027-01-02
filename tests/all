@@ -129,6 +129,8 @@ suites=(
   tests/review-round.py   # against a stand-in for gh
   tests/husky-deadman-blocked   # the charger check reads modprobe's configuration, not the files
   tests/qml-parse   # every QML file is readable by the engine
+  tests/perf-compare.py
+  tests/dtb-reservations.py
 )
 
 scripts_parse() {

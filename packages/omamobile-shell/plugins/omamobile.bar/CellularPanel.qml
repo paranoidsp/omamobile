@@ -108,7 +108,26 @@ Panel {
     onExited: { root.dataBusy = false; root.refresh() }
   }
 
-  Timer { interval: 3000; running: root.opened; repeat: true; onTriggered: root.refresh() }
+  // A lock (the power key, idle) closes the card, as it does the Wi-Fi and
+  // Bluetooth pages: its timer would go on behind the lock.
+  Process {
+    id: lockCheck
+    command: ["omarchy-shell", "lock", "isLocked"]
+    stdout: SplitParser {
+      onRead: function(line) { if (String(line).trim() === "true") root.close() }
+    }
+  }
+
+  Timer {
+    id: pollTimer
+    interval: 3000
+    running: root.opened
+    repeat: true
+    onTriggered: {
+      root.refresh()
+      if (!lockCheck.running) lockCheck.running = true
+    }
+  }
 
   BarIconButton {
     id: button

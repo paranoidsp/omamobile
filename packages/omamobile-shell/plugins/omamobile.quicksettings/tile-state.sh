@@ -120,6 +120,10 @@ if have omamobile-sit && [ -r "$state" ] && have python3; then
     *) data=off ;;
   esac
   echo "data=$data"
+  # The service keeps running while it waits for the bearer to answer, and
+  # says so in its status line (an older one leaves that empty).
+  [ "$unit" = active ] &&
+    [ "$(t systemctl show -P StatusText omamobile-sit-data.service)" = connecting ] && unit=waiting
   python3 -I -c '
 import json, sys
 try:
@@ -147,9 +151,10 @@ def roaming_allowed(path):
     except (OSError, ValueError, configparser.Error):
         return True
 # Switched on is not connected: sitd says whether it holds an internet
-# bearer, and a service being started again has no link, whatever sitd says.
+# bearer, and a service that is being started again or still waits for an
+# answer has no link, whatever sitd says.
 unit = sys.argv[2]
-if unit in ("active", "activating"):
+if unit in ("active", "activating", "waiting"):
     if m.get("data_available", True) is False:
         print("data_status=No APN")
         sys.exit(0)
@@ -157,7 +162,7 @@ if unit in ("active", "activating"):
     if m.get("registration") == "roaming" and not roaming_allowed(sys.argv[3]):
         print("data_status=Roaming, paused")
         sys.exit(0)
-    if unit == "activating" or m.get("data", True) is False:
+    if unit != "active" or m.get("data", True) is False:
         print("data_status=Connecting")
         sys.exit(0)
 name = str(m.get("operator_name", m.get("operator")) or "").strip()

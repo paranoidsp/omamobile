@@ -42,7 +42,7 @@ DEFAULTS = {
                 'ims_required': 'no', 'ims_pcscf_required': 'yes',
                 'ims_pcscf_from_isim': 'yes', 'ims_first': 'auto', 'internet_cid': 'auto',
                 'carrier_manifest': '', 'carrier_manifest_timeout': '60', 'ims_timeout': '120',
-                'nr': 'off', 'sim_timeout': '120', 'register_timeout': '180'},
+                'nr': 'off', 'sim_slot': 'modem', 'sim_timeout': '120', 'register_timeout': '180'},
     # Extra modem-managed data profiles, one per line (data_call.parse_profile).
     'profiles': {},
     'data': {'enabled': 'yes', 'route': 'yes', 'metric': '700', 'roaming': 'yes'},
@@ -66,6 +66,8 @@ def config(path=None):
             continue
         if device.has_section('audio'):
             parser.read_dict({'audio': dict(device['audio'])})
+        if device.has_option('network', 'sim_slot'):
+            parser.read_dict({'network': {'sim_slot': device['network']['sim_slot']}})
         if device.has_option('control', 'follow_screen'):
             parser.read_dict({'control': {'follow_screen': device['control']['follow_screen']}})
     parser.read(path or CONFIG)

@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.81-1.1 (unreleased)
+
+- From the original project, up to 6c7d1ff9. A notification card at the edge of the lock screen no longer flickers
+  without end. Keys typed while the PIN pad is still coming up are kept. An update that died is no longer reported as
+  the result of the next one.
+
 ## 0.1.78-1.8 (unreleased)
 
 - Nothing to see. The phone's own patches on Omarchy are numbered from 0100 up, so they no longer collide with the

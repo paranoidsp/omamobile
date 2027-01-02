@@ -2,6 +2,14 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.229-1.1 (unreleased)
+
+- From the original project, up to 6c7d1ff9. Every lock ends a dictation. A lock closes the mobile network card and
+  page. The back arrow stays a moment after a swipe. Long press works in Brave Origin. Slanted and very quick swipes on
+  the home screen count. "Open With" fits the phone. The battery widget fits its card on its side. Web apps on one host
+  are told apart. A wrapped row of text no longer covers the row above. A backlight that reads off counts as dark only
+  when no other screen is lit.
+
 ## 0.2.217-1.5 (unreleased)
 
 - Tidying up after the test unlock left the lock screen's patches.

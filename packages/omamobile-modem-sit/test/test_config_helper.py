@@ -107,6 +107,23 @@ class RoamingTests(unittest.TestCase):
         self.assertFalse(self.blocked('yes', 'roaming'))
         self.assertFalse(self.blocked('maybe', 'roaming'))
 
+    def test_a_conf_that_does_not_parse_counts_as_roaming_on(self):
+        self.conf.write_text('roaming = no\n')   # no section header
+        self.state.write_text('{"modem": {"registration": "roaming"}}')
+        self.assertFalse(data_network.roaming_blocked(str(self.conf), str(self.state)))
+        self.assertFalse(data_network.route_withheld(str(self.conf), str(self.state)))
+
+    def test_only_the_home_network_gets_the_route_with_roaming_off(self):
+        for state in ('roaming', 'searching', 'not-registered', 'denied', 'unknown', 'home'):
+            self.blocked('no', state)
+            self.assertEqual(data_network.route_withheld(str(self.conf), str(self.state)), state != 'home', state)
+            self.blocked('yes', state)
+            self.assertFalse(data_network.route_withheld(str(self.conf), str(self.state)), state)
+        self.state.unlink()
+        self.assertFalse(data_network.route_withheld(str(self.conf), str(self.state)))
+        self.conf.write_text('[data]\nroaming = no\n')
+        self.assertTrue(data_network.route_withheld(str(self.conf), str(self.state)))
+
     def test_missing_state_does_not_block(self):
         self.conf.write_text('[data]\nroaming = no\n')
         self.assertFalse(data_network.roaming_blocked(str(self.conf), str(self.state)))

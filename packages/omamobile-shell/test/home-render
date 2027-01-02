@@ -139,7 +139,9 @@ console.log(JSON.stringify({ time: T, widgets, icons, shots: [
   shot("landscape-page2", 1040, 480, { page: 1 }),
   shot("landscape-hold", 1040, 480, { hold: true }),
   shot("landscape-sheet", 1040, 480, { sheet: "widgets" }),
-  shot("portrait-sheet", 480, 1040, { sheet: "widgets" })
+  shot("portrait-sheet", 480, 1040, { sheet: "widgets" }),
+  shot("tablet-keyboard", 768, 1024, { osk: 300 }),
+  shot("tablet-landscape", 1024, 768)
 ] }))
 JS
   HOME=$home QT_SCALE_FACTOR=3 HOME_JOB="$h/job-$theme.json" timeout 300 quickshell -p "$h/home-render.qml" > "$h/log-$theme" 2>&1 || true
@@ -155,8 +157,8 @@ bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is 
 geo = dict((n, json.loads(g)) for n, g in re.findall(r"geometry (\S+) (\{.*\})", text))
 def inside(a, b, tol=0): return a["x"] >= b["x"] - tol and a["y"] >= b["y"] - tol and a["x"] + a["w"] <= b["x"] + b["w"] + tol and a["y"] + a["h"] <= b["y"] + b["h"] + tol
 def apart(a, b, tol=0): return a["x"] + a["w"] <= b["x"] + tol or b["x"] + b["w"] <= a["x"] + tol or a["y"] + a["h"] <= b["y"] + tol or b["y"] + b["h"] <= a["y"] + tol
-ok = not bad and len(geo) == 6
-if len(geo) != 6: print("not ok - %s: %d of 6 shots taken" % (theme, len(geo)))
+ok = not bad and len(geo) == 8
+if len(geo) != 8: print("not ok - %s: %d of 8 shots taken" % (theme, len(geo)))
 for l in bad: print("  " + l[:200])
 def check(name, good, why=""):
     global ok
@@ -164,19 +166,23 @@ def check(name, good, why=""):
     ok = ok and good
 for name, g in geo.items():
     screen = {"x": 0, "y": 0, "w": g["w"], "h": g["h"]}
-    area = {"x": 0, "y": 44, "w": g["w"], "h": g["h"] - 116}
+    area = {"x": 0, "y": 44, "w": g["w"], "h": g["h"] - 116 - g["osk"]}
     landscape = g["w"] > g["h"]
     check(name + ": the view knows which way it is", g["landscape"] == landscape and g["grid"] == ({"columns": 6, "rows": 4} if landscape else {"columns": 4, "rows": 6}), json.dumps([g["landscape"], g["grid"]]))
     cells = g["cells"]
     # On its side the battery (2x1, turned to 1x2) finds no room on the
     # first page and joins the app on the second.
-    want = (2 if landscape else 1) if g["page"] == 1 else 5 if landscape else 6
+    # A tablet's wider page has room for it.
+    want = (2 if landscape else 1) if g["page"] == 1 else 5 if landscape and not name.startswith("tablet-") else 6
     check(name + ": %d items on the page" % want, len(cells) == want, "%d: %s" % (len(cells), ", ".join(c["id"] for c in cells)))
     check(name + ": every item inside the home area", all(inside(c["rect"], area, 1) for c in cells), json.dumps([c["rect"] for c in cells if not inside(c["rect"], area, 1)]))
     touching = [(a["id"], b["id"]) for i, a in enumerate(cells) for b in cells[i + 1:] if not apart(a["rect"], b["rect"], 1)]
     check(name + ": no two items overlap", not touching, json.dumps(touching))
     for c in cells:
-        if not str(c["type"]).startswith("owl:"): continue
+        # A tablet's page is short for its width, and the OWL rows of these
+        # widgets don't fit it, as on a phone with the keyboard up: the
+        # tablet's shots are about the layout.
+        if name.startswith("tablet-") or not str(c["type"]).startswith("owl:"): continue
         short = c["type"].split(".")[-1]
         texts = c["texts"]
         check(name + ": " + short + " shows its rows", len(texts) >= (4 if short == "today" else 8), "%d text rows" % len(texts))

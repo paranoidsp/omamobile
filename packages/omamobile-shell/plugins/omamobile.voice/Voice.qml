@@ -432,8 +432,9 @@ Item {
     return "ok"
   }
 
-  // omamobile-keys locks the phone: the bar's own recording is thrown away,
-  // while a transcript waiting in the check before Ask is kept.
+  // The phone locks (omamobile-keys says so at once, lockCheck sees every
+  // other lock): the bar's own recording is thrown away, while a transcript
+  // waiting in the check before Ask is kept.
   function lock() {
     if (!busy || !mine) return "idle"
     return cancel()
@@ -673,6 +674,25 @@ Item {
     onTriggered: stateFile.reload()
   }
 
+  // Not every lock goes through omamobile-keys (a long press on Power, Lock
+  // in the menu, the remote lock), and the lock service isn't one a
+  // third-party plugin can bind to: ask for its state while the bar records.
+  Process {
+    id: lockCheck
+    command: ["timeout", "3", "omarchy-shell", "lock", "isLocked"]
+    stdout: SplitParser { onRead: function(line) { if (String(line).trim() === "true") root.lock() } }
+  }
+  Timer {
+    id: lockTimer
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.busy && root.mine
+    // an answer still on its way belongs to this recording, not to the next
+    onRunningChanged: if (!running) lockCheck.running = false
+    onTriggered: if (!lockCheck.running) lockCheck.running = true
+  }
+
   Process {
     id: startProc
     onExited: function(exitCode) {
@@ -701,9 +721,14 @@ Item {
 
   Process {
     id: readProc
-    command: ["cat", "--", root.transcriptPath]
+    // Words read behind a lock would be typed into its password field: ask
+    // once more right before.
+    command: ["sh", "-c", '[ "$(timeout 3 omarchy-shell lock isLocked 2>/dev/null)" != true ] || exit 3; exec cat -- "$1"', "voice-read", root.transcriptPath]
     stdout: StdioCollector { id: readOut; waitForEnd: true }
-    onExited: root.applyTranscript(readOut.text)
+    onExited: function(exitCode) {
+      if (exitCode === 3) root.lock()
+      else root.applyTranscript(readOut.text)
+    }
   }
 
   Process {

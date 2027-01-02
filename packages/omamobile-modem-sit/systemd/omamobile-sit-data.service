@@ -11,6 +11,8 @@ After=omamobile-sitd.service
 
 [Service]
 ExecStart=/usr/bin/omamobile-sit-data
+# Its status line says whether the bearer answers yet (the data tile reads it)
+NotifyAccess=main
 Restart=on-failure
 RestartSec=10
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW

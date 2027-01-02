@@ -20,7 +20,7 @@ def main():
     path = Path(sys.argv[1])
     source = path.read_text()
     parts = [block(source, "function %s(" % name) for name in
-             ("cancel", "reset", "handleVox", "stopRead", "applyTranscript")]
+             ("cancel", "lock", "reset", "handleVox", "stopRead", "applyTranscript")]
     timer = block(source, "Timer {\n    id: readTimer")
     timer, count = re.subn(r"interval: 200\b", "interval: 20", timer)
     if count != 1:

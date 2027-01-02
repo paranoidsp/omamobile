@@ -10,6 +10,7 @@ TestCase {
     // once with what the transcript file holds.
     property string file: ""
     property bool hold: false
+    property bool locked: false
     property var ran: []
     property var asked: []
     component StdioCollector: QtObject {
@@ -20,13 +21,13 @@ TestCase {
         property bool running: false
         property var command
         property QtObject stdout
-        signal exited
+        signal exited(int exitCode)
         onRunningChanged: if (running && !root.hold)
             end()
         function end() {
-            stdout.text = root.file;
+            stdout.text = root.locked ? "" : root.file;
             running = false;
-            exited();
+            exited(root.locked ? 3 : 0);
         }
     }
     QtObject {
@@ -89,6 +90,7 @@ TestCase {
     }
     function init() {
         hold = false;
+        locked = false;
         reset();
         file = "";
         ran = [];
@@ -155,6 +157,20 @@ TestCase {
         compare(phase, "idle");
         compare(delivered().length, 0);
         compare(asked.length, 0);
+    }
+    function test_nothingIsTypedIntoTheLock_data() {
+        return [{ tag: "type" }, { tag: "agent" }, { tag: "copy" }];
+    }
+    function test_nothingIsTypedIntoTheLock(data) {
+        dest = data.tag;
+        file = "my words";
+        locked = true;
+        daemon("idle");
+        tryCompare(root, "phase", "idle", 1000);
+        wait(100);
+        compare(delivered().length, 0);
+        compare(asked.length, 0);
+        compare(transcript, "");
     }
     function test_cancelDuringTheRead() {
         hold = true;

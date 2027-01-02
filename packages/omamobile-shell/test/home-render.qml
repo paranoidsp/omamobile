@@ -96,7 +96,9 @@ ShellRoot {
         // The dock reserves nothing since 0.2.56: the home surface reaches
         // under it and keeps its own dockInset free; the pages get the same
         // room as when it ended above the 72 px stand-in.
-        height: screen.height - 44 - 72 + (home.dockInset || 0)
+        // A shot's `osk` is the on-screen keyboard's height, which the
+        // surface loses and the screen doesn't.
+        height: screen.height - 44 - 72 - (harness.shot && harness.shot.osk || 0) + (home.dockInset || 0)
         shell: ({ appLibrary: harness.library })
         Component.onCompleted: home.owlHost = harness.fixtureHost
       }
@@ -179,7 +181,7 @@ ShellRoot {
 
   function capture() {
     var s = harness.shot
-    var out = { w: screen.width, h: screen.height, landscape: home.landscape === true, grid: home.viewLayout ? home.viewLayout.grid : home.layout.grid,
+    var out = { w: screen.width, h: screen.height, osk: s.osk || 0, landscape: home.landscape === true, grid: home.viewLayout ? home.viewLayout.grid : home.layout.grid,
                 pages: home.viewLayout ? home.viewLayout.pages.length : home.layout.pages.length, page: home.currentPage,
                 softwareRender: home.softwareRender === true, owlStopped: home.owlScheduler ? home.owlScheduler.stopped === true : false,
                 sheet: s.sheet || "", hold: s.hold === true, cells: [], named: {} }

@@ -3875,3 +3875,30 @@ panel goes dark; then M6.4 (20 sleeps through the shell's auto-sleep, the
 modem registered and a ping over `rmnet` after each, no UFS line) and M6.5
 (a day of use with the modem up). Then DEVICES' Suspend cell moves to
 "works".
+
+## 8. The eSIM on sitd's stack (`sim_slot`): first run on the 7 Pro (2026-12-01)
+
+A contributor's Pixel 7 Pro (#1207), `uname -r`
+`7.3.0-rc6-omamobile-push1-gf0d56c0ca7a7`, radio g5300q-260317: no card in
+the tray, a data-only travel profile enabled on the eSIM, `ims = no`.
+sitd was the pull request's first version, where `auto` was still the
+default and the mapping had no 30 s limit of its own.
+
+- **Before the change:** "No ready USIM within 120 s (no SIM card
+  detected)", with the eSIM's USIM ready on `umts_ipc1`.
+- **`auto`, with logical slot 0 put on the tray by hand first:** slot status
+  `(0, 1, True, True, 255), (1, 0, False, False, 0)` (physical slot, card
+  state, eUICC, profile, logical slot); "this stack now uses the eUICC
+  (physical 0)"; the USIM ready (type 2, state 5) 3 s later. It registered
+  roaming on LTE, the internet bearer came up, and an HTTP request over
+  `rmnet0` returned 200.
+- **A start with the mapping already on the eSIM:** "already this stack's
+  SIM", nothing sent.
+- **A stale answer:** a slot status read while a mapping was still settling
+  gave the old mapping, and the start then waited 120 s on the empty tray.
+  The one check again, 10 s into the SIM wait, is there for that.
+- **Not run on this phone:** the merged version (`modem` as the default, the
+  30 s limit, the `ipc1.lock` check), a card in the tray together with an
+  eSIM profile, a sitd restart on the same modem boot after a mapping, and
+  `nv-overlay diff` before and after one. These come before any phone gets
+  `auto` by default.
