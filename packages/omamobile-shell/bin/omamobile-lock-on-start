@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Locks the phone after it started (it logs in by itself) and stays until the
+# lock is really there. Hyprland runs it at its start (hypr/phone.lua), not
+# through uwsm-app: that gives up after 10 s without a word when the session's
+# launcher is late, and the phone stayed open.
+#
+# Only while the lock-on-start toggle is on (omamobile-set-pin sets it with the
+# first PIN). "There" is the compositor's word, not that somebody asked for it:
+# the shell's lock says secure, or Hyprland itself says it is locked. It asks
+# again until then, never while a lock is on its way, and never once the lock
+# was there: whoever unlocked it meanwhile isn't asked twice.
+#
+# Then it looks that a keyboard runs, since a password can't be typed without
+# one (the PIN pad is the lock's own).
+#
+# Until the lock is there nothing covers the screen. The bar and the home
+# screen are drawn by the same shell that locks, so while that isn't up there is
+# the wallpaper, and whatever the owner starts at login by themselves.
+#
+#   journalctl -t omamobile-lock-on-start    how long it took, and what was wrong
+set -u
+
+run=${XDG_RUNTIME_DIR:-/tmp}
+session=${HYPRLAND_INSTANCE_SIGNATURE:-none}
+mark=$run/omamobile-lock-on-start.${session//\//_}
+say() { logger -t omamobile-lock-on-start -- "$1" 2>/dev/null; echo "omamobile-lock-on-start: $1" >&2; }
+enabled() { omarchy-toggle-enabled lock-on-start; }
+enabled || exit 0
+
+# once for each start of Hyprland, and one at a time
+exec 9>>"$mark"
+flock -n 9 && [[ ! -s $mark ]] || exit 0
+
+# where the journal is now: what the lock says from here on is this session's
+# (not by the time of day, which jumps while a phone starts)
+cursor=$(timeout 10 journalctl -q -n0 --show-cursor 2>/dev/null | sed -n 's/^-- cursor: //p')
+was_there() {
+  [[ -n $cursor ]] || return 1
+  [[ -n $(timeout 20 journalctl -q --no-pager -o cat --after-cursor "$cursor" "_UID=$(id -u)" 2>/dev/null |
+    grep -aE 'omarchy lock [^ ]+ (secure=true|unlocked|test-unlock)$') ]]
+}
+
+keyboard_runs() {
+  pgrep -u "$(id -u)" -x squeekboard >/dev/null || pgrep -u "$(id -u)" -x tactus >/dev/null
+}
+# The session's own start comes through uwsm-app too, and its guard waits for
+# the whole session: give them a moment, then start one. A keyboard that comes
+# later sees this one and leaves (omamobile-osk).
+keyboard() {
+  local i
+  for ((i = 0; i < 6; i++)); do
+    sleep "${OMAMOBILE_LOCK_KEYBOARD_WAIT:-3}"
+    keyboard_runs && return 0
+    say "no keyboard under the lock; starting it"
+    setsid -f omamobile-osk </dev/null >/dev/null 2>&1 9>&-
+  done
+}
+
+asked=0 waiting=0 quiet=0
+SECONDS=0
+while enabled; do
+  state=$(timeout 5 omarchy-shell lock status 2>/dev/null)
+  case $state in
+    *'"secure":true'*)
+      there=1
+      ;;
+    *'"locked":true'*)
+      # asked for, not confirmed yet: asking again would change nothing
+      there=0
+      ((waiting)) || waiting=$((SECONDS + 1))
+      if ((SECONDS - waiting >= 2)) && omarchy-hyprland-session-locked 2>/dev/null; then there=1; fi
+      if ((SECONDS - waiting >= 15 && !quiet)); then quiet=1; say "asked for the lock, and Hyprland has not confirmed it; still looking"; fi
+      ;;
+    *'"locked":false'*)
+      there=0 waiting=0
+      if was_there; then
+        echo unlocked >&9
+        say "the lock was there, and was unlocked"
+        exit 0
+      fi
+      ((asked)) && say "the lock did not come; asking again (try $((asked + 1)))"
+      timeout 20 omarchy-system-lock >/dev/null 2>&1 9>&-
+      ((asked++))
+      ((asked < 5)) || sleep 2
+      ;;
+    *)
+      # the shell doesn't answer yet
+      there=0
+      if ((SECONDS >= 30 && !quiet)); then quiet=1; say "the shell does not answer yet, so there is no lock; still looking"; fi
+      ;;
+  esac
+  if ((there)); then
+    echo locked >&9
+    say "locked $SECONDS s after Hyprland's start"
+    keyboard
+    exit 0
+  fi
+  if ((SECONDS < 60)); then sleep 0.2; elif ((SECONDS < 600)); then sleep 1; else sleep 5; fi
+done

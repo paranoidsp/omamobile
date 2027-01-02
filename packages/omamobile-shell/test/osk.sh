@@ -56,6 +56,8 @@ osk use tactus
 grep -cx 'pkill -u [0-9]* -x squeekboard\|pkill squeekboard' "$t/calls" >/dev/null || fail "the keyboard that ran is stopped: $(calls)"
 grep -cF 'hyprctl dispatch hl.dsp.exec_cmd("uwsm-app -- omamobile-osk")' "$t/calls" >/dev/null || fail "the other is started through Hyprland, as the autostart starts it: $(calls)"
 if grep -c 'pkill.*tactus\|systemctl --user restart' "$t/calls" >/dev/null; then fail "nothing else is stopped or restarted: $(calls)"; fi
+[[ -z $(osk) ]] || fail "run: a keyboard runs already, a second start leaves it alone"
+rm -f "$t"/running-*
 [[ $(osk) == "tactus runs" ]] || fail "run: the chosen keyboard"
 pass "a change of keyboard: the choice kept, the old one stopped, the new one started through Hyprland"
 
@@ -100,7 +102,7 @@ rm -f "$t/unit-active"
 pass "where the keyboard runs as a unit, the unit is restarted"
 
 # The choice outlives nothing it shouldn't
-rm -f "$F/tactus"
+rm -f "$F/tactus" "$t"/running-*
 [[ $(osk which) == squeekboard && $(osk) == "squeekboard runs" ]] || fail "Tactus chosen and then removed: squeekboard"
 fake tactus 'echo "tactus runs"'
 printf 'something else\n' >"$H/.config/omamobile/keyboard"

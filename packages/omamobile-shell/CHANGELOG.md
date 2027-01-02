@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.217-1.2 (unreleased)
+
+- With everything of 0.2.189-1.63: the lock after a slow start, and the first questions.
+
 ## 0.2.217-1.1 (unreleased)
 
 - Catches up with the original omamobile. Power with Volume Up no longer leaves the power key held. Locking ends a
@@ -9,6 +13,16 @@ What changes for someone using the phone, newest first. A version is what `pacma
   soon as the phone wakes. Turning the phone keeps the home screen's tiles, and the Wi-Fi list stays where you scrolled it.
 - A note you are typing in a widget isn't lost by going Home. The voice bar gives up when it heard nothing. The update
   sheet no longer calls a stopped update "Up to date".
+
+## 0.2.189-1.63 (unreleased)
+
+- After a start the phone locks even when the session is slow to come up: it asks for the lock until Hyprland confirms it,
+  then makes sure a keyboard runs. Before, a launcher that took over 10 seconds left the phone open. Still only when
+  "lock after start" is on, still once: who has unlocked isn't asked again.
+- A phone installed encrypted opens its setup questions at the first login even when that login is slow: it tries again
+  until they were on the unlocked screen once. Never two of them, and not again once answered or closed. Before, a start
+  that took over 5 to 10 seconds was lost without a word.
+- Those questions start at the bottom of the window, below the first login's notices.
 
 ## 0.2.189-1.62 (unreleased)
 

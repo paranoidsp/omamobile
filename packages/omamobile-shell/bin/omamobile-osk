@@ -102,6 +102,8 @@ spare_self() {
 
 case ${1:-} in
   "")
+    # two starts can meet at login (omamobile-lock-on-start, the session's own)
+    if running squeekboard || running tactus; then exit 0; fi
     spare_self
     if [[ $(chosen) == tactus ]]; then
       run_tactus

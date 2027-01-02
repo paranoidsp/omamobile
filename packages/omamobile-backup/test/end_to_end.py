@@ -138,6 +138,14 @@ def store(kind, where=None):
     return sorted(os.path.join(d, n) for d, _, files in os.walk(f"{root}/{kind}") for n in files)
 
 
+def written(path):
+    """More than a megabyte of it in the last two seconds. restic renames its half-written files while we look."""
+    try:
+        return os.path.getmtime(path) > time.time() - 2 and os.path.getsize(path) > 1_000_000
+    except FileNotFoundError:
+        return False
+
+
 os.makedirs(f"{T}/stub")
 for name, body in {
         "ip": 'cat "$STUB/routes" 2>/dev/null || echo \'[{"dev":"wlan0","metric":600}]\'',
@@ -322,7 +330,7 @@ try:
     b.write("Videos/long.mp4", os.urandom(300_000_000))     # a fast computer is through 60 MB before the cut
     n = len(store("snapshots"))
     p = b.start("now")
-    while p.poll() is None and not any(os.path.getmtime(x) > time.time() - 2 and os.path.getsize(x) > 1_000_000 for x in store("data")):
+    while p.poll() is None and not any(written(x) for x in store("data")):
         time.sleep(0.01)
     cut = p.poll() is None
     subprocess.run(["pkill", "-KILL", "-f", f"{T}/stick/phone-backup"], check=False)
@@ -372,7 +380,16 @@ try:
     # ---- damage
     b = d
     b.run("now")
-    victim = max(store("data"), key=os.path.getsize)
+    # A pack the index names: a killed backup leaves packs behind that belong to no backup, often the largest ones, and restic
+    # rightly doesn't read those. Damage there is no damage to a backup, and the check says so.
+    def restic(*args):
+        return subprocess.run(["restic", "-r", f"{T}/stick/phone-backup", "--password-file", b.path(".config/omamobile/backup/key"),
+                               "--no-lock", "--no-cache", *args], capture_output=True, text=True, check=True).stdout
+    indexed = {p["id"] for i in restic("list", "index").split() for p in json.loads(restic("cat", "index", i))["packs"]}
+    victim = max((f for f in store("data") if os.path.basename(f) in indexed), key=os.path.getsize)
+    largest = max(store("data"), key=os.path.getsize)
+    print(f"    packs: {len(store('data'))} files, {len(indexed)} in the index; the largest is "
+          f"{'in it' if os.path.basename(largest) in indexed else 'a leftover of a killed backup'}")
     os.chmod(victim, 0o600)
     with open(victim, "r+b") as f:
         f.seek(os.path.getsize(victim) // 2)
