@@ -131,6 +131,8 @@ class SpyHw:
         self.claims = []
     def lit(self):
         return self.lit_val
+    def has_light(self):
+        return True
     def brightness(self):
         self.bri_calls += 1
         return 42

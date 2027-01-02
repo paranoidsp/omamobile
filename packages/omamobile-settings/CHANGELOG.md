@@ -2,6 +2,21 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-103 (unreleased)
+
+- Holds what 0.2.0-100 and -101 brought (backup to a network share, auto-brightness) together with the Services page.
+
+## 0.2.0-101 (unreleased)
+
+- Backup: a network share (Samba) as the place, without mounting it: computer, share, folder, name and password, or as a
+  guest. "Check connection", and the password can be changed without starting a new backup.
+- Backup has its own settings: also on mobile data and counted Wi-Fi, and also without the charger. Both are off.
+
+## 0.2.0-100 (unreleased)
+
+- Auto-brightness starts also when the light sensor is ready late after a start, and goes on when the sensor service
+  restarts. Before, it could stay off until the next restart.
+
 ## 0.2.0-99 (unreleased)
 
 - A Services page: what runs behind Wi-Fi, Bluetooth, sound and cellular, and a button that starts a crashed service

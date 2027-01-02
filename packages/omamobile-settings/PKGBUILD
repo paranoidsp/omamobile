@@ -4,13 +4,13 @@
 pkgbase=omamobile-settings
 pkgname=(omamobile-settings omamobile-settings-app)
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=99
+pkgrel=103
 pkgdesc="Journaled, schema-driven settings for omamobile phones"
 arch=(aarch64 x86_64)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
 makedepends=(gcc make qt6-base qt6-declarative qt6-svg)
-checkdepends=(dbus python git)
+checkdepends=(dbus python python-gobject git)
 
 build() {
   # shown at the bottom of the app: "omamobile-settings 0.2.0-6 (abc1234)"

@@ -2,10 +2,18 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.78-1.4 (unreleased)
+
+- Holds what 0.1.68-1.17 brought (the repository's current signing key is fetched first) together with the catch-up below.
+
 ## 0.1.78-1.1 (unreleased)
 
 - Catches up with the original omamobile. The clock sets itself on Wi-Fi without a cable. An update that stopped, died
   or was started twice no longer looks fine. Migrations the phone must not run are held also outside an update.
+
+## 0.1.68-1.17 (unreleased)
+
+- A phone that was switched off for months still updates: the update first fetches its repository's current signing key.
 
 ## 0.1.68-1.16 (unreleased)
 

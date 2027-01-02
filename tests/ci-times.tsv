@@ -5,6 +5,7 @@ packages/linux-omamobile	6
 packages/omamobile-ai	0
 packages/omamobile-apps	2
 packages/omamobile-audio	291
+packages/omamobile-backup	600
 packages/omamobile-boot-update	45
 packages/omamobile-device-achilles6	1
 packages/omamobile-device-akita	0

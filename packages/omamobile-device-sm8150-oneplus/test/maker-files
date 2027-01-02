@@ -14,6 +14,7 @@ chmod +x "$t"/bin/*
 # the real script, with its folders moved and "is a block device" read as "is a folder"
 sed -e "s#=/run/#=$t/run/#; s#^FW_PARAM=.*#FW_PARAM=$t/path#; s#^SHARE=.*#SHARE=$t/share#; s#^LIBFW=.*#LIBFW=$t/libfw#" \
   -e "s#/dev/disk/by-partlabel#$t/parts#; s#/usr/share/hexagonrpcd-oneplus#$t/hexagonrpcd#; s#/proc/cmdline#$t/cmdline#; s#/etc/omamobile/#$t/etc/#" \
+  -e "s#/sys/firmware/devicetree/base#$t/dt#" \
   -e 's#\[ -b "\$dev" \]#[ -d "$dev" ]#' libexec/firmware-loader >"$t/loader"
 grep -q "$t/parts" "$t/loader" && grep -q '\[ -d "$dev" \]' "$t/loader" || fail "the test no longer fits the script"
 phone() { # a phone with everything, Android 12: the speaker file is on odm
@@ -38,6 +39,11 @@ phone; rm "$t/parts/odm_b/firmware/tfa98xx.cnt"; run || fail "a missing file sto
 [[ $(cat "$M") == "The speakers stay silent (tfa98xx.cnt is not on vendor_b or odm_b)" ]] || fail "one missing file: $(cat "$M")"
 grep -q 'missing: tfa98xx.cnt' "$t/log" || fail "the log names it"
 mkdir -p "$t/libfw"; touch "$t/libfw/tfa98xx.cnt"; rm -rf "$t/run/msm-firmware-loader"; run && [[ ! -e $M ]] || fail "a copy in /usr/lib/firmware counts, and an old note goes"
+
+phone; rm "$t/parts/vendor_b/firmware/a640_zap.mdt"; mkdir -p "$t/dt/soc@0/gpu@2c00000/zap-shader" "$t/libfw/qcom/x"
+printf 'qcom/x/a640_zap.mbn\0' >"$t/dt/soc@0/gpu@2c00000/zap-shader/firmware-name"; run
+grep -q '^No graphics chip' "$M" || fail "the graphics chip's file is in neither place"
+touch "$t/libfw/qcom/x/a640_zap.mbn"; rm -rf "$t/run/msm-firmware-loader"; run && [[ ! -e $M ]] || fail "the graphics chip's file in /usr/lib/firmware counts"
 
 phone; echo WLAN_BOARD=4bdwlan.b0c >"$t/share/device.env"; rm "$t/parts/modem_b/image/4bdwlan.b0c"; run
 grep -q '^Wi-Fi may not work (4bdwlan.b0c ' "$M" || fail "the phone's own board file is looked for"

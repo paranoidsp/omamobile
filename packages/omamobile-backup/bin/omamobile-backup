@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """omamobile-backup: the phone backs up its owner's home, encrypted, to one place the owner chose. Runs as the owner.
 
-  omamobile-backup setup PLACE          a new backup. PLACE: a folder (USB stick, share), or REMOTE:FOLDER of rclone
+  omamobile-backup setup PLACE          a new backup. PLACE: a folder (USB stick, share), REMOTE:FOLDER of rclone, or a
+                                        Samba share as //computer[:port]/share[/folder]: asks for name and password
   omamobile-backup connect PLACE        a backup made before, on this or another phone; asks for its code
   omamobile-backup now                  back up now
   omamobile-backup status | list        how it stands | the backups, newest first
@@ -14,6 +15,10 @@
   omamobile-backup check [--all]        read the place and compare (a tenth of the data, or all of it)
   omamobile-backup new-code             a new backup code; the old one stops
   omamobile-backup secrets on|off       sign-ins and keys in the backup
+  omamobile-backup set mobile-data on|off   also over mobile data and networks that count their data (off)
+  omamobile-backup set on-battery on|off    the daily backup also without the charger (off)
+  omamobile-backup test                 is the place reachable, and the backup there?
+  omamobile-backup share //computer/share/folder   the backup's share: other computer, name or password
   omamobile-backup off                  stop; what is at the place stays and opens with the code
 
 --json in front: answers for the Settings page. restic does the encrypting and storing, rclone reaches clouds.
@@ -22,12 +27,14 @@ Files: ~/.config/omamobile/backup (place, this phone's key), ~/.local/state/omam
 """
 import calendar
 import fcntl
+import getpass
 import json
 import os
 import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -41,6 +48,15 @@ LISTS = HOME + "/.local/share/omamobile-backup"
 CACHE = HOME + "/.cache/omamobile-backup"
 WHAT = os.environ.get("OMAMOBILE_BACKUP_WHAT", "/usr/share/omamobile-backup/what.list")   # the variables are for tests
 POWER = os.environ.get("OMAMOBILE_BACKUP_POWER", "/sys/class/power_supply")
+MOUNTS = os.environ.get("OMAMOBILE_BACKUP_MOUNTS", "/proc/self/mountinfo")
+# a folder on one of these is reached over the network, like a cloud. Plain "fuse" is davfs
+NETWORK_FS = re.compile(r"(cifs|smb3?|smbfs|nfs4?|ncpfs|afs|ceph|9p|davfs|fuse(\.(sshfs|rclone|davfs2?|curlftpfs|smbnetfs|glusterfs|s3fs|gvfsd-fuse))?)$")
+OWN = re.compile(r"(?m)^omamobile_backup *=")   # marks the rclone remote that we made
+SHARE_FAULTS = (
+    ("logon is invalid|logon_failure|password .*expired|account .*(disabled|locked)", "The computer doesn't accept this name and password."),
+    ("network name not found|bad_network_name|share name cannot be found", "That computer has no share with this name."),
+    ("permission denied|access.{0,3}denied", "This name may not use that share, or not write in it."))
+OPTIONS = CONF + "/options.json"   # the owner's switches. Off when missing; they stay when the backup is switched off
 KEY, PENDING, BEFORE, ERRORS = CONF + "/key", STATE + "/pending.json", STATE + "/before", STATE + "/last-error"
 LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 HOUR, DAY = 3600, 86400
@@ -58,6 +74,11 @@ class Fail(Exception):
 
 
 # ---------- small things
+
+def log(text):
+    """into the journal of the unit that runs. Never a file's name"""
+    print(text, file=sys.stderr, flush=True)
+
 
 def load(path, other=None):
     try:
@@ -173,11 +194,15 @@ def secret_file(text):
 
 def reason(rc, err):
     """a fixed sentence: restic's own words have file names in them and stay in ~/.local/state/omamobile-backup"""
+    for words, text in SHARE_FAULTS if "SMB" in err else ():
+        if re.search(words, err, re.I):
+            return text
     for codes, words, text in (
             ((10,), None, "The backup isn't at its place. Is the stick in, or the share connected?"),
             ((11,), "already locked", "Another job is using the place."),
             ((12,), None, "The key doesn't open this backup: wrong code, or another phone took it over."),
             ((), "no space left|quota|insufficient storage|disk full", "The place is full."),
+            ((), "rclone: .*permission denied", "The place doesn't let this name write there."),
             ((), "ciphertext verification|hash does not|hash mismatch|invalid data|not contained in|damaged|unexpected eof|"
                  "repository contains errors|does not exist in|missing", "The backup at its place is damaged."),
             ((), "no such host|dial |timeout|timed out|connection|network|unreachable|didn't find section|oauth|token|40[13]",
@@ -191,6 +216,7 @@ def restic(*args, place=None, password=None, hint=None, watch=None, binds=(), pr
     """runs restic and returns its output lines. watch(): a sentence when it has to stop; binds: (copy, original)"""
     global child
     c = place or conf()["place"]
+    watch = watch or (None if place else share_gone)   # also what only reads: a share that has gone isn't waited for
     fds = [password] if password is not None else []
     e = {**os.environ, "RESTIC_CACHE_DIR": CACHE, "GOMAXPROCS": "2", "RESTIC_PROGRESS_FPS": "0.5", "LC_ALL": "C",
          "RCLONE_ASK_PASSWORD": "false", **(env or {})}
@@ -226,6 +252,10 @@ def restic(*args, place=None, password=None, hint=None, watch=None, binds=(), pr
                 if w and p.poll() is None:
                     stopped.append(w)
                     stop_child()
+                    try:
+                        p.wait(30)   # it wants to take its lock off a place that may be gone
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
         if watch:
             threading.Thread(target=watchdog, args=(child,), daemon=True).start()
         for line in child.stdout:
@@ -312,13 +342,28 @@ def as_regex(patterns):
     return re.compile("(?:" + "|".join(one) + ")(?:/|$)")
 
 
+def mounts(info):
+    """(mount point, file system) of each line of mountinfo"""
+    return [(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4]), line.split(" - ")[-1].split()[0])
+            for line in info.splitlines()]
+
+
 def mount_points(info):
-    return [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4]) for line in info.splitlines()]
+    return [point for point, _ in mounts(info)]
+
+
+def file_system(path):
+    """of the mount that path is on: the longest mount point, and the last one mounted there"""
+    best, kind = "", ""
+    for point, k in mounts(read(MOUNTS)):
+        if len(point) >= len(best) and (path == point or path.startswith(point.rstrip("/") + "/")):
+            best, kind = point, k
+    return kind
 
 
 def mounted():
     """places inside home where something else is mounted"""
-    return {m[len(HOME) + 1:] for m in mount_points(read("/proc/self/mountinfo")) if m.startswith(HOME + "/")}
+    return {m[len(HOME) + 1:] for m in mount_points(read(MOUNTS)) if m.startswith(HOME + "/")}
 
 
 def databases(skip, outside):
@@ -373,6 +418,16 @@ def make_lists():
 
 # ---------- when
 
+def share_gone():
+    """restic tries a share that has gone for a quarter of an hour: ask the computer ourselves"""
+    share = load(CONF + "/conf.json").get("share")
+    if share:
+        try:
+            socket.create_connection((share["computer"], int(share["port"] or 445)), 10).close()
+        except (OSError, ValueError):
+            return "the computer with the share can't be reached."
+
+
 def why_not(manual=False):
     """one sentence, or nothing"""
     charging, level, temp = False, 100, 0
@@ -383,7 +438,8 @@ def why_not(manual=False):
             charging |= read(p + "status") in ("Charging", "Full")
         else:
             charging |= read(p + "online") == "1"
-    if not (charging or manual):
+    options = load(OPTIONS)
+    if not (charging or manual or options.get("on_battery")):
         return "the phone isn't charging."
     if level < 30:
         return f"the battery is at {level} %."
@@ -391,16 +447,21 @@ def why_not(manual=False):
         return "the phone is too warm."
     place = conf()["place"]
     if place.startswith("/"):
-        return None if os.path.isdir(place) else "the place isn't there. Is the stick in, or the share connected?"
+        if not os.path.isdir(place + "/."):   # the dot: an automount mounts now, and shows what it is
+            return "the place isn't there. Is the stick in, or the share connected?"
+        kind = file_system(place)
+        if kind != "autofs" and not NETWORK_FS.match(kind):
+            return None
     routes = sorted(json.loads(output("ip", "-j", "route", "show", "default") or "[]"), key=lambda r: r.get("metric", 0))
     dev = routes[0]["dev"] if routes else None
     if not dev:
         return "there is no network."
-    if re.match(r"wwan|rmnet|qmapmux|ppp", dev):
-        return "the phone is on mobile data."
-    if output("nmcli", "-g", "GENERAL.METERED", "device", "show", dev).startswith("yes"):
-        return "this network counts its data."
-    return None
+    if not options.get("mobile_data"):
+        if re.match(r"wwan|rmnet|qmapmux|ppp", dev):
+            return "the phone is on mobile data."
+        if output("nmcli", "-g", "GENERAL.METERED", "device", "show", dev).startswith("yes"):
+            return "this network counts its data."
+    return share_gone()
 
 
 def due(state):
@@ -442,6 +503,8 @@ def backup(manual):
         return
     start, staged = int(time.time()), STATE + "/databases"
     note(last_try=start, doing="backup", percent=0)
+    log("Backup started" + (" by hand." if manual else "."))
+    ended = "failed"
     try:
         restic("unlock")   # only what a cut left: restic keeps the locks of others that still run
         have = [s["id"] for s in snapshots()]
@@ -467,6 +530,7 @@ def backup(manual):
                                 watch=lambda: why_not(manual), progress=lambda p: note(percent=int(p * 100)))
         done = next(json.loads(x) for x in reversed(lines) if '"summary"' in x)
         size, before = done["total_bytes_processed"], state.get("size", 0)
+        ended = f"done: {size} bytes in {done['total_files_processed']} files, {done.get('data_added_packed', 0)} bytes sent"
         state = note(last_ok=start, percent=100, problem="", waits="", size=size, sent=done.get("data_added_packed", 0), seconds=int(time.time() - start),
                      files=done["total_files_processed"], unread=err.count('"message_type":"error"'), known=have + [done["snapshot_id"][:8]])
         if c.pop("waiting", None):
@@ -487,6 +551,7 @@ def backup(manual):
     finally:
         note(doing="")
         remove(staged)
+        log(f"Backup {ended}, after {int(time.time() - start)} s.")
 
 
 def check(everything):
@@ -501,13 +566,185 @@ def check(everything):
     note(checked=int(time.time()), part=n, **({} if known - have else {"damaged": ""}))
 
 
-def setup(place, code=None):
-    """code: of a backup that is there already; else a new one is made"""
+# ---------- a Samba share: rclone's own support, as a remote of ours in the owner's rclone settings. No mount, no root
+
+def share_of(place):
+    """{computer, port, share, folder} of //computer[:port]/share/folder, also with smb: or backslashes; else None"""
+    if place.startswith("\\\\") or place.lower().startswith("smb:"):
+        place = re.sub(r"(?i)^smb:", "", place.replace("\\", "/"))
+    m = re.match(r"//([^/]*)/*([^/]*)(.*)$", place)
+    if not m:
+        return None
+    host = re.match(r"\[([^\]]*)\](?::(\d+))?$|([^:]*):(\d+)$|(.*)$", m[1])
+    computer, port = host[1] or host[3] or host[5] or "", host[2] or host[4] or ""
+    folder = m[3].strip("/")
+    if not re.match(r"[^\s@\[\]]+$", computer) or not m[2] or ".." in folder.split("/"):
+        raise Fail("A share is //computer/share or //computer/share/folder.")
+    if not re.search(r"(^|/)phone-backup$", folder):
+        folder = f"{folder}/phone-backup".lstrip("/")
+    return {"computer": computer, "port": port, "share": m[2], "folder": folder}
+
+
+def address(s):
+    host = f"[{s['computer']}]" if ":" in s["computer"] else s["computer"]
+    return f"//{host}{':' + s['port'] if s['port'] else ''}/{s['share']}/{s['folder']}"
+
+
+def rclone_config(path=None):
+    """(its file, its text cut before each [remote])"""
+    if not path:
+        path = (output("rclone", "config", "file").strip().split("\n") or [""])[-1]
+        if not path.startswith("/"):
+            raise Fail("rclone is not installed.")
+        path = os.path.realpath(path)
+    try:
+        with open(path) as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    if "RCLONE_ENCRYPT_V" in text:
+        raise Fail("rclone's settings have a password of their own: a share can't be added to them.")
+    return path, [p for p in re.split(r"(?m)^(?=\[)", text) if p]
+
+
+def remote_name(part):
+    m = re.match(r"\[(.*)\]", part)
+    return m[1] if m else None
+
+
+def write_config(path, parts):
+    text = "".join(p.rstrip("\n") + "\n\n" for p in parts if p.strip())
+    write(path, text)
+
+
+def add_remote(values, keep=None):
+    """-> its name. Takes the place of what we made before and a cut left, but not of the one to keep"""
+    path, parts = rclone_config()
+    parts = [p for p in parts if not OWN.search(p) or remote_name(p) == keep]
+    taken, name, n = {remote_name(p) for p in parts}, "omamobile-backup", 1
+    while name in taken:
+        n += 1
+        name = f"omamobile-backup-{n}"
+    write_config(path, parts + [f"[{name}]\n" + "".join(f"{k} = {v}\n" for k, v in values.items())])
+    return name
+
+
+def forget_remote(name):
+    """only one that we made"""
+    path, parts = rclone_config()
+    left = [p for p in parts if not (remote_name(p) == name and OWN.search(p))]
+    if left != parts:
+        write_config(path, left)
+
+
+def own_part(name):
+    return next((p for p in rclone_config()[1] if remote_name(p) == name and OWN.search(p)), "")
+
+
+def keep_share(stage):
+    """rclone's settings as they come back keep the share that this phone uses now"""
+    name = load(CONF + "/conf.json").get("remote")
+    if not name:
+        return
+    path = rclone_config()[0]
+    mine, staged = own_part(name), os.path.join(stage, os.path.relpath(path, HOME))
+    if mine and path.startswith(HOME + "/") and os.path.isfile(staged):
+        theirs = rclone_config(staged)[1]
+        write_config(staged, [p for p in theirs if remote_name(p) != name and not OWN.search(p)] + [mine])
+
+
+def share_remote(share, user, password, keep=None, obscured=""):
+    """-> the name of a remote that reaches the share; with a wrong answer there is none. obscured: a saved password"""
+    domain, _, plain = user.replace("/", "\\").rpartition("\\")
+    values = {"type": "smb", "host": share["computer"], "user": plain or "guest",
+              **({"port": share["port"]} if share["port"] else {}), **({"domain": domain} if domain else {})}
+    if password:
+        # on stdin: the password is in no argument, here or in any other program
+        r = subprocess.run(["rclone", "obscure", "-"], input=password + "\n", capture_output=True, text=True, check=False)
+        if r.returncode:
+            raise Fail("rclone couldn't take the password.")
+        obscured = r.stdout.strip()
+    if obscured:
+        values["pass"] = obscured
+    name = add_remote({**values, "omamobile_backup": "true"}, keep)
+    try:
+        r = subprocess.run(["rclone", "lsd", f"{name}:{share['share']}", "--max-depth", "1", "--contimeout", "15s",
+                            "--retries", "1", "--low-level-retries", "1"], capture_output=True, text=True, timeout=60,
+                           check=False, env={**os.environ, "RCLONE_ASK_PASSWORD": "false", "LC_ALL": "C"})
+        fault = r.stderr if r.returncode else ""
+    except subprocess.TimeoutExpired:
+        fault = "timeout"
+    except BaseException:
+        forget_remote(name)
+        raise
+    if fault:
+        forget_remote(name)
+        raise Fail(next((text for words, text in SHARE_FAULTS if re.search(words, fault, re.I)),
+                        "The computer can't be reached. Is it on, on this network, and is its name right?"))
+    return name
+
+
+def ask_share():
+    return ask("The name on that computer (empty: as a guest):"), ask_secret("Its password:")
+
+
+def change_share(place):
+    """the same backup, reached another way: a new password, name or computer. Nothing changes unless it is there"""
+    c, share = conf(), share_of(place)
+    if not c.get("remote") or not share:
+        raise Fail("This is for a backup on a share: //computer/share/folder.")
+    user, password = ask_share()
+    saved = re.search(r"(?m)^pass *= *(.*)$", own_part(c["remote"]))
+    # an empty password with the same name: the one that is saved
+    keep = saved[1] if saved and not password and user and user == c["share"]["user"] else ""
+    name = share_remote(share, user, password, keep=c["remote"], obscured=keep)
+    new = f"{name}:{share['share']}/{share['folder']}"
+    try:
+        try:
+            restic("cat", "config", "--no-lock", place=new)
+        except Fail as x:
+            if "isn't at its place" in str(x) or "key doesn't" in str(x):
+                raise Fail("This phone's backup isn't in that folder. Nothing was changed.") from None
+            raise
+        save(CONF + "/conf.json", {**c, "place": new, "remote": name, "share": {**share, "user": user}})
+    except BaseException:
+        forget_remote(name)
+        raise
+    forget_remote(c["remote"])
+    note(problem="")
+
+
+def test_place():
+    place = conf()["place"]
+    if place.startswith("/") and not os.path.isdir(place + "/."):
+        raise Fail("The place isn't there. Is the stick in, or the share connected?")
+    gone = share_gone()
+    if gone:
+        raise Fail(gone[0].upper() + gone[1:])
+    restic("cat", "config", "--no-lock")
+
+
+def setup(place, connect=False):
+    """connect: to a backup that is there already, with its code; else a new code is made"""
     if os.path.exists(CONF + "/conf.json"):
         raise Fail("A backup is set up already. Switch it off first.")
+    share = share_of(place)
+    who = ask_share() if share else None
+    code = read_code(ask("The backup code:")) if connect else None
+    if not share:
+        return open_place(place, code)
+    name = share_remote(share, *who)
+    try:
+        return open_place(f"{name}:{share['share']}/{share['folder']}", code, remote=name, share={**share, "user": who[0]})
+    except BaseException:
+        forget_remote(name)
+        raise
+
+
+def open_place(place, code, **more):
     if place.startswith("/"):
         place = os.path.realpath(place)
-        if not os.path.isdir(place):
+        if not os.path.isdir(place + "/."):
             raise Fail("This folder doesn't exist. Is the stick in, or the share connected?")
     elif not re.match(r"[\w .+@-]+:", place) or place.startswith("-"):
         raise Fail("A place is a folder (/run/media/...) or REMOTE:FOLDER of rclone.")
@@ -515,7 +752,6 @@ def setup(place, code=None):
         place = place + ("" if place[-1] in ":/" else "/") + "phone-backup"
     new = code is None
     if not new:
-        code = read_code(code)
         restic("cat", "config", place=place, password=secret_file(code))
         write(KEY, secrets.token_urlsafe(32))
         rekey(place, code, password=code)
@@ -527,17 +763,18 @@ def setup(place, code=None):
         code = new_code()
         try:
             restic("init", place=place)
-        except Fail:
+        except Fail as first:
             try:
                 restic("cat", "config", place=place)   # ours, from a setup that was cut
             except Fail as x:
                 if "key doesn't" in str(x):
-                    raise Fail("There is a backup at this place already. Connect to it with its code, or choose another folder.") from None
-                raise
+                    raise Fail("There is a backup in this folder already, perhaps of another phone. Give this phone a folder of "
+                               "its own, or open that backup with its code.") from None
+                raise first from None   # why it couldn't be made, not that it isn't there
         rekey(place, code)
     remove(CACHE)
     remove(STATE + "/state.json")
-    save(CONF + "/conf.json", {"place": place, "since": int(time.time()), "secrets": False, **({"unconfirmed": True} if new else {"waiting": True})})
+    save(CONF + "/conf.json", {"place": place, "since": int(time.time()), "secrets": False, **more, **({"unconfirmed": True} if new else {"waiting": True})})
     output("systemctl", "--user", "start", "omamobile-backup.timer")
     return code
 
@@ -578,6 +815,7 @@ def restore(what, snap):
             raise Fail(f"There isn't enough room on the phone: {human(s['size'])} are needed.")
         os.makedirs(stage, mode=0o700, exist_ok=True)
         fetch(s["id"], stage, wanted()[1] if what == "settings" else ())
+        keep_share(stage)
         remove(BEFORE)
         locked = {}   # folders nobody may write in: opened for the swap, closed again at its end
         for d, _, _ in os.walk(stage):
@@ -691,7 +929,16 @@ def missing_apps():
 
 def places():
     """sticks and shares that are mounted, and what rclone is signed in to"""
-    return [m for m in mount_points(read("/proc/self/mountinfo")) if re.match(r"/(run/media|media|mnt)/", m)] + output("rclone", "listremotes").split("\n")[:-1]
+    found = [p for p, kind in mounts(read(MOUNTS)) if re.match(r"/(run/media|media|mnt)/", p)
+             or p.startswith(HOME + "/") and (kind == "autofs" or NETWORK_FS.match(kind))]
+    remotes = output("rclone", "listremotes").split("\n")[:-1]
+    if remotes:
+        try:
+            ours = {f"{remote_name(p)}:" for p in rclone_config()[1] if OWN.search(p)}
+        except Fail:
+            ours = set()
+        remotes = [r for r in remotes if r not in ours]
+    return list(dict.fromkeys(found)) + remotes
 
 
 def human(n):
@@ -709,7 +956,9 @@ def status():
     c, s = load(CONF + "/conf.json"), load(STATE + "/state.json")
     if not c:
         return {"on": False, "places": places(), "user": os.path.basename(HOME)}
-    return {"on": True, "place": c["place"], "secrets": bool(c.get("secrets")), "waiting": bool(c.get("waiting")),
+    o, share = load(OPTIONS), c.get("share")
+    return {"on": True, "place": address(share) if share else c["place"], "share": share,
+            "mobile_data": bool(o.get("mobile_data")), "on_battery": bool(o.get("on_battery")), "secrets": bool(c.get("secrets")), "waiting": bool(c.get("waiting")),
             "unconfirmed": bool(c.get("unconfirmed")), "pending": os.path.exists(PENDING), "warning": warning(c, s),
             "here": c["place"].startswith("/") and os.path.isdir(c["place"]) and os.stat(c["place"]).st_dev == os.stat(HOME).st_dev,
             **{k: s.get(k, 0) for k in ("last_ok", "size", "files", "sent", "unread", "percent", "restored")},
@@ -731,6 +980,13 @@ def ask(question):
     return sys.stdin.readline().strip()
 
 
+def ask_secret(question):
+    """not shown on a terminal, and taken as typed: spaces are part of it"""
+    if sys.stdin.isatty():
+        return getpass.getpass(question + " ")
+    return sys.stdin.readline().rstrip("\r\n")
+
+
 def show_code(code):
     """only to the person who asked, never to a log"""
     if as_json:
@@ -749,6 +1005,7 @@ def main(argv):
         as_json, argv = True, argv[1:]
     verb, args = (argv or ["help"])[0], argv[1:]
     count = {"setup": (1, 1), "connect": (1, 1), "restore": (1, 2), "get": (2, 2), "find": (1, 1), "secrets": (1, 1), "job": (1, 1),
+             "set": (2, 2), "share": (1, 1),
              "apps": (0, 1), "check": (0, 1)}.get(verb, (0, 0))
     if verb in ("help", "-h", "--help") or not count[0] <= len(args) <= count[1]:
         print(__doc__)
@@ -757,14 +1014,27 @@ def main(argv):
         verb, _, snap = args[0].partition(":")
         args = [verb[8:], snap or "latest"] if verb.startswith("restore-") else []
         verb = "restore" if verb.startswith("restore-") else verb
-    if verb in ("setup", "connect", "now", "auto", "get", "restore", "cancel", "finish", "check", "new-code", "secrets", "off", "confirm"):
+    if verb in ("setup", "connect", "now", "auto", "get", "restore", "cancel", "finish", "check", "new-code", "secrets", "off", "confirm",
+                "test", "share"):
         one_at_a_time()
     if verb == "setup":
         show_code(setup(args[0]))
         say("The first backup runs when the phone charges, or with: omamobile-backup now") if not as_json else None
     elif verb == "connect":
-        setup(args[0], ask("The backup code:"))
+        setup(args[0], connect=True)
         say("Connected. Now: omamobile-backup restore all, or restore settings, or now (to go on without bringing anything back).")
+    elif verb == "set":   # not one_at_a_time: switching mobile data off stops a backup that runs
+        if args[0] not in ("mobile-data", "on-battery") or args[1] not in ("on", "off"):
+            print(__doc__)
+            return 2
+        save(OPTIONS, {**load(OPTIONS), args[0].replace("-", "_"): args[1] == "on"})
+        say("Saved.")
+    elif verb == "test":
+        test_place()
+        say("The place answers, and the backup is there.")
+    elif verb == "share":
+        change_share(args[0])
+        say("Saved. The backup is there, and the next one goes that way.")
     elif verb == "confirm":
         confirm()
         say("")
@@ -823,7 +1093,14 @@ def main(argv):
         say("From the next backup on. Earlier ones stay as they are.")
     elif verb == "off":
         output("systemctl", "--user", "stop", "omamobile-backup.timer")
-        remove(CONF)
+        made = load(CONF + "/conf.json").get("remote")
+        if made:
+            try:
+                forget_remote(made)
+            except Fail as x:   # switched off all the same
+                log(str(x))
+        remove(CONF + "/conf.json")
+        remove(KEY)
         remove(CACHE)
         remove(STATE + "/state.json")
         say("Switched off. What is at the place stays there, and opens with the code.")
