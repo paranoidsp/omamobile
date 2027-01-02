@@ -10,9 +10,6 @@
   sudo omamobile-pattern require-password [boot|timeout|lockout|remote|root]
                                              the next unlock needs the password
                                              (a remote lock runs this)
-  sudo omamobile-pattern test-password-used  test devices only (a root-owned
-                                             /etc/omamobile/dev-unlock): as if
-                                             the password had been used at the lock
   omamobile-pattern settings get             {"pattern": bool, "password_after_hours": N}
   omamobile-pattern settings set pattern false        clear it (true only if one is set:
                                              drawing one is its own flow)
@@ -145,13 +142,6 @@ def cmd_require(args):
     print("the next unlock needs the password")
 
 
-def cmd_attest(_):
-    need_root()
-    if ask("ATTEST") != "OK":
-        die("refused: only on a test device (root-owned /etc/omamobile/dev-unlock)")
-    print("password marked as used (test device)")
-
-
 def cmd_state(_):
     try:
         r = ask("STATE")
@@ -255,7 +245,7 @@ def main():
     args = sys.argv[1:]
     cmd = args[0] if args else "status"
     table = {"set": cmd_set, "clear": cmd_clear, "require-password": cmd_require,
-             "state": cmd_state, "status": cmd_status, "test-password-used": cmd_attest,
+             "state": cmd_state, "status": cmd_status,
              "settings": cmd_settings}
     if cmd not in table:
         print(__doc__.strip())

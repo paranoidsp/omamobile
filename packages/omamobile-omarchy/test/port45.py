@@ -121,14 +121,8 @@ def actual(t, ex, version, make_root, run, ok, read, series, package, parse_qml)
     ok(scrim > glance.find('id: glanceLayer') > 0 and scrim < glance.find('id: content')
        and 'Qt.rgba(0, 0, 0, 0.55)' in glance,
        f'{label}: a scrim under the glance\'s text, inside the glance layer so it fades with it (0049)')
-    gate = lock_wiring.find('id: testUnlockCheck')
-    ok(gate > 0 and 'function testUnlock(): string {' in lock_wiring
-       and '"$(stat -c %u:%a -- "$t")" = 0:600' in lock_wiring
-       and '"$(stat -c %u:%a -- "$d")" = 0:755' in lock_wiring
-       and '"$(stat -c %u -- "$f")" = 0' in lock_wiring
-       and '-le 30 ] && echo granted' in lock_wiring
-       and lock_wiring.find('root.finishUnlock()', gate) > gate,
-       f'{label}: the test unlock needs the dev-unlock flag and a fresh root-only trigger (0050)')
+    ok('testUnlock' not in lock_wiring and 'testPattern' not in lock_wiring and 'dev-unlock' not in lock_wiring,
+       f'{label}: the public series has no unlock for tests (#312)')
     completed = lock_wiring.split('Component.onCompleted:', 1)[1].split('\n  }', 1)[0]
     ok('function syncLockedHint()' in lock_wiring
        and '"SetLockedHint"' in lock_wiring

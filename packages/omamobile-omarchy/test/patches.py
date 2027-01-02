@@ -397,9 +397,70 @@ def synthetic(t):
     ok(all(f.startswith("usr/share/omarchy/") for p in pats for f in p.files), "shipped series: paths land in /usr/share/omarchy")
     group = mod.lock_group(pats)
     inside, outside = ({f for p in pats if (p.name in group) == w for f in p.files} for w in (True, False))
-    ok(not inside & outside and {n[:4] for n in group} >= {"0003", "0011", "0023", "0050", "0053", "0055", "0066"} and all(
+    ok(not inside & outside and {n[:4] for n in group} >= {"0003", "0011", "0023", "0053", "0055", "0066"} and all(
         "/lock/" not in f and not f.endswith("-lock") for f in outside) and len(group) < len(pats) * 0.6,
        "shipped series: the lock's group has its files to itself (%d of %d patches)" % (len(group), len(pats)))
+
+
+# ---------------------------------------------------------------- extra patches (a lab's add-on)
+
+
+def extras(t):
+    root = os.path.join(t, "extra-root")
+    files, links = omarchy_files()
+    install_omarchy(root, "4.6.3-1", files, links)
+    series = write_series(os.path.join(root, "usr/share/omamobile/omarchy/patches-4.6"), SERIES_FULL)
+    folder = os.path.join(root, "usr/share/omamobile/omarchy/extra/patches-4.6")
+    keypad = "usr/share/omarchy/shell/plugins/lock/Keypad.qml"
+    lab = NEW_QML + "// lab unlock\n"
+    notify = os.path.join(t, "notify-extra")
+    with open(notify, "w") as f:
+        f.write("#!/bin/sh\n")
+    os.chmod(notify, 0o755)
+    env = {"OMAMOBILE_NOTIFY_CMD": notify}
+    rc, out = run(root, "apply", env=env)
+    ok(rc == 0 and read(root, keypad) == NEW_QML, "extra: none installed, the series alone (%s)" % out.strip()[-200:])
+    write_series(folder, {"9000-lab.patch": udiff(NEW_QML, lab, "shell/plugins/lock/Keypad.qml")})
+    rc, out = run(root, "apply", env=env)
+    ok(rc == 0 and read(root, keypad) == lab and read(root, "usr/share/omarchy/shell/a.qml") == A_PHONE,
+       "extra: put there afterwards, applied on top of the series, also on a file of the lock (%s)" % out.strip()[-200:])
+    rc, out = run(root, "verify")
+    ok(rc == 0, "extra: verify")
+    os.chmod(os.path.join(folder, "9000-lab.patch"), 0o666)
+    rc, out = run(root, "apply", env=env)
+    ok(read(root, keypad) == NEW_QML and "ignored   extra 9000-lab.patch" in out, "extra: a file others can write is not applied, and said")
+    os.chmod(os.path.join(folder, "9000-lab.patch"), 0o644)
+    os.chmod(folder, 0o777)
+    rc, out = run(root, "apply", env=env)
+    ok(read(root, keypad) == NEW_QML and "ignored" in out, "extra: nor one in a folder others can write")
+    os.chmod(folder, 0o755)
+    target = os.path.join(t, "elsewhere.patch")
+    shutil.move(os.path.join(folder, "9000-lab.patch"), target)
+    os.symlink(target, os.path.join(folder, "9000-lab.patch"))
+    rc, out = run(root, "apply", env=env)
+    ok(read(root, keypad) == NEW_QML and "ignored" in out, "extra: nor a link")
+    os.unlink(os.path.join(folder, "9000-lab.patch"))
+    shutil.move(target, os.path.join(folder, "0000-early.patch"))
+    rc, out = run(root, "apply", env=env)
+    ok(read(root, keypad) == NEW_QML and "ignored" in out, "extra: nor a name that would sort into the series")
+    write_series(folder, {"9000-lab.patch": udiff("import Gone\n", "import Gone\nx\n", "shell/plugins/lock/Keypad.qml"),
+                          "9001-good.patch": udiff("Item {}\n", "Item {}\n// noted\n", "shell/b.qml")})
+    rc, out = run(root, "apply", env=env)
+    status = json.load(open(os.path.join(root, STATE, "status.json")))
+    ok(rc == 1 and status["result"] == "partial" and status["left_out"] == ["9000-lab.patch"],
+       "extra: one that doesn't fit is left out, by name (%s)" % status)
+    ok(read(root, keypad) == NEW_QML and read(root, "usr/share/omarchy/shell/a.qml") == A_PHONE
+       and read(root, "usr/share/omarchy/shell/b.qml") == "Item {}\n// noted\n",
+       "extra: ... the series and the other extra are all there")
+    shutil.rmtree(folder)
+    rc, out = run(root, "apply", env=env)
+    ok(rc == 0 and read(root, "usr/share/omarchy/shell/b.qml") == "Item {}\n" and read(root, keypad) == NEW_QML,
+       "extra: taken away, what it changed goes back (%s)" % out.strip()[-200:])
+    rc, out = run(root, "restore")
+    ok(omarchy_intact(root, files), "extra: restore gives Omarchy's files back")
+    hook = open(os.path.join(HERE, "..", "libalpm", "95-omamobile-omarchy-patches.hook")).read()
+    ok("Type = Path" in hook and "Target = usr/share/omamobile/omarchy/extra/*" in hook and "Operation = Remove" in hook,
+       "extra: the hook runs when they come and go")
 
 
 # ---------------------------------------------------------------- the real package
@@ -1279,6 +1340,7 @@ def mod_patch(root, path):
 def main():
     with tempfile.TemporaryDirectory(prefix="omamobile-omarchy-test-") as t:
         synthetic(t)
+        extras(t)
         real_package(t)
     return 1 if failures else 0
 

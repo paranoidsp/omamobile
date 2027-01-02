@@ -487,8 +487,7 @@ Item {
                             SettingsLabel { text: qsTr("PROFILE"); color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); font.letterSpacing: 1.2 }
                             SettingsLabel { text: store.profile || qsTr("none"); color: root.fg; font.pixelSize: SettingsStyle.fontPx(22); font.weight: Font.DemiBold }
                             SettingsLabel {
-                                text: ({ lab: qsTr("Bench phone: always reachable, test tools on"), carry: qsTr("Out of the house: locked, frugal, no test unlock") })[store.profile]
-                                      || qsTr("Common settings and this phone's own")
+                                text: ((store.profileTexts || {})[store.profile] || {}).summary || qsTr("Common settings and this phone's own")
                                 color: root.muted; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true
                             }
                         }
@@ -1490,9 +1489,8 @@ Item {
                     color: root.fg; wrapMode: Text.Wrap; Layout.fillWidth: true
                 }
                 Repeater {
-                    model: store.profiles.map(n => ({ n: n, d: ({
-                                lab: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs"),
-                                carry: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") })[n] || "" }))
+                    // each profile brings its own title and words (`omamobile-profile describe`); else its name
+                    model: store.profiles.map(n => { const a = (store.profileTexts || {})[n] || {}; return { n: n, t: a.title || n, d: a.summary || "" } })
                     delegate: SettingsItemDelegate {
                         required property var modelData
                         Layout.fillWidth: true; implicitHeight: Math.max(72, pc.implicitHeight + 24)
@@ -1503,7 +1501,7 @@ Item {
                             spacing: 12
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
-                                SettingsLabel { text: modelData.n; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
+                                SettingsLabel { text: modelData.t; color: root.fg; font.pixelSize: SettingsStyle.fontPx(17); font.weight: Font.DemiBold }
                                 SettingsLabel { text: modelData.d; color: root.soft; font.pixelSize: SettingsStyle.fontPx(12); wrapMode: Text.Wrap; Layout.fillWidth: true }
                             }
                             SettingsBusy { running: store.switchingTo === modelData.n; visible: running; implicitWidth: 24; implicitHeight: 24 }

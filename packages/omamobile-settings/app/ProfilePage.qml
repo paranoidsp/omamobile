@@ -48,10 +48,9 @@ Item {
     readonly property var also: {
         const d = does, out = []
         if (!d) return out
-        const unlock = d.test_unlock ? qsTr("on (the phone can be unlocked from a computer)") : qsTr("off")
-        out.push(active ? qsTr("Test unlock: %1").arg(unlock) : qsTr("Test unlock after a switch to it: %1").arg(unlock))
+        for (const n of d.notes || []) out.push(n)     // what the profile says about itself
         for (const s of d.system) {
-            if (s.path === "/etc/omamobile/dev-unlock") continue
+            if ((d.hide || []).indexOf(s.path) >= 0) continue     // its note says it
             const what = s.path.startsWith("/etc/ssh/") ? qsTr("rules for signing in over SSH")
                        : s.path.startsWith("/etc/systemd/journald.conf.d/") ? qsTr("rules for the system log")
                        : s.path.startsWith("/etc/systemd/logind.conf.d/") ? qsTr("rules for the buttons and sleep")
@@ -122,11 +121,10 @@ Item {
                 id: column
                 width: parent.width
                 spacing: 8
-                SettingsLabel { text: page.name; color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(30); font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                SettingsLabel { text: (page.does && page.does.title) || page.name; color: SettingsStyle.foreground; font.pixelSize: SettingsStyle.fontPx(30); font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Note {
                     text: [page.active ? qsTr("Active now.") : "",
-                           ({ lab: qsTr("Bench phone: heartbeat every 15 min, stays awake, test unlock, debug logs"),
-                              carry: qsTr("Out of the house: locked at start, sleeps, hourly heartbeat, no test unlock") })[page.name] || ""].filter(x => x).join(" ")
+                           (page.does && page.does.summary) || ""].filter(x => x).join(" ")
                     visible: text !== ""
                 }
                 SettingsLabel { visible: page.bad !== ""; text: page.bad; color: SettingsStyle.warning; wrapMode: Text.Wrap; Layout.fillWidth: true }

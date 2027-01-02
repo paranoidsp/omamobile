@@ -51,6 +51,11 @@ others are left out), 2 on a usage error. trial exits 0 when the lock's group
 fits and so do the few others no phone can do without (NEEDED), 1 when not, 3
 when it could not be tried. With --series-package it runs that package's tool.
 
+Extra patches (a root-owned add-on, such as a lab's): files 9NNN-*.patch in
+/usr/share/omamobile/omarchy/extra/<the series' folder name>/, every folder on the way and every file owned by
+root and writable by nobody else. They apply after the whole series, are never part of the lock's group, and one
+that doesn't apply is left out ("partial") without touching anything else. Empty unless a package puts some there.
+
 Files:
   /var/lib/omamobile/omarchy-patches/state.json   the last successful run
   /var/lib/omamobile/omarchy-patches/status.json  the last run, for the shell
@@ -73,6 +78,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -80,6 +86,8 @@ import tempfile
 OMARCHY = "usr/share/omarchy"
 SERIES = "usr/share/omamobile/omarchy/patches"
 SERIES_46 = "usr/share/omamobile/omarchy/patches-4.6"
+EXTRA = "usr/share/omamobile/omarchy/extra"
+EXTRA_NAME = re.compile(r"^9\d{3}-[\w.-]+\.patch$")
 STATE_DIR = "var/lib/omamobile/omarchy-patches"
 LOG = "var/log/omamobile/omarchy-patches.log"
 LOCAL_DB = "var/lib/pacman/local"
@@ -383,6 +391,43 @@ def load_series(series_dir, root):
     return patches, h.hexdigest()
 
 
+def roots_alone(root, path):
+    """True when path (under root) and every folder down to it from the omarchy share belong to root and only root
+    can write them. In a scratch root (tests, trial) the user who runs the tool stands for root."""
+    trusted = {0} if os.path.realpath(root) == "/" else {0, os.geteuid()}
+    part = os.path.join(root, os.path.dirname(EXTRA))
+    for name in [""] + os.path.relpath(path, part).split(os.sep):
+        part = os.path.join(part, name) if name else part
+        try:
+            st = os.lstat(part)
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or st.st_uid not in trusted or st.st_mode & 0o022:
+            return False
+    return True
+
+
+def load_extras(root, family, log):
+    """(patches, [names of broken ones]) of the extra patches for this series; none is the usual case."""
+    folder = os.path.join(root, EXTRA, family)
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return [], []
+    patches, broken = [], []
+    for name in names:
+        path = os.path.join(folder, name)
+        if not EXTRA_NAME.match(name) or not is_file(path) or not roots_alone(root, path):
+            log("  ignored   extra %s (not a 9NNN-*.patch file that only root can write)" % name)
+            continue
+        try:
+            patches.append(Patch(path, root))
+        except (Failure, OSError) as e:
+            log("  left out  %s (%s)" % (name, e))
+            broken.append(name)
+    return patches, broken
+
+
 LOCK = re.compile(r"(^|[-/])lock([-./]|$)")
 
 
@@ -567,6 +612,7 @@ def apply(root, series_dir, log, hook=False):
         return 0
     status["omarchy"] = " ".join("%s %s" % (n, v) for n, v, _ in packages)
     previous = load_json(os.path.join(state_dir, "state.json")) or {}
+    default_used = series_dir is None
     try:
         if series_dir is None:
             series_dir = default_series(root, packages)
@@ -574,6 +620,13 @@ def apply(root, series_dir, log, hook=False):
         patches, series_hash = load_series(series_dir, root)
     except Failure as e:
         return fail(root, status, e, log, hook)
+    extras, broken = load_extras(root, os.path.basename(series_dir), log) if default_used else ([], [])
+    if extras or broken:
+        h = hashlib.sha256(series_hash.encode())
+        for p in extras:
+            h.update(p.name.encode() + b"\0" + p.text.encode("utf-8", "surrogateescape") + b"\0")
+        h.update("\0".join(broken).encode())
+        series_hash = h.hexdigest()
     status["series_hash"] = series_hash
 
     # Nothing to do: same Omarchy, same series, files as we left them
@@ -600,10 +653,10 @@ def apply(root, series_dir, log, hook=False):
     owned = package_files(packages)
     created_before = set(previous.get("created", []))
     touched = []
-    for rel in [f for p in patches for f in p.files] + sorted(previous.get("files", {})):
+    for rel in [f for p in patches + extras for f in p.files] + sorted(previous.get("files", {})):
         if rel not in touched:
             touched.append(rel)
-    creates = {f for p in patches for f in p.creates}
+    creates = {f for p in patches + extras for f in p.creates}
 
     work = tempfile.mkdtemp(prefix="omamobile-omarchy-patches-", dir=state_dir)
     try:
@@ -674,6 +727,20 @@ def apply(root, series_dir, log, hook=False):
             log("  left out  %s (does not apply to %s)" % (p.name, status["omarchy"]))
             for line in out.splitlines()[-40:]:
                 log("  | " + line)
+        # extra patches last, each on its own: none of them can stop or change what the series did
+        for p in extras:
+            ok, out = run_patch(stage, p, dry_run=True)
+            if ok:
+                ok, out = run_patch(stage, p)
+                if not ok:
+                    return fail(root, status, Failure("%s failed after a clean dry run" % p.name, p.name, out), log, hook)
+                applied.append(p)
+                log("  applied   %s (extra)" % p.name)
+                continue
+            left_out.append(p.name)
+            first = first or {"patch": p.name, "output": out[-4000:]}
+            log("  left out  %s (extra: does not apply to %s)" % (p.name, status["omarchy"]))
+        left_out += broken
         bad = leftovers(stage)
         if bad:
             return fail(root, status, Failure("patch left %s" % ", ".join(bad)), log, hook)

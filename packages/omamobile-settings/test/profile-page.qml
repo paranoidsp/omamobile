@@ -32,7 +32,7 @@ Rectangle {
         settings: [{ id: "power.stay_awake", title: "Stay awake", category: "Power & Battery", pinned: false, value: false, phone: true },
                    { id: "lock.lock_on_start", title: "Lock when the phone starts", category: "Lock & Security", pinned: true, value: true },
                    { id: "gone.setting", title: "gone.setting", category: "Other", pinned: false, value: "x" }],
-        does: { test_unlock: false, asks_password: false, system: [{ path: "/etc/omamobile/dev-unlock", on: false }, { path: "/etc/ssh/sshd_config.d/50-x.conf", on: true }],
+        does: { title: "Out and about", summary: "Locked at start.", notes: ["Test unlock after a switch to it: off"], hide: ["/etc/omamobile/dev-unlock"], asks_password: false, system: [{ path: "/etc/omamobile/dev-unlock", on: false }, { path: "/etc/ssh/sshd_config.d/50-x.conf", on: true }],
                 files: [".config/omamobile/home.json"], credentials_unwanted: [".ssh/id_*"] }, does_why: "" })
     Component { id: made; ProfilePage { anchors.fill: parent; anchors.margins: 20; name: "carry" } }
     SignalSpy { id: opened; signalName: "openSetting" }
@@ -62,6 +62,7 @@ Rectangle {
             verify(at("Lock & Security") < at("Power & Battery"), "Settings' order of categories")
             verify(find(find(page, "holds:lock.lock_on_start"), "pin:lock.lock_on_start").visible); verify(!find(page, "pin:power.stay_awake").visible)
             verify(says("This phone has its own, which wins: On"))
+            verify(says("Out and about") && says("Locked at start.") && !says("dev-unlock"), "the profile brings its title and words")
             verify(says("Test unlock after a switch to it: off") && says("Sets its own rules for signing in over SSH") && says("Start page") && says("asks for no password"))
             tap(find(page, "holds:lock.lock_on_start"))
             compare(opened.count, 1); compare(opened.signalArguments[0][0], "lock.lock_on_start")
@@ -76,7 +77,7 @@ Rectangle {
             compare(actions.calls.length, 2, "read again after the switch")
             actions.answer(Object.assign({}, root.carry, { active: true, changes: [] })); wait(50)
             verify(!find(page, "switchTo").visible && !says("What would change") && says("Active now."))
-            verify(says("Test unlock: off") && !says("Switching to it asks"), "the active one is not spoken of as a switch")
+            verify(!says("Switching to it asks"), "the active one is not spoken of as a switch")
         }
         function test_2_active_and_old_tool() {
             store.profile = "carry"; wait(30)

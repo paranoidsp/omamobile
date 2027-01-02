@@ -137,16 +137,10 @@ ok(v("REQUIRE remote") == "OK" and v("STATE", as_root=False) == "PASSWORD remote
 v("PASSWORD", b"right-pw\0", as_root=False)
 ok(v("STATE", as_root=False) == "READY", "the password clears it")
 
-# -- the test devices' attestation (dev flag, as 0050)
+# -- no way to mark the password as used without typing it (the lab brings its own, as root, #312)
 reboot()
-ok(v("ATTEST") == "NO", "attest: refused without the dev flag")
-open(prefix + "/etc/omamobile/dev-unlock", "w").close()
-ok(v("ATTEST", as_root=False) == "NO", "attest: root only")
-os.chmod(prefix + "/etc/omamobile", 0o777)
-ok(v("ATTEST") == "NO", "attest: refused when the flag's directory is writable by others")
-os.chmod(prefix + "/etc/omamobile", 0o755)
-ok(v("ATTEST") == "OK" and v("STATE", as_root=False) == "READY", "attest on a test device: as if the password was used")
-os.unlink(prefix + "/etc/omamobile/dev-unlock")
+ok(v("ATTEST") != "OK" and v("STATE", as_root=False) == "PASSWORD boot", "nothing but the password itself marks it as used")
+v("PASSWORD", b"right-pw\0", as_root=False)
 
 # -- the password interval from the policy file (the lock.password_after_hours setting)
 pol = prefix + "/etc/omamobile/lock-pattern-policy.json"

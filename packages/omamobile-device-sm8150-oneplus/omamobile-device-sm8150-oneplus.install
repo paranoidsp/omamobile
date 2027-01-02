@@ -69,13 +69,9 @@ vacuum_journal() {
   journalctl --vacuum-size=2G >/dev/null 2>&1 || true
 }
 
-# The record of restarts the phone orders itself starts now (restart-note); the release gate counts from there.
-start_restart_record() {
-  /usr/lib/omamobile/sm8150-oneplus/restart-note --init >/dev/null 2>&1 || true
-  # running already, so that it notes this very boot's restart
-  systemd-tmpfiles --create omamobile-sm8150-restart-asked.conf >/dev/null 2>&1 || true
+# New units and their folders work from now on.
+start_launch_boost() {
   systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl start omamobile-sm8150-restart-asked.service >/dev/null 2>&1 || true
   # app starts are faster from now on, not from the next restart
   systemd-tmpfiles --create omamobile-sm8150-launch-boost.conf >/dev/null 2>&1 || true
   systemctl restart omamobile-sm8150-launch-boost.path >/dev/null 2>&1 || true
@@ -93,7 +89,7 @@ post_install() {
   systemd-sysusers >/dev/null 2>&1 || true
   tune_pacman_downloads
   add_mirror_fallbacks
-  start_restart_record
+  start_launch_boost
   start_handover
   echo "==> OnePlus SM8150: cellular is off; turn it on with"
   echo "    sudo omamobile-sm8150-cellular on [APN]   (needs /var/lib/mobile-os/efs-seed)"
@@ -107,12 +103,11 @@ post_upgrade() {
   preset_user_units
   tune_pacman_downloads
   add_mirror_fallbacks
-  start_restart_record
+  start_launch_boost
   start_handover
   # the new version at once; the one before 0.8.0 doesn't notice that it was replaced (units are read again by start_handover)
   systemctl try-restart omamobile-sm8150-wifi-dark-save.service 2>/dev/null || true
-  # the old program runs on until something restarts it (start_restart_record has read the units again)
+  # the old program runs on until something restarts it (start_launch_boost has read the units again)
   systemctl try-restart omamobile-sm8150-wifi-dead-aps.service 2>/dev/null || true
   start_battery_weak
-  systemctl start omamobile-sm8150-test-unlock-expire.timer 2>/dev/null || true
 }

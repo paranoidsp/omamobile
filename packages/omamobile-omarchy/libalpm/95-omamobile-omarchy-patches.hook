@@ -11,6 +11,14 @@ Target = omarchy
 Target = omarchy-dev
 Target = omamobile-omarchy
 
+# ... and after an add-on brings, changes or takes away extra patches (the tool's header)
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/share/omamobile/omarchy/extra/*
+
 [Action]
 Description = Applying Omamobile's patches to Omarchy...
 When = PostTransaction

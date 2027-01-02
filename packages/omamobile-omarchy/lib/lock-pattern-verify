@@ -20,10 +20,6 @@ Requests (one line, then for PASSWORD/ENROL a secret on the next line):
   ENROL <user>\\n<digits> -> OK | NO <why>   root only
   CLEAR                -> OK           root only
   INFO                 -> one line of JSON, root only (no secrets)
-  ATTEST               -> OK | NO      root only, and only on a test device (a
-                                       root-owned /etc/omamobile/dev-unlock, as
-                                       lock patch 0050): as if the password had
-                                       just been used, for unattended tests
 
 The pattern is a weak secret (389,112 patterns of 4-9 dots): no key
 derivation makes the hash safe once read. It is safe because the file is
@@ -53,7 +49,6 @@ STATE_DIR = PREFIX + "/var/lib/omamobile/lock-pattern"
 STATE = STATE_DIR + "/state.json"
 RUN_DIR = PREFIX + "/run/omamobile/lock-pattern"
 BOOT_FLAG = RUN_DIR + "/password-this-boot"
-DEV_FLAG = PREFIX + "/etc/omamobile/dev-unlock"
 LOCK = RUN_DIR + "/lock"
 CHKPWD = os.environ.get("OMAMOBILE_PATTERN_CHKPWD", "/usr/bin/unix_chkpwd") if PREFIX else "/usr/bin/unix_chkpwd"
 # Offline tests run in a scratch prefix as an ordinary user, who plays root there.
@@ -350,20 +345,6 @@ def handle(line, rest, uid):
         st.update(fails=0, last_fail=0.0)
         save_state(st)
         log("pattern cleared")
-        return "OK"
-
-    if cmd == "ATTEST":
-        try:
-            f, d = os.lstat(DEV_FLAG), os.stat(os.path.dirname(DEV_FLAG))
-            dev = (f.st_uid == FILE_UID and (f.st_mode & 0o170000) == 0o100000
-                   and d.st_uid == FILE_UID and d.st_mode & 0o022 == 0)
-        except OSError:
-            dev = False
-        if not dev:
-            log("attest refused: not a test device")
-            return "NO"
-        password_used(st)
-        log("attest: password marked used (test device)")
         return "OK"
 
     if cmd == "INFO":

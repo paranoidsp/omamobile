@@ -99,10 +99,13 @@ private slots:
             return path;
         };
         {
-            qputenv("OMAMOBILE_PROFILE_TOOL", script("list-two.py", "import sys\nprint('  carry'); print('* lab')\n").toUtf8());
+            qputenv("OMAMOBILE_PROFILE_TOOL", script("list-two.py", "import sys\nimport json\nif sys.argv[1] == 'list':\n    print('  carry'); print('* lab')\nelif sys.argv[2] == 'lab':\n    print(json.dumps({'title': 'Bench', 'summary': 'Words of its own'}))\nelse:\n    sys.exit(1)\n").toUtf8());
             SettingsStore store;
             QTRY_VERIFY_WITH_TIMEOUT(store.profilesKnown(), 30000);
             QCOMPARE(store.profiles(), (QStringList{"carry", "lab"}));
+            QTRY_COMPARE_WITH_TIMEOUT(store.profileTexts().value("lab").toMap().value("title").toString(), QStringLiteral("Bench"), 30000);
+            QCOMPARE(store.profileTexts().value("lab").toMap().value("summary").toString(), QStringLiteral("Words of its own"));
+            QVERIFY(!store.profileTexts().contains("carry"));   // none of its own: the page shows the name
             QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
         }
         {

@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.217-1.5 (unreleased)
+
+- Tidying up after the test unlock left the lock screen's patches.
+
 ## 0.2.217-1.4 (unreleased)
 
 - The power key no longer freezes an agent in the middle of its work: with sleep on, the phone sleeps once Claude Code or

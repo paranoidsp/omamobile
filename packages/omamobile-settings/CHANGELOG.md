@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-105 (unreleased)
+
+- A profile shows the title and the words it brings itself; without them, its name.
+
 ## 0.2.0-104 (unreleased)
 
 - Power & Battery > Let agents finish before sleep: off, 10 min, 30 min, until done.

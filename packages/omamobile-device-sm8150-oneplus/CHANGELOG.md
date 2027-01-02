@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.13.36 (unreleased)
+
+- What only our test phones use is no longer in this package: the record of restarts and the timer that ends the test
+  unlock.
+
 ## 0.13.35
 
 - The OnePlus 7T no longer warns after a start that its graphics chip is missing. The chip always worked; the check looked in the

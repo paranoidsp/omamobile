@@ -302,6 +302,13 @@ void SettingsStore::afterBuild() {
                 if (!n.isEmpty()) names << n;
             }
             if (names != m_profiles || !m_profilesKnown) { m_profiles = names; m_profilesKnown = true; emit changed(); }
+            for (const auto &n : names)   // each one's own title and words; a tool without them leaves the name
+                run({m_profileTool, "describe", n}, [this, n](int c2, const QByteArray &o2, const QByteArray &) {
+                    const auto d = QJsonDocument::fromJson(o2).object();
+                    const QVariantMap text{{"title", d.value("title").toString()}, {"summary", d.value("summary").toString()}};
+                    if (c2 != 0 || m_profileTexts.value(n).toMap() == text) return;
+                    m_profileTexts.insert(n, text); emit changed();
+                }, QStringLiteral("/usr/bin/python3"));
         }, QStringLiteral("/usr/bin/python3"));
     else if (!m_profilesKnown) { m_profilesKnown = true; emit changed(); }   // no tool: no profiles to offer
     run({"history", "--json", "-n", "200"}, [this](int c, const QByteArray &o, const QByteArray &) {
@@ -871,7 +878,7 @@ QString SettingsStore::plainSwitchError(const QString &stderrText) {
 }
 
 // The profile switch: omamobile-profile switch NAME (it asks for the password itself, through pkexec, when the
-// switch leaves carry or turns the test unlock on; otherwise sudo -n). Up to 5 minutes for a password prompt.
+// switch needs it; otherwise sudo -n). Up to 5 minutes for a password prompt.
 void SettingsStore::switchProfile(const QString &name) {
     static const QRegularExpression ok("\\A[a-z][a-z0-9_-]{0,31}\\z");
     if (!ok.match(name).hasMatch() || !m_switchingTo.isEmpty() || name == m_profile) return;

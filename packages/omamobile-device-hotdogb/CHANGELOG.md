@@ -3,6 +3,11 @@
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows (without the
 final `-1`). Versions up to 0.1.0-N counted builds; from here features raise the middle number, fixes the last.
 
+## 0.2.15 (unreleased)
+
+- The log of every call, message and data connection, which our test phones keep, is no longer in this package. What
+  was logged stays on the phone.
+
 ## 0.2.14 (unreleased)
 
 - The alarm and calls buzz evenly from the start. The slow swell they had stopped and restarted the motor about ten times in

@@ -14,7 +14,7 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 for f in install omamobile-omarchy.install lib/update-bin/* lib/lock-pam lib/lock-pattern-setup lib/modules-cleanup lib/power-profile lib/cards test/cards.sh test/update.sh test/analyze-logs.sh \
-         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/restart-asked.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
+         test/lock-pam.sh test/lock-glance test/lock-pattern-view test/sleep-lock.sh test/launch-shell-env.sh test/stranded-lock.sh test/crash-notice.sh test/modules-cleanup.sh test/zram.sh test/system-defaults.sh test/firmware.sh test/run-mode.sh test/power-profile.sh; do
   bash -n "$f" || fail "$f parses"
 done
 for f in bin/omamobile-omarchy-patches bin/omamobile-update bin/omamobile-pattern lib/lock-pattern-verify lib/lock-pattern-pam test/patches.py test/lock-pattern.py test/lock-hint.py; do
@@ -174,8 +174,6 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/stranded-lock.sh || fail "stranded-lock"
   # Patch 0064 run against the real crash watcher, with fakes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/crash-notice.sh || fail "crash-notice"
-  # Patch 0073 run against the real omarchy-system, with fakes.
-  OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/restart-asked.sh || fail "restart-asked"
   # Patch 0052 run against the real omarchy-migrate, with harmless migrations.
   bsdtar -xf "$pkg" -C "$t/omarchy-pkg" usr/bin/omarchy-migrate
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/migrate-notice.sh || fail "migrate-notice"

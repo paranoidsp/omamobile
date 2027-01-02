@@ -11,7 +11,7 @@ license=(MIT GPL-2.0-or-later)
 depends=(bash systemd python omamobile-keyring 'omamobile-device-sm8150-oneplus>=0.1.0' alsa-lib alsa-utils alsa-ucm-conf
          feedbackd pipewire wireplumber modemmanager libqmi networkmanager 81voltd python-gobject)
 provides=(omamobile-device)
-conflicts=(omamobile-device omamobile-device-guacamoleb)
+conflicts=(omamobile-device omamobile-device-guacamoleb 'mobile-os-ours' 'mobile-os-lab<1-3')
 backup=(etc/pacman.d/omamobile-mirrorlist)
 install=omamobile-device-hotdogb.install
 

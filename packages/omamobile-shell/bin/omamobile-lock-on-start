@@ -38,7 +38,7 @@ cursor=$(timeout 10 journalctl -q -n0 --show-cursor 2>/dev/null | sed -n 's/^-- 
 was_there() {
   [[ -n $cursor ]] || return 1
   [[ -n $(timeout 20 journalctl -q --no-pager -o cat --after-cursor "$cursor" "_UID=$(id -u)" 2>/dev/null |
-    grep -aE 'omarchy lock [^ ]+ (secure=true|unlocked|test-unlock)$') ]]
+    grep -aE 'omarchy lock [^ ]+ (secure=true|unlocked)$') ]]
 }
 
 keyboard_runs() {

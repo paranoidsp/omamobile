@@ -58,6 +58,7 @@ class SettingsStore : public QObject {
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString switchingTo READ switchingTo NOTIFY changed)
     Q_PROPERTY(QStringList profiles READ profiles NOTIFY changed)
+    Q_PROPERTY(QVariantMap profileTexts READ profileTexts NOTIFY changed)
     Q_PROPERTY(bool profilesKnown READ profilesKnown NOTIFY changed)
     Q_PROPERTY(QString shotFile READ shotFile CONSTANT)
     Q_PROPERTY(QString shotRoute READ shotRoute CONSTANT)
@@ -93,6 +94,7 @@ public:
     QString version() const;
     QString switchingTo() const { return m_switchingTo; }
     QStringList profiles() const { return m_profiles; }
+    QVariantMap profileTexts() const { return m_profileTexts; }   // name -> {title, summary}, as the profile says them
     bool profilesKnown() const { return m_profilesKnown; }   // `omamobile-profile list` has answered
     QString shotRoute() const { return m_shotRoute; }
 
@@ -168,6 +170,7 @@ private:
     void say(const QString &text, bool error);
     QString m_program, m_patternCli, m_passwordCli, m_passwordSock, m_pkexec, m_rootAction, m_rootActions, m_patternState, m_profileTool, m_switchingTo;
     QStringList m_profiles;
+    QVariantMap m_profileTexts;
     bool m_profilesKnown = false;
     QSet<QString> m_justSet;    // ids set by us whose live value has not been read since
     QProcess *m_preview = nullptr;

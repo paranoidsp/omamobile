@@ -53,7 +53,9 @@ run() { # run the guard with fake paths; uptime is 100 s unless CG_UPTIME_S says
     CG_REMOTEPROC=$t/rp CG_SHARED=$SHARED GB_PACMAN_LOCK=$t/db.lck GB_UPDATE_MARKER=$t/pending CG_KMSG=/dev/null CG_FORCE=$t/force CG_POLL=0.05 CG_GRACE=45 CG_INPUT_IDLE=60 CG_LAST_INPUT=$t/input CG_NO_WATCH=1 CG_TEARDOWN=$t/bin/teardown CG_MAX_DEFER=${CG_MAX_DEFER:-1} \
     "$G" >"$t/out" 2>&1 || true
 }
-export RESTART_NOTES=$t/restarts.tsv
+# an add-on that keeps the record (restart-note runs it)
+export RESTART_HOOKS=$t/hooks RESTART_NOTES=$t/restarts.tsv; mkdir -p "$t/hooks"
+printf '#!/bin/sh\nprintf "x\\t%%s\\t%%s\\n" "$1" "$2" >>"$RESTART_NOTES"\n' >"$t/hooks/rec"; chmod +x "$t/hooks/rec"
 rebooted() { grep -qx reboot "$t/systemctl.log" 2>/dev/null; }
 state() { sed -n 's/^attempts=//p' "$t/var/card-guard" 2>/dev/null; }
 reset() { rm -f "$t/force" "$t/input" "$t/teardown.log" "$t/cards" "$t/call" "$t/session" "$t/pgrep" "$t/db.lck" "$t/etc/off" "$t/var/card-guard"; }

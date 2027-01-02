@@ -83,7 +83,9 @@ reset() {
   mkdir -p "$t/net/wlan0" "$t/ath/18800000.wifi"
   echo crashed >"$R/state"; echo disabled >"$R/recovery"; echo disabled >"$EDGE"; echo ok >"$t/behaviour"; echo running >"$t/sysstate"; echo up >"$t/net/wlan0/operstate"
 }
-export RESTART_NOTES=$t/restarts.tsv
+# an add-on that keeps the record (restart-note runs it)
+export RESTART_HOOKS=$t/hooks RESTART_NOTES=$t/restarts.tsv; mkdir -p "$t/hooks"
+printf '#!/bin/sh\nprintf "x\\t%%s\\t%%s\\n" "$1" "$2" >>"$RESTART_NOTES"\n' >"$t/hooks/rec"; chmod +x "$t/hooks/rec"
 rebooted() { grep -qx reboot "$t/log" 2>/dev/null; }
 recovers() { wc -l <"$t/recovers"; }
 st() { sed -n "s/^$1=//p" "$t/var/modem-guard" 2>/dev/null; }
