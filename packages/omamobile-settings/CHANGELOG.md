@@ -2,6 +2,12 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-101 (unreleased)
+
+- Backup: a network share (Samba) as the place, without mounting it: computer, share, folder, name and password, or as a
+  guest. "Check connection", and the password can be changed without starting a new backup.
+- Backup has its own settings: also on mobile data and counted Wi-Fi, and also without the charger. Both are off.
+
 ## 0.2.0-100 (unreleased)
 
 - Auto-brightness starts also when the light sensor is ready late after a start, and goes on when the sensor service

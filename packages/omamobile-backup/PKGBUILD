@@ -8,10 +8,10 @@ arch=(any)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(python restic bubblewrap systemd iproute2)
-optdepends=('rclone: clouds and servers as the place, besides folders'
+optdepends=('rclone: clouds, servers and network shares as the place, besides folders'
             'libnotify: the notice when backups stop'
             'networkmanager: knows which Wi-Fi counts its data')
-checkdepends=(rclone)
+checkdepends=(rclone)   # and samba, for the test against a share: without it that part is skipped
 
 check() {
   "$startdir/test/all"
