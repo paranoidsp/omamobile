@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own part of install, which reads it at its end: kept apart so that the original project's
+# file stays close to how they write it.
+
+install -Dm755 lib/mise-keep "$d/usr/lib/omamobile-omarchy/mise-keep"
+
+# The lock's swipe pattern (0153): verifier, PAM helper, setup, CLI, PAM service, units
+for f in lock-pattern-verify lock-pattern-pam lock-pattern-setup; do
+  install -Dm755 "lib/$f" "$d/usr/lib/omamobile-omarchy/$f"
+done
+install -Dm755 bin/omamobile-pattern "$d/usr/bin/omamobile-pattern"
+# Settings' "Change password": the root service that checks and can go back, and its client
+install -Dm755 lib/password-change "$d/usr/lib/omamobile-omarchy/password-change"
+install -Dm755 bin/omamobile-password "$d/usr/bin/omamobile-password"
+install -Dm644 pam/omarchy-lock-pattern "$d/etc/pam.d/omarchy-lock-pattern"
+install -Dm644 settings.d/50-lock.toml "$d/usr/share/omamobile/settings.d/50-lock.toml"
+
+install -Dm644 systemd/omamobile-lock-pattern.socket "$u/omamobile-lock-pattern.socket"
+install -Dm644 systemd/omamobile-lock-pattern@.service "$u/omamobile-lock-pattern@.service"
+install -d "$u/sockets.target.wants"
+ln -sfn ../omamobile-lock-pattern.socket "$u/sockets.target.wants/omamobile-lock-pattern.socket"
+install -Dm644 systemd/omamobile-password.socket "$u/omamobile-password.socket"
+install -Dm644 systemd/omamobile-password@.service "$u/omamobile-password@.service"
+ln -sfn ../omamobile-password.socket "$u/sockets.target.wants/omamobile-password.socket"
+
+install -Dm644 tmpfiles/omamobile-lock-pattern.conf "$d/usr/lib/tmpfiles.d/omamobile-lock-pattern.conf"
+
+install -Dm644 CHANGELOG.md "$d/usr/share/omamobile/changes/omamobile-omarchy.md"
+
+install -Dm644 shell-env.d/30-omamobile-icons.conf "$d/usr/lib/omamobile/shell-env.d/30-omamobile-icons.conf"
+
+# The same series for Omarchy 4.6.2; the installed version picks one.
+for f in patches-4.6/*.patch; do
+  install -Dm644 "$f" "$d/usr/share/omamobile/omarchy/patches-4.6/${f##*/}"
+done

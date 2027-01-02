@@ -25,7 +25,8 @@ for unknown in ('4.6.0-1', '4.6.1-1', '4.6.4-1', '4.7.0-1'):
 gone = {'0006',  # 4.6's screensaver is a program, not a terminal
         '0009',  # 4.6's lock has the wake call
         '0024',  # 4.6 indexes an icon's largest PNG first
-        '0032'}  # 4.6 re-arms the idle monitor on a new timeout
+        '0032',  # 4.6 re-arms the idle monitor on a new timeout
+        '0054'}  # the original project's wallpaper decode: not ported (it does not apply to 4.6)
 numbers = lambda folder: {p.name[:4] for p in (package / folder).glob('*.patch')}
 assert numbers('patches') - numbers('patches-4.6') == gone, \
     sorted((numbers('patches') - numbers('patches-4.6')) ^ gone)

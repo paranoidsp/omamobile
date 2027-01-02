@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own part of install, which reads it at its end: kept apart so that the original project's
+# file stays close to how they write it.
+
+ln -sfn ../omamobile-sddm-guard.service "$d/usr/lib/systemd/system/multi-user.target.wants/omamobile-sddm-guard.service"

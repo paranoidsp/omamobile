@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own part of install, which reads it at its end: kept apart so that the original project's
+# file stays close to how they write it.
+
+install -Dm644 systemd/omamobile-waydroid-fence.service "$d/usr/lib/systemd/system/omamobile-waydroid-fence.service"
+install -Dm644 systemd/omamobile-waydroid-timezone.service "$d/usr/lib/systemd/system/omamobile-waydroid-timezone.service"
+install -Dm644 systemd/omamobile-waydroid-idle@.service "$d/usr/lib/systemd/system/omamobile-waydroid-idle@.service"
+install -Dm644 -t "$d/usr/lib/systemd/user" systemd/user/omamobile-android-sound.{socket,service}
+install -d "$d/usr/lib/systemd/user/sockets.target.wants"
+ln -sf ../omamobile-android-sound.socket "$d/usr/lib/systemd/user/sockets.target.wants/"
+install -Dm644 pipewire/omamobile-android-sound.conf "$d/usr/share/pipewire/omamobile-android-sound.conf"
+
+for f in applications/*.desktop; do install -Dm644 "$f" "$d/usr/share/$f"; done

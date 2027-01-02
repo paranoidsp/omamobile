@@ -1,10 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Tests for omamobile-shell, from a copy of this directory alone.
-# Fork only: started by an agent on the laptop, run where the desktop can't be reached (mobile-os tools/sandbox-run).
-if [ -n "${CLAUDECODE:-}" ] && [ ! -d /run/sandbox ] && [ -x "$HOME/locker/mobile-os/tools/sandbox-run" ]; then
-  exec "$HOME/locker/mobile-os/tools/sandbox-run" -- "$0" "$@"
-fi
 set -euo pipefail
 part=
 parts=$(sed -nE 's/^[^#]*\bci_part ([a-z0-9-]+) .*/\1/p' "$0")
@@ -276,7 +272,6 @@ awk '/function voiceHold/,/^  }/' "$l" | grep -c 'root.tick()' >/dev/null || fai
 grep -c '"call", "shell", "call", "omamobile.keyboard", method, ""' "$l" >/dev/null || fail "keyboard calls go through omamobile.keyboard's IPC"
 if grep -n 'gesturePolicy' "$l" | grep -v '^[0-9]*: *//' ; then fail "the pill's tap handlers grab passively, so swipes get through"; fi
 grep -c 'omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-send' "$l" >/dev/null || fail "the pill's hint shows once"
-grep -c 'exec omarchy-notification-send -t 12000 --transient ' "$l" >/dev/null || fail "the pill's hint times out and stays out of the history and off the lock screen"
 grep -c 'pillHintText: "Hold the pill to talk · double-tap for the keyboard"' "$l" >/dev/null || fail "the pill's hint's text"
 grep -c 'onStripShownChanged: stripShown ? hintDelay.restart() : hintDelay.stop()' "$l" >/dev/null || fail "the hint waits for the strip to stay"
 if command -v node >/dev/null; then
@@ -389,16 +384,6 @@ awk '/id: touch$/,/^      }$/' "$b" | grep -cF 'onClicked: if (!pulled && !root.
 grep -cF 'readonly property bool cardsOnTap: setting("cardsOnTap", false) === true' "$b" >/dev/null || fail "the cards are behind bar.cardsOnTap, off by default"
 [[ $(grep -c 'enabled: root.cardsOnTap' "$b") == 5 && $(grep -c 'active: root.cardsOnTap' "$b") == 5 ]] || fail "with bar.cardsOnTap off no item takes a tap and no card is loaded"
 awk '/id: touch$/,/^      }$/' "$b" | grep -c 'root.openQuickSettings()' >/dev/null || fail "a pull on the bar opens quick settings"
-# bar.signs: two icons by default (StatusModel.signLayout, test/status-model.js); with one sign or all in one the two icons
-# are hidden, with all in one the battery too; each has the connection card, tap areas of 44 px
-grep -cF 'readonly property bool oneSign: signs !== "two"' "$b" >/dev/null || fail "the two icons go with one sign and with all in one"
-grep -cF 'visible: root.hasBattery && !root.allInOne' "$b" >/dev/null || fail "all in one takes the battery sign's place"
-grep -cF 'root.clickTargets.concat([allSign.ringArea, allSign.figuresArea])' "$b" >/dev/null || fail "both places of all in one are click targets of an open card"
-[[ $(grep -c 'sourceComponent: connectionPanel$' "$b") == 2 ]] || fail "one sign and all in one open the same connection card"
-[[ $(grep -c 'visible: root\.show\(Cell\|Wifi\) && !root\.oneSign &&' "$b") == 2 ]] || fail "with one sign the two icons are hidden"
-grep -cF 'root.clickTargets.concat([connectionItem.area])' "$b" >/dev/null || fail "the one sign is a click target of an open card"
-grep -cF 'width: Math.max(root.minTap, root.width + 16)' plugins/omamobile.bar/ConnectionItem.qml >/dev/null || fail "the sign's tap area is at least 44 px wide"
-grep -c '^Panel {' plugins/omamobile.bar/ConnectionPanel.qml >/dev/null && grep -c 'KeyboardPanel {' plugins/omamobile.bar/ConnectionPanel.qml >/dev/null || fail "the connection card is built on Omarchy's Panel and KeyboardPanel"
 grep -cF 'sourceComponent: CellularPanel {' "$b" >/dev/null || fail "the signal opens the mobile network card"
 grep -cF 'sourceComponent: TimePanel {' "$b" >/dev/null || fail "the clock opens the time card"
 for f in CellularPanel TimePanel; do
@@ -422,9 +407,6 @@ pass "the bar's items open their cards, Omarchy's own where Omarchy has one"
 # at its root, the shade reads the directories Omarchy's service writes, and
 # the bar hears the shade's mark on the IPC target it serves.
 qs=plugins/omamobile.quicksettings/QuickSettings.qml
-grep -c 'Component.onCompleted: { refreshProbe(); torch.refresh() }' "$qs" >/dev/null || fail "quick settings probes its tiles (and the torch) at load"
-awk '/function tiles\(\)/,/return JSON/' "$qs" | grep -c 'if (!opened) { refreshProbe(); torch.refresh() }' >/dev/null || fail "the tiles call starts a new probe while the sheet is closed"
-pass "tile state is probed at load, a minute later and on each tiles call, not only when the sheet opens"
 grep -cF '"else qs ipc -p \"$1\" call notifications dismissAll; qs ipc -p \"$1\" call notifications clear; fi; exit 0"' "$qs" >/dev/null || fail "Clear all dismisses the toasts, then clears the history"
 grep -cF 'Quickshell.execDetached(["omarchy-menu", "summon", "root"])' "$qs" >/dev/null || fail "the gear opens Omarchy's root menu"
 grep -cF '"/.local/state/omarchy/notifications"' "$qs" >/dev/null || fail "the shade reads Omarchy's notification files"
@@ -455,17 +437,6 @@ grep -cF 'call omamobile.bar notificationsSeen' "$qs" >/dev/null || fail "the sh
 grep -cF 'function notificationsSeen(stamp: string): string' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar serves notificationsSeen"
 grep -cF '"/.local/state/omamobile/notifications-seen"' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar reads the shade's mark at start"
 grep -cF '"omarchy-shell", "shell", "summon", "omarchy.clipboard"' "$qs" >/dev/null || fail "the Clipboard tile opens Omarchy's clipboard history"
-# Its window stays mapped while it is closed: made anew at each opening, it
-# lost the first 100 ms of its slide. Closed, it takes no touch, and Back and
-# the long press know that it being there doesn't mean open.
-grep -cF 'visible: root.keepMapped || root.opened || root.reveal > 0' "$qs" >/dev/null || fail "quick settings' window stays mapped"
-grep -cF 'mask: Region { item: root.opened ? touchArea : null }' "$qs" >/dev/null || fail "closed quick settings takes no touch"
-grep -cF 'item.sheet = "omamobile-quicksettings"' "$qs" >/dev/null || fail "quick settings tells Back when it opens"
-# Hyprland puts the layer mapped last on top: Back's strips after the sheet, the
-# sheet after a call's strip (looked at in a nested Hyprland, 2026-12-24).
-grep -cF 'item.sheetOpen = Qt.binding(function() { return root.settled })' "$qs" >/dev/null || fail "Back's strips come once quick settings is down"
-grep -cF 'running: root.opened && root.reveal >= 1 && !root.settled; onTriggered: root.settled = true' "$qs" >/dev/null || fail "quick settings is settled only at rest"
-grep -cE 'besides: \["omamobile-call-top"' "$qs" >/dev/null || fail "closed quick settings is mapped again after a call's strip"
 # A swipe on a row forgets that one notification through the service's
 # forget call (omamobile-omarchy patch 0019), never by deleting its file
 # behind the service; the row's swipe is sideways only and off while the
@@ -653,8 +624,6 @@ fi
 sh -n plugins/omamobile.quicksettings/tile-state.sh || fail "tile-state.sh parses"
 sh -n plugins/omamobile.quicksettings/tile-action.sh || fail "tile-action.sh parses"
 bash test/tile-scripts.sh || fail "quick-settings tile scripts"
-python3 -B test/tailscale.py >/dev/null 2>&1 || { python3 -B test/tailscale.py; fail "omamobile-tailscale (test/tailscale.py)"; }
-pass "omamobile-tailscale: states, and only connect, disconnect and the exit node"
 
 # The Bluetooth pairing helper parses, and its pure parts work without D-Bus.
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-bt-agent || fail "omamobile-bt-agent parses"
@@ -730,12 +699,6 @@ assert m.NAME == "sm.puri.OSK0" and m.PATH == "/sm/puri/OSK0"
 ' || fail "omamobile-osk-watch lines"
 grep -c "omamobile-osk-watch" plugins/omamobile.fingerprint/Fingerprint.qml >/dev/null || fail "the fingerprint plugin runs the keyboard watcher"
 grep -c "omamobile-osk-watch" plugins/omamobile.keyboard/Keyboard.qml >/dev/null || fail "the keyboard plugin follows the watcher"
-rc=0; out=$(python3 -B test/osk-watch-grace.py 2>&1) || rc=$?
-if [[ $rc == 77 ]]; then
-  pass "osk-watch startup grace # SKIP no qmltestrunner"
-elif [[ $rc != 0 ]]; then
-  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "osk-watch startup grace (test/osk-watch-grace.py)"
-fi
 python3 -c 'import json; assert {"id": "omamobile.keyboard"} in json.load(open("profile/shell.json"))["plugins"]' || fail "the profile enables the keyboard plugin"
 # The keyboard plugin floats nothing over apps any more: its floating hide
 # button covered a terminal's input line. Its IPC stays, for the home pill.
@@ -760,9 +723,6 @@ grep -c 'readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprlan
 grep -c 'if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return' "$k" >/dev/null || fail "the keyboard plugin hides by the model's rule"
 grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'checkHome()' >/dev/null && grep -c 'if (!oskOpen && shownByHand && !holdCheck.running) holdCheck.running = true' "$k" >/dev/null \
   || fail "the rule is checked when the home screen or the keyboard changes"
-grep -A3 'onHomeOnScreenChanged: {' "$k" | grep -c 'if (KeyboardModel.hideAsHomeComesUp(wasHome, homeOnScreen, oskOpen)) {' >/dev/null \
-  && grep -A8 'onHomeOnScreenChanged: {' "$k" | grep -c 'wasHome = homeOnScreen' >/dev/null \
-  || fail "a keyboard still up as the home screen comes up is put away"
 grep -A3 'function setVisible(visible) {' "$k" | grep -c 'shownByHand = visible' >/dev/null || fail "showing by hand is remembered"
 grep -c 'var show = KeyboardModel.toggleTarget(oskOpen, lastRequest, Date.now() - lastRequestAt)' "$k" >/dev/null || fail "a second double tap hides the keyboard, even before the first show is reported"
 if command -v node >/dev/null; then
@@ -839,9 +799,6 @@ read -rsp "Current password: " a; read -rsp "New password: " b; read -rsp "Retyp
 printf '%s %s %s\n' "$a" "$b" "$c" >"${0%/*}/got"
 STUB
 chmod +x "$fake/passwd"
-HOME=$fake/rec bash bin/omamobile-set-pin --record password && [[ $(HOME=$fake/rec bash bin/omamobile-set-pin --type) == password && -e $fake/rec/.local/state/omarchy/toggles/credential-password ]] || fail "set-pin records a password for Settings' Change password"
-HOME=$fake/rec bash bin/omamobile-set-pin --record pin && [[ ! -e $fake/rec/.local/state/omarchy/toggles/credential-password ]] || fail "set-pin records a PIN"
-HOME=$fake/rec bash bin/omamobile-set-pin --record other 2>/dev/null && fail "set-pin records only pin or password"
 sed "s|^passwd=/usr/bin/passwd$|passwd=$fake/passwd|" bin/omamobile-set-pin >"$fake/set-pin"
 grep -q "^passwd=$fake/passwd$" "$fake/set-pin" || fail "the test swaps in the fake passwd"
 for bad in 123 12a4 "" " 1234" 12345678901234567890x; do
@@ -955,8 +912,6 @@ rm -f "$fake/got"
 printf '0000\n%s\n%s\n' "$over" "$over" | timeout 10 bash "$fake/set-pin" --change 2>/dev/null && fail "513 digits are refused"
 [[ ! -e $fake/got ]] || fail "a too-long PIN never reaches passwd"
 rm -rf "$fake"
-grep -c 'hl.workspace_rule({ workspace = "name:android", layout = "monocle" })' hypr/phone.lua >/dev/null &&
-  grep -c 'waydroid.*workspace = "name:android" })' hypr/phone.lua >/dev/null || fail "Android's windows share one screen, each as big as the screen"
 grep -c 'namespace = "^osk\$" }, above_lock = 2' hypr/phone.lua >/dev/null || fail "the on-screen keyboard works above the lock"
 pass "PIN or password"
 
@@ -1036,16 +991,6 @@ grep -c 'enabled: widget.shown' plugins/omamobile.home/ClockWidget.qml >/dev/nul
 if grep -nE 'repeat: true.*running: true|running: true.*repeat: true|loops: Animation.Infinite|FrameAnimation' plugins/omamobile.home/*.qml plugins/omamobile.home/owl/*.qml; then
   fail "nothing on the home screen animates or polls forever"
 fi
-# Small signs that something goes on (spinners, the recording dot) move in steps: an endless animation redraws at every picture
-# the screen can show and keeps the graphics chip awake (#89). The ringing call and the fingerprint's "here" are short.
-for f in quicksettings/GlyphButton update/Update voice/Voice bubble/VoicePopup; do
-  if grep -n 'loops: Animation.Infinite' "plugins/omamobile.$f.qml"; then fail "plugins/omamobile.$f.qml redraws without end"; fi
-done
-pass "spinners and the recording dot move in steps"
-rc=0; out=$(bash test/stepped-signs 2>&1) || rc=$?
-if [[ $rc == 77 ]]; then pass "the spinner's steps # SKIP no qmltestrunner"
-elif [[ $rc != 0 ]]; then printf '%s\n' "$out" >&2; fail "the spinner turns in steps (test/stepped-signs)"
-else pass "the spinner turns in steps"; fi
 grep -c 'bind("shown", Qt.binding(function() { return frame.shown }))' plugins/omamobile.home/UserWidgetCell.qml >/dev/null || fail "user widgets get shown"
 grep -c '`property bool shown` (optional)' widgets/WIDGETS.md >/dev/null || fail "WIDGETS.md documents shown"
 rc=0; out=$(ci_part owl-idle bash test/owl-idle 2>&1) || rc=$?
@@ -1439,9 +1384,6 @@ grep -c 'VoiceModel.isAgent(ToplevelManager.activeToplevel.appId)' "$v" >/dev/nu
 grep -c 'margins { bottom: root.dockGap }' "$v" >/dev/null || fail "on the home screen the bar sits above the dock"
 [[ $(grep -c 'IdleInhibitor {' "$v") == 1 ]] || fail "the screen stays on while the bar listens"
 if grep -nE 'omamobile-voice-strip|omamobile-voice-agent-mic|component (AgentChip|StatusLine|ListeningStrip)' "$v"; then fail "no second voice surface"; fi
-awk '/function handleVox/,/^  }/' "$v" | grep -A3 'VoiceModel.startedLate(undoTimeout.running, mine, vox)' | grep -c 'VoiceModel.CANCEL_ARGV' >/dev/null &&
-  awk '/function cancel/,/^  }/' "$v" | grep -c 'if (early) undoTimeout.restart()' >/dev/null &&
-  grep -c 'running: root.busy || undoTimeout.running' "$v" >/dev/null || fail "a cancel while the recording is starting still ends it"
 grep -c 'VoiceLink.publish(root)' "$v" >/dev/null || fail "voice publishes itself for the voice key"
 cmp -s plugins/omamobile.voice/VoiceLink.js plugins/omamobile.launcher/DrawerLink.js && fail "VoiceLink.js is its own script"
 grep -c 'source: Qt.resolvedUrl("../omamobile.voice/VoiceLinkClient.qml")' "$l" >/dev/null || fail "the launcher loads the voice link"
@@ -1458,9 +1400,6 @@ grep -c 'o.bind("XF86Dictate", "Keyboard: voice", voice("press"), { device = osk
 if grep -n 'XF86Assistant' hypr/phone.lua squeekboard/keyboards/*.yaml squeekboard/keyboards/*/*.yaml; then fail "no Ask key: Mic is the one"; fi
 # omamobile-voice: the one command for the tile, squeekboard and scripts.
 sh -n bin/omamobile-voice || fail "omamobile-voice parses"
-# The spoken word "feedback": the agent with the feedback skill, or the words kept.
-bash test/voice-feedback.sh || fail "omamobile-voice-feedback"
-bash test/voice-once || fail "spoken words are delivered once (test/voice-once)"
 grep -c 'toggle | start | done | cancel | snapshot)' bin/omamobile-voice >/dev/null || fail "omamobile-voice's actions"
 grep -c 'if \[ "$want" = on \]; then exec omamobile-voice start; else exec omamobile-voice done; fi' plugins/omamobile.quicksettings/tile-action.sh >/dev/null ||
   fail "the Dictation tile opens the voice bar"
@@ -1495,13 +1434,6 @@ awk '/objectName: "liveText"/,/Accessible.name/' "$v" | grep -c 'color: root.liv
   fail "the preview is in the theme's muted colour, the final words in the text colour"
 if grep -nE '#[0-9a-fA-F]{6}' "$v" | grep -vE '^\S+:\s*//'; then fail "Voice.qml uses theme tokens, no colours of its own"; fi
 grep -c 'voxtype record start' bin/omamobile-voice-preview >/dev/null && fail "the preview never starts a recording of its own"
-# The voice agent (docs: bin/omamobile-voice-agent): off by default. A sentence no
-# local rule knows goes to Claude after a tap, or at once with "withoutAsking".
-python3 -B test/voice-agent.py >/dev/null || { python3 -B test/voice-agent.py | grep -v '^ok'; fail "the voice agent's desk"; }
-python3 -B test/voice-jobs.py >/dev/null || { python3 -B test/voice-jobs.py | grep -v '^ok'; fail "searches in the background"; }
-if grep -c '^WantedBy' systemd/user/omamobile-voice-agent.service >/dev/null; then fail "the voice agent's service is never enabled"; fi
-if grep -rn 'voice-agent' bin/omamobile-setup-user omamobile-shell.install; then fail "no install step switches the voice agent on"; fi
-pass "voice agent: off by default, taps for calls and texts, locked phone, stop"
 # Offscreen review shots in the OWL container only (test/voice-render).
 if [[ -n ${OMAMOBILE_VOICE_RENDER:-} ]]; then
   bash test/voice-render "$OMAMOBILE_VOICE_RENDER" >/dev/null || fail "voice bar render"
@@ -1617,9 +1549,6 @@ if command -v node >/dev/null; then
   node test/battery-state.js || fail "battery state bindings"
   node test/in-use-model.js || fail "who uses the microphone or camera"
 fi
-python3 -B test/camera-watch.py || fail "omamobile-camera-watch"
-grep -cF 'namespace = "^omamobile-in-use$" }, above_lock = 1' hypr/phone.lua >/dev/null || fail "the microphone and camera sign shows on the lock"
-if grep -n 'namespace = "[^"]*omamobile-in-use-card' hypr/phone.lua; then fail "the lock never shows which app it is"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-cell-watch || fail "omamobile-cell-watch parses"
 if command -v dbus-run-session >/dev/null; then
   if ! out=$(dbus-run-session -- python3 -B test/cell-watch.py 2>&1); then
@@ -1767,10 +1696,6 @@ bash -n bin/omamobile-onboarding || fail "omamobile-onboarding parses"
 bash test/onboarding-fingerprint.sh || fail "omamobile-onboarding's fingerprint offer"
 bash test/onboarding-mobile.sh || fail "omamobile-onboarding's SIM line"
 bash test/onboarding-identity.sh || fail "omamobile-onboarding's name and email"
-bash test/onboarding-first-start.sh || fail "omamobile-onboarding after an encrypted first start"
-bash -n bin/omamobile-lock-on-start || fail "omamobile-lock-on-start parses"
-bash test/lock-on-start.sh || fail "the lock after a start"
-bash test/onboarding-first-open.sh || fail "the first questions open by themselves, once"
 
 # The Mobile network page (omamobile.mobilenetwork): on for new and existing
 # users, Setup > Mobile network only where the modem stack is, the Mobile
@@ -1810,66 +1735,6 @@ for line in bad:
 sys.exit(1 if bad else 0)
 PY
 pass "Mobile network page"
-# The system monitor (omamobile.sysmon): the sampler against a made-up
-# /proc and /sys, the page's model, and the wiring (profile, existing users,
-# the app drawer entry, the quick-settings tile).
-python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-sysmon || fail "omamobile-sysmon parses"
-python3 -B test/sysmon.py >/dev/null 2>&1 || { python3 -B test/sysmon.py; fail "omamobile-sysmon"; }
-if command -v node >/dev/null; then
-  node test/sysmon-model.js >/dev/null || { node test/sysmon-model.js; fail "system monitor model"; }
-fi
-python3 -c 'import json; assert {"id": "omamobile.sysmon"} in json.load(open("profile/shell.json"))["plugins"]' \
-  || fail "the system monitor is on in the phone profile"
-grep -c 'add_plugin omamobile.sysmon' bin/omamobile-setup-user >/dev/null || fail "existing users get the system monitor"
-grep -c '"omarchy-shell", "shell", "summon", "omamobile.sysmon", "{}"' plugins/omamobile.quicksettings/QuickSettings.qml >/dev/null ||
-  fail "the System monitor tile opens the monitor"
-# The Battery tab: its model, its graph under a finger, and the ways in (the battery in quick settings, the app drawer).
-if command -v node >/dev/null; then
-  node test/battery-model.js >/dev/null || { node test/battery-model.js; fail "battery page model"; }
-  node test/rotate-model.js >/dev/null || { node test/rotate-model.js; fail "the turn button"; }
-  node test/letters-model.js >/dev/null || { node test/letters-model.js; fail "the drawer's letters"; }
-  node test/power-model.js >/dev/null || { node test/power-model.js; fail "the watts on the battery page"; }
-  node test/history-model.js >/dev/null || { node test/history-model.js; fail "history page model"; }
-  node test/battery-hours.js >/dev/null || { node test/battery-hours.js; fail "the hours of an app are no finer than the data"; }
-fi
-rc=0; out=$(bash test/battery-touch 2>&1) || rc=$?
-if [[ $rc == 77 ]]; then
-  pass "the battery graph under touch # SKIP no qmltestrunner"
-elif [[ $rc != 0 ]]; then
-  printf '%s\n' "$out" | grep -vE '^(PASS|QDEBUG)' >&2; fail "the battery graph under touch (test/battery-touch)"
-else
-  pass "the battery graph under touch: a tap takes a stretch, a sideways drag chooses, handles adjust, up and down scrolls"
-fi
-awk '/objectName: "batteryTap"/,/^              }$/' plugins/omamobile.quicksettings/QuickSettings.qml | grep -cF '"omamobile.sysmon", "battery"' >/dev/null ||
-  fail "a tap on the battery in quick settings opens the Battery tab"
-! grep -n '^TryExec=.* ' applications/*.desktop || fail "TryExec names a program only (GTK refuses the entry otherwise)"
-grep -c '^Exec=omarchy-shell shell summon omamobile.sysmon battery$' applications/omamobile-battery.desktop >/dev/null || fail "the Battery entry opens the Battery tab"
-grep -c 'running: root.opened && root.tab === "battery"$' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the battery history is read only while its tab is open"
-# Nothing samples while the page is closed.
-grep -c 'running: root.opened$' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the sampler runs only while the page is open"
-if grep -nE 'execDetached\(\[.*omamobile-sysmon' plugins/omamobile.sysmon/Sysmon.qml; then fail "the monitor never leaves a sampler running"; fi
-grep -c 'exclusionMode: ExclusionMode.Normal' plugins/omamobile.sysmon/Sysmon.qml >/dev/null || fail "the monitor stays clear of the bar"
-python3 -B - <<'PY' || fail "the system monitor lints clean"
-import importlib.machinery, importlib.util, os, sys
-loader = importlib.machinery.SourceFileLoader("omamobile_widget", "bin/omamobile-widget")
-spec = importlib.util.spec_from_loader("omamobile_widget", loader)
-tool = importlib.util.module_from_spec(spec)
-loader.exec_module(tool)
-if not tool.qmllint_path() or not os.path.isdir(os.path.join(tool.OMARCHY_PATH, "shell")):
-    sys.exit(0)
-lint = tool.run_qmllint([os.path.abspath("plugins/omamobile.sysmon/%s.qml" % n) for n in ("Sysmon", "BatteryView", "HistoryView", "PowerView")])
-noise = ("is not creatable", "QProcess::ExitStatus")
-bad = lint["errors"] + [w for w in lint["warnings"] if not any(n in w for n in noise)]
-for line in bad:
-    print("  " + line)
-sys.exit(1 if bad else 0)
-PY
-# test/sysmon-render draws the page in a dark and a light theme, upright and
-# on its side, where Omarchy's shell is installed (the OWL container).
-if [[ -n ${OMAMOBILE_SYSMON_RENDER:-} ]]; then
-  bash test/sysmon-render "$OMAMOBILE_SYSMON_RENDER" >/dev/null || fail "system monitor render"
-fi
-pass "System monitor"
 bash -n bin/omamobile-sleepd || fail "omamobile-sleepd parses"
 ci_part sleepd bash test/sleepd.sh || fail "omamobile-sleepd"
 ci_part hold bash test/hold.sh || fail "omamobile-hold"
@@ -1907,20 +1772,6 @@ tmp=$(mktemp -d); trap 'rm -rf -- "$tmp" "$fixture"' EXIT
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$tmp/root/usr/share/applications/omamobile-agent.desktop" || fail "AI Agent desktop entry validates"
 fi
-u=$tmp/root/usr/share/applications/omamobile-sysmon.desktop
-[[ -f $u ]] && grep -c '^Exec=omarchy-shell shell summon omamobile.sysmon "{}"$' "$u" >/dev/null &&
-  [[ -x $tmp/root/usr/bin/omamobile-sysmon && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.sysmon/Sysmon.qml ]] ||
-  fail "install stages the System monitor entry, its sampler and plugin"
-[[ -f $tmp/root/usr/share/applications/omamobile-battery.desktop ]] || fail "install stages the Battery entry"
-[[ -x $tmp/root/usr/bin/omamobile-share && -f $tmp/root/usr/share/applications/omamobile-share.desktop && -f $tmp/root/usr/share/omamobile/shell/plugins/omamobile.share/ShareSheet.qml ]] || fail "install stages the share sheet"
-[[ -x $tmp/root/usr/lib/omamobile/omamobile-receive-get && $(readlink "$tmp/root/usr/lib/systemd/system/sockets.target.wants/omamobile-receive.socket") == ../omamobile-receive.socket &&
-   $(readlink "$tmp/root/usr/lib/systemd/user/graphical-session.target.wants/omamobile-receive.service") == ../omamobile-receive.service ]] \
-  && grep -qx 'ConditionPathExists=%h/.local/state/omarchy/toggles/receive-files' "$tmp/root/usr/lib/systemd/user/omamobile-receive.service" || fail "install stages the receiver, off until switched on"
-[[ -x $tmp/root/usr/lib/omamobile/omamobile-share-send && $(readlink "$tmp/root/usr/lib/systemd/system/sockets.target.wants/omamobile-share-send.socket") == ../omamobile-share-send.socket ]] || fail "install stages the sender"
-if command -v desktop-file-validate >/dev/null; then
-  desktop-file-validate "$u" || fail "System monitor desktop entry validates"
-  desktop-file-validate "$tmp/root/usr/share/applications/omamobile-battery.desktop" || fail "Battery desktop entry validates"
-fi
 # The app drawer's Updates entry opens the update sheet (omamobile.update)
 u=$tmp/root/usr/share/applications/omamobile-update.desktop
 [[ -f $u ]] && grep -c '^Exec=omarchy-shell shell summon omamobile.update "{}"$' "$u" >/dev/null &&
@@ -1932,8 +1783,6 @@ fi
 [[ -x $tmp/root/usr/bin/omamobile-launch ]] || fail "install stages omamobile-launch"
 [[ -x $tmp/root/usr/bin/omamobile-screenshot-open && -x $tmp/root/usr/bin/omamobile-screenshot-edit && -f $tmp/root/usr/lib/environment.d/30-omamobile-screenshot.conf ]] \
   || fail "install stages the screenshot editor and its session variable"
-grep -qx 'OMAMOBILE_TOUCH_ONLY=1' "$tmp/root/usr/lib/omamobile/shell-env.d/10-omamobile-touch-only.conf" \
-  || fail "install stages the touch-only shell environment (Omarchy's menu opens without the keyboard)"
 for layout in terminal/us.yaml terminal/us_wide.yaml terminal/gr.yaml terminal/gr_wide.yaml terminal/ru.yaml terminal/ru_wide.yaml us.yaml us_wide.yaml; do
   [[ -f $tmp/root/usr/share/omamobile/squeekboard/keyboards/$layout ]] || fail "install stages the $layout layout"
 done
@@ -1978,20 +1827,6 @@ grep -cx 'ExecStart=/usr/bin/omamobile-sleepd' systemd/user/omamobile-sleepd.ser
    $(readlink "$u/graphical-session.target.wants/omamobile-doubletap.service") == ../omamobile-doubletap.service ]] \
   || fail "the double-tap watcher is staged and runs for every user's session"
 grep -cx 'ExecStart=/usr/bin/omamobile-doubletap' systemd/user/omamobile-doubletap.service >/dev/null || fail "the unit runs the double-tap watcher"
-# The screen off at the ear in calls: staged for every session; the unit's
-# condition is the device package's opt-in file, which this package lacks.
-[[ -x $tmp/root/usr/bin/omamobile-call-proximity && -f $u/omamobile-call-proximity.service &&
-   $(readlink "$u/graphical-session.target.wants/omamobile-call-proximity.service") == ../omamobile-call-proximity.service &&
-   ! -e $tmp/root/usr/share/omamobile/call-proximity ]] \
-  || fail "the call proximity guard is staged, and off without a device's opt-in"
-# Codes from messages: staged for every session, off without a keyboard that shows them.
-[[ -x $tmp/root/usr/bin/omamobile-sms-code && ! -e $tmp/root/usr/share/omamobile/keyboard-sms-code &&
-   $(readlink "$u/graphical-session.target.wants/omamobile-sms-code.service") == ../omamobile-sms-code.service ]] \
-  && grep -qx 'ConditionPathExists=/usr/share/omamobile/keyboard-sms-code' "$u/omamobile-sms-code.service" \
-  && grep -qx 'LimitCORE=0' "$u/omamobile-sms-code.service" \
-  || fail "codes from messages: staged, off without the keyboard's file, no core file"
-[[ -x $tmp/root/usr/bin/omamobile-wifi-login && -f $u/omamobile-wifi-login.service &&
-   $(readlink "$u/graphical-session.target.wants/omamobile-wifi-login.service") == ../omamobile-wifi-login.service ]] || fail "the Wi-Fi login notice is not staged"
 # Long press for the context menu: staged for every session, but off until
 # the owner's toggle file exists (Settings > Accessibility).
 [[ -x $tmp/root/usr/bin/omamobile-longpress-menu && -f $u/omamobile-longpress-menu.service &&
@@ -2075,7 +1910,6 @@ elif [[ $rc != 0 ]]; then
 else
   pass "Back threshold feedback: once per gesture, both edges and retreat"
 fi
-python3 -B test/one-list.py || fail "a script the plugins share would exist twice in the shell"
 rc=0; out=$(python3 -B test/clock-wake.py 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then
   pass "system clock wake refresh # SKIP no qmltestrunner"
@@ -2087,3 +1921,6 @@ fi
 ci_part power-overlap env -u OMAMOBILE_POWER_KEY_ANDROID bash test/power-overlap.sh || fail "overlapping power-key presses"
 bash test/desktop-mode.sh || fail "desktop mode flag in phone.lua"
 bash test/flatpak-desktop-dirs.sh || fail "flatpak desktop entry discovery"
+
+# Omamobile's own
+. test/ours

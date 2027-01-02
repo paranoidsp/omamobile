@@ -33,7 +33,6 @@ fi
 for f in bionic/prebuilt/stubs/*.so; do [[ -f $f ]] || continue; install -Dm644 "$f" "$v/stubs/${f##*/}"; done
 for f in vendor/systemd/system/*; do install -Dm644 "$f" "$d/usr/lib/systemd/system/${f##*/}"; done
 install -Dm644 vendor/systemd/user/omamobile-geoclue-agent.service "$d/usr/lib/systemd/user/omamobile-geoclue-agent.service"
-install -Dm644 vendor/systemd/geoclue.service.d/10-omamobile-gnss.conf "$d/usr/lib/systemd/system/geoclue.service.d/10-omamobile-gnss.conf"
 # geoclue's own XDG autostart of its demo agent would run it at every login,
 # Location on or off, and then our agent unit exits as a second instance:
 # mask the unit systemd-xdg-autostart-generator makes of it (generator.late
@@ -45,3 +44,6 @@ install -Dm644 etc/geoclue/conf.d/90-omamobile-gnss.conf "$d/etc/geoclue/conf.d/
 install -Dm644 etc/omamobile/gnss.conf "$d/etc/omamobile/gnss.conf"
 install -Dm644 LICENSE "$d/usr/share/licenses/omamobile-gnss/LICENSE"
 install -Dm644 version "$d/usr/share/omamobile/gnss/version"
+
+# Omamobile's own
+. ./install.ours

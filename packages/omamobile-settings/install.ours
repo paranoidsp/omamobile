@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own part of install, which reads it at its end: kept apart so that the original project's
+# file stays close to how they write it.
+
+install -Dm644 "$source_dir/CHANGELOG.md" "$dest/usr/share/omamobile/changes/omamobile-settings.md"
+
+# omamobile-set is a module with its bytecode beside it and a three-line command: Python compiles a script it is given
+# anew at every start (70 ms on a PC, more on a phone), and Settings starts it several times
+pydir=$dest/usr/lib/omamobile-settings/python
+install -Dm644 "$source_dir/bin/omamobile-set" "$pydir/omamobile_set.py"
+python3 -m compileall -q -s "$dest" -p / --invalidation-mode unchecked-hash "$pydir"
+install -d "$dest/usr/bin"
+cat >"$dest/usr/bin/omamobile-set" <<'EOF'
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import sys
+sys.path.insert(0, "/usr/lib/omamobile-settings/python")
+import omamobile_set
+sys.exit(omamobile_set.main(sys.argv[1:]))
+EOF
+chmod 755 "$dest/usr/bin/omamobile-set"
+install -Dm755 "$source_dir/bin/omamobile-version" "$dest/usr/bin/omamobile-version"
+install -Dm755 "$source_dir/bin/omamobile-report" "$dest/usr/bin/omamobile-report"
+install -Dm755 "$source_dir/bin/omarchy-setting" "$dest/usr/bin/omarchy-setting"
+install -Dm755 "$source_dir/bin/mobile-os" "$dest/usr/bin/mobile-os"
+install -Dm755 "$source_dir/bin/omamobile-alarm-ring" "$dest/usr/bin/omamobile-alarm-ring"
+for f in "$source_dir"/sounds/*.oga; do install -Dm644 "$f" "$dest/usr/share/omamobile-settings/sounds/${f##*/}"; done
+install -Dm644 "$source_dir/vendor/glib-2.0/90_omamobile-alarm.gschema.override" "$dest/usr/share/glib-2.0/schemas/90_omamobile-alarm.gschema.override"
+for f in "$source_dir"/settings.d/*.toml; do install -Dm644 "$f" "$dest/usr/share/omamobile/settings.d/${f##*/}"; done
+for u in omamobile-settings-restore.service omamobile-settings-tick.service omamobile-settings-tick.timer omamobile-autobrightness.service omamobile-dnd-schedule.service omamobile-dnd-schedule.timer omamobile-nightlight.service omamobile-nightlight.timer; do
+  install -Dm644 "$source_dir/vendor/systemd/user/$u" "$dest/usr/lib/systemd/user/$u"
+done
+install -d "$dest/usr/lib/systemd/user/graphical-session.target.wants"
+install -Dm644 "$source_dir/vendor/systemd/user-preset/50-omamobile-settings.preset" "$dest/usr/lib/systemd/user-preset/50-omamobile-settings.preset"
+ln -sfn ../omamobile-settings-restore.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-restore.service"
+ln -sfn ../omamobile-autobrightness.service "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
+ln -sfn ../omamobile-settings-tick.timer "$dest/usr/lib/systemd/user/graphical-session.target.wants/omamobile-settings-tick.timer"
+install -Dm755 "$source_dir/bin/omamobile-skills-link" "$dest/usr/bin/omamobile-skills-link"
+install -Dm755 "$source_dir/backends/services.sh" "$dest/usr/lib/omamobile-settings/backends/services.sh"

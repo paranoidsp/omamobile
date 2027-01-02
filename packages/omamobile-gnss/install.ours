@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own part of install, which reads it at its end: kept apart so that the original project's
+# file stays close to how they write it.
+
+install -Dm644 vendor/systemd/geoclue.service.d/10-omamobile-gnss.conf "$d/usr/lib/systemd/system/geoclue.service.d/10-omamobile-gnss.conf"
