@@ -21,7 +21,7 @@ fake omarchy-shell '[[ -e $C/up ]] || exit 1
 ev() { echo "omarchy lock 2027-01-02T00:00:00.000Z $1" >>"$C/journal"; }
 b() { [[ -e $C/$1 ]] && echo true || echo false; }
 case "$*" in
-  "lock status") echo "{\"locked\":$(b locked),\"sessionLocked\":$(b locked),\"secure\":$(b secure)}" ;;
+  "lock status") echo "{\"locked\":$(b locked),\"sessionLocked\":$(b locked),\"secure\":$(b secure),\"lastEvent\":\"$(cat "$C/last" 2>/dev/null)\"}" ;;
   "lock lock") echo lock >>"$C/calls"; d=$(cat "$C/dead" 2>/dev/null || echo 0)
     if ((d > 0)); then echo $((d - 1)) >"$C/dead"; exit 0; fi
     : >"$C/locked"; ev lock-requested
@@ -72,6 +72,12 @@ if [[ -x /usr/bin/uwsm-app ]] && grep -qx 'TIMEOUT=10' /usr/bin/uwsm-app && grep
 else
   echo "skip - lock on start: no uwsm-app with the limits this knows"
 fi
+
+new denied; : >"$C/up"; echo 30 >"$C/dead"; echo 'lock-denied: missing-pam' >"$C/last"; printf '#!/bin/bash\nexec /usr/bin/sleep 0.02\n' >"$B/sleep"; chmod +x "$B/sleep"
+start; within 30 have secure || fail "refused 30 times: it goes on asking"
+[[ $(grep -c 'asking again.*missing-pam' "$C/messages") == 4 ]] || fail "refused for long: a few lines in the journal, with the reason, not one for each try"
+rm "$B/sleep"
+pass "refused for long: it goes on, without filling the journal"
 
 new dead; : >"$C/up"; echo 1 >"$C/dead"; start
 within 8 have secure || fail "dead at the first try: no second"

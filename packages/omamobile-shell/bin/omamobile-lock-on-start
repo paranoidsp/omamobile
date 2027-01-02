@@ -79,7 +79,10 @@ while enabled; do
         say "the lock was there, and was unlocked"
         exit 0
       fi
-      ((asked)) && say "the lock did not come; asking again (try $((asked + 1)))"
+      # the first tries each, then one line in a hundred
+      if ((asked && (asked < 5 || asked % 100 == 0))); then
+        say "the lock did not come; asking again (try $((asked + 1)), the lock's last word: $(sed -n 's/.*"lastEvent":"\([^"]*\)".*/\1/p' <<<"$state"))"
+      fi
       timeout 20 omarchy-system-lock >/dev/null 2>&1 9>&-
       ((asked++))
       ((asked < 5)) || sleep 2
