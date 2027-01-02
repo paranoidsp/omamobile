@@ -183,7 +183,9 @@ maker_files() {
 	board=${board:-bdwlan.bin}
 	[ -e "$TGT/modem.mdt" ] || missing modem.mdt "modem$slot" "No mobile network and no Wi-Fi"
 	[ -e "$TGT/$board" ] || missing "$board" "modem$slot" "Wi-Fi may not work"
-	[ -e "$TGT/a640_zap.mdt" ] || missing a640_zap.mdt "vendor$slot" "No graphics chip: the screen may stay dark"
+	# a copy in the system counts too, under the name this phone's devicetree gives (the 7T starts the chip from that one)
+	zap=$(cat /sys/firmware/devicetree/base/soc@0/gpu@*/zap-shader/firmware-name 2>/dev/null | tr -d '\0')
+	[ -e "$TGT/a640_zap.mdt" ] || { [ -n "$zap" ] && [ -e "$LIBFW/$zap" ]; } || missing a640_zap.mdt "vendor$slot" "No graphics chip: the screen may stay dark"
 	[ -e "$TGT/tfa98xx.cnt" ] || [ -e "$LIBFW/tfa98xx.cnt" ] ||
 		missing tfa98xx.cnt "vendor$slot or odm$slot" "The speakers stay silent"
 	[ -d "$MNT_BASE/vendor$slot/etc/sensors/config" ] || [ -d /usr/share/hexagonrpcd-oneplus/sensors/config ] ||
