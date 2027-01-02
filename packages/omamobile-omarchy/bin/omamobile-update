@@ -126,6 +126,9 @@ SUDO = os.environ.get("OMAMOBILE_SUDO", "/usr/bin/sudo")
 # The device's update guard (omamobile-sm8150-update on the SM8150 phones): the omarchy-snapshot stand-in
 # begins it, guard_commit() below commits it; the next boot keeps the update or rolls it back.
 GUARD = os.environ.get("OMAMOBILE_UPDATE_GUARD", "/usr/lib/omamobile/update-guard")
+# The device repository's own step to fetch its current signing key (omamobile-sm8150-keyring): pacman checks a database
+# before it can fetch the keyring that knows a new key, so a phone that was off for months would refuse every update
+KEYS = os.environ.get("OMAMOBILE_UPDATE_KEYS", "/usr/lib/omamobile/update-keys")
 BOOT_UNVERIFIED = ("Do not restart the phone: its boot partition could not be written back, so it may not start. "
                    "Use System > Boot previous snapshot to try again, or connect it to the computer.")
 SCRIPT = os.environ.get("OMAMOBILE_SCRIPT", "script")
@@ -660,6 +663,16 @@ def pending_updates(offline=False):
     return lines, targets, ""
 
 
+def refresh_keys():
+    """Best effort and some seconds at most: whatever happens, the update goes on with the keys there are."""
+    if not os.access(KEYS, os.X_OK):
+        return
+    try:
+        subprocess.run([SUDO, "-n", KEYS], stdin=subprocess.DEVNULL, timeout=40)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def guard_ours(args=()):
     """"name old -> new" of the builds the device's repository has newer than what is installed ([]: none, no
     guard, or one too old to know)."""
@@ -1047,6 +1060,7 @@ def inner(args):
     threading.Thread(target=keep_sudo_fresh, args=(stop,), daemon=True).start()
     try:
         print("\x1b[32m\nChecking what the update brings\x1b[0m", flush=True)
+        refresh_keys()
         lines, targets, err = pending_updates()
         boot = sorted({n for n, _ in targets if BOOT_PACKAGES.match(n)})
         refusal = ""
