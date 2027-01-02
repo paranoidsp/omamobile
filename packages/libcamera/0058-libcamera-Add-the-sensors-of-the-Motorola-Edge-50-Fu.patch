@@ -212,16 +212,15 @@ index 0000000..d4433e2
 +      fineSteps: 32
 +...
 diff --git a/src/ipa/simple/data/meson.build b/src/ipa/simple/data/meson.build
+index eaef79f..0d758f8 100644
 --- a/src/ipa/simple/data/meson.build
 +++ b/src/ipa/simple/data/meson.build
-@@ -1,13 +1,16 @@
+@@ -1,11 +1,14 @@
  # SPDX-License-Identifier: CC0-1.0
  
  conf_files = files([
 +    'gc13a2.yaml',
      'imx386.yaml',
-     'imx471.yaml',
-     'imx586.yaml',
 +    'imx896.yaml',
      's5k3j1.yaml',
      's5kgm5.yaml',

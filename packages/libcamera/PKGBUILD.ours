@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# Omamobile's own additions to this package, read at the end of PKGBUILD so that its lists stay as the original
+# project writes them. Our patches apply after theirs:
+#  - 0058-libcamera-Add-the-Sony-IMX471-and-IMX586-sensors.patch: sensor
+#    helpers and properties for the OnePlus 7/7T (SM8150) front IMX471 and
+#    rear IMX586 (64-code pedestal, Sony gain law), from the OnePlus 7T Pro
+#    port (Sr-0w/hotdog-linux-bringup 0004/0007). Without them the front AE
+#    collapsed to 4 us / gain 0 and every front photo was black.
+#  - 0059-ipa-simple-Add-stand-in-tuning-files-for-the-IMX471-.patch: tuning
+#    files for those two sensors (imx386.yaml's stand-in IMX519 white-balance
+#    curve and colour matrices, contrast, noise reduction; no Look, no Af).
+#  - 0060-ipa-simple-awb-Clamp-the-red-and-blue-gains-from-belo.patch: the
+#    grey world's gains clamped to [0.25, 4] (a near-black OnePlus 7 rear frame
+#    drove the red gain to 1.5e-5).
+#  - 0061-software_isp-debayer_egl-Leave-room-for-a-multiple-o.patch: room
+#    for a height rounded up to 4 in the GPU's output buffers, or Mesa's
+#    freedreno refuses them (1680x1050 on the OnePlus 7's front camera).
+_ours=(
+  0058-libcamera-Add-the-Sony-IMX471-and-IMX586-sensors.patch
+  0059-ipa-simple-Add-stand-in-tuning-files-for-the-IMX471-.patch
+  0060-ipa-simple-awb-Clamp-the-red-and-blue-gains-from-belo.patch
+  0061-software_isp-debayer_egl-Leave-room-for-a-multiple-o.patch
+)
+source+=("${_ours[@]}")
+sha512sums+=(
+  'ab7684767ccf433701fe2387c812b1a484075c7f0ee189215a5bee8b4eeb18b675f357f0340258c9386cdd27734be64b14ba242e23db1b5c0b25fdf7234698ac'
+  '2ca71c4cc9cc6c5535210a6ed55f5fe04a535d6bb401cf2520e44d7decb8bc80cc0d9c0ab83401a147efeba3af20b2e297f562abfe9053a52daedbbf0d4c9be5'
+  '1440723239bf3d346e5448374f97b0f786222a74c944b0d1c7111284e4a79ff853c85188a399ebeff485c4e96a584e822c71a9a78f89e757918cda960552aed4'
+  '0858cc3cf3b49a9ea731cb8679761ba464ecfff8e723ff173652d806fd6e2d035eff3577cd7f6754c69f4a865ccf9a7006e6056f56554b7564f32d80c0eefb1f'
+)
+b2sums+=(
+  '723453d5208072eb953d97bc6197861b33b5ccf0b9c1e36174093fb49b786aa86df7c6197efafbad6bfeba36b7f84f87e1b88038def383003a01efc1a5971975'
+  'ffe2920a7ad30621625b0966f131c607ed610135a22fbed8ddd78b27da3bfe2346068b022c36d94052c1fa6fb5151198a71e5fe44e2f761ab48e7997ac8cdedd'
+  'c198b2f4f696eb9251cf9c477568b70670840e74f48833984009f66b21a65da1e25f6e009db1c8ce0b0e8ced3fd9896b52407d5e5765df733ff426c647e5c555'
+  'fedd1f68dfd157f57e339720d19d624f0a68544f474494362d18523df64452e6deffa4f7263c97d1f6c40dbde9e6d0a23eb292b5b330b0c5223ee9e47ecf0cc9'
+)
+
+# theirs, then ours
+eval "_theirs_$(declare -f prepare)"
+prepare() {
+  _theirs_prepare
+  local p
+  for p in "${_ours[@]}"; do patch -Np1 < "../$p"; done
+}
