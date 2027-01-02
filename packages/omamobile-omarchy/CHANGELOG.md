@@ -2,7 +2,7 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
-## 0.1.78-1.7 (unreleased)
+## 0.1.78-1.8 (unreleased)
 
 - Nothing to see. The phone's own patches on Omarchy are numbered from 0100 up, so they no longer collide with the
   original project's.
