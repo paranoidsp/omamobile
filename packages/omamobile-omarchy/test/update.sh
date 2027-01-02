@@ -52,6 +52,7 @@ printf '#!/bin/bash\nexit 3\n' >"$fake/systemctl"
 printf '#!/bin/bash\necho "nm-online $*" >>"%s"\n' "$calls" >"$fake/nm-online"
 printf '#!/bin/bash\ncat "%s/net" 2>/dev/null || echo connected\n' "$t" >"$fake/nmcli"
 chmod +x "$fake/nm-online" "$fake/nmcli"
+export OMAMOBILE_UPDATE_KEYS=$t/no-update-keys
 export OMAMOBILE_NM_ONLINE=$fake/nm-online OMAMOBILE_NMCLI=$fake/nmcli OMAMOBILE_RETRY_SETTLE=0
 cat >"$fake/checkupdates" <<EOF
 #!/bin/bash
@@ -717,6 +718,14 @@ case \$1 in
 esac
 EOF
 chmod +x "$fake/update-guard"
+: >"$calls"; : >"$t/guard-state"
+# the device repository's key step: as root, before any package list, and its failure stops nothing
+printf '#!/bin/bash\necho "keys" >>"%s"; exit 1\n' "$calls" >"$fake/update-keys"; chmod +x "$fake/update-keys"
+sed -i '2i echo checkupdates >>"'"$calls"'"' "$fake/checkupdates"
+printf '1234\n' | OMAMOBILE_UPDATE_KEYS=$fake/update-keys python3 -I "$U" start >/dev/null; wait_done
+ok "keys: fetched through sudo -n before the package lists, a failure is passed over" '[[ $(grep -xE "keys|checkupdates|pacman -Syu.*" "$calls" | cut -d" " -f1 | uniq | head -2 | xargs) == "keys checkupdates" ]] && grep -c "^sudo -n $fake/update-keys$" "$calls" >/dev/null && grep -c "^pacman -Syu" "$calls" >/dev/null'
+: >"$calls"; OMAMOBILE_UPDATE_KEYS=$fake/update-keys python3 -I "$U" check --json >/dev/null || true
+ok "keys: looking for updates in the background asks for nothing (no sudo there)" '! grep -c "^keys$\|update-keys" "$calls" >/dev/null'
 : >"$calls"; : >"$t/guard-state"
 printf '1234\n' | OMAMOBILE_UPDATE_GUARD=$fake/update-guard python3 -I "$U" start >/dev/null; wait_done
 ok "guard: snapshot stand-in begins it through sudo -n (rc 0, not 127)" 'grep -c "^sudo -n $fake/update-guard begin$" "$calls" >/dev/null && grep -c "^snapshot rc 0$" "$calls" >/dev/null'

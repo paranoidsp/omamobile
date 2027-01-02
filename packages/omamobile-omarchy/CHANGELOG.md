@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.17 (unreleased)
+
+- A phone that was switched off for months still updates: the update first fetches its repository's current signing key.
+
 ## 0.1.68-1.16 (unreleased)
 
 - The "New kernel at the next restart" notice goes away once the phone has restarted.
