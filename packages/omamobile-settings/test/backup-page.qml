@@ -94,6 +94,51 @@ Rectangle {
             with_({ pending: true }); shot("8-fetched")
             press("backupRestart"); verify(actions.last("restart") !== null)
         }
+        function test_5_share_new() {
+            actions.answer("get", { available: true, on: false, places: ["/run/media/owner/STICK"], user: "owner" })
+            wait(30)
+            press("backupShare")
+            verify(!find(page, "backupPlace").visible); verify(!find(page, "backupSetup").enabled)
+            type("shareComputer", "nas.local"); type("shareShare", "backups"); type("shareFolder", "phone-one")
+            type("shareUser", "sam"); type("sharePassword", " two  spaces ")
+            compare(find(page, "sharePassword").echoMode, TextInput.Password)
+            verify(find(page, "sharePassword").displayText.indexOf("spaces") < 0, "the password is not shown")
+            shot("10-share-new")
+            press("backupSetup")
+            compare(actions.last("setup").input, "//nas.local/backups/phone-one\nsam\n two  spaces \n")
+            actions.answer("setup", { error: "The computer doesn't accept this name and password." })
+            verify(says("doesn't accept")); compare(find(page, "sharePassword").text, " two  spaces ")
+            shot("11-share-refused")
+            find(page, "shareComputer").text = "smb://nas.local/"
+            type("backupOldCode", "ABCDE")
+            press("backupConnect")
+            compare(actions.last("connect").input, "//nas.local/backups/phone-one\nsam\n two  spaces \nABCDE\n")
+        }
+        function test_6_share_saved() {
+            const share = { computer: "nas.local", port: "", share: "backups", folder: "phone-one/phone-backup", user: "" }
+            with_({ share: share, place: "//nas.local/backups/phone-one/phone-backup" })
+            verify(says("Computer: nas.local\nShare: backups\nFolder: phone-one/phone-backup\nName: guest"))
+            press("shareTest"); actions.answer("test", { text: "The place answers, and the backup is there." })
+            verify(says("The place answers"))
+            shot("12-share-saved")
+            press("shareChange")
+            compare(find(page, "editComputer").text, "nas.local")
+            find(page, "editComputer").text = "other.local"
+            shot("13-share-change")
+            press("shareSave")
+            compare(actions.last("share").input, "//other.local/backups/phone-one/phone-backup\n\n\n")
+            actions.answer("share", { text: "Saved." })
+            verify(!find(page, "editComputer").visible)
+        }
+        function test_7_switches() {
+            with_({})
+            press("backupMobile"); compare(actions.last("mobile on").verb, "mobile on")
+            actions.answer("mobile on", { text: "Saved." }); with_({ mobile_data: true })
+            press("backupBattery"); compare(actions.last("battery on").verb, "battery on")
+            actions.answer("battery on", { text: "Saved." }); with_({ mobile_data: true, on_battery: true })
+            page.contentY = 0; find(page, "backupMobile"); page.contentY = find(page, "backupMobile").mapToItem(page.contentItem, 0, 0).y - 120
+            shot("14-settings")
+        }
         function test_4_new_phone() {
             actions.answer("get", { available: true, on: false, places: [], user: "owner" })
             wait(30)

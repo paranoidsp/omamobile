@@ -17,6 +17,8 @@ Flickable {
     property bool busy: false
     property string doing: ""
     property string sure: ""            // a button that wants a second tap
+    property bool shared: false         // the place to set up is a network share
+    property bool editing: false        // the share of the backup is being changed
     property int reqId: -1
     property int getId: -1
     property int soon: 0                // a job was started: look often for a moment
@@ -49,6 +51,9 @@ Flickable {
         else if (doing === "secrets") say(r.text)
         else if (doing === "off") { rows = null; apps = null }
         if (doing === "connect") placeBox.text = codeBox.text = ""
+        if (doing === "setup" || doing === "connect") { newShare.clear(); shared = false }
+        if (doing === "share") { oldShare.clear(); editing = false }
+        if (doing === "share" || doing === "test") say(r.text)
         if (doing === "bring") back()
         look()
     }
@@ -71,6 +76,39 @@ Flickable {
     component Say: SettingsLabel { wrapMode: Text.Wrap; Layout.fillWidth: true }
     component Note: Say { color: SettingsStyle.muted; font.pixelSize: SettingsStyle.fontPx(13) }
     component Act: SettingsButton { Layout.fillWidth: true; enabled: !page.busy && !page.working }
+    component Switched: RowLayout {
+        id: row
+        property string title: ""
+        property string detail: ""
+        property string key: ""
+        property bool on: false
+        property string name: ""
+        Layout.fillWidth: true
+        ColumnLayout {
+            Layout.fillWidth: true; spacing: 2
+            Say { text: row.title }
+            Note { text: row.detail }
+        }
+        SettingsSwitch { objectName: row.name; enabled: !page.busy; checked: row.on; onToggled: page.go([row.key, checked ? "on" : "off"]); Accessible.name: row.title }
+    }
+    component Field: SettingsTextField { Layout.fillWidth: true; inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase }
+    component ShareFields: ColumnLayout {
+        id: fields
+        property string name: ""
+        property string passwordHint: qsTr("Password (none for a guest)")
+        readonly property bool complete: computer.text.trim() !== "" && share.text.trim() !== ""
+        // what the tool reads: the place, and on lines of their own the name and the password, as typed
+        function place() { return "//" + computer.text.trim().replace(/^(smb:)?[\/\\]+|[\/\\]+$/gi, "") + "/" + share.text.trim().replace(/^\/+|\/+$/g, "") + "/" + folder.text.trim().replace(/^\/+/, "") }
+        function input() { Qt.inputMethod.commit(); return place() + "\n" + user.text.trim() + "\n" + password.text + "\n" }
+        function fill(s) { computer.text = s.computer.indexOf(":") >= 0 ? "[" + s.computer + "]" : s.computer; if (s.port) computer.text += ":" + s.port; share.text = s.share; folder.text = s.folder; user.text = s.user; password.text = "" }
+        function clear() { computer.text = share.text = folder.text = user.text = password.text = "" }
+        spacing: 10
+        Field { id: computer; objectName: fields.name + "Computer"; placeholderText: qsTr("Computer: its name or address") }
+        Field { id: share; objectName: fields.name + "Share"; placeholderText: qsTr("Share") }
+        Field { id: folder; objectName: fields.name + "Folder"; placeholderText: qsTr("Folder, one for each phone") }
+        Field { id: user; objectName: fields.name + "User"; placeholderText: qsTr("Name (none for a guest)") }
+        Field { id: password; objectName: fields.name + "Password"; placeholderText: fields.passwordHint; echoMode: TextInput.Password; inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase | Qt.ImhSensitiveData | Qt.ImhHiddenText }
+    }
     component Line: SettingsItemDelegate {
         id: line
         property string title: ""
@@ -89,6 +127,8 @@ Flickable {
         id: column
         width: page.width
         spacing: 10
+        readonly property bool chosenPlace: page.shared ? newShare.complete : placeBox.text.trim() !== ""
+        function placeInput() { return page.shared ? newShare.input() : placeBox.text.trim() + "\n" }
         Say { objectName: "backupSays"; visible: page.status !== ""; text: page.status; color: page.bad ? SettingsStyle.error : SettingsStyle.foreground }
         SettingsBusy { visible: page.busy; running: visible; Layout.alignment: Qt.AlignHCenter }
         Say { visible: page.state_.available === false; text: qsTr("The package omamobile-backup isn't installed.") }
@@ -127,17 +167,19 @@ Flickable {
             spacing: 10
             Say { text: qsTr("Once a day, while it charges, the phone saves your settings and files in a place you choose. They are encrypted before they leave it.") }
             Head { text: qsTr("Where to?") }
-            Note { text: qsTr("A USB stick, a shared folder, or a cloud you have signed in to with rclone.") }
+            Note { text: qsTr("A USB stick, a folder, a network share, or a cloud you have signed in to with rclone.") }
             Repeater {
                 model: page.state_.places || []
-                delegate: Line { required property string modelData; title: modelData; onClicked: placeBox.text = modelData }
+                delegate: Line { required property string modelData; title: modelData; onClicked: { page.shared = false; placeBox.text = modelData } }
             }
-            SettingsTextField { id: placeBox; objectName: "backupPlace"; Layout.fillWidth: true; placeholderText: qsTr("/folder or cloud:folder"); inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase }
-            Act { objectName: "backupSetup"; highlighted: true; enabled: !page.busy && placeBox.text.trim() !== "" && codeBox.text === ""; text: qsTr("Start a new backup there"); onClicked: page.go(["setup"], placeBox.text.trim() + "\n") }
+            Line { objectName: "backupShare"; title: qsTr("Network share (Samba)"); detail: page.shared ? qsTr("Tap again for a folder or a cloud.") : qsTr("A folder that a computer or a network disk shares"); onClicked: page.shared = !page.shared }
+            Field { id: placeBox; objectName: "backupPlace"; visible: !page.shared; placeholderText: qsTr("/folder or cloud:folder") }
+            ShareFields { id: newShare; name: "share"; visible: page.shared }
+            Act { objectName: "backupSetup"; highlighted: true; enabled: !page.busy && column.chosenPlace && codeBox.text === ""; text: qsTr("Start a new backup there"); onClicked: page.go(["setup"], column.placeInput()) }
             Head { text: qsTr("Coming from another phone?") }
             Note { text: qsTr("Choose the place above and type the backup code of that phone.") }
             SettingsTextField { id: codeBox; objectName: "backupOldCode"; Layout.fillWidth: true; placeholderText: qsTr("Backup code, 6 groups of 5"); inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhUppercaseOnly }
-            Act { objectName: "backupConnect"; enabled: !page.busy && placeBox.text.trim() !== "" && codeBox.text.trim() !== ""; text: qsTr("Open that backup"); onClicked: page.go(["connect"], placeBox.text.trim() + "\n" + codeBox.text.trim() + "\n") }
+            Act { objectName: "backupConnect"; enabled: !page.busy && column.chosenPlace && codeBox.text.trim() !== ""; text: qsTr("Open that backup"); onClicked: page.go(["connect"], column.placeInput() + codeBox.text.trim() + "\n") }
         }
 
         // ---- how it stands
@@ -150,6 +192,41 @@ Flickable {
             Say { objectName: "backupDoing"; visible: page.working; text: page.state_.doing === "restore" ? qsTr("Fetching, %1 %").arg(page.state_.percent || 0) : page.state_.doing === "backup" ? qsTr("Backing up, %1 %").arg(page.state_.percent || 0) : qsTr("Starting...") }
             Note { visible: !page.working && !page.state_.warning && text !== ""; text: page.state_.problem || "" }
             Note { text: qsTr("To: %1").arg(page.state_.place || "") + (page.state_.here ? qsTr(" (on this phone: no help when it is lost)") : ""); wrapMode: Text.WrapAtWordBoundaryOrAnywhere }
+
+            // ---- the share it goes to
+            ColumnLayout {
+                visible: !!page.state_.share
+                spacing: 6
+                Head { text: qsTr("Network share (Samba)") }
+                Note { objectName: "shareSaved"; wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    text: !page.state_.share ? "" : qsTr("Computer: %1\nShare: %2\nFolder: %3\nName: %4").arg(page.state_.share.computer + (page.state_.share.port ? ":" + page.state_.share.port : "")).arg(page.state_.share.share).arg(page.state_.share.folder).arg(page.state_.share.user || qsTr("guest")) }
+                Act { objectName: "shareTest"; text: qsTr("Check connection"); onClicked: page.go(["test"]) }
+                Act { objectName: "shareChange"; flat: true; text: page.editing ? qsTr("Don't change it") : qsTr("Change it"); onClicked: { page.editing = !page.editing; if (page.editing) oldShare.fill(page.state_.share) } }
+                ShareFields { id: oldShare; name: "edit"; visible: page.editing; passwordHint: qsTr("Password (empty: as saved)") }
+                Act { objectName: "shareSave"; visible: page.editing; highlighted: true; enabled: !page.busy && !page.working && oldShare.complete; text: qsTr("Check and save"); onClicked: page.go(["share"], oldShare.input()) }
+                Note { text: qsTr("Switching the backup off, below, also removes this share and its password from the phone.") }
+            }
+
+            // ---- when and what
+            ColumnLayout {
+                spacing: 10
+                Head { text: qsTr("Backup settings") }
+                Switched {
+                    name: "backupMobile"; key: "mobile"; on: page.state_.mobile_data === true
+                    title: qsTr("Back up on mobile data")
+                    detail: qsTr("Also on Wi-Fi that counts its data. It can use a lot of it, the first time above all.")
+                }
+                Switched {
+                    name: "backupBattery"; key: "battery"; on: page.state_.on_battery === true
+                    title: qsTr("Back up without the charger")
+                    detail: qsTr("The daily backup also runs on battery, from 30 % up, and uses some of it. The phone isn't woken for it.")
+                }
+                Switched {
+                    name: "backupSecrets"; key: "secrets"; on: page.state_.secrets === true
+                    title: qsTr("Sign-ins and keys")
+                    detail: qsTr("Off: you sign in again on a new phone. On: whoever opens the backup is signed in as you.")
+                }
+            }
 
             ColumnLayout {
                 visible: page.state_.pending === true
@@ -175,15 +252,6 @@ Flickable {
                 Say { visible: page.apps !== null; text: page.apps === null ? "" : page.apps.packages.length + page.apps.flatpaks.length ? qsTr("Missing: %1").arg(page.apps.packages.concat(page.apps.flatpaks).join(", ")) : qsTr("No app is missing.") }
                 Note { visible: page.apps !== null && page.apps.unknown.length > 0; text: page.apps === null ? "" : qsTr("Installed by hand before, not offered here: %1").arg(page.apps.unknown.join(", ")) }
                 Act { visible: page.apps !== null && page.apps.packages.length + page.apps.flatpaks.length > 0; text: qsTr("Install them"); onClicked: page.go(["install"]) }
-                RowLayout {
-                    Layout.fillWidth: true
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
-                        Say { text: qsTr("Sign-ins and keys") }
-                        Note { text: qsTr("Off: you sign in again on a new phone. On: whoever opens the backup is signed in as you.") }
-                    }
-                    SettingsSwitch { objectName: "backupSecrets"; enabled: !page.busy && !page.working; checked: page.state_.secrets === true; onToggled: page.go(["secrets", checked ? "on" : "off"]); Accessible.name: qsTr("Sign-ins and keys") }
-                }
                 Say { visible: page.state_.unconfirmed === true; text: qsTr("You haven't said that you wrote the backup code down. Without it the backup is no help on another phone."); color: SettingsStyle.warning }
                 Act { objectName: "backupNewCode"; flat: page.state_.unconfirmed !== true; text: page.sure === "code" ? qsTr("The old code stops. Make a new one?") : qsTr("New backup code"); onClicked: page.twice("code", ["code"]) }
                 Act { objectName: "backupOff"; flat: true; text: page.sure === "off" ? qsTr("Only the code opens the old backups then. Switch off?") : qsTr("Switch the backup off"); onClicked: page.twice("off", ["off"]) }
