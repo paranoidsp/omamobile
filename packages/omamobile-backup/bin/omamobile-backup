@@ -487,6 +487,11 @@ def warn_owner(c, state):
 
 # ---------- the jobs
 
+def hold_sleep(verb, *args):
+    """a phone with omamobile-hold lets a running backup finish before it sleeps, for as long as its settings say"""
+    if shutil.which("omamobile-hold"):
+        subprocess.run(["omamobile-hold", verb, "backup", *args], check=False)
+
 def backup(manual):
     c, state = conf(), load(STATE + "/state.json")
     if os.path.exists(PENDING):
@@ -505,6 +510,7 @@ def backup(manual):
     note(last_try=start, doing="backup", percent=0)
     log("Backup started" + (" by hand." if manual else "."))
     ended = "failed"
+    hold_sleep("take", "--pid", str(os.getpid()), "--for", "14400", "--transfer")
     try:
         restic("unlock")   # only what a cut left: restic keeps the locks of others that still run
         have = [s["id"] for s in snapshots()]
@@ -549,6 +555,7 @@ def backup(manual):
         note(problem=str(x))
         raise
     finally:
+        hold_sleep("drop")
         note(doing="")
         remove(staged)
         log(f"Backup {ended}, after {int(time.time() - start)} s.")

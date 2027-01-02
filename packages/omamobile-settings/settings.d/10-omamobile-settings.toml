@@ -501,11 +501,25 @@ short = "sleep"
 glance = true
 page = "Power & Battery"
 section = "Sleep"
-summary = "Saves battery. Calls, texts, alarms and the power key wake it; chat messages wait until it wakes. Awake during calls, music, downloads, updates, remote sessions (SSH) and Stay awake; some phones also while charging."
+summary = "Saves battery. Calls, texts, alarms and the power key wake it; chat messages wait until it wakes. Awake during calls, music, updates, remote sessions (SSH) and Stay awake; some phones also while charging. Agents and downloads finish first, see below."
 type = "bool"
 default = false
 toggle = "omamobile-sleep"
 requires = ["test", "-x", "/usr/bin/omamobile-sleepd"]
+
+["power.finish_before_sleep"]
+title = "Let agents finish before sleep"
+short = "finish first"
+page = "Power & Battery"
+section = "Sleep"
+summary = "How long a working agent, a download or a backup may keep the phone awake once the screen is off. Then it pauses until the phone wakes; nothing is ended. Off: sleep at once. Calls, music, updates and alarms aren't limited. Under 20 % battery nothing is waited for."
+keywords = "agent claude download upload backup sleep power key wait finish"
+type = "enum"
+choices = ["off", "10", "30", "done"]
+labels = { off = "Off", "10" = "10 min", "30" = "30 min", done = "Until done" }
+set = ["/usr/bin/omamobile-sleepd", "finish", "{value}"]
+get = ["/usr/bin/omamobile-sleepd", "finish"]
+requires = ["test", "-x", "/usr/bin/omamobile-hold"]
 
 ["power.sleep_now"]
 title = "Sleep now button"

@@ -171,6 +171,7 @@ Item {
       Quickshell.started = []
       Quickshell.executed = []
       writeFile("run/omamobile-alarm.json", "")
+      writeFile("run/omamobile-sleep-waits", "")
       Quickshell.responder = function(argv) {
         var cmd = argv.join(" ")
         // The notifications service's forget: the file goes.
@@ -221,6 +222,21 @@ Item {
       harness.view.blankSerial += 1
       harness.view.displayDark = true
       settle()
+    }
+
+    // Patch 0076: the line while the phone waits for an agent before it sleeps.
+    function test_sleep_waits_for_an_agent() {
+      var line = one("lockGlanceSleepWaits")
+      compare(line.visible, false, "nothing without the file")
+      writeFile("run/omamobile-sleep-waits", "agent\n")
+      settle()
+      compare(line.visible, true)
+      compare(line.text, "Sleeps when the agent is done")
+      verify(line.contentWidth <= line.width, "one line, not cut")
+      if (TestEnv.SHOTS) grabImage(harness.view).save(TestEnv.SHOTS + "/sleep-waits.png")
+      writeFile("run/omamobile-sleep-waits", "\n")
+      settle()
+      compare(line.visible, false, "gone when the agent is done")
     }
 
     // A ringing alarm (patch 0058).

@@ -73,6 +73,9 @@ install -d "$destination/usr/lib/systemd/user/graphical-session.target.wants"
 ln -sfn ../omamobile-osk-guard.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-osk-guard.service"
 # Sleep on screen-off, for every user's graphical session; it does nothing
 # until the user turns the omamobile-sleep toggle on.
+# Claude Code holds the phone awake while it works (omamobile-hold): a drop-in
+# beside the managed settings, which adds to a person's own hooks and changes none.
+install -Dm644 claude/50-omamobile-hold.json "$destination/etc/claude-code/managed-settings.d/50-omamobile-hold.json"
 install -Dm644 systemd/user/omamobile-sleepd.service "$destination/usr/lib/systemd/user/omamobile-sleepd.service"
 ln -sfn ../omamobile-sleepd.service "$destination/usr/lib/systemd/user/graphical-session.target.wants/omamobile-sleepd.service"
 # Double tap to wake (hypr/phone.lua turns Hyprland's wake on touch off), for

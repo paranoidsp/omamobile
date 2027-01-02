@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-102 (unreleased)
+
+- Power & Battery > Let agents finish before sleep: off, 10 min, 30 min, until done.
+
 ## 0.2.0-101 (unreleased)
 
 - Backup: a network share (Samba) as the place, without mounting it: computer, share, folder, name and password, or as a

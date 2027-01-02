@@ -16,6 +16,8 @@
 #                             /usr/share/omamobile/sleep-now, only with a wake clock set before every sleep).
 #   omamobile-sleepd offer [on|off]
 #                             whether "Sleep now" is there, or the user's choice (Settings)
+#   omamobile-sleepd finish [off|10|30|done]
+#                             how long agents, downloads and backups may finish first (Settings; 10 minutes)
 #   omamobile-sleepd check    print what would stop sleep now; exit 0 if nothing
 #
 # The watcher asks for sleep with "systemctl suspend" (logind: its inhibitors
@@ -54,7 +56,17 @@
 #     than OMAMOBILE_SLEEP_NET_RATE bytes a second (100000) on average since the
 #     last check, or since the screen went off or the phone woke. Browsers and
 #     app stores say nothing to logind about their downloads, so the traffic is
-#     what tells. Messages and mail in the background stay far below that.
+#     what tells. Messages and mail in the background stay far below that;
+#   - something holds the phone with omamobile-hold (an agent in the middle of
+#     its work, a backup).
+#
+# The last two only finish: for 10 minutes counted from when the screen went
+# dark (the "finish" setting: off, 10 or 30 minutes, until done), not under
+# 20 % battery off the charger, and not after "Sleep now". Nothing is ended,
+# the sleep only pauses it. When the last hold goes, sleep follows after the
+# grace. While an agent's hold counts, $XDG_RUNTIME_DIR/omamobile-sleep-waits
+# says "agent" and the lock screen's glance says so. Holds are read without
+# starting a process (one that is over or whose process is gone is removed).
 set -u
 
 int() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo "$2"; }
@@ -118,6 +130,12 @@ offered=${OMAMOBILE_SLEEP_OFFERED:-/usr/share/omamobile/sleep-now}
 offer_choice=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/sleep-now
 # What sets the wake clock before every sleep: with an older device package it isn't there.
 wake_clock=${OMAMOBILE_WAKE_CLOCK:-/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-sm8150-wake.conf}
+
+# Holds (omamobile-hold) and the setting for how long they and a download count.
+hold_dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-hold
+finish_choice=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/finish-before-sleep
+waits_file=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-sleep-waits
+dark_since=
 
 log() { echo "omamobile-sleepd: $*"; }
 
@@ -276,6 +294,74 @@ net_check() {
   net_at=$1 net_last=$net_bytes net_known=1
 }
 
+# Under 20 % and no charger that gives power: only what isn't limited counts.
+low_battery() {
+  local d type scope v percent=
+  for d in "$sys"/class/power_supply/*; do
+    { read -r type <"$d/type"; } 2>/dev/null || continue
+    if [[ $type == Battery ]]; then
+      scope=; { read -r scope <"$d/scope"; } 2>/dev/null
+      [[ $scope == Device || -n $percent ]] && continue
+      { read -r v <"$d/capacity"; } 2>/dev/null && [[ $v =~ ^[0-9]+$ ]] && percent=$v
+      { read -r v <"$d/status"; } 2>/dev/null && [[ $v == Charging ]] && return 1
+    else
+      { read -r v <"$d/online"; } 2>/dev/null && [[ $v == 1 ]] && return 1
+    fi
+  done
+  [[ -n $percent ]] && ((percent < 20))
+}
+
+# May work that only finishes (a hold, a download) still keep the phone awake?
+# Not after "Sleep now", not past the setting's time since the screen went dark.
+finish_open() {
+  local choice= limit=600
+  [[ -e $asked ]] && return 1
+  { read -r choice <"$finish_choice"; } 2>/dev/null
+  case $choice in off) return 1 ;; 30) limit=1800 ;; done) limit=-1 ;; esac
+  if ((limit >= 0)) && [[ -n $dark_since ]]; then
+    now
+    ((t - dark_since < limit)) || return 1
+  fi
+  ! low_battery
+}
+
+# The holds that count, into $held (the first one's name) and $held_agent. The
+# others (over, or their process gone) are removed.
+read_holds() {
+  local f pid since end kind line
+  local -a st
+  held= held_agent=
+  for f in "$hold_dir"/*; do
+    [[ -f $f ]] || continue
+    pid= since= end= kind=
+    { read -r pid since end kind <"$f"; } 2>/dev/null
+    now
+    line=
+    [[ $pid =~ ^[0-9]+$ ]] && { read -r line <"$proc/$pid/stat"; } 2>/dev/null
+    read -ra st <<<"${line##*) }"
+    if [[ -n $line && ${st[0]:-} != Z && ${st[19]:-} == "$since" && $end =~ ^[0-9]+$ ]] && ((end > t)); then
+      [[ -n $held ]] || held=${f##*/}
+      [[ $kind == transfer ]] || held_agent=1
+    else
+      rm -f "$f"
+    fi
+  done
+  [[ -n $held ]]
+}
+
+hold_counts() { read_holds && finish_open; }
+
+# Tells the lock screen's glance, writing in place (its watch stays) and only on a change.
+waits_said=
+say_waits() { # agent|""
+  [[ $1 == "$waits_said" ]] && return 0
+  waits_said=$1
+  { echo "$1" >"$waits_file"; } 2>/dev/null
+}
+look_waits() {
+  if [[ ! -e $stay_awake ]] && hold_counts && [[ -n $held_agent ]]; then say_waits agent; else say_waits ""; fi
+}
+
 # Why sleep isn't allowed now; prints nothing and fails when it is.
 refusal() {
   local who
@@ -291,7 +377,9 @@ refusal() {
   who=$(playing)
   [[ -n $who ]] && { echo "audio is playing ($who)"; return 0; }
   who=$(alarm_due) && { echo "an alarm is due soon ($who)"; return 0; }
-  ((net_rate > net_limit)) && { echo "a download or upload is running"; return 0; }
+  ((net_rate > net_limit)) && finish_open && { echo "a download or upload is running"; return 0; }
+  # Last: only then is it the one thing that keeps the phone awake.
+  hold_counts && { echo "work is finishing first ($held)"; return 0; }
   return 1
 }
 
@@ -458,7 +546,7 @@ watch() {
   local t ok fail woke last_ok last_fail off_since= deadline=0 requested=-1 cause= said= reason now_at= refused_at= off_said=
   local tries=0 why= open_said=
   local last_pmic_keys pmic_keys pmic_key_woke last_radio radio
-  local inhibitors refused_inh= last_ssh= audio= quiet_since=
+  local inhibitors refused_inh= last_ssh= audio= quiet_since= held held_agent
   read_radio; last_radio=$radio
   last_ok=$(count success)
   last_fail=$(count fail)
@@ -467,7 +555,8 @@ watch() {
   trap 'want_now=1 evt=1' USR1
   trap 'resumed_evt=1 evt=1' USR2
   listen & mon=$!
-  trap 'stop_listener' EXIT
+  trap 'say_waits ""; stop_listener' EXIT
+  waits_said=-; say_waits ""
   log "watching: sleep ${after_off} s after the screen goes off behind a secure lock, ${grace} s after a dark resume (toggle omamobile-sleep)"
   while :; do
     now
@@ -478,11 +567,18 @@ watch() {
     # signal and a power-key wake after one must light the PIN pad now, not
     # at the next full check.
     # An inhibitor that came or went, or the end of the last SSH connection's
-    # linger, ends the wait: a full check now.
+    # linger, ends the wait: a full check now. The last hold gone (or its time
+    # over) starts the grace, and a download past its time is looked at now.
+    if [[ -n $refused_at && $reason == "work is finishing first"* ]] && ! hold_counts; then
+      refused_at= said= requested=-1 deadline=$((t + grace)) cause="the work is done, ${grace} s grace"
+    elif [[ -n $refused_at && $reason == "a download"* ]] && ! finish_open; then
+      refused_at=
+    fi
     if [[ -n $refused_at ]] && ((!evt && t < refused_at + recheck)) && dark && no_resume; then
       read_inhibitors
       if ssh_seen; then last_ssh=$t; fi
       if [[ $inhibitors == "$refused_inh" ]] && ! { [[ $reason == *SSH* ]] && ((t - last_ssh >= ssh_linger)); }; then
+        look_waits
         pause "$poll"
         continue
       fi
@@ -538,13 +634,17 @@ watch() {
     fi
     # A power-key request stays good for a few seconds: the panel may still
     # be powering off when it comes.
-    if ((want_now)); then want_now=0 now_at=$t; fi
+    # The key also says the screen has just gone dark, if a short lit spell went unseen.
+    if ((want_now)); then want_now=0 now_at=$t dark_since=; fi
     [[ -n $now_at ]] && ((t - now_at > 5)) && now_at=
     if [[ -e $asked ]] && unlocked; then rm -f "$asked"; log "unlocked: sleep now is over"; fi
     [[ -e $asked ]] || tries=0
     local is_enabled=0
     if enabled; then is_enabled=1; fi
     if ((!is_enabled)); then why=off; elif ! screen_off; then why=lit; open_said=; elif ! secure; then why=open; else why=; fi
+    # Since when the screen is dark; a dark resume doesn't start it again.
+    if [[ $why == off || $why == lit ]]; then dark_since=; else : "${dark_since:=$t}"; fi
+    if ((is_enabled)); then look_waits; else say_waits ""; fi
     if [[ -n $why ]]; then
       off_since= said= requested=-1 audio= last_ssh=
       # Dark but not locked (the time before "Lock after" has passed, or no lock): the battery history counts it.
@@ -612,6 +712,14 @@ case "${1:-}" in
   "")
     watch
     ;;
+  finish)
+    case ${2:-} in
+      off | 10 | 30 | done) mkdir -p "${finish_choice%/*}" && echo "$2" >"$finish_choice.new" && mv "$finish_choice.new" "$finish_choice" || exit 1 ;;
+      "") choice=; { read -r choice <"$finish_choice"; } 2>/dev/null
+        case $choice in off | 30 | done) echo "$choice" ;; *) echo 10 ;; esac ;;
+      *) echo "Usage: omamobile-sleepd finish [off|10|30|done]" >&2; exit 2 ;;
+    esac
+    ;;
   once-offered)
     is_offered
     ;;
@@ -665,7 +773,7 @@ case "${1:-}" in
     echo "nothing stops sleep"
     ;;
   *)
-    echo "Usage: omamobile-sleepd [now|once|once-offered|offer|check]" >&2
+    echo "Usage: omamobile-sleepd [now|once|once-offered|offer|finish|check]" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+# Lock: "Sleeps when the agent is done" on the glance while a hold of the
+# phone shell (omamobile-hold: an agent in the middle of its work) is what
+# keeps the phone awake. omamobile-sleepd writes "agent" or an empty line to
+# $XDG_RUNTIME_DIR/omamobile-sleep-waits; read only while the glance is up,
+# as the alarm's file is. Without the phone shell the line never shows.
+#
+# Against Omarchy 4.5.0-3, after 0023 and 0057.
+
+diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
+index 53f8f0b..a847634 100644
+--- i/shell/plugins/lock/LockGlance.qml
++++ w/shell/plugins/lock/LockGlance.qml
+@@ -54,6 +54,8 @@ Item {
+   property string weatherRaw: ""
+   // "Charging · 1,234 mA" from the lock's battery (LockBattery), or "".
+   property string chargeText: ""
++  // "agent" while the phone waits for one before it sleeps.
++  property string sleepWaits: ""
+   // omamobile (0058): the alarm that rings, from the file that `mobile-os`
+   // keeps while one can be heard or felt; null without one, and never on the
+   // style preview's copy. Its two buttons take the cards' place.
+@@ -378,6 +380,15 @@ Item {
+     onFileChanged: reload()
+   }
+ 
++  FileView {
++    path: glance.active ? Quickshell.env("XDG_RUNTIME_DIR") + "/omamobile-sleep-waits" : ""
++    watchChanges: true
++    printErrors: false
++    onLoaded: glance.sleepWaits = text().trim()
++    onLoadFailed: glance.sleepWaits = ""
++    onFileChanged: reload()
++  }
++
+   FileView {
+     id: alarmFile
+     path: glance.active ? Quickshell.env("XDG_RUNTIME_DIR") + "/omamobile-alarm.json" : ""
+@@ -541,6 +552,20 @@ Item {
+           elide: Text.ElideRight
+         }
+ 
++        Text {
++          objectName: "lockGlanceSleepWaits"
++          width: parent.width
++          topPadding: Style.space(6)
++          visible: glance.sleepWaits === "agent"
++          horizontalAlignment: Text.AlignHCenter
++          textFormat: Text.PlainText
++          text: "Sleeps when the agent is done"
++          color: Commons.Color.lock.placeholder
++          font.family: Style.font.family
++          font.pixelSize: Style.font.title
++          elide: Text.ElideRight
++        }
++
+         Text {
+           objectName: "lockGlanceWeather"
+           width: parent.width

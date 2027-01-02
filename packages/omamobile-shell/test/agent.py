@@ -165,5 +165,22 @@ check("ten minutes are too short for a short conversation", not t.expired())
 t.tokens = A.LONG
 check("and enough for a long one", t.expired())
 
+# The phone finishes before it sleeps while the desk's session works, not while it waits for the owner.
+calls = []
+A.hold = lambda verb, *args: calls.append(verb)
+t = T(); t.start()
+def holds(**state):
+    t.phase, t.pending, t.agents, t.background = "idle", None, 0, False
+    for name, value in state.items(): setattr(t, name, value)
+    t.hold()
+    return t.held is not None
+for state, want in (({"phase": "working"}, True), ({"phase": "waiting"}, False), ({}, False), ({"background": True}, True),
+                    ({"agents": 1}, True), ({"phase": "waiting", "agents": 1}, False), ({"pending": "words"}, True), ({}, False)):
+    check("holds the phone awake: %s for %r" % (want, state), holds(**state) == want)
+holds(phase="working"); holds(phase="working")
+check("taken and dropped once at each change", calls[-2:] == ["drop", "take"], calls)
+t.hold(False)
+check("dropped when the desk ends", calls[-1] == "drop" and t.held is None, calls)
+
 shutil.rmtree(W, ignore_errors=True)
 sys.exit(1 if failed else 0)

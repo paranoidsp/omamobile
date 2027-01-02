@@ -2,6 +2,10 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.68-1.18 (unreleased)
+
+- The lock screen says "Sleeps when the agent is done" while the phone waits for an agent before it sleeps.
+
 ## 0.1.68-1.17 (unreleased)
 
 - A phone that was switched off for months still updates: the update first fetches its repository's current signing key.
