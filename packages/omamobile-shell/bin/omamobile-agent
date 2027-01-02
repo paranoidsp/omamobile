@@ -238,6 +238,14 @@ def prepare_dir():
             f.write("# Notes\n\n## Preferences\n\n## Open jobs\n\n## Last results\n")
 
 
+def hold(verb, *args):
+    try:
+        subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "omamobile-hold"), verb, "audio-button",
+                        *args], stdout=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 # ---------------------------------------------------------------- the desk
 
 class Desk:
@@ -258,6 +266,7 @@ class Desk:
         self.claude = None
         self.saved = self.viewer = None
         self.clients = {}           # socket -> (is it the shell, bytes so far)
+        self.held = None            # when the phone was last asked to finish first (omamobile-hold)
         self.notice = None
         self.timer = os.timerfd_create(time.CLOCK_BOOTTIME, flags=os.TFD_CLOEXEC | os.TFD_NONBLOCK)
 
@@ -458,7 +467,21 @@ class Desk:
 
     # -- the loop
 
+    def hold(self, on=None):
+        """While it works, the phone finishes before it sleeps. Not while it waits for the owner."""
+        if on is None:
+            on = self.phase == "working" or self.pending is not None or \
+                (self.phase != "waiting" and (self.agents > 0 or self.background))
+        now = time.monotonic()
+        if on and (self.held is None or now - self.held > 600):
+            self.held = now
+            hold("take", "--pid", str(os.getpid()))
+        elif not on and self.held is not None:
+            self.held = None
+            hold("drop")
+
     def save(self):
+        self.hold()
         state = {"phase": self.phase, "queued": len(self.queue) + bool(self.pending), "unseen": self.unseen,
                  "question": self.question, "answer": self.answer, "note": self.note,
                  "tokens": self.tokens, "session": self.session,
@@ -588,6 +611,7 @@ class Desk:
         self.close()
 
     def close(self):
+        self.hold(False)
         if self.notice and self.notice.poll() is None and not self.unseen:
             self.notice.terminate()
         tmux("kill-server")

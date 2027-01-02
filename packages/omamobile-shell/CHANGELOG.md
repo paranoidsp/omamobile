@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.217-1.4 (unreleased)
+
+- The power key no longer freezes an agent in the middle of its work: with sleep on, the phone sleeps once Claude Code or
+  the audio button's agent is done or asks you something, after 10 minutes at most. The lock screen says so. Settings >
+  Power & Battery > Let agents finish before sleep: off, 10 min, 30 min, until done. Downloads now have the same limit;
+  "Until done" waits for them as before. Under 20 % battery nothing is waited for, and "Sleep now" doesn't wait.
+
 ## 0.2.217-1.2 (unreleased)
 
 - With everything of 0.2.189-1.63: the lock after a slow start, and the first questions.

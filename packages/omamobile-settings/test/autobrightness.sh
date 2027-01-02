@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MIT
 # The auto-brightness daemon against a fake sensor and screen (--fake), its curve, and its setting backend.
 set -euo pipefail
+# a time limit of its own: a daemon left behind once kept a run waiting for 1500 s
+[[ -n ${AUTOBRIGHTNESS_TIMED:-} ]] || AUTOBRIGHTNESS_TIMED=1 exec timeout -k 10 300 bash "$0" "$@"
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-t=$(mktemp -d); trap 'touch "$t/d/stop" 2>/dev/null; rm -rf "$t"' EXIT
+# the daemons are ended by signal: removing their folder takes the stop file with it before they may have seen it
+t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$t"' EXIT
 d=$t/d; mkdir -p "$d" "$t/f"
 export XDG_CONFIG_HOME=$t/conf
 n=0; ok() { n=$((n + 1)); echo "ok $n - $1"; }; no() { echo "not ok - $1" >&2; exit 1; }
@@ -67,8 +70,11 @@ ok "no bias is learned at the floor"
 echo 0 >"$d/lit"; for _ in $(seq 100); do grep -q '"enabled": true' "$d/state.json" && grep -q '"screen_off": true' "$d/state.json" && break; sleep 0.1; done
 grep -q '"enabled": true' "$d/state.json" && grep -q '"screen_off": true' "$d/state.json" || no "state: enabled but screen off"
 echo 1 >"$d/lit"; ok "the state file tells screen-off from disabled"
-printf 'on=0\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"; echo 30 >"$d/out"; sleep 0.5
-[[ $(cat "$d/out") == 30 && $(cat "$d/claimed") == 0 ]] || no "off: idle and released"; ok "off: the daemon idles and releases the sensor"
+printf 'on=0\nbias=0\n' >"$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
+# released first, then the hand: a tick that had read "on" could still write over it (failed once on a loaded runner)
+for _ in $(seq 100); do [[ $(cat "$d/claimed") == 0 ]] && break; sleep 0.1; done
+echo 30 >"$d/out"; sleep 0.5
+[[ $(cat "$d/out") == 30 && $(cat "$d/claimed") == 0 ]] || no "off: idle and released (brightness $(cat "$d/out"), claimed $(cat "$d/claimed"))"; ok "off: the daemon idles and releases the sensor"
 touch "$d/stop"; wait $pid; ok "it stops cleanly"
 b=$here/backends/autobrightness.sh; rm -f "$XDG_CONFIG_HOME/omamobile/autobrightness.conf"
 [[ $("$b" get on) == off ]] || no "default off"; echo on=1 >"$AUTOBRIGHTNESS_DEFAULT"; [[ $("$b" get on) == on ]] || no "device default on"

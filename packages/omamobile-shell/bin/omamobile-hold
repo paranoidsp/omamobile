@@ -1,0 +1,131 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-hold: ask the phone to finish something before it sleeps. While a
+# hold counts, omamobile-sleepd doesn't put the phone to sleep after the screen
+# goes off, for as long as Settings > Power & Battery > "Let agents finish
+# before sleep" allows (10 minutes as shipped), and not under 20 % battery off
+# the charger. "Sleep now" ignores holds.
+#
+#   omamobile-hold take NAME [--pid PID] [--for SECONDS] [--transfer]
+#   omamobile-hold renew NAME [--for SECONDS]
+#   omamobile-hold drop NAME
+#   omamobile-hold list
+#   omamobile-hold claude    Claude Code's hooks report here (the hook's JSON on stdin), see
+#                            /etc/claude-code/managed-settings.d/50-omamobile-hold.json
+#
+# An agent takes a hold when it starts to work and drops it when it is done or
+# waits for its person:
+#
+#   omamobile-hold take myagent --pid $$; my-work; omamobile-hold drop myagent
+#
+# A hold counts only while the process PID lives (the caller's parent without
+# --pid) and for SECONDS (3600), so a crash can't keep the phone awake. NAME is
+# letters, digits, dot, dash and underscore. --transfer marks a download,
+# upload or backup: it holds the same way, and the lock screen doesn't say an
+# agent is working.
+#
+# One file per hold in $XDG_RUNTIME_DIR/omamobile-hold: "PID START END KIND",
+# START being the process's start time, so a reused number doesn't count.
+set -u
+
+dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/omamobile-hold
+proc=${OMAMOBILE_SLEEP_PROCFS:-/proc}
+now() {
+  if [[ -n ${OMAMOBILE_SLEEP_CLOCK:-} ]]; then read -r t <"$OMAMOBILE_SLEEP_CLOCK"; else printf -v t '%(%s)T' -1; fi
+}
+usage() { echo "Usage: omamobile-hold take|renew|drop NAME [--pid PID] [--for SECONDS] [--transfer] | list" >&2; exit 2; }
+
+# A process's state, parent and start time from its stat line, into $st, $ppid and $start.
+stat_of() {
+  local line
+  local -a f
+  { read -r line <"$proc/$1/stat"; } 2>/dev/null || return 1
+  read -ra f <<<"${line##*) }"
+  st=${f[0]:-} ppid=${f[1]:-} start=${f[19]:-}
+  [[ -n $start ]]
+}
+
+put() { # name pid start end kind
+  mkdir -p -m 700 "$dir" && echo "$2 $3 $4 $5" >"$dir/.$1.$$" && mv -f "$dir/.$1.$$" "$dir/$1"
+}
+
+# The agent that runs a hook: the nearest ancestor that isn't a shell or a wrapper.
+agent_pid() {
+  local p=$PPID comm
+  while ((p > 1)); do
+    { read -r comm <"$proc/$p/comm"; } 2>/dev/null || break
+    case $comm in
+      sh | bash | dash | zsh | fish | timeout | env) stat_of "$p" || break; p=$ppid ;;
+      *) echo "$p"; return ;;
+    esac
+  done
+  echo "$PPID"
+}
+
+# Claude Code's hooks. The turn is held under claude-SESSION, jobs that go on in
+# the background under claude-SESSION-jobs. Prints nothing and never fails: a
+# hook's output and exit status are read by the session.
+claude_hook() {
+  local -a h
+  mapfile -t h < <(jq -r '.hook_event_name, .session_id, (.notification_type // ""),
+    ([.background_tasks[]? | select((.status // "running") | . == "running" or . == "pending")] | length)' 2>/dev/null)
+  local event=${h[0]:-} session=${h[1]:-} notice=${h[2]:-} jobs=${h[3]:-0}
+  session=${session//[^A-Za-z0-9._-]/}
+  [[ -n $event && -n $session ]] || return 0
+  local turn=claude-$session
+  case $event in
+    UserPromptSubmit | PostToolUse | PostToolUseFailure | PermissionDenied) "$0" take "$turn" --pid "$(agent_pid)" ;;
+    PermissionRequest) "$0" drop "$turn" ;;
+    Notification) case $notice in permission_prompt | elicitation_dialog | idle_prompt) "$0" drop "$turn" ;; esac ;;
+    Stop | SubagentStop)
+      [[ $event == Stop ]] && "$0" drop "$turn"
+      if ((jobs > 0)); then [[ $event == Stop ]] && "$0" take "$turn-jobs" --pid "$(agent_pid)"
+      else "$0" drop "$turn-jobs"
+      fi ;;
+    StopFailure | SessionEnd) "$0" drop "$turn"; "$0" drop "$turn-jobs" ;;
+  esac
+  return 0
+}
+
+verb=${1:-}
+[[ $# -gt 0 ]] && shift
+case $verb in
+  claude) claude_hook >/dev/null 2>&1; exit 0 ;;
+  list)
+    now
+    for f in "$dir"/*; do
+      [[ -f $f ]] || continue
+      read -r pid since end kind <"$f" || continue
+      stat_of "$pid" && [[ $st != Z && $start == "$since" ]] && ((end > t)) && echo "${f##*/}: $kind, process $pid, $((end - t)) s left"
+    done
+    exit 0 ;;
+  take | renew | drop) ;;
+  *) usage ;;
+esac
+
+name=${1:-}
+[[ $name =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$ ]] || usage
+shift
+pid=$PPID seconds=3600 kind=agent
+while (($#)); do
+  case $1 in
+    --pid) pid=${2:-}; shift ;;
+    --for) seconds=${2:-}; shift ;;
+    --transfer) kind=transfer ;;
+    *) usage ;;
+  esac
+  shift
+done
+[[ $pid =~ ^[0-9]+$ && $seconds =~ ^[0-9]{1,6}$ ]] || usage
+
+case $verb in
+  drop) rm -f "$dir/$name" ;;
+  take)
+    stat_of "$pid" || { echo "omamobile-hold: no process $pid" >&2; exit 1; }
+    now
+    put "$name" "$pid" "$start" $((t + 10#$seconds)) "$kind" ;;
+  renew)
+    { read -r pid since end kind <"$dir/$name"; } 2>/dev/null || { echo "omamobile-hold: no hold $name" >&2; exit 1; }
+    now
+    put "$name" "$pid" "$since" $((t + 10#$seconds)) "$kind" ;;
+esac

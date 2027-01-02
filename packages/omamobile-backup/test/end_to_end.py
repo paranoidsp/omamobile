@@ -376,6 +376,7 @@ for name, body in {
         "ip": 'cat "$STUB/routes" 2>/dev/null || echo \'[{"dev":"wlan0","metric":600}]\'',
         "nmcli": 'cat "$STUB/metered" 2>/dev/null || echo no',
         "notify-send": 'echo "$@" >> "$STUB/notices"',
+        "omamobile-hold": 'echo "$@" >> "$STUB/holds"',
         "systemctl": "exit 0",
         "pacman": 'case $1 in -Qqe) printf "app-one\\napp-two\\nown-thing\\nlinux-phone\\nomamobile-device-x\\n";; '
                   '-Qq) cat "$STUB/installed" 2>/dev/null;; -Slq) printf "app-one\\napp-two\\nlinux-phone\\n";; esac',
@@ -454,6 +455,9 @@ try:
     before = tree(a.home)
     rc, said = a.run("auto")
     ok(rc == 0 and len(store("snapshots")) == 1, "the first backup, by itself", said)
+    holds = open(f"{T}/a/holds").read().split("\n")
+    ok(holds[0].startswith("take backup --pid ") and holds[0].endswith(" --transfer") and holds[1:] == ["drop backup", ""],
+       "it holds the phone awake while it runs, and lets go", holds)
     ok(a.run("auto") == (0, "") and len(store("snapshots")) == 1, "again on the same day: nothing")
     ok(not readable(f"{T}/stick"), "nothing readable at the place: no name, no text, no host, no user", readable(f"{T}/stick"))
     ok(a.json("status")["last_ok"] > time.time() - 120 and a.json("status")["files"] > 40, "the state says when and how much")

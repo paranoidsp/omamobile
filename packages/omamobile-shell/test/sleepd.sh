@@ -7,9 +7,10 @@
 # a successful suspend in the fake suspend_stats and moves the clock ten
 # minutes on, as a real sleep would.
 set -euo pipefail
+unset XDG_STATE_HOME
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-F=$t/bin; mkdir -p "$F" "$t/sys/power/suspend_stats" "$t/sys/class/backlight/panel" "$t/proc" "$t/home"
+F=$t/bin; mkdir -p "$F" "$t/run" "$t/sys/power/suspend_stats" "$t/sys/class/backlight/panel" "$t/proc" "$t/home"
 fail() { printf 'not ok - %s\n' "$1" >&2; sed 's/^/# /' "$t/log" "$t/out" >&2 2>/dev/null; exit 1; }
 fake() { printf '#!/bin/bash\nT=%q\n%s\n' "$t" "$2" >"$F/$1"; chmod +x "$F/$1"; }
 
@@ -31,6 +32,8 @@ if [[ -f $T/off_at ]] && (( $(cat "$T/clock") >= $(cat "$T/off_at") )); then rm 
 # "the screen lights up" at a given time; "the inhibitor is released" at a given time.
 if [[ -f $T/lit_at ]] && (( $(cat "$T/clock") >= $(cat "$T/lit_at") )); then rm -f "$T/lit_at"; echo 0 >"$T/sys/class/backlight/panel/bl_power"; echo true >"$T/dpms"; fi
 if [[ -f $T/release_at ]] && (( $(cat "$T/clock") >= $(cat "$T/release_at") )); then rm -f "$T/release_at" "$T"/inh/*; : >"$T/inhibitors"; fi
+# "the agent is done" at a given time.
+if [[ -f $T/done_at ]] && (( $(cat "$T/clock") >= $(cat "$T/done_at") )); then rm -f "$T/done_at" "$T"/run/omamobile-hold/*; fi
 # "the last SSH connection closes" at a given time.
 if [[ -f $T/ssh_end ]] && (( $(cat "$T/clock") >= $(cat "$T/ssh_end") )); then rm -f "$T/ssh_end" "$T/proc/net/tcp"; : >"$T/ssh"; fi
 # "a sleep logind never announced ends" at a given time (a raw freeze, as a sleep series does it): the
@@ -90,12 +93,12 @@ reset() {
 tcp() { mkdir -p "$t/proc/net"; printf '  sl  local_address rem_address   st tx_queue\n   0: 0100007F:%s 0200A8C0:C822 %s 00000000:00000000\n' "$1" "$2" >"$t/proc/net/tcp"; }
 # Watch until the fake clock reaches 1000 + $1.
 watch() {
-  env HOME="$t/home" PATH="$F:$PATH" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
+  env HOME="$t/home" PATH="$F:$PATH" XDG_RUNTIME_DIR="$t/run" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
     OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEP_INHIBIT_DIR="$t/inh" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) "${@:2}" \
     bash "$here/bin/omamobile-sleepd" >"$t/out" 2>&1
 }
 sleepd() {
-  env HOME="$t/home" PATH="$F:$PATH" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
+  env HOME="$t/home" PATH="$F:$PATH" XDG_RUNTIME_DIR="$t/run" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
     OMAMOBILE_SLEEP_CLOCK="$t/clock" bash "$here/bin/omamobile-sleepd" "$@"
 }
 suspends() { grep -c '^systemctl suspend' "$t/log" || true; }
@@ -475,7 +478,7 @@ esac'
 # (the real one is frozen inside it, so the rest of it runs after the resume).
 # Without the event the 20 s real hang below would outlast the 10 s limit.
 watchto() {
-  timeout 10 env HOME="$t/home" PATH="$F:$PATH" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
+  timeout 10 env HOME="$t/home" PATH="$F:$PATH" XDG_RUNTIME_DIR="$t/run" OMAMOBILE_SLEEP_SYSFS="$t/sys" OMAMOBILE_SLEEP_PROCFS="$t/proc" \
     OMAMOBILE_SLEEP_CLOCK="$t/clock" OMAMOBILE_SLEEP_INHIBIT_DIR="$t/inh" OMAMOBILE_SLEEPD_STOP_AT=$((1000 + $1)) bash "$here/bin/omamobile-sleepd" >"$t/out" 2>&1
 }
 lit='echo 0 >"%s"; echo true >"%s"; touch "%s"\n'
@@ -521,3 +524,87 @@ out=$(sleepd check) || fail "check: DPMS-off monitor with full JSON allows sleep
 rm -f "$F/jq"
 fake hyprctl '[[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 echo "ok - sleepd: check names what stops sleep and skips jq on a lit monitor"
+
+# Holds (omamobile-hold): an agent in the middle of its work finishes first. A fake /proc has the agent, process
+# 123, started at tick 5555.
+holding() { # NAME [PID START END KIND]
+  mkdir -p "$t/run/omamobile-hold" "$t/proc/123"
+  echo "123 (claude) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5555 0" >"$t/proc/123/stat"
+  echo "${2:-123} ${3:-5555} ${4:-99999} ${5:-agent}" >"$t/run/omamobile-hold/$1"
+}
+fresh() {
+  reset; rm -rf "$t/run" "$t/proc/123" "$t/done_at" "$t/home/.local/state/omamobile" "$t/sys/class/power_supply"/*; mkdir -p "$t/run"
+}
+waits() { cat "$t/run/omamobile-sleep-waits" 2>/dev/null; }
+finish() { sleepd finish "$1"; }
+between() { local at; at=$(first_at); [[ -n $at ]] && ((at >= $1 && at <= $2)) || fail "$3 (first sleep at ${at:-never})"; }
+
+fresh; holding claude-a; watch 400
+[[ $(suspends) == 0 ]] || fail "hold: no sleep while an agent works"
+grep -c 'not sleeping: work is finishing first (claude-a)' "$t/out" >/dev/null || fail "hold: says why"
+(($(wc -l <"$t/lockcalls") <= 45)) || fail "hold: checked again only every 30 s ($(wc -l <"$t/lockcalls") full checks)"
+fresh; holding claude-a; watch 900; between 1600 1608 "hold: 10 minutes from the dark screen, then sleep"
+[[ -e $t/run/omamobile-hold/claude-a ]] || fail "hold: one that ran out of the setting's time stays, it is still true"
+fresh; holding claude-a; echo 1100 >"$t/done_at"; watch 400; between 1105 1108 "hold: the last one gone, sleep follows after the grace"
+grep -c 'sleeping (the work is done, 5 s grace)' "$t/out" >/dev/null || fail "hold: the sleep is logged with its cause"
+fresh; holding claude-a; echo 1012 >"$t/done_at"; watch 100; between 1030 1034 "hold: done before the first check, the usual 30 s"
+# After a sleep (a dark resume) the time doesn't start again.
+fresh; holding claude-a; watch 2000
+[[ $(sed -n 's/^systemctl suspend at //p' "$t/log" | sed -n 2p) -le $(($(first_at) + 615)) ]] || fail "hold: a dark resume gives no new 10 minutes"
+echo "ok - sleepd: a hold keeps the phone awake for 10 minutes from the dark screen, and its end is followed by the grace"
+
+# Never a hold that a crash left: the process gone, its number reused, the time over.
+for bad in "999 5555 99999" "123 4444 99999" "123 5555 900"; do
+  fresh; holding claude-a $bad; watch 100; between 1030 1034 "hold: '$bad' doesn't count"
+  [[ ! -e $t/run/omamobile-hold/claude-a ]] || fail "hold: '$bad' is removed"
+done
+fresh; holding claude-a; echo "123 (claude) Z 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5555 0" >"$t/proc/123/stat"
+watch 100; between 1030 1034 "hold: a zombie's doesn't count"
+echo "ok - sleepd: a hold whose process is gone or reused, or whose time is over, doesn't count and is removed"
+
+fresh; holding claude-a; finish off; watch 100; between 1030 1034 "setting off: holds don't count"
+fresh; holding claude-a; finish 30; watch 2500; between 2800 2808 "setting 30 minutes"
+fresh; holding claude-a; finish done; watch 5000; [[ $(suspends) == 0 ]] || fail "setting until done: no limit of ours"
+[[ $(sleepd finish) == done ]] || fail "finish prints the choice"
+fresh; [[ $(sleepd finish) == 10 ]] || fail "finish: 10 as shipped"
+echo "ok - sleepd: the setting: off, 10 minutes, 30 minutes, until done"
+
+battery() { psy gauge Battery "" ; echo "$1" >"$t/sys/class/power_supply/gauge/capacity"; echo Discharging >"$t/sys/class/power_supply/gauge/status"; }
+fresh; holding claude-a; battery 19; watch 100; between 1030 1034 "under 20 %: holds don't count"
+fresh; holding claude-a; battery 20; watch 100; [[ $(suspends) == 0 ]] || fail "at 20 % they do"
+fresh; holding claude-a; battery 5; psy charger USB 1; watch 100; [[ $(suspends) == 0 ]] || fail "on the charger they do"
+fresh; holding claude-a; : >"$t/run/omamobile-sleep-now"; rm -f "$TOGGLE"
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"; [[ $1 != suspend ]] || echo 1 >"$T/sys/power/suspend_stats/success"'
+watch 60; (($(suspends) >= 1)) || fail "Sleep now ignores an agent's hold"
+[[ -z $(waits) ]] || fail "Sleep now: the glance says nothing"
+echo "ok - sleepd: under 20 % off the charger and after Sleep now, holds don't count"
+
+# What the lock screen is told.
+fresh; holding claude-a; watch 100; [[ $(waits) == "" ]] || fail "the file is emptied when the watcher ends"
+fresh; holding claude-a
+fake omamobile-keys 'true'
+fake systemctl 'echo "systemctl $* at $(cat "$T/clock")" >>"$T/log"'
+: >"$t/seen"
+cp "$F/sleep" "$t/sleep.usual"
+fake sleep 'echo $(( $(cat "$T/clock") + ${1%%.*} )) >"$T/clock"; cat "$T/run/omamobile-sleep-waits" >>"$T/seen"
+if [[ -f $T/done_at ]] && (( $(cat "$T/clock") >= $(cat "$T/done_at") )); then rm -f "$T/done_at" "$T"/run/omamobile-hold/*; echo done >>"$T/seen"; fi'
+echo 1100 >"$t/done_at"; watch 200
+[[ $(sed -n 1p "$t/seen") == agent ]] || fail "glance: told while an agent's hold counts"
+[[ $(sed -n '/^done/,$p' "$t/seen" | grep -c agent) == 0 ]] || fail "glance: no longer once the agent is done"
+: >"$t/seen"; fresh; holding claude-a; echo 0 >"$t/sys/class/backlight/panel/bl_power"; echo true >"$t/dpms"; watch 30
+grep -c agent "$t/seen" >/dev/null || fail "glance: a woken screen still says it"
+: >"$t/seen"; fresh; holding backup 123 5555 99999 transfer; watch 60
+[[ $(suspends) == 0 ]] || fail "a transfer's hold keeps the phone awake"
+grep -c agent "$t/seen" >/dev/null && fail "glance: a backup is no agent"
+: >"$t/seen"; fresh; holding claude-a; mkdir -p "$t/home/.local/state/omarchy/indicators"; touch "$t/home/.local/state/omarchy/indicators/stay-awake"; watch 60
+grep -c agent "$t/seen" >/dev/null && fail "glance: nothing with Stay awake on"
+echo "ok - sleepd: the lock screen is told while an agent's hold is what keeps the phone awake"
+
+# A download has the same limit and the same setting.
+cp "$t/sleep.usual" "$F/sleep"
+fresh; net wlan0 400000 99999; watch 900; between 1600 1635 "a download: 10 minutes, then sleep"
+fresh; net wlan0 400000 99999; finish done; watch 3000; [[ $(suspends) == 0 ]] || fail "a download, until done: waited for"
+fresh; net wlan0 400000 99999; battery 10; watch 100; [[ $(suspends) -ge 1 ]] || fail "a download under 20 %: paused"
+fresh; net wlan0 400000 99999; : >"$t/run/omamobile-sleep-now"; rm -f "$TOGGLE"; watch 100; (($(suspends) >= 1)) || fail "Sleep now doesn't wait for a download"
+rm -rf "$t/sys/class/net" "$t"/net_*
+echo "ok - sleepd: a download waits 10 minutes at most, by the same setting, and not under 20 % or after Sleep now"
