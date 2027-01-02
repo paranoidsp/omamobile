@@ -108,7 +108,7 @@ grep -qxF 'SuccessExitStatus=143' "$u/omamobile-power-profile.service" \
 pass "install stages the power-profile follower, starts it at boot, and gives the daemon all three profiles"
 bash test/power-profile.sh || fail "power-profile"
 
-# The lock pattern (0053): staged, its socket enabled by a vendor link, the PAM
+# The lock pattern (0153): staged, its socket enabled by a vendor link, the PAM
 # service only the pattern helper, then the verifier offline
 for f in usr/lib/omamobile-omarchy/lock-pattern-verify usr/lib/omamobile-omarchy/lock-pattern-pam \
          usr/lib/omamobile-omarchy/lock-pattern-setup usr/bin/omamobile-pattern; do
@@ -172,7 +172,7 @@ if [[ -n $pkg ]] && command -v bsdtar >/dev/null; then
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/launch-shell-env.sh || fail "launch-shell-env"
   # Patch 0037 run against the real stranded-lock helper, with real processes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/stranded-lock.sh || fail "stranded-lock"
-  # Patch 0064 run against the real crash watcher, with fakes.
+  # Patch 0164 run against the real crash watcher, with fakes.
   OMARCHY_PKG_ROOT=$t/omarchy-pkg bash test/crash-notice.sh || fail "crash-notice"
   # Patch 0052 run against the real omarchy-migrate, with harmless migrations.
   bsdtar -xf "$pkg" -C "$t/omarchy-pkg" usr/bin/omarchy-migrate
@@ -184,7 +184,7 @@ else
   pass "the sleep lock turns the display off (0021) # SKIP no omarchy package or bsdtar"
   pass "the shell's device environment (0034) # SKIP no omarchy package or bsdtar"
   pass "a stranded lock is recovered after a shell crash (0037) # SKIP no omarchy package or bsdtar"
-  pass "the crash notice (0064) # SKIP no omarchy package or bsdtar"
+  pass "the crash notice (0164) # SKIP no omarchy package or bsdtar"
 fi
 [[ $(grep -cx '  /usr/lib/omamobile-omarchy/lock-pam || true' omamobile-omarchy.install) == 2 ]] \
   || fail "install and upgrade write the lock's PAM file"
@@ -205,6 +205,6 @@ if [[ -n ${OMAMOBILE_NOTIFY_TEST:-} ]]; then
 fi
 
 bash test/cards.sh || fail "cards that no longer apply are taken back (test/cards.sh)"
-python3 -B test/lock-hint.py || fail "the lock tells logind LockedHint (0070)"
+python3 -B test/lock-hint.py || fail "the lock tells logind LockedHint (0170)"
 python3 -B test/lock-text.py || fail "the setting that hides notification text on the lock"
 python3 -I test/source-family.py || fail "source-family selection"

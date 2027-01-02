@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The lock's swipe pattern (patch 0053) under qmltestrunner;
+// The lock's swipe pattern (patch 0153) under qmltestrunner;
 // test/lock-pattern-view runs this against the patched Omarchy shell. A
 // LockView as the lock Service makes it on a phone (keypad on), with the
 // pattern's state set here as the Service sets it from the verifier, and
@@ -258,7 +258,7 @@ Item {
       verify(note.y + note.height <= field.y, "the reason sits above the field")
     }
 
-    // Every line over the field, and the small clock over them all (0056): on
+    // Every line over the field, and the small clock over them all (0156): on
     // the OP7 the reason lay across the clock's digits (2026-12-22).
     function test_the_clock_is_above_every_line_data() {
       var rows = []
@@ -297,7 +297,7 @@ Item {
       if (data.pad) verify(below <= y("lockKeypad"), "the pad is under the field")
     }
 
-    // While the screen is recorded (0059) no touch shows, and everything works.
+    // While the screen is recorded (0159) no touch shows, and everything works.
     function keyColors() {
       return findAll(one("lockKeypad"), function(i) { return i.modelData !== undefined }).map(function(i) { return String(i.color) })
     }
@@ -375,7 +375,7 @@ Item {
       verify(/onFilmedChanged: if \(filmed\) .*"omamobile-screenrecord", "locked", String\(Date.now\(\)\)/.test(src), "it stops the recording itself")
     }
 
-    // Patch 0065. The keyboard says when it is open; whoever asked for it, it
+    // Patch 0165. The keyboard says when it is open; whoever asked for it, it
     // goes while the pattern, the pad or the glance is up, and never while
     // the password field is.
     function keyboardSays(open) {

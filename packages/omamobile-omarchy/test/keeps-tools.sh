@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# An update to Omarchy 4.6 keeps the installed mise tools (lib/mise-keep) and the icons (patches-4.6/0071).
+# An update to Omarchy 4.6 keeps the installed mise tools (lib/mise-keep) and the icons (patches-4.6/0171).
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -30,7 +30,7 @@ rm "$kept"; "$here/lib/mise-keep"
 # the patch on Omarchy's own script, with a fake desktop
 mkdir -p "$t/o/bin" "$t/fake" "$t/icons/Yaru-wartybrown" "$t/icons/Adwaita"
 cp "$here/test/upstream46/bin/omarchy-theme-set-gnome" "$t/o/bin/"
-patch -s -d "$t/o" -p1 <"$here/patches-4.6/0071-theme-a-phone-keeps-its-icons.patch"
+patch -s -d "$t/o" -p1 <"$here/patches-4.6/0171-theme-a-phone-keeps-its-icons.patch"
 printf '#!/bin/bash\necho dark\n' >"$t/fake/omarchy-theme-color"
 printf '#!/bin/bash\nexit 0\n' >"$t/fake/dconf"
 cat >"$t/fake/gsettings" <<'SH'

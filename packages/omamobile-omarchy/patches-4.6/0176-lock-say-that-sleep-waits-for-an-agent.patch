@@ -5,7 +5,7 @@
 # $XDG_RUNTIME_DIR/omamobile-sleep-waits; read only while the glance is up,
 # as the alarm's file is. Without the phone shell the line never shows.
 #
-# Against Omarchy 4.5.0-3, after 0023 and 0057.
+# Against Omarchy 4.6.3, after 0023 and 0157.
 
 diff --git i/shell/plugins/lock/LockGlance.qml w/shell/plugins/lock/LockGlance.qml
 index 53f8f0b..a847634 100644

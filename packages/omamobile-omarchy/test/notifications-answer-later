@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Patch 0065 end to end: Omarchy's notification service with the whole patch
+# Patch 0165 end to end: Omarchy's notification service with the whole patch
 # series, on a private session bus, offscreen. A message whose toast has left
 # by itself stays open with its sender: an update shows it again in place of
 # the old entry, the pull-down list can answer it, and one its app takes back
@@ -69,6 +69,6 @@ taken waiting=0 history=Updates
 open replies=true
 ended took=false replies=false waiting=0 history=Updates,Cleo'
 wantsignals='NotificationClosed 2 1 NotificationReplied 1 "On my way" NotificationClosed 1 2 NotificationClosed 3 3 NotificationClosed 4 1'
-if [[ $log == "$want" && $signals == "$wantsignals" ]]; then echo "ok - a message can be answered after its toast has left (0065)"; rm -rf "$t"; exit 0; fi
-echo "not ok - a message can be answered after its toast has left (0065)"; diff <(echo "$want") <(echo "$log") || true
+if [[ $log == "$want" && $signals == "$wantsignals" ]]; then echo "ok - a message can be answered after its toast has left (0165)"; rm -rf "$t"; exit 0; fi
+echo "not ok - a message can be answered after its toast has left (0165)"; diff <(echo "$want") <(echo "$log") || true
 echo "# signals: $signals"; grep -iE "error|warn" "$t/qs.log" | sed -n 1,8p; exit 1

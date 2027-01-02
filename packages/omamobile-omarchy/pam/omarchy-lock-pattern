@@ -1,5 +1,5 @@
 #%PAM-1.0
-# omamobile: the lock screen's swipe pattern (omamobile-omarchy, patch 0053).
+# omamobile: the lock screen's swipe pattern (omamobile-omarchy, patch 0153).
 # Only the lock's pattern view uses this service. The drawn pattern (digits
 # 1-9 by grid position) goes to a root verifier that keeps its own count of
 # wrong patterns, so it never touches pam_faillock, and sudo, polkit and SSH

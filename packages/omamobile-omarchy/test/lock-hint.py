@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Patch 0070: lock tells logind LockedHint when locked/unlocked.
+"""Patch 0170: lock tells logind LockedHint when locked/unlocked.
 
 Checks both the 4.5 (patches/) and 4.6 (patches-4.6/) patch files for:
 1. Structural invariants (no call at Component.onCompleted, deferred to
@@ -23,7 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 SERIES = ("patches", "patches-4.6")
-PATCH_NAME = "0070-lock-tell-logind-when-the-session-is-locked.patch"
+PATCH_NAME = "0170-lock-tell-logind-when-the-session-is-locked.patch"
 
 failures = 0
 

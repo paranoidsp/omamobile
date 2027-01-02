@@ -19,11 +19,11 @@
 # locked with "New message" (empty body, no sender name, no inline Reply).
 # Adapted from upstream PR omamobile/omamobile#1145 (d75e2d9a, MIT, johannSo).
 #
-# Against Omarchy 4.6.3 (4.6.3-1), after 0059.
+# Against Omarchy 4.5.0 (4.5.0-3), after 0159.
 diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
 --- i/shell/plugins/lock/Service.qml
 +++ w/shell/plugins/lock/Service.qml
-@@ -100,6 +100,24 @@
+@@ -92,6 +92,24 @@
    function currentlyLocked() {
      return lockRequested || sessionLock.locked || sessionLock.secure
    }
@@ -48,7 +48,7 @@ diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
    readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating || authenticatingPattern
    // A prompt clears the unavailable notice before the attempt finishes.
    readonly property bool fingerprintUnavailable: FingerprintModel.isUnavailable(fingerprintProbeStreak) || (fingerprintConfigured && (!fingerprintAttemptReachedDevice || fingerprintAttemptFastError) && FingerprintModel.isUnavailable(fingerprintUnreachedStreak))
-@@ -261,6 +279,7 @@
+@@ -253,6 +271,7 @@
      filmingFile.reload()
      armBlankTimer()
      logEvent("lock-requested")
@@ -56,15 +56,15 @@ diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
      queueSessionLock()
  
      Qt.callLater(function() {
-@@ -343,6 +362,7 @@
+@@ -330,6 +349,7 @@
+     idleBlankTimer.stop()
      sessionLock.locked = false
-     syncSessionLocked()
      logEvent("unlocked")
 +    syncLockedHint()
      runWake()
    }
  
-@@ -1071,6 +1091,21 @@
+@@ -975,6 +995,21 @@
        // A lock taken while this was in flight is this shell's own.
        root.strandedLock = exitCode === 0 && !root.currentlyLocked()
        root.recoverStrandedLock()

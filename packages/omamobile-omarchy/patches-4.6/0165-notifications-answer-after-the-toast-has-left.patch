@@ -17,7 +17,7 @@
 # ShadeLink.js: over the IPC the text of a reply would stand on a command
 # line. Test: test/notifications-answer-later.
 #
-# Against Omarchy 4.5.0, after 0064.
+# Against Omarchy 4.5.0, after 0164.
 #
 # Omarchy 4.6.2: 4.6 drops the live row when a quiet one goes to history; that
 # stays.

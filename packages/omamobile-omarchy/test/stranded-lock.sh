@@ -26,8 +26,8 @@ mkdir -p "$t/omarchy/bin" "$t/fake" "$t/procs"
 cp "$package_root/usr/bin/omarchy-hyprland-session-lock-stranded" "$t/omarchy/bin/"
 (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0037-lock-recover-a-stranded-lock-after-a-shell-crash.patch \
   || fail "0037 applies to the real omarchy-hyprland-session-lock-stranded"
-(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0051-lock-ipc-clients-dont-strand-a-lock.patch \
-  || fail "0051 applies after 0037"
+(cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0151-lock-ipc-clients-dont-strand-a-lock.patch \
+  || fail "0151 applies after 0037"
 helper=$t/omarchy/bin/omarchy-hyprland-session-lock-stranded
 
 printf '#!/bin/bash\n[[ ${LOCKED:-1} == 1 ]]\n' >"$t/fake/omarchy-hyprland-session-locked"
@@ -75,7 +75,7 @@ list "$own" "$child" "$zombie" "$foreign_zombie" "$voxtype"
 list "$own" "$child" "$zombie" "$voxtype" "$other"
 [[ $(run "$own") == 2 ]] || fail "another live shell leaves it undetermined"
 list "$own" "$child" "$ipc"
-[[ $(run "$own") == 0 ]] || fail "an IPC client is no other locker (0051)"
+[[ $(run "$own") == 0 ]] || fail "an IPC client is no other locker (0151)"
 list "$own" "$ipc" "$other"
 [[ $(run "$own") == 2 ]] || fail "an IPC client beside another live shell: still undetermined"
-pass "a lock stranded by a shell crash is recovered beside its crash processes and Voxtype (0037) and IPC clients (0051)"
+pass "a lock stranded by a shell crash is recovered beside its crash processes and Voxtype (0037) and IPC clients (0151)"

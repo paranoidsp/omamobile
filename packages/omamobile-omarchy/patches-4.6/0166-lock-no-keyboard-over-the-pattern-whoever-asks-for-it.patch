@@ -1,4 +1,4 @@
-# The lock's pattern, number pad and glance (on 0053, 0055, 0063): the
+# The lock's pattern, number pad and glance (on 0153, 0155, 0163): the
 # on-screen keyboard never stays over them. The lock folded it once, 0.4 s
 # after they came up. The keyboard drops that as soon as it is asked for
 # again, and a request can land later than the fold: the lock's own one for
@@ -11,11 +11,14 @@
 # view switches away, or the screen wakes. The other way round, a fold that
 # lands after the password was chosen is made good at once, so the password
 # always has a keyboard. Without the watcher the lock does what it did before.
+#
+# Omarchy 4.6.2: unchanged, new line numbers.
 
 diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
+index 0608b0edc..4dfd53a49 100644
 --- i/shell/plugins/lock/LockView.qml
 +++ w/shell/plugins/lock/LockView.qml
-@@ -205,6 +205,7 @@
+@@ -208,6 +208,7 @@ Item {
    // (squeekboard's sm.puri.OSK0; harmless without it). Nothing here touches
    // the field, its focus or the PIN.
    function foldKeyboard() {
@@ -23,7 +26,7 @@ diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
      Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
                               "sm.puri.OSK0", "SetVisible", "b", "false"])
    }
-@@ -221,6 +222,125 @@
+@@ -224,6 +225,125 @@ Item {
      onTriggered: if ((root.padShown || root.patternShown || root.holdKeyboard) && root.inputEnabled) root.foldKeyboard()
    }
  

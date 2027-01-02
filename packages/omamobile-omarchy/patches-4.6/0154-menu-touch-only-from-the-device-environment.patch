@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Menu: a touch-only device is also one whose device environment says so
 # (OMAMOBILE_TOUCH_ONLY=1, from /usr/lib/omamobile/shell-env.d, 0034), not
-# only one with the lock-keypad toggle. On a OnePlus 7T, 0052 had no
+# only one with the lock-keypad toggle. On a OnePlus 7T, 0152 had no
 # effect (the menu still focused its search line at every open and the
 # on-screen keyboard covered its lower half; its lock-keypad toggle is
 # the owner's choice of lock, 2026-12-20).
 #
-# Against Omarchy 4.5.0 (4.5.0-3), after 0052.
+# Against Omarchy 4.5.0 (4.5.0-3), after 0152.
 #
 # Omarchy 4.6.2: unchanged, new line numbers.
 

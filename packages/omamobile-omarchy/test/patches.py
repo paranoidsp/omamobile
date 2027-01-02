@@ -397,7 +397,7 @@ def synthetic(t):
     ok(all(f.startswith("usr/share/omarchy/") for p in pats for f in p.files), "shipped series: paths land in /usr/share/omarchy")
     group = mod.lock_group(pats)
     inside, outside = ({f for p in pats if (p.name in group) == w for f in p.files} for w in (True, False))
-    ok(not inside & outside and {n[:4] for n in group} >= {"0003", "0011", "0023", "0053", "0055", "0066"} and all(
+    ok(not inside & outside and {n[:4] for n in group} >= {"0003", "0011", "0023", "0153", "0155", "0166"} and all(
         "/lock/" not in f and not f.endswith("-lock") for f in outside) and len(group) < len(pats) * 0.6,
        "shipped series: the lock's group has its files to itself (%d of %d patches)" % (len(group), len(pats)))
 
@@ -508,7 +508,7 @@ def real_package(t):
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
         # The glance under qmltestrunner, on the family phones run
         lock_glance_run(root45, ex, label)
-        # The swipe pattern's view (0053), on the same patched root
+        # The swipe pattern's view (0153), on the same patched root
         lock_pattern_view_run(root45, label)
         return
 
@@ -734,7 +734,7 @@ def lock_glance_run(root, ex, label):
 
 
 def lock_pattern_view_run(root, label):
-    """test/lock-pattern-view (qmltestrunner, offscreen): patch 0053's grid,
+    """test/lock-pattern-view (qmltestrunner, offscreen): patch 0153's grid,
     stroke, countdown, password switch and reasons on the patched lock."""
     p = subprocess.run(["bash", os.path.join(HERE, "lock-pattern-view"), os.path.join(root, "usr/share/omarchy/shell")],
                        capture_output=True, text=True)
@@ -743,7 +743,7 @@ def lock_pattern_view_run(root, label):
         return
     out = p.stdout + p.stderr
     totals = [l for l in out.splitlines() if l.startswith("Totals:")]
-    ok(p.returncode == 0, "%s: the pattern view under qmltestrunner (0053: %s)" % (label, totals[-1] if totals else "no result"))
+    ok(p.returncode == 0, "%s: the pattern view under qmltestrunner (0153: %s)" % (label, totals[-1] if totals else "no result"))
     if p.returncode != 0:
         print("\n".join(l for l in out.splitlines() if l.startswith(("FAIL", "   ", "QWARN")))[:4000])
 

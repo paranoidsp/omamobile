@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.1.78-1.7 (unreleased)
+
+- Nothing to see. The phone's own patches on Omarchy are numbered from 0100 up, so they no longer collide with the
+  original project's.
+
 ## 0.1.78-1.6 (unreleased)
 
 - What only our test phones use is no longer in this package: unlocking the screen for automatic tests, and the note of

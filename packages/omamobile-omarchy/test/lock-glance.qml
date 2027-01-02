@@ -224,7 +224,7 @@ Item {
       settle()
     }
 
-    // Patch 0076: the line while the phone waits for an agent before it sleeps.
+    // Patch 0176: the line while the phone waits for an agent before it sleeps.
     function test_sleep_waits_for_an_agent() {
       var line = one("lockGlanceSleepWaits")
       compare(line.visible, false, "nothing without the file")
@@ -239,7 +239,7 @@ Item {
       compare(line.visible, false, "gone when the agent is done")
     }
 
-    // A ringing alarm (patch 0058).
+    // A ringing alarm (patch 0158).
     function ringing(label, seconds) {
       writeFile("run/omamobile-alarm.json", JSON.stringify({ pid: 1, id: "a", label: label, at: "07:00",
                                                              until: Date.now() / 1000 + (seconds || 300) }))
@@ -957,7 +957,7 @@ Item {
       return Quickshell.executed.filter(function(c) { return c.indexOf("SetVisible") >= 0 }).map(function(c) { return c[c.length - 1] })
     }
     function test_a_tap_brings_back_the_keyboard_for_a_password() {
-      if (harness.view.tapped === undefined) skip("4.0.6: without patch 0063")
+      if (harness.view.tapped === undefined) skip("4.0.6: without patch 0163")
       writeFile(".local/state/omarchy/toggles/credential-password", "1\n")
       settle()
       swipeUp(harness.view, 240, 900)
@@ -1070,7 +1070,7 @@ Item {
       tryCompare(one("lockBatteryIcon"), "text", "󰂋")
     }
 
-    // Patch 0057: the current into the battery under the date while the
+    // Patch 0157: the current into the battery under the date while the
     // battery says Charging. Gauges differ in sign, so the magnitude shows;
     // nothing with the gauge discharging (a charge limit holding with the
     // charger online), and nothing stale across a dark display.

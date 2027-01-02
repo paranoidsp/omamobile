@@ -192,7 +192,7 @@ for (const body of ['Your verification code is 938271', 'Your code is 938 271', 
     assert.equal(S.parseExecActions(bad), null, bad)
   // Stored with the row, so a restored card keeps its buttons; redacted with a code.
   const row = snap({ appName: 'omasnap', summary: 'Screenshot saved', hints: { 'omarchy-actions': actions } })
-  // omamobile (0060): a screenshot's notice gets Share; no other sender's, and no fourth button.
+  // omamobile (0160): a screenshot's notice gets Share; no other sender's, and no fourth button.
   const buttons = (app, list) => JSON.parse(snap({ appName: app, summary: 'Screenshot saved', hints: { 'omarchy-actions': JSON.stringify(list) } }).execActions)
   const share = { label: 'Share', argv: ['omamobile-share', '/tmp/a b.png'] }
   assert.deepEqual(JSON.parse(Store.restored(Store.sanitiseForPersistence(row)).execActions), [...JSON.parse(actions), share])
@@ -387,7 +387,7 @@ function newCapacityScope() {
     Style: { space: n => n, duration: n => n },
     departureDeadline: { running: false, start() {}, restart() {} },
     holding: () => s.pointerHolding === true,
-    // ours (0065): a toast that left can still be answered; here nothing is kept, test/notifications-answer-later has that part
+    // ours (0165): a toast that left can still be answered; here nothing is kept, test/notifications-answer-later has that part
     parked: {}, park: () => false, letGo: () => {},
     snapshot: () => ({}), deckHeight: 0, retarget: () => {}, land: () => {}, layout: { placements: {} },
   }

@@ -18,7 +18,7 @@
 # and while it rings a lit lock stays lit: the lock's own blank came after
 # 10 s with the alarm still ringing. The power key still turns the screen off.
 #
-# Against Omarchy 4.5.0-3, after 0023, 0027, 0038, 0049 and 0057.
+# Against Omarchy 4.5.0-3, after 0023, 0027, 0038, 0149 and 0157.
 
 diff --git i/shell/plugins/lock/LockAlarm.qml w/shell/plugins/lock/LockAlarm.qml
 new file mode 100644

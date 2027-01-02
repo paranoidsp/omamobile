@@ -2,11 +2,11 @@
 # A reply typed into a live popup toast must not be lost when the sender has
 # already exited. Patch 0015 sends NotificationReplied directly, a signal nobody
 # confirms, and closes the toast as dismissed. Route popup sends through
-# askSender() (patch 0065): if the sender is still on the bus, deliver and close;
+# askSender() (patch 0165): if the sender is still on the bus, deliver and close;
 # if not, keep the toast open with the typed text, show the same failure note
 # as ReplyPanel.qml, and turn Send into Copy / Copied.
 #
-# Against Omarchy 4.6.3 (after 0065).
+# Against Omarchy 4.6.3 (after 0165).
 
 --- i/shell/plugins/notifications/Service.qml
 +++ w/shell/plugins/notifications/Service.qml

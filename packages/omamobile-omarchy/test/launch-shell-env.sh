@@ -29,8 +29,8 @@ cp "$src/bin/omarchy-launch-shell" "$t/omarchy/bin/"
   || fail "0045 applies to the real omarchy-launch-shell"
 want_args="-n -p /omarchy/shell"
 if [[ $series == patches-4.6 ]]; then
-  (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0072-launch-shell-no-detailed-log.patch \
-    || fail "0072 applies to the real omarchy-launch-shell"
+  (cd "$t/omarchy" && patch -p1 --fuzz=0 -s) <"$series"/0172-launch-shell-no-detailed-log.patch \
+    || fail "0172 applies to the real omarchy-launch-shell"
   want_args="-n --no-detailed-logs -p /omarchy/shell"
 fi
 launch=$t/omarchy/bin/omarchy-launch-shell

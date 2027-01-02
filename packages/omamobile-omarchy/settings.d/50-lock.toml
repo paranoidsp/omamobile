@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The lock's swipe pattern (omamobile-omarchy, patch 0053), for omamobile-set and the Settings app.
+# The lock's swipe pattern (omamobile-omarchy, patch 0153), for omamobile-set and the Settings app.
 # Installed in /usr/share/omamobile/settings.d. Drawing a pattern is its own flow (Settings > Lock,
 # or `sudo omamobile-pattern set`): the pattern itself never goes through settings.
 # And Omarchy's flag that keeps message text off the lock, which patches 0023 and 0027 obey.

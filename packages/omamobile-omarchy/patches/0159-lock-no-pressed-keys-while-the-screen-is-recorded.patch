@@ -2,14 +2,11 @@
 # As the lock begins it stops a running recording itself, and until the
 # recorder has really ended (wf-recorder can wait for the next change on a
 # still screen) the lock shows no touch: no pressed key on the number pad (on
-# 0003), no line and no taken dot of the pattern (on 0053), and no on-screen
-# keyboard for a password (on 0055), at most 20 s. The recorder's file
+# 0003), no line and no taken dot of the pattern (on 0153), and no on-screen
+# keyboard for a password (on 0155), at most 20 s. The recorder's file
 # "filming" says that it runs. Without omamobile-shell nothing changes.
-#
-# Omarchy 4.6.2: unchanged, new line numbers.
 
 diff --git i/shell/plugins/lock/Keypad.qml w/shell/plugins/lock/Keypad.qml
-index 98ad1ad4c..4057ef12a 100644
 --- i/shell/plugins/lock/Keypad.qml
 +++ w/shell/plugins/lock/Keypad.qml
 @@ -17,6 +17,9 @@ Item {
@@ -32,11 +29,10 @@ index 98ad1ad4c..4057ef12a 100644
  
          Text {
 diff --git i/shell/plugins/lock/LockView.qml w/shell/plugins/lock/LockView.qml
-index e81984140..c62b1469e 100644
 --- i/shell/plugins/lock/LockView.qml
 +++ w/shell/plugins/lock/LockView.qml
-@@ -27,6 +27,24 @@ Item {
-   property bool viewReady: false
+@@ -24,6 +24,24 @@ Item {
+   property bool syncingPasswordText: false
    // Touch-only devices: a number pad under the field (the lock-keypad toggle).
    property bool keypad: false
 +  // omamobile (0059): the screen is being recorded (omamobile-screenrecord),
@@ -60,7 +56,7 @@ index e81984140..c62b1469e 100644
    // A phone with a fingerprint sensor under the display has it in the lower
    // third of the screen, where the pad would otherwise sit: a finger on the
    // sensor pressed a key. With fingerprints set up, the pad keeps the lower
-@@ -162,7 +180,7 @@ Item {
+@@ -159,7 +177,7 @@ Item {
  
    function forcePasswordFocus() {
      if (glance.showing) { glance.forceActiveFocus(); return }
@@ -69,7 +65,7 @@ index e81984140..c62b1469e 100644
        keypadKeys.forceActiveFocus()
        return
      }
-@@ -202,8 +220,8 @@ Item {
+@@ -199,8 +217,8 @@ Item {
      id: foldTimer
      interval: 400
      // only on a lock taking input (not the style preview's copy)
@@ -80,7 +76,7 @@ index e81984140..c62b1469e 100644
    }
  
    // The other way round for a password: whenever the text field comes up on
-@@ -213,7 +231,7 @@ Item {
+@@ -210,7 +228,7 @@ Item {
    // and goes, so after the first unlock attempt or screen-off the keyboard
    // stayed folded and the password could not be typed by touch
    // (lock-no-keyboard, 2026-12-21).
@@ -89,7 +85,7 @@ index e81984140..c62b1469e 100644
                                               && !glance.showing && !authenticatingPassword
    function showKeyboard() {
      Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
-@@ -284,7 +302,7 @@ Item {
+@@ -281,7 +299,7 @@ Item {
    function restorePasswordFocus() {
      if (!inputEnabled || !passwordInput.enabled) return
      // With the number pad the keys hold focus, not the field.
@@ -98,7 +94,7 @@ index e81984140..c62b1469e 100644
    }
  
    onPasswordTextChanged: syncPasswordText()
-@@ -389,6 +407,7 @@ Item {
+@@ -372,6 +390,7 @@ Item {
      Keypad {
        id: numberPad
        objectName: "lockKeypad"
@@ -106,7 +102,7 @@ index e81984140..c62b1469e 100644
        visible: root.padShown && root.pinVisible
        opacity: root.pinOpacity
        enabled: root.inputEnabled && !root.authenticatingPassword
-@@ -416,6 +435,7 @@ Item {
+@@ -399,6 +418,7 @@ Item {
      PatternPad {
        id: patternPad
        objectName: "lockPattern"
@@ -114,7 +110,7 @@ index e81984140..c62b1469e 100644
        visible: root.patternShown && root.pinVisible
        opacity: root.pinOpacity * (enabled ? 1 : 0.45)
        enabled: root.inputEnabled && !root.authenticatingPattern && root.patternState !== "wait"
-@@ -482,7 +502,7 @@ Item {
+@@ -450,7 +470,7 @@ Item {
          anchors.leftMargin: inputField.borderLeft + 18 + root.fieldSideReserve
          verticalAlignment: TextInput.AlignVCenter
          horizontalAlignment: TextInput.AlignHCenter
@@ -124,7 +120,6 @@ index e81984140..c62b1469e 100644
          enabled: root.inputEnabled && !root.authenticatingPassword && !root.patternShown
          readOnly: root.authenticatingPassword || root.patternShown
 diff --git i/shell/plugins/lock/PatternPad.qml w/shell/plugins/lock/PatternPad.qml
-index fb1e0db8d..2209b46e5 100644
 --- i/shell/plugins/lock/PatternPad.qml
 +++ w/shell/plugins/lock/PatternPad.qml
 @@ -21,6 +21,8 @@ Item {
@@ -155,10 +150,9 @@ index fb1e0db8d..2209b46e5 100644
          x: (index % 3) * root.cell
          y: Math.floor(index / 3) * root.cell
 diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
-index ba8870965..b09753128 100644
 --- i/shell/plugins/lock/Service.qml
 +++ w/shell/plugins/lock/Service.qml
-@@ -258,6 +258,7 @@ Item {
+@@ -250,6 +250,7 @@ Item {
  
      resetAuthenticationState()
      lockRequested = true
@@ -166,7 +160,7 @@ index ba8870965..b09753128 100644
      armBlankTimer()
      logEvent("lock-requested")
      queueSessionLock()
-@@ -632,6 +633,7 @@ Item {
+@@ -602,6 +603,7 @@ Item {
        LockView {
          id: lockView
          keypad: root.keypad
@@ -174,7 +168,7 @@ index ba8870965..b09753128 100644
          wakeSerial: root.wakeSerial
          blankSerial: root.blankSerial
          displayDark: root.displayDark
-@@ -1201,6 +1203,30 @@ Item {
+@@ -1079,6 +1081,30 @@ Item {
      onFileChanged: reload()
    }
  

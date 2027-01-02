@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Patch 0064 against the real omarchy-crash-watch and omarchy-agent-crash
+# Patch 0164 against the real omarchy-crash-watch and omarchy-agent-crash
 # (OMARCHY_PKG_ROOT, an extracted omarchy package), with fakes for the
 # journal, the notification, the menu and the agent: the notice isn't
 # critical, one program is announced once, a tap asks, and only a yes starts
@@ -14,12 +14,12 @@ version=$(sed -n 's/^pkgver = //p' "$package_root/.PKGINFO")
 case "$version" in
   4.5.0-*) series=patches ;;
   4.6.[23]-*) series=patches-4.6 ;;
-  *) pass "crash notice (0064) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
+  *) pass "crash notice (0164) # SKIP not Omarchy 4.5 or 4.6"; exit 0 ;;
 esac
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/omarchy/bin" "$t/fake"
 cp "$package_root/usr/bin/omarchy-crash-watch" "$package_root/usr/bin/omarchy-agent-crash" "$t/omarchy/bin/"
-patch -d "$t/omarchy" -p1 --fuzz=0 -s <$(echo "$series"/0064-*.patch) || fail "0064 applies to the real scripts"
+patch -d "$t/omarchy" -p1 --fuzz=0 -s <$(echo "$series"/0164-*.patch) || fail "0164 applies to the real scripts"
 
 fake() { printf '#!/bin/bash\n%s\n' "$2" >"$t/fake/$1"; chmod +x "$t/fake/$1"; }
 fake journalctl 'cat "$T/journal"'
@@ -44,4 +44,4 @@ tap "" --ask 11 foot; [[ -e $t/asked && ! -e $t/agent ]] || fail "a closed menu 
 tap "Not now" --ask 11 foot; [[ ! -e $t/agent ]] || fail "Not now starts nothing"
 tap $'Diagnose with AI\tStarts your coding agent' --ask 11 foot; [[ -e $t/agent ]] || fail "a yes starts the agent"
 tap "" 11 foot; [[ ! -e $t/asked && -e $t/agent ]] || fail "run by hand it asks nothing"
-pass "a crash notice leaves by itself, comes once per program, and asks before an agent starts (0064)"
+pass "a crash notice leaves by itself, comes once per program, and asks before an agent starts (0164)"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Patch 0053, the lock's swipe pattern view (LockView, PatternPad and
+# Patch 0153, the lock's swipe pattern view (LockView, PatternPad and
 # PatternModel), offscreen in qmltestrunner: the
 # patched LockView, LockGlance and NotificationCard with Omarchy's real
 # Commons and Ui from the package (test/patches.py passes the patched
