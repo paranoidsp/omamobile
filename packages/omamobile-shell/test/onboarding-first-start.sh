@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # omamobile-onboarding after the first start of a phone installed encrypted:
 # time zone through Omarchy's menu, Wi-Fi through Omarchy's command with the
-# password on standard input, opens by itself once; nothing of it elsewhere.
+# password on standard input; nothing of it elsewhere.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 fail() { printf 'not ok - %s\n' "$1" >&2; [[ -f ${t:-}/out ]] && cat "$t/out" >&2; exit 1; }
@@ -42,8 +42,8 @@ echo wifi:connected >"$t/state"; echo header_copy=no >"$t/first-start"; : >"$log
 grep -c 'key header' "$t/out" >/dev/null || fail "no header copy: said"
 pass "on a network already: not asked; a missing header copy is said"
 
+# that it opens by itself, and only once: test/onboarding-first-open.sh
+mkdir -p "$t/home/.local/state/omamobile"; : >"$t/home/.local/state/omamobile/first-start-opened"
 : >"$log"; ob --nudge
-[[ $(cat "$log") == "terminal omamobile-onboarding --inner" ]] || fail "the first login opens it ($(cat "$log"))"
-: >"$log"; ob --nudge
-grep -c '^terminal' "$log" >/dev/null && fail "it opened twice"
-pass "opens by itself at the first login, once"
+grep -c '^terminal' "$log" >/dev/null && fail "it was seen, and opened again"
+pass "once seen, the login doesn't open it"

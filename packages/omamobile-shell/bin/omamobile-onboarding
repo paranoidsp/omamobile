@@ -9,12 +9,15 @@
 # Agent): Omarchy shows it after the first update, a phone at first login.
 # After the first start of a phone installed encrypted (the start image asked
 # for the PIN), it also asks the time zone (Omarchy's menu) and the Wi-Fi
-# network, and opens by itself once.
+# network, and opens by itself: again and again until it was on the screen
+# once (starting a window can fail without a word while a phone is busy with
+# its first login), never twice, and never again after that.
 # With a SIM and the modem stack running, setup names the carrier and says
 # mobile data is set up automatically (nothing to type).
 #
 #   omamobile-onboarding               open a terminal and run it
 #   omamobile-onboarding --nudge       at login: if anything is missing, say so
+#   omamobile-onboarding --first       what that window runs when it opens by itself
 #   omamobile-onboarding --fingerprint open the fingerprint screen's enrollment
 #
 # Fingerprint is offered once (setup, or the first login after the sensor
@@ -31,6 +34,8 @@ fp_uidir=${OMAMOBILE_FP_UIDIR:-/run/omamobile-fp-ui}
 # written by the start image's first start (header_copy=yes|no)
 first_start=${OMAMOBILE_FIRST_START:-/var/lib/omamobile/first-start}
 first_opened=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/first-start-opened
+# held while the questions are open; .opener while something tries to open them
+open_lock=${XDG_RUNTIME_DIR:-/tmp}/omamobile-onboarding.lock
 fp_offered=${XDG_STATE_HOME:-$HOME/.local/state}/omamobile/fingerprint-offered
 
 has_identity() {
@@ -194,12 +199,57 @@ elif sim == "ready":
 ' 2>/dev/null || true
 }
 
+questions_open() { [[ -e $open_lock ]] && ! flock -n "$open_lock" true; }
+
+mark_opened() { mkdir -p "${first_opened%/*}" && : > "$first_opened"; }
+
+# Is the window this runs in on the screen, and the phone unlocked?
+window_seen() {
+  local p=$$ pids=()
+  [[ $(omarchy-shell lock status 2>/dev/null) != *'"locked":true'* ]] || return 1
+  while [[ $p =~ ^[0-9]+$ ]] && ((p > 1)); do
+    pids+=("$p")
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+  done
+  hyprctl clients -j 2>/dev/null | jq -e --arg pids " ${pids[*]} " \
+    'any(.[]; .mapped and (" \(.pid) " as $p | $pids | contains($p)))' >/dev/null 2>&1
+}
+
+# Open the questions until they were seen. The start goes through uwsm-app,
+# which gives up after 5 or 10 s without a word when the session's launcher
+# isn't up yet, so its silence means nothing: the lock says whether the window
+# came. A slow start that comes after all finds the lock taken, or the mark
+# made, and leaves (--first), so there is never a second one.
+open_until_seen() {
+  local pid t pause=${OMAMOBILE_FIRST_PAUSE:-5} gone n=0
+  exec 7>"$open_lock.opener"
+  flock -n 7 || return 0
+  while [[ ! -e $first_opened ]]; do
+    if questions_open; then sleep 1; continue; fi
+    if ((n++)); then
+      echo "omamobile-onboarding: the questions did not open, or closed unseen; trying again" >&2
+      logger -t omamobile-onboarding "the questions did not open, or closed unseen; try $n" 2>/dev/null
+      sleep "$pause"
+      ((pause = pause * 2 > 300 ? 300 : pause * 2))
+      [[ ! -e $first_opened ]] && ! questions_open || continue
+    fi
+    omarchy-launch-floating-terminal-with-presentation "omamobile-onboarding --first" 7>&- &
+    pid=$! gone=0
+    for ((t = 0; t < 120 && gone < 10; t++)); do
+      [[ -e $first_opened ]] && return 0
+      questions_open && break
+      kill -0 "$pid" 2>/dev/null || ((++gone))
+      sleep 1
+    done
+  done
+}
+
 case "${1:-}" in
   --nudge)
-    # right after the first start: open by itself, once
+    # right after the first start: open by itself, until it was seen once
     if [[ -e $first_start && ! -e $first_opened ]]; then
-      mkdir -p "${first_opened%/*}" && : > "$first_opened"
-      exec bash "$0"
+      open_until_seen
+      exit 0
     fi
     # one nudge at a time: the agent waits until the phone itself is set up
     if has_identity && has_pin; then
@@ -219,6 +269,29 @@ case "${1:-}" in
     ;;
   --fingerprint)
     fp_enroll
+    ;;
+  --first)
+    # 130: the window closes without a word (omarchy-launch-floating-terminal-with-presentation)
+    exec 8>"$open_lock"
+    flock -w 2 8 && [[ ! -e $first_opened ]] || exit 130
+    (
+      # without a compositor to ask, a minute on the screen counts as seen
+      for ((i = 0; i < ${OMAMOBILE_FIRST_BLIND:-60}; i++)); do
+        kill -0 $$ 2>/dev/null || exit 0
+        window_seen && break
+        # it can be asked: wait as long as it takes (the phone may be locked)
+        if hyprctl clients -j >/dev/null 2>&1; then i=0; fi
+        sleep 1
+      done
+      kill -0 $$ 2>/dev/null && mark_opened
+    ) 7>&- 8>&- </dev/null >/dev/null 2>&1 &
+    # start at the bottom: the first login's notices lie over the top
+    rows=$(tput lines 2>/dev/null) || rows=0
+    for ((i = 1; i < rows; i++)); do echo; done
+    bash "$0" --inner 8>&-
+    code=$?
+    mark_opened
+    exit "$code"
     ;;
   --inner)
     echo "Welcome to Omamobile. A few quick steps."
@@ -258,7 +331,7 @@ case "${1:-}" in
     exec omarchy-launch-floating-terminal-with-presentation "omamobile-onboarding --inner"
     ;;
   *)
-    echo "Usage: omamobile-onboarding [--nudge | --fingerprint]" >&2
+    echo "Usage: omamobile-onboarding [--nudge | --first | --fingerprint]" >&2
     exit 1
     ;;
 esac

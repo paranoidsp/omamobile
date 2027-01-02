@@ -2,6 +2,13 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.189-1.63 (unreleased)
+
+- A phone installed encrypted opens its setup questions at the first login even when that login is slow: it tries again
+  until they were on the unlocked screen once. Never two of them, and not again once answered or closed. Before, a start
+  that took over 5 to 10 seconds was lost without a word.
+- Those questions start at the bottom of the window, below the first login's notices.
+
 ## 0.2.189-1.62 (unreleased)
 
 - After an update that was undone, the update sheet says so once, on the unlocked screen: why, and what to do. Not at

@@ -168,7 +168,9 @@ o.bind("XF86AudioRaiseVolume", "Volume up released", "omamobile-keys volume-up-r
 
 -- A fresh phone (no name and email, or no PIN): a notification offers the
 -- onboarding that Omarchy's installer does on a computer.
-o.launch_on_start("omamobile-onboarding --nudge")
+-- Not through uwsm-app (launch_on_start): at a phone's first login that gives up after 5 to 10 s without a word, and the
+-- questions never came. This one waits and tries again by itself.
+;(o.exec_on_start or o.launch_on_start)("omamobile-onboarding --nudge")
 
 -- The screensaver turns the on-screen keyboard off while it runs and back on
 -- when it exits (patches/omarchy/0006). A session restart, a reboot or the
