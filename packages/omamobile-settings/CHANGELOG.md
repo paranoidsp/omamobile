@@ -2,6 +2,11 @@
 
 What changes for someone using the phone, newest first. A version is what `pacman -Q` shows.
 
+## 0.2.0-100 (unreleased)
+
+- Auto-brightness starts also when the light sensor is ready late after a start, and goes on when the sensor service
+  restarts. Before, it could stay off until the next restart.
+
 ## 0.2.0-98 (unreleased)
 
 - What's new shows the points of the release that is installed, taken from its own notes, with what to do after the

@@ -20,10 +20,13 @@ setting; without it /usr/share/omamobile/autobrightness.default (a device packag
 The sensor is claimed once per on-period and kept (claim/release churn crashed libssc in iio-sensor-proxy); the
 claim is asynchronous with no timeout because the proxy only answers it after the first sample.
 
+The proxy, or its light sensor, can come up after this daemon does, and the proxy can be restarted: the daemon waits,
+and claims when the sensor is there. Only a phone that has shown no light sensor for GIVE_UP_S ends it (exit 3).
+
   autobrightness              run (omamobile-autobrightness.service)
   autobrightness --probe      exit 0 when the sensor proxy has an ambient light sensor, 3 when not
   autobrightness --curve LUX [BIAS]   print the percent for LUX (tests)
-  autobrightness --fake DIR   tests: lux from DIR/lux (none: no sample), the screen's state from DIR/lit,
+  autobrightness --fake DIR   tests: lux from DIR/lux (none: no sample), a sensor or not from DIR/light, the screen's state from DIR/lit,
                               brightness in DIR/out; runs until DIR/stop exists, ticking every 0.05 s
 State for the conformance check: $XDG_RUNTIME_DIR/omamobile/autobrightness.json
 """
@@ -51,6 +54,9 @@ STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "omamobile", "
 
 
 IDLE_MS = int(os.environ.get("AUTOBRIGHTNESS_IDLE_MS", "10000"))
+GIVE_UP_S = float(os.environ.get("AUTOBRIGHTNESS_GIVE_UP_S", "600"))
+WAKE_EVERY_S = 10     # a proxy that is gone is asked to start at most this often
+BACKLIGHT = os.environ.get("AUTOBRIGHTNESS_BACKLIGHT", "/sys/class/backlight")
 ACTIVE_MS = 1000
 _conf_cache = {}
 device_curve = True     # until adopt() has looked
@@ -195,7 +201,8 @@ class Controller:
         enabled = read_on()
         lit = self.hw.lit() if enabled else False
         self.enabled, self.lit = enabled, lit
-        on = enabled and lit
+        self.sensor = self.hw.has_light()
+        on = enabled and lit and self.sensor
         if not on:
             if self.was_on:
                 self.hw.claim(False)
@@ -282,17 +289,32 @@ class Hardware:
                                                     BUS_NAME, PATH, IFACE, None)
         self.claimed = False
         self.claim_pending = False
+        self.generation = 0     # of the proxy: an answer from one that is gone counts for nothing
+        self.woken = None
         self.ctl = None
         r = subprocess.run(["omarchy-hw-display"], capture_output=True, text=True)
         self.dev = r.stdout.strip() if r.returncode == 0 else ""
-        if not self.dev or not os.path.isdir("/sys/class/backlight/" + self.dev):
-            names = sorted(os.listdir("/sys/class/backlight")) if os.path.isdir("/sys/class/backlight") else []
+        if not self.dev or not os.path.isdir(BACKLIGHT + "/" + self.dev):
+            names = sorted(os.listdir(BACKLIGHT)) if os.path.isdir(BACKLIGHT) else []
             self.dev = names[0] if names else ""
         self.last_report = ("", 0)
 
     def has_light(self):
         v = self.proxy.get_cached_property("HasAmbientLight")
         return bool(v and v.unpack())
+
+    def new_owner(self):
+        """The proxy went, or a new one came: it knows nothing of our claim."""
+        self.generation += 1
+        self.claimed = self.claim_pending = False
+
+    def wake_proxy(self):
+        """Nothing owns the bus name: a call starts the proxy again, where it starts on demand."""
+        if self.proxy.get_name_owner() or (self.woken is not None and time.monotonic() - self.woken < WAKE_EVERY_S):
+            return
+        self.woken = time.monotonic()
+        self.proxy.call("org.freedesktop.DBus.Peer.Ping", None, self.Gio.DBusCallFlags.NONE, 30000, None,
+                        lambda *a: None)
 
     def _on_props(self, _p, changed, _inv):
         d = changed.unpack()
@@ -305,12 +327,14 @@ class Hardware:
             if not self.claim_pending:
                 self.claim_pending = True
                 self.proxy.call("ClaimLight", None, self.Gio.DBusCallFlags.NONE, self.GLib.MAXINT32, None,
-                                self._claimed)
+                                self._claimed, self.generation)
         elif not on and self.claimed:
             self.claimed = False
             self.proxy.call("ReleaseLight", None, self.Gio.DBusCallFlags.NONE, 2000, None, lambda *a: None)
 
-    def _claimed(self, p, res):
+    def _claimed(self, p, res, generation):
+        if generation != self.generation:
+            return
         self.claim_pending = False
         try:
             p.call_finish(res)
@@ -325,7 +349,7 @@ class Hardware:
 
     def _sys(self, name):
         try:
-            with open("/sys/class/backlight/%s/%s" % (self.dev, name)) as f:
+            with open("%s/%s/%s" % (BACKLIGHT, self.dev, name)) as f:
                 return f.read().strip()
         except OSError:
             return None
@@ -377,6 +401,9 @@ class Fake:
         if v is not None and self.ctl:
             self.ctl.sample(float(v))
 
+    def has_light(self):
+        return self._r("light", "1") == "1"
+
     def claim(self, on):
         with open(os.path.join(self.d, "claimed"), "w") as f:
             f.write("1" if on else "0")
@@ -407,7 +434,7 @@ def run_fake(d):
 
 
 def next_interval_ms(ctl):
-    return ACTIVE_MS if (ctl.enabled and ctl.lit) else IDLE_MS
+    return ACTIVE_MS if (ctl.enabled and ctl.lit and getattr(ctl, "sensor", True)) else IDLE_MS
 
 
 def run_real(hw):
@@ -416,6 +443,7 @@ def run_real(hw):
     hw.ctl = Controller(hw)
     loop = GLib.MainLoop()
     timer_id = [None]
+    started, seen, status = time.monotonic(), [False], [0]
 
     def schedule(delay_ms):
         if timer_id[0] is not None:
@@ -424,16 +452,38 @@ def run_real(hw):
 
     def tick():
         timer_id[0] = None
+        if hw.has_light():
+            seen[0] = True
+        elif not seen[0] and time.monotonic() - started >= GIVE_UP_S:
+            print("autobrightness: the sensor proxy has no ambient light sensor", file=sys.stderr, flush=True)
+            status[0] = 3
+            loop.quit()
+            return False
         try:
+            hw.wake_proxy()
             hw.ctl.tick()
         except Exception as e:      # a bad tick must not end the daemon
             print("autobrightness: %s" % e, file=sys.stderr, flush=True)
         if hw.ctl.was_on and not hw.claimed and not hw.claim_pending:
             hw.claim(True)          # a failed claim is retried here, once per second at most
-        schedule(next_interval_ms(hw.ctl))
+        wait = next_interval_ms(hw.ctl)
+        if not seen[0]:     # not later than the time to give up
+            wait = min(wait, max(100, int(1000 * (started + GIVE_UP_S - time.monotonic()))))
+        schedule(wait)
         return False
 
     hw.proxy.connect("g-properties-changed", hw._on_props)
+
+    def sensor_changed(_p, changed, _inv):
+        if "HasAmbientLight" in changed.unpack():
+            schedule(0)
+
+    def owner_changed(*_):
+        hw.new_owner()
+        schedule(0)
+
+    hw.proxy.connect("g-properties-changed", sensor_changed)
+    hw.proxy.connect("notify::g-name-owner", owner_changed)
     schedule(0)
     try:
         from gi.repository import GLibUnix
@@ -461,6 +511,7 @@ def run_real(hw):
                 hw.proxy.call_sync("ReleaseLight", None, hw.Gio.DBusCallFlags.NONE, 2000, None)
             except GLib.Error:
                 pass
+    return status[0]
 
 
 def main(argv):
@@ -473,16 +524,12 @@ def main(argv):
     try:
         hw = Hardware()
         has = hw.has_light()
-    except Exception as e:  # no proxy, no bus, no gi
+    except Exception as e:  # no bus, no gi: not the sensor's doing, so systemd starts us again
         print("autobrightness: no sensor proxy: %s" % e, file=sys.stderr)
-        return 3
+        return 3 if argv[:1] == ["--probe"] else 1
     if argv[:1] == ["--probe"]:
         return 0 if has else 3
-    if not has:
-        print("autobrightness: the sensor proxy has no ambient light sensor", file=sys.stderr)
-        return 3
-    run_real(hw)
-    return 0
+    return run_real(hw)
 
 
 if __name__ == "__main__":
