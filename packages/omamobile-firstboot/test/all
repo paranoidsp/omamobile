@@ -418,6 +418,9 @@ burst 21 > "$G/journal"; guard || true
 [[ $(cat "$G/state/last-restart") == 1002 ]] || fail "the restart time is saved"
 keep_state=1 base=1100 guard || true
 grep -q '^systemctl' "$G/calls" && fail "a restarted guard keeps the cooldown"
+keep_state=1 base=1700 guard || true
+grep -q '^systemctl restart' "$G/calls" || fail "after the cooldown a restarted guard restarts sddm"
+echo 99999 > "$G/state/last-restart"; keep_state=1 guard || true
 grep -q '^systemctl restart' "$G/calls" || fail "a saved time in the future (an old boot) is ignored"
 grep -qx 'RuntimeDirectory=omamobile-sddm-guard' systemd/omamobile-sddm-guard.service || fail "the guard unit has a runtime directory"
 grep -qx 'Restart=always' systemd/omamobile-sddm-guard.service || fail "the guard unit always restarts"
@@ -487,6 +490,3 @@ for s in 1000 1010 1020 1030 1040; do echo "$s $end1"; done > "$E/journal"; ENDS
 rm -rf "$E/state"; mkdir "$E/state"; echo 50 > "$E/state/gave-up"; touch "$E/stopped"; : > "$E/journal"; ends keep
 [[ $(calls) == 'sleep 550,start' ]] || fail "a restarted guard goes on waiting: $(calls)"
 pass "a session that ends: sddm is helped once when it gives no second try, stopped after five ends, and the screen says so"
-
-# Omamobile's own
-. test/ours

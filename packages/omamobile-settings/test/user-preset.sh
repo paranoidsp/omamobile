@@ -8,7 +8,7 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 no() { echo "not ok - $1" >&2; exit 1; }
 p=$here/vendor/systemd/user-preset/50-omamobile-settings.preset
 for u in $(ls "$here/vendor/systemd/user" | grep -E '\.(service|timer)$'); do
-  if grep -c "graphical-session.target.wants/$u" "$here/install" >/dev/null; then
+  if cat "$here/install" "$here/install.ours" | grep -c "graphical-session.target.wants/$u" >/dev/null; then
     grep -cx "enable $u" "$p" >/dev/null || no "the preset enables $u (it starts at login)"
   fi
 done

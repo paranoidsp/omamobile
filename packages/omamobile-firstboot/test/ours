@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: MIT
-# Omamobile's own part of all, which reads it at its end: kept apart so that the original project's
-# file stays close to how they write it.
-
-keep_state=1 base=1700 guard || true
-grep -q '^systemctl restart' "$G/calls" || fail "after the cooldown a restarted guard restarts sddm"
-echo 99999 > "$G/state/last-restart"; keep_state=1 guard || true
