@@ -1670,6 +1670,8 @@ bash test/onboarding-fingerprint.sh || fail "omamobile-onboarding's fingerprint 
 bash test/onboarding-mobile.sh || fail "omamobile-onboarding's SIM line"
 bash test/onboarding-identity.sh || fail "omamobile-onboarding's name and email"
 bash test/onboarding-first-start.sh || fail "omamobile-onboarding after an encrypted first start"
+bash -n bin/omamobile-lock-on-start || fail "omamobile-lock-on-start parses"
+bash test/lock-on-start.sh || fail "the lock after a start"
 bash test/onboarding-first-open.sh || fail "the first questions open by themselves, once"
 
 # The Mobile network page (omamobile.mobilenetwork): on for new and existing

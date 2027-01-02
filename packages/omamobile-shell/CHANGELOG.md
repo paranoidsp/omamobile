@@ -4,6 +4,9 @@ What changes for someone using the phone, newest first. A version is what `pacma
 
 ## 0.2.189-1.63 (unreleased)
 
+- After a start the phone locks even when the session is slow to come up: it asks for the lock until Hyprland confirms it,
+  then makes sure a keyboard runs. Before, a launcher that took over 10 seconds left the phone open. Still only when
+  "lock after start" is on, still once: who has unlocked isn't asked again.
 - A phone installed encrypted opens its setup questions at the first login even when that login is slow: it tries again
   until they were on the unlocked screen once. Never two of them, and not again once answered or closed. Before, a start
   that took over 5 to 10 seconds was lost without a word.

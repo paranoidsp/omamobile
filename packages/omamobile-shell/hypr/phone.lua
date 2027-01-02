@@ -126,14 +126,15 @@ pcall(hl.animation, { leaf = "workspaces", enabled = true, speed = 2, bezier = "
 pcall(hl.curve, "omamobileDisplayFade", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
 pcall(hl.animation, { leaf = "fadeDpms", enabled = true, speed = 1, bezier = "omamobileDisplayFade" })
 
+-- What must not get lost at login starts straight from Hyprland, not through uwsm-app (launch_on_start): that gives up
+-- after 5 to 10 s without a word when the session's launcher is late, and the launcher waits for the whole session.
+local start = o.exec_on_start or o.launch_on_start
+
 -- Lock after boot, like a phone: the session logs in automatically, then
 -- Omarchy's lock comes up with its PIN pad. Only once a PIN is set (the
 -- lock-on-start toggle), since a lock with no password can't be opened.
-o.launch_on_start(
-  "bash -c 'omarchy-toggle-enabled lock-on-start || exit 0; "
-    .. "for _ in $(seq 100); do omarchy-shell lock status >/dev/null 2>&1 && break; sleep 0.2; done; "
-    .. "omarchy-system-lock'"
-)
+-- It stays until the lock is really there.
+start("omamobile-lock-on-start")
 
 -- Hardware keys, like Android: a short power press locks and turns the
 -- screen off (or wakes a locked phone), holding power opens Omarchy's system
@@ -168,15 +169,14 @@ o.bind("XF86AudioRaiseVolume", "Volume up released", "omamobile-keys volume-up-r
 
 -- A fresh phone (no name and email, or no PIN): a notification offers the
 -- onboarding that Omarchy's installer does on a computer.
--- Not through uwsm-app (launch_on_start): at a phone's first login that gives up after 5 to 10 s without a word, and the
--- questions never came. This one waits and tries again by itself.
-;(o.exec_on_start or o.launch_on_start)("omamobile-onboarding --nudge")
+-- It waits and tries again by itself.
+start("omamobile-onboarding --nudge")
 
 -- The screensaver turns the on-screen keyboard off while it runs and back on
 -- when it exits (patches/omarchy/0006). A session restart, a reboot or the
 -- lock can end it before it does, which left the keyboard off for good. No
 -- screensaver runs at login, so turn it on here.
-o.launch_on_start("gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true")
+start("gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true")
 
 -- Hardware keys don't wake the screen, as on Android: power wakes it through
 -- omamobile-keys, which decides from the screen's state when it is released.

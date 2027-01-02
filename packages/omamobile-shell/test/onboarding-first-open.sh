@@ -61,7 +61,7 @@ asked() { [[ $(wc -l <"$C/asked") == "$1" ]]; }
 within() { local n=$(($1 * 10)); shift; while ! "$@"; do ((n-- > 0)) || return 1; sleep 0.1; done; }
 both() { asked 1 && mark; }
 
-grep -c '^;(o.exec_on_start or o.launch_on_start)("omamobile-onboarding --nudge")$' hypr/phone.lua >/dev/null ||
+grep -c '^start("omamobile-onboarding --nudge")$' hypr/phone.lua >/dev/null ||
   fail "phone.lua starts the nudge without uwsm-app"
 
 if [[ -x /usr/bin/uwsm-app ]] && grep -qx 'TIMEOUT=10' /usr/bin/uwsm-app && grep -qx 'LOCK_TIMEOUT=5' /usr/bin/uwsm-app; then
