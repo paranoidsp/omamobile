@@ -214,7 +214,7 @@ echo "ok - ns.pid names the runner, so run and ns can enter its namespace"
 geo=vendor/systemd/geoclue.service.d/10-omamobile-gnss.conf
 [[ $(grep -v -E '^(#|$)' "$geo") == $'[Service]\nEnvironment=GIO_USE_PROXY_RESOLVER=dummy' ]] \
   || fail "the geoclue drop-in sets the built-in proxy resolver and nothing else"
-grep -c -xF "install -Dm644 $geo \"\$d/usr/lib/systemd/system/geoclue.service.d/10-omamobile-gnss.conf\"" install >/dev/null \
+grep -c -xF "install -Dm644 $geo \"\$d/usr/lib/systemd/system/geoclue.service.d/10-omamobile-gnss.conf\"" install install.ours >/dev/null \
   || fail "the geoclue drop-in is installed under geoclue.service.d"
 echo "ok - GeoClue starts with GLib's built-in proxy resolver"
 

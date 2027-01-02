@@ -793,7 +793,7 @@ else
   # every language's layout is what squeekboard/generate makes of upstream's
   python3 -B squeekboard/generate --check >/dev/null || { python3 -B squeekboard/generate --check | grep -v '^ok' >&2; fail "the generated layouts (squeekboard/generate --check)"; }
 fi
-grep -c 'done < <(find squeekboard/keyboards -type f -name' install >/dev/null || fail "every layout is installed"
+grep -c 'done < <(find squeekboard/keyboards -type f -name' install install.ours >/dev/null || fail "every layout is installed"
 grep -c 'hl.device({ name = osk_device, resolve_binds_by_sym = true })' hypr/phone.lua >/dev/null || fail "squeekboard's binds resolve by keysym"
 grep -c 'local osk_device = "hl-virtual-keyboard-squeekboard"' hypr/phone.lua >/dev/null || fail "squeekboard's virtual keyboard by its Hyprland name"
 pass "the keyboard: theme stylesheet, layouts with the action row, its binds"
@@ -1760,7 +1760,7 @@ grep -cx 'ExecStart=/usr/bin/omamobile-osk' systemd/user/mobi.phosh.OSK-omamobil
   grep -cx 'Restart=on-failure' systemd/user/mobi.phosh.OSK-omamobile.conf >/dev/null &&
   grep -cx 'RestartSec=1' systemd/user/mobi.phosh.OSK-omamobile.conf >/dev/null &&
   ! grep -qE '^StartLimit(IntervalSec|Burst)=' systemd/user/mobi.phosh.OSK-omamobile.conf &&
-  grep -c 'systemd/user/mobi.phosh.OSK-omamobile.conf "$destination/usr/lib/systemd/user/mobi.phosh.OSK.service.d/omamobile.conf"' install >/dev/null ||
+  grep -c 'systemd/user/mobi.phosh.OSK-omamobile.conf "$destination/usr/lib/systemd/user/mobi.phosh.OSK.service.d/omamobile.conf"' install install.ours >/dev/null ||
   fail "squeekboard's user unit runs the chosen keyboard tied to graphical-session.target"
 grep -c 'omarchy-done ensure omamobile-menu-keyboard' bin/omamobile-setup-user >/dev/null || fail "Setup > Keyboard in Omarchy's menu"
 bash -n bin/omamobile-onboarding || fail "omamobile-onboarding parses"
@@ -1948,7 +1948,7 @@ d=$tmp/root/usr/lib/systemd/user/bt-agent.service.d/omamobile.conf
   || fail "the bt-agent drop-in is a ConditionPathExists on the owner's opt-in alone"
 grep -c '~/.config/omamobile/bt-agent' bin/omamobile-setup-user >/dev/null || fail "setup-user checks the drop-in's opt-in path"
 grep -c 'bt-agent.service.d/omamobile.conf' bin/omamobile-setup-user >/dev/null || fail "setup-user looks for the drop-in it ships"
-if grep -nE 'systemctl[^#]*(mask|disable)[^#]*bt-agent' bin/* install >/dev/null; then fail "nothing masks or disables bt-agent.service"; fi
+if grep -nE 'systemctl[^#]*(mask|disable)[^#]*bt-agent' bin/* install install.ours >/dev/null; then fail "nothing masks or disables bt-agent.service"; fi
 # The panel turns Pairable on only through the helper's window or its own
 # pairing (test/bluetooth-pairable.py walks the paths).
 [[ $(grep -c 'adapter.pairable = true' plugins/omamobile.quicksettings/BluetoothPanel.qml) == 1 ]] \
