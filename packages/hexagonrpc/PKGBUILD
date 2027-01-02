@@ -19,7 +19,7 @@
 pkgname=hexagonrpc
 _commit=598b591ae9da6a6cfe2ca5ea78998019ca6395ea
 pkgver=0.5.0.r20260824.g598b591
-pkgrel=1.0
+pkgrel=1.1
 pkgdesc='FastRPC ioctl wrapper and reverse-tunnel daemon for Qualcomm Hexagon DSPs'
 arch=(aarch64)
 url='https://github.com/linux-msm/hexagonrpc'

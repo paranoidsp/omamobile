@@ -125,11 +125,12 @@ refused "the toggle is off" 'rm -f "$TOGGLE"'
 [[ $(grep -c 'not sleeping: the omamobile-sleep toggle is off' "$t/out") == 1 ]] || fail "toggle off behind a dark secure lock: logged once (7t-sleeps-when-locked)"
 [[ ! -s $t/togglecalls ]] || fail "toggle off: omarchy-toggle-enabled must never be forked"
 [[ $(grep -c '^60$' "$t/sleeps") -ge 3 && $(wc -l <"$t/sleeps") -le 5 ]] || fail "toggle off: expected 60 s idle polls (got: $(tr '\n' ' ' <"$t/sleeps"))"
-# Custom OMAMOBILE_SLEEP_OFF_POLL and OMAMOBILE_SLEEP_TOGGLE work cleanly; dark screen skips hyprctl/jq.
+# Custom OMAMOBILE_SLEEP_OFF_POLL and OMAMOBILE_SLEEP_TOGGLE work cleanly; a dark screen asks hyprctl once at most
+# (another screen may be lit), not on every poll.
 reset; rm -f "$TOGGLE"; : >"$t/hcalls"
 fake hyprctl 'echo x >>"$T/hcalls"; [[ $1 == monitors ]] && printf "[{\"dpmsStatus\": %s}]\n" "$(cat "$T/dpms")"'
 watch 100 OMAMOBILE_SLEEP_OFF_POLL=25 OMAMOBILE_SLEEP_TOGGLE="$t/custom-toggle"
-[[ $(suspends) == 0 && ! -s $t/togglecalls && ! -s $t/hcalls ]] || fail "toggle off dark: no suspend, no toggle fork, no hyprctl fork"
+[[ $(suspends) == 0 && ! -s $t/togglecalls && $(wc -l <"$t/hcalls") -le 1 ]] || fail "toggle off dark: no suspend, no toggle fork, hyprctl once at most"
 [[ $(grep -c '^25$' "$t/sleeps") == 4 ]] || fail "OMAMOBILE_SLEEP_OFF_POLL=25 not honored (got: $(tr '\n' ' ' <"$t/sleeps"))"
 # When custom toggle exists, it sleeps as normal without forking omarchy-toggle-enabled.
 reset; rm -f "$TOGGLE"; touch "$t/custom-toggle"
